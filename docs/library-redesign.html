@@ -3,222 +3,733 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>「我的」页面优化 · 前后对比 · myMusic</title>
-<meta name="description" content="基于 myMusic 当前 LibraryScreen、ListRow、PlaylistGroupTabs 与自适应窗口实现，重新整理我的页面信息层级。含手机、横屏、平板、折叠屏与电视前后对比。">
+<title>「我的」页优化稿 · myMusic</title>
+<meta name="description" content="按 main@90ec524 的 LibraryScreen.kt 画的「我的」页前后对比：分组 tab 回到歌单小节、歌单回到首屏、数量和同步状态只说一次。手机竖屏、手机横屏、平板竖屏、折叠屏展开、书本姿态、电视六种形态。">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;600;700;800;900&family=Roboto+Flex:opsz,wght@8..144,300..900&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700;900&family=Roboto+Flex:opsz,wght@8..144,400..900&display=swap" rel="stylesheet">
 <style>
+/* ---------- 文档外壳 ---------- */
 :root{
-  --paper:#f3f6f4;--doc-card:#fff;--ink:#16211d;--muted:#65736d;--line:#d7e0db;--soft:#e8efeb;
-  --brand:#006b5f;--brand-soft:#d7eee8;--warn:#8b4a12;--warn-soft:#fff0df;
+  --paper:#f6f2ef;--card:#fff;--ink:#221b16;--muted:#6d625a;--line:#e6ddd6;--soft:#efe8e2;
+  --accent:#865328;--bad:#b3261e;--bad-soft:#fde8e6;--good:#1f6f43;--good-soft:#e2f2e8;
   --font:"Roboto Flex","Noto Sans SC","Microsoft YaHei",sans-serif;
-  --mono:"Cascadia Code","SFMono-Regular",Consolas,monospace;
+  --mono:"Cascadia Code",Consolas,"SFMono-Regular",monospace;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){--paper:#141110;--card:#1d1916;--ink:#efe6df;--muted:#b0a49a;--line:#352e29;--soft:#2a2420;
+    --accent:#f2b88a;--bad:#ffb4ab;--bad-soft:#3b1f1c;--good:#8fd3a8;--good-soft:#1b2e22}
 }
 *{box-sizing:border-box}
-html{scroll-behavior:smooth;scroll-padding-top:84px}
+html{scroll-behavior:smooth;scroll-padding-top:72px}
 body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.7 var(--font);-webkit-font-smoothing:antialiased}
-button{font:inherit}button,a{-webkit-tap-highlight-color:transparent}button:focus-visible,a:focus-visible{outline:3px solid #188c7c;outline-offset:3px}
-h1,h2,h3,p{margin:0}svg{display:block}.wrap{width:min(1400px,calc(100% - 48px));margin:auto}
-.doc-nav{position:sticky;top:0;z-index:80;background:color-mix(in srgb,var(--paper) 90%,transparent);backdrop-filter:blur(16px);border-bottom:1px solid var(--line)}
-.doc-nav .wrap{min-height:62px;display:flex;align-items:center;gap:22px}.brand{font-weight:850;text-decoration:none;color:var(--ink);letter-spacing:-.02em}.brand i{display:inline-block;width:11px;height:11px;border-radius:4px;background:var(--brand);margin-right:9px}.doc-nav nav{display:flex;gap:20px;margin-left:auto}.doc-nav a{color:var(--muted);font-size:13.5px;text-decoration:none}.doc-nav a:hover{color:var(--brand)}
-.hero{padding:66px 0 42px;display:grid;grid-template-columns:minmax(0,1.25fr) minmax(310px,.75fr);gap:70px;align-items:end}.hero h1{font-size:clamp(42px,5.4vw,76px);line-height:1.08;letter-spacing:-.055em;font-weight:900;max-width:900px}.hero .lede{font-size:18px;line-height:1.85;color:var(--muted);max-width:760px;margin-top:24px}.hero .lede strong{color:var(--ink)}
-.baseline{border-left:4px solid var(--brand);padding:4px 0 4px 22px}.baseline b{display:block;font-size:17px}.baseline p{color:var(--muted);font-size:13.5px;margin-top:8px}.baseline code{font:12.5px var(--mono);color:var(--brand);overflow-wrap:anywhere}.facts{display:flex;flex-wrap:wrap;gap:8px;margin-top:22px}.fact{padding:6px 11px;border:1px solid var(--line);border-radius:8px;background:var(--doc-card);font-size:12.5px;color:var(--muted)}
-.controls{position:sticky;top:62px;z-index:70;background:var(--paper);padding:14px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
-.control-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.control-group{display:flex;gap:3px;padding:3px;background:var(--soft);border-radius:12px}.control-group button{border:0;background:transparent;color:var(--muted);padding:7px 14px;border-radius:9px;cursor:pointer;font-size:13.5px;font-weight:650;white-space:nowrap}.control-group button[aria-pressed="true"]{background:var(--doc-card);color:var(--brand);box-shadow:0 1px 4px rgb(20 45 35/.10)}.control-label{font-size:12px;color:var(--muted);margin-left:8px}.control-spacer{flex:1}
-.compare-section{padding:38px 0 50px}.compare-heading{display:flex;align-items:end;gap:20px;margin-bottom:22px}.compare-heading h2,.section-head h2{font-size:30px;line-height:1.25;letter-spacing:-.035em}.compare-heading p,.section-head p{color:var(--muted);font-size:13.5px;margin-top:6px}.compare-heading .legend{margin-left:auto;display:flex;gap:18px;font-size:12.5px;color:var(--muted)}.legend i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}.legend .before-dot{background:#9ba8a2}.legend .after-dot{background:var(--brand)}
-.compare-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;align-items:start}.compare-grid.single{grid-template-columns:minmax(0,1fr);justify-items:center}.compare-grid.single .compare-panel.after-only{width:min(100%,760px)}.compare-panel{min-width:0}.panel-label{display:flex;align-items:center;gap:10px;margin:0 0 10px 4px;font-size:13px;font-weight:750}.panel-label span{font-weight:500;color:var(--muted)}.panel-label.before{color:#66736d}.panel-label.after{color:var(--brand)}
-.device-stage{overflow-x:auto;padding:4px 4px 20px;scrollbar-color:#b9c8c0 transparent}.device{position:relative;padding:8px;border:2px solid #28322e;border-radius:30px;background:#202824;box-shadow:0 18px 35px -24px rgb(15 32 24/.65);margin:auto}.device.phone{width:376px}.device.landscape{width:640px;border-radius:24px}.device.tablet{width:640px;border-radius:24px}.device.fold{width:640px;border-radius:22px}.device.tv{width:640px;border-radius:16px;border-color:#323a36;background:#151a17}.screen{position:relative;width:100%;overflow:hidden;background:var(--md-surface);color:var(--md-on-surface);font-size:14px;line-height:1.35;isolation:isolate}.phone .screen{height:800px;border-radius:21px}.landscape .screen{height:330px;border-radius:15px}.tablet .screen{height:500px;border-radius:15px}.fold .screen{height:460px;border-radius:13px}.tv .screen{height:360px;border-radius:8px}
-/* M3 tokens mirror the existing brand-seed design documents. TV always uses dark tokens. */
-.screen{--md-primary:#206a5f;--md-on-primary:#e2fff8;--md-primary-container:#a9f0e2;--md-on-primary-container:#095c52;--md-secondary-container:#cde8e1;--md-on-secondary-container:#3e5751;--md-tertiary-container:#afe2f6;--md-on-tertiary-container:#1d5364;--md-error:#a83836;--md-error-container:#ffd8d4;--md-on-error-container:#6e0a12;--md-surface:#f6faf8;--md-surface-container-low:#eef5f2;--md-surface-container:#e7f0ec;--md-surface-container-high:#e1eae7;--md-surface-container-highest:#dae5e1;--md-on-surface:#2a3532;--md-on-surface-variant:#56615e;--md-outline-variant:#a9b4b1}
-.screen.dark{--md-primary:#75d7c5;--md-on-primary:#00382f;--md-primary-container:#155d51;--md-on-primary-container:#b8f4e7;--md-secondary-container:#344e47;--md-on-secondary-container:#d0eae2;--md-tertiary-container:#284b5a;--md-on-tertiary-container:#c3e9fa;--md-error:#ffb4ab;--md-error-container:#702d2a;--md-on-error-container:#ffdad6;--md-surface:#101614;--md-surface-container-low:#18201d;--md-surface-container:#1d2723;--md-surface-container-high:#27332e;--md-surface-container-highest:#32403a;--md-on-surface:#dde8e3;--md-on-surface-variant:#aebfb7;--md-outline-variant:#61726a}
-.app{position:absolute;inset:0;display:flex;background:var(--md-surface)}.app-main{position:relative;flex:1;min-width:0;height:100%}.status{height:24px;display:flex;align-items:center;justify-content:space-between;padding:0 16px;font-size:10px;font-weight:650;position:relative;z-index:8;background:var(--md-surface)}.status .sicons{display:flex;gap:4px;align-items:center}.status svg{width:12px;height:12px;fill:currentColor}.appbar{height:126px;padding:4px 12px 14px 16px;background:var(--md-surface);display:flex;flex-direction:column}.appbar-actions{height:44px;display:flex;justify-content:flex-end;align-items:center;gap:2px}.appbar-title{margin-top:auto}.appbar-title h3{font-size:32px;line-height:1.1;font-weight:800;letter-spacing:-.04em}.appbar-title p{font-size:12px;color:var(--md-on-surface-variant);margin-top:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.icon-button{width:38px;height:38px;padding:0;border:0;border-radius:50%;background:transparent;color:var(--md-on-surface-variant);display:grid;place-items:center;position:relative}.icon-button svg{width:21px;height:21px;fill:currentColor}.icon-button .badge{position:absolute;width:6px;height:6px;border-radius:50%;background:var(--md-error);right:7px;top:6px}.tabs{height:45px;display:flex;align-items:stretch;border-bottom:1px solid var(--md-outline-variant);margin:0 16px;gap:2px;overflow:hidden}.tab{position:relative;display:flex;align-items:center;gap:4px;padding:0 8px;color:var(--md-on-surface-variant);font-size:11px;white-space:nowrap}.tab svg{width:15px;height:15px;fill:currentColor}.tab.on{color:var(--md-primary);font-weight:700}.tab.on:after{content:"";position:absolute;bottom:0;left:7px;right:7px;height:3px;border-radius:3px 3px 0 0;background:var(--md-primary)}.provider-icon{width:17px;height:17px;border-radius:5px;background:var(--md-surface-container-high);display:grid;place-items:center;font-size:9px;font-weight:800}.tab.on .provider-icon{background:var(--md-primary-container);color:var(--md-on-primary-container)}
-.content{position:absolute;left:0;right:0;bottom:0;overflow-y:auto;scrollbar-width:none;padding:0 16px 150px}.content::-webkit-scrollbar{display:none}.phone .content{top:195px}.landscape .content,.tablet .content,.fold .content{padding-bottom:80px}.gutter-top{padding-top:0}.section-label{min-height:45px;padding:16px 4px 7px;display:flex;align-items:center;gap:7px;font-size:14px;font-weight:750}.section-label .spacer{flex:1}.count-tag,.sync-tag{display:inline-flex;align-items:center;gap:3px;border-radius:7px;padding:2px 7px;background:var(--md-secondary-container);color:var(--md-on-secondary-container);font-size:10px;font-weight:700;white-space:nowrap}.sync-tag.gray{background:var(--md-surface-container-highest);color:var(--md-on-surface-variant)}.sync-tag.error{background:var(--md-error-container);color:var(--md-on-error-container)}.sync-tag svg,.count-tag svg{width:12px;height:12px;fill:currentColor}
-.bento{display:grid;grid-template-columns:1.2fr 1fr;gap:7px;height:208px}.fav-tile{position:relative;border-radius:26px;padding:14px;background:var(--md-primary-container);color:var(--md-on-primary-container);display:flex;flex-direction:column;justify-content:space-between;min-width:0}.heart-badge{width:48px;height:48px;display:grid;place-items:center;background:var(--md-primary);color:var(--md-on-primary);clip-path:polygon(50% 0,66% 8%,82% 5%,91% 19%,100% 34%,95% 50%,100% 66%,91% 81%,82% 95%,66% 92%,50% 100%,34% 92%,18% 95%,9% 81%,0 66%,5% 50%,0 34%,9% 19%,18% 5%,34% 8%)}.heart-badge svg{width:24px;height:24px;fill:currentColor}.fav-number{font-size:34px;font-weight:850;line-height:1}.fav-caption{font-size:12px;margin-top:3px}.play-button{position:absolute;right:9px;bottom:9px;width:38px;height:38px;border-radius:50%;background:var(--md-primary);color:var(--md-on-primary);display:grid;place-items:center}.play-button svg{width:21px;height:21px;fill:currentColor}.bento-side{display:grid;grid-template-rows:1fr 1fr;gap:7px}.small-tile{border-radius:26px;padding:14px;display:flex;flex-direction:column;justify-content:space-between;font-size:14px}.small-tile b{font-size:14px}.small-tile.tertiary{background:var(--md-tertiary-container);color:var(--md-on-tertiary-container)}.small-tile.secondary{background:var(--md-secondary-container);color:var(--md-on-secondary-container)}
-.segment{display:flex;flex-direction:column;gap:2px;margin-top:11px}.list-row{min-height:64px;padding:9px 12px 9px 14px;display:flex;align-items:center;gap:12px;background:var(--md-surface-container-low);border-radius:4px;min-width:0}.list-row:first-child{border-radius:15px 15px 4px 4px}.list-row:last-child{border-radius:4px 4px 15px 15px}.list-row:only-child{border-radius:15px}.tone-icon{width:38px;height:38px;flex:none;border-radius:50%;background:var(--md-secondary-container);color:var(--md-on-secondary-container);display:grid;place-items:center}.tone-icon.tertiary{background:var(--md-tertiary-container);color:var(--md-on-tertiary-container)}.tone-icon.error{background:var(--md-error-container);color:var(--md-on-error-container)}.tone-icon svg{width:20px;height:20px;fill:currentColor}.row-text{flex:1;min-width:0}.row-text b{display:block;font-size:14px;font-weight:550;line-height:1.35}.row-text small{display:block;font-size:11.5px;line-height:1.4;color:var(--md-on-surface-variant);overflow:hidden;text-overflow:ellipsis}.chev{width:18px;height:18px;fill:var(--md-on-surface-variant);flex:none}.sync-card{margin-top:11px}.sync-card .list-row{border-radius:15px}.playlist-group{margin-top:0}.playlist-rows{display:flex;flex-direction:column;gap:2px}.playlist-row{min-height:70px;padding:8px 12px;display:flex;align-items:center;gap:12px;background:var(--md-surface-container-low);border-radius:4px}.playlist-row:first-child{border-radius:15px 15px 4px 4px}.playlist-row:last-child{border-radius:4px 4px 15px 15px}.playlist-row.selected{background:var(--md-secondary-container);border-radius:15px}.cover{width:48px;height:48px;border-radius:13px;flex:none;background:var(--md-surface-container-highest);color:var(--md-on-surface-variant);display:grid;place-items:center;font-size:22px;font-weight:800}.playlist-row .row-text small{white-space:nowrap}.welfare-after{margin-top:2px}
-/* Proposed quick entries: existing Surface, ToneIcon, HeartBadge, Tag and FilledIconButton parts. */
-.quick-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.quick-tile{height:75px;border-radius:22px;background:var(--md-surface-container-low);padding:10px 12px;position:relative;display:flex;flex-direction:column;justify-content:space-between;min-width:0}.quick-tile.favorite{background:var(--md-primary-container);color:var(--md-on-primary-container)}.quick-top{display:flex;align-items:center;gap:7px;min-width:0}.quick-top .tone-icon{width:29px;height:29px}.quick-top .tone-icon svg{width:16px;height:16px}.quick-top b{font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.quick-detail{font-size:11.5px;color:var(--md-on-surface-variant);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.favorite .quick-detail{color:var(--md-on-primary-container);font-weight:650}.quick-tile.local .quick-detail{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}.quick-tile .heart-badge{width:29px;height:29px}.quick-tile .heart-badge svg{width:15px;height:15px}.quick-tile .play-button{width:29px;height:29px;right:8px;top:9px;bottom:auto}.quick-tile .play-button svg{width:16px;height:16px}.quick-mini{display:grid;grid-template-columns:1.25fr 1fr 1fr;gap:7px}.quick-mini .quick-tile{height:96px;padding:10px}.fav-mini-number{display:block;font-size:20px;font-weight:850;line-height:1.05}.quick-mini .quick-tile:nth-child(n+2){background:var(--md-surface-container-low)}.quick-mini .quick-top{display:block}.quick-mini .quick-top b{display:block;margin-top:6px}.quick-mini .favorite .heart-badge{width:28px;height:28px}.quick-mini .favorite .play-button{top:5px;right:5px}.local-after{margin-top:7px}.local-after .list-row{border-radius:15px}.attention-after{margin:0 0 10px}.attention-after .list-row{border-radius:15px}
-.fab{position:absolute;right:16px;bottom:128px;width:52px;height:52px;border-radius:16px;background:var(--md-primary-container);color:var(--md-on-primary-container);display:grid;place-items:center;z-index:14;box-shadow:0 5px 12px rgb(0 0 0/.16)}.fab svg{width:23px;height:23px;fill:currentColor}.mini-player{position:absolute;left:10px;right:10px;bottom:69px;height:60px;border-radius:17px;background:var(--md-surface-container-high);display:flex;align-items:center;gap:10px;padding:7px 12px;z-index:12;box-shadow:0 2px 10px rgb(0 0 0/.08)}.mini-player .cover{width:44px;height:44px;border-radius:12px;font-size:18px}.mini-player .row-text b{font-size:13px}.mini-player .row-text small{font-size:10.5px;white-space:nowrap}.mini-player .play-button{position:static;width:38px;height:38px;flex:none}.mini-player .next{width:20px;height:20px;fill:var(--md-on-surface-variant)}.bottom-nav{position:absolute;left:0;right:0;bottom:0;height:70px;background:var(--md-surface-container);display:flex;align-items:flex-start;justify-content:space-around;padding-top:8px;z-index:13}.nav-item{width:62px;text-align:center;font-size:10px;color:var(--md-on-surface-variant)}.nav-item i{width:48px;height:28px;margin:auto;border-radius:15px;display:grid;place-items:center}.nav-item svg{width:20px;height:20px;fill:currentColor}.nav-item.on{color:var(--md-on-surface);font-weight:700}.nav-item.on i{background:var(--md-secondary-container);color:var(--md-on-secondary-container)}
-.rail{width:50px;flex:none;display:flex;flex-direction:column;align-items:center;padding:30px 0 12px;background:var(--md-surface);z-index:20}.rail .nav-item{margin-bottom:20px;width:46px}.rail .settings{margin-top:auto;margin-bottom:0}.rail-logo{width:28px;height:28px;border-radius:9px;background:var(--md-primary-container);color:var(--md-on-primary-container);display:grid;place-items:center;margin-bottom:24px}.rail-logo svg{width:17px;height:17px;fill:currentColor}.landscape .appbar,.tablet .appbar,.fold .appbar{height:102px;padding-top:0}.landscape .appbar-title h3,.tablet .appbar-title h3,.fold .appbar-title h3{font-size:27px}.landscape .content,.tablet .content,.fold .content{top:171px}.split-button{height:34px;display:inline-flex;align-items:center;border-radius:18px;background:var(--md-primary);color:var(--md-on-primary);font-size:10.5px;font-weight:650;white-space:nowrap}.split-button span{height:100%;display:flex;align-items:center;gap:4px;padding:0 10px}.split-button span+span{border-left:1px solid color-mix(in srgb,var(--md-on-primary) 25%,transparent);padding:0 7px}.split-button svg{width:15px;height:15px;fill:currentColor}.section-label .split-button{margin-left:auto}.tablet-list{position:absolute;left:0;top:24px;bottom:0;width:336px}.tablet-list .appbar{padding-left:20px}.tablet-list .tabs{margin:0 20px 0 12px}.tablet-list .content{padding-left:20px;padding-right:12px}.detail-pane{position:absolute;left:336px;right:0;top:24px;bottom:0;background:var(--md-surface-container-low);border-radius:24px 0 0 0;padding:20px 14px 70px;overflow:hidden}.detail-cover{width:100px;height:100px;border-radius:24px;font-size:42px}.detail-head{display:flex;align-items:center;gap:14px}.detail-head h4{margin:0;font-size:26px;line-height:1.1}.detail-head p{margin:6px 0;font-size:11px;color:var(--md-on-surface-variant)}.detail-actions{display:flex;align-items:center;gap:6px;margin:14px 0}.detail-play{height:36px;padding:0 15px;border-radius:18px;background:var(--md-primary);color:var(--md-on-primary);display:flex;align-items:center;gap:5px;font-size:11px;font-weight:650}.detail-play svg{width:16px;height:16px;fill:currentColor}.detail-search{height:42px;border:1px solid var(--md-outline-variant);border-radius:6px;display:flex;align-items:center;gap:7px;padding:0 10px;color:var(--md-on-surface-variant);font-size:11px;margin-bottom:10px}.detail-search svg{width:17px;height:17px;fill:currentColor}.song-row{display:flex;align-items:center;gap:9px;padding:8px 4px;min-height:56px}.song-row .cover{width:40px;height:40px;border-radius:10px;font-size:16px}.song-row .row-text b{font-size:12px}.song-row .row-text small{font-size:10px}.song-time{font-size:9px;color:var(--md-on-surface-variant)}.bottom-player{position:absolute;left:0;right:0;bottom:0;height:62px;background:var(--md-surface-container);z-index:25;display:flex;align-items:center;gap:10px;padding:8px 16px}.bottom-player .cover{width:44px;height:44px}.bottom-player .next{width:20px;height:20px;fill:var(--md-on-surface-variant);flex:none}.bottom-player .play-button{position:static;width:38px;height:38px}.progress{height:3px;background:var(--md-outline-variant);flex:1;border-radius:3px;position:relative;margin:0 8px}.progress:after{content:"";position:absolute;left:0;top:0;bottom:0;width:22%;background:var(--md-primary);border-radius:3px}.fold .tablet-list{width:270px}.fold .bottom-player{overflow:hidden}.fold .bottom-player:after{content:"";position:absolute;left:270px;width:24px;top:0;bottom:0;background:#202824;z-index:3}.fold .detail-pane{left:294px;border-left:0;padding-left:12px;padding-right:10px}.fold .detail-cover{width:72px;height:72px}.fold .detail-head{gap:10px}.fold .detail-head h4{font-size:22px}.fold .detail-actions .optional{display:none}.fold .quick-grid{grid-template-columns:1fr}.fold .appbar-title p{max-width:205px}.fold .section-label{font-size:12px}.fold .split-button span{padding:0 7px}.landscape .quick-grid{grid-template-columns:repeat(4,minmax(0,1fr))}.landscape .quick-tile{height:75px}.landscape .content{padding-left:20px;padding-right:20px}.landscape .appbar-title h3{font-size:25px}.landscape .appbar{height:82px}.landscape .appbar-title p{margin-top:2px}.landscape .tabs{height:39px}.landscape .content{top:145px}.landscape .bento{height:232px}.tablet .bento{height:176px}.landscape .fav-tile .heart-badge{width:34px;height:34px}.landscape .small-tile{padding:10px}.landscape .fav-number{font-size:26px}
-/* TV */
-.tv .rail{width:44px;padding-top:18px}.tv .rail-logo{width:25px;height:25px;margin-bottom:16px}.tv .rail .nav-item{font-size:0;margin-bottom:12px}.tv .rail .nav-item i{height:25px;width:40px}.tv .status{display:none}.tv .appbar{height:67px;padding:12px 20px 5px}.tv .appbar-actions{position:absolute;right:17px;top:10px}.tv .appbar-title{margin:0}.tv .appbar-title h3{font-size:25px}.tv .appbar-title p{font-size:10px;margin-top:2px}.tv .tabs{height:35px;margin:0 20px}.tv .content{top:102px;padding:0 0 28px;overflow:hidden}.tv-tiles{display:flex;gap:9px;overflow:hidden;padding:7px 20px 10px;width:max-content}.tv-tile{width:110px;height:92px;border-radius:20px;padding:13px;background:var(--md-secondary-container);color:var(--md-on-secondary-container);display:flex;flex-direction:column;justify-content:center;gap:5px;flex:none}.tv-tile:first-child{width:145px;background:var(--md-primary-container);color:var(--md-on-primary-container)}.tv-tile.tertiary{background:var(--md-tertiary-container);color:var(--md-on-tertiary-container)}.tv-tile b{font-size:13px;line-height:1.3}.tv-tile small{font-size:10px;line-height:1.35}.tv-tile .fav-line{display:flex;align-items:center;gap:10px}.tv-tile .heart-badge{width:36px;height:36px;flex:none}.tv-tile .heart-badge svg{width:18px;height:18px}.tv-tile strong{font-size:24px;line-height:1}.tv-section-title{font-size:14px;font-weight:750;margin:10px 20px 4px}.tv-row{display:flex;gap:12px;padding:7px 20px;overflow:hidden}.tv-card{width:100px;flex:none}.tv-card .cover{width:100px;height:100px;border-radius:17px;font-size:36px;background:var(--md-surface-container-high)}.tv-card.new .cover{border:2px solid var(--md-outline-variant);background:transparent;color:var(--md-primary)}.tv-card .cover svg{width:36px;height:36px;fill:currentColor}.tv-card b{display:block;font-size:11px;margin-top:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tv-card small{display:block;font-size:9px;color:var(--md-on-surface-variant);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tv .sync-tag{font-size:8px;margin-top:4px}.tv-focus{outline:2px solid var(--md-primary);outline-offset:3px}.after-note{margin-top:14px;padding:13px 16px;background:var(--brand-soft);border-radius:12px;color:#28574e;font-size:13px}.after-note b{color:var(--brand)}
-.change-summary{display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-top:4px}.change-panel{background:var(--doc-card);border:1px solid var(--line);border-radius:18px;padding:20px 22px}.change-panel h3{font-size:15px;margin-bottom:8px}.change-panel p{color:var(--muted);font-size:13.5px}.change-panel.after{border-left:4px solid var(--brand)}
-.spec-section{padding:52px 0;border-top:1px solid var(--line)}.section-head{margin-bottom:24px;max-width:900px}.structure{display:grid;grid-template-columns:1fr 1fr;gap:28px}.structure-col{padding:22px 24px;background:var(--doc-card);border:1px solid var(--line);border-radius:18px}.structure-col h3{font-size:16px;margin-bottom:14px}.tree{list-style:none;padding:0;margin:0;font-size:13.5px}.tree li{padding:8px 0;border-top:1px solid var(--soft);color:var(--muted)}.tree li:first-child{border-top:0}.tree b{color:var(--ink);font-weight:650}.tree .subitem{padding-left:20px}.tree .kept{color:var(--brand)}
-.matrix{width:100%;border-collapse:collapse;background:var(--doc-card);font-size:13px}.matrix th,.matrix td{padding:13px 15px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}.matrix th{color:var(--muted);font-size:12px;background:var(--soft)}.matrix tr:last-child td{border-bottom:0}.matrix td:first-child{font-weight:700;white-space:nowrap}.table-scroll{overflow-x:auto;border:1px solid var(--line);border-radius:16px}.rules{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}.rule{padding:20px 0;border-top:3px solid var(--brand)}.rule h3{font-size:15px;margin-bottom:7px}.rule p{font-size:13px;color:var(--muted)}.source-list{display:flex;flex-wrap:wrap;gap:8px}.source-list a{color:var(--brand);font:12px var(--mono);text-decoration:none;padding:7px 10px;background:var(--doc-card);border:1px solid var(--line);border-radius:8px;overflow-wrap:anywhere}.footer{padding:34px 0 55px;color:var(--muted);font-size:12.5px;border-top:1px solid var(--line)}
-[hidden]{display:none!important}
-@media(max-width:1100px){.hero{grid-template-columns:1fr;gap:28px}.baseline{max-width:700px}.compare-grid{grid-template-columns:1fr}.compare-panel{width:100%}.compare-heading .legend{display:none}.rules{grid-template-columns:1fr}.control-spacer{display:none}}
-@media(max-width:760px){.wrap{width:min(100% - 28px,1400px)}.doc-nav nav{display:none}.hero{padding-top:42px}.hero h1{font-size:43px}.hero .lede{font-size:16px}.controls{top:62px}.control-label{display:none}.control-row{gap:7px}.control-group button{padding:7px 10px}.change-summary,.structure{grid-template-columns:1fr}.compare-heading{display:block}.compare-heading h2,.section-head h2{font-size:26px}.device-stage{margin-right:-14px}.matrix{min-width:720px}}
-@media(max-width:420px){.device.phone{transform:scale(.86);transform-origin:top left;margin-bottom:-112px}}
-@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*{transition:none!important}}
+h1,h2,h3,p{margin:0}
+code{font-family:var(--mono);font-size:.86em;background:var(--soft);padding:1px 5px;border-radius:5px;word-break:break-all}
+.wrap{width:min(1480px,100% - 48px);margin:0 auto}
+@media (max-width:640px){.wrap{width:calc(100% - 32px)}}
+.top{position:sticky;top:0;z-index:50;background:color-mix(in srgb,var(--paper) 88%,transparent);backdrop-filter:blur(14px);border-bottom:1px solid var(--line)}
+.top .wrap{display:flex;align-items:center;gap:18px;min-height:56px;flex-wrap:wrap}
+.top b{font-weight:800;letter-spacing:-.01em}.top b i{display:inline-block;width:10px;height:10px;border-radius:3px;background:var(--accent);margin-right:8px}
+.top nav{display:flex;gap:16px;margin-left:auto;flex-wrap:wrap}.top nav a{color:var(--muted);text-decoration:none;font-size:14px}.top nav a:hover{color:var(--accent)}
+.hero{padding:48px 0 28px}
+.hero h1{font-size:clamp(30px,4vw,46px);line-height:1.15;font-weight:900;letter-spacing:-.02em}
+.hero .lead{margin-top:14px;max-width:880px;font-size:17px;color:var(--muted)}
+.base{margin-top:22px;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px 20px;display:grid;gap:8px;font-size:14px;color:var(--muted)}
+.base div::before{content:"·";margin-right:8px;color:var(--accent);font-weight:900}
+section{padding:36px 0}
+section>h2{font-size:26px;font-weight:850;letter-spacing:-.01em}
+section>.sub{margin-top:6px;color:var(--muted);max-width:900px}
+.probs{margin-top:20px;display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:14px}
+.prob{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px 18px 16px}
+.prob h3{font-size:16.5px;font-weight:800;display:flex;gap:10px;align-items:flex-start;line-height:1.45}
+.prob p{margin-top:8px;font-size:14px;color:var(--muted)}
+.prob .ref{margin-top:10px;font-size:12.5px;color:var(--muted)}
+.n{flex:none;display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;font:800 13px/1 var(--font);color:#fff;background:var(--bad);margin-top:1px}
+.n.g{background:var(--good)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .n{color:#1d1916}}
+.ctl{position:sticky;top:56px;z-index:40;margin-top:18px;padding:12px 0;background:color-mix(in srgb,var(--paper) 92%,transparent);backdrop-filter:blur(12px);display:flex;flex-wrap:wrap;gap:12px 22px;align-items:center}
+.seg{display:inline-flex;background:var(--card);border:1px solid var(--line);border-radius:999px;padding:3px;flex-wrap:wrap}
+.seg button{border:0;background:none;color:var(--muted);font:600 13.5px/1 var(--font);padding:9px 14px;border-radius:999px;cursor:pointer}
+.seg button[aria-pressed="true"]{background:var(--ink);color:var(--paper)}
+.ctl label{display:inline-flex;gap:8px;align-items:center;font-size:14px;color:var(--muted);cursor:pointer}
+.ctl .lab{font-size:13px;color:var(--muted);margin-right:-12px}
+.pair{margin-top:10px;display:grid;grid-template-columns:1fr 1fr;gap:22px;align-items:start}
+@media (max-width:980px){.pair{grid-template-columns:1fr}}
+.fig{margin:0;min-width:0}
+.fig figcaption{display:flex;align-items:baseline;gap:10px;margin-bottom:10px;font-weight:800;font-size:15px}
+.fig figcaption span{font-weight:500;font-size:13px;color:var(--muted)}
+.fig figcaption .dot{width:9px;height:9px;border-radius:50%;background:var(--bad);display:inline-block;align-self:center}
+.fig.after figcaption .dot{background:var(--good)}
+.stage{position:relative;overflow:hidden}
+.stage>.dev{transform-origin:0 0}
+.notes{margin-top:18px;display:grid;grid-template-columns:1fr 1fr;gap:22px}
+@media (max-width:980px){.notes{grid-template-columns:1fr}}
+.notes ul{margin:0;padding:16px 18px 16px 34px;background:var(--card);border:1px solid var(--line);border-radius:16px;font-size:14px;color:var(--muted)}
+.notes li+li{margin-top:6px}
+.notes b{color:var(--ink)}
+.hint{margin-top:10px;font-size:13.5px;color:var(--muted)}
+.tbl{margin-top:18px;overflow-x:auto;border:1px solid var(--line);border-radius:16px;background:var(--card)}
+table{border-collapse:collapse;width:100%;min-width:980px;font-size:14px}
+th,td{text-align:left;vertical-align:top;padding:13px 14px;border-bottom:1px solid var(--line)}
+th{font-size:12.5px;color:var(--muted);font-weight:700;background:var(--soft)}
+tr:last-child td{border-bottom:0}
+td:first-child{width:44px}
+td .was{color:var(--muted)}
+.keep{margin-top:16px;display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
+.keep div{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;font-size:14px;color:var(--muted)}
+.keep b{display:block;color:var(--ink);margin-bottom:2px}
+footer{padding:28px 0 56px;color:var(--muted);font-size:13px;border-top:1px solid var(--line)}
+
+/* ---------- 界面稿：1px = 1dp ---------- */
+.dev{position:relative;overflow:hidden;font-family:"Roboto Flex","Noto Sans SC","Microsoft YaHei",sans-serif;background:var(--surface);color:var(--on-surface);box-shadow:0 0 0 1px rgba(0,0,0,.08),0 18px 40px -18px rgba(0,0,0,.35);-webkit-font-smoothing:antialiased}
+.dev button{font-family:inherit}
+.scheme-light{--surface:#fff8f5;--on-surface:#3d3027;--on-surface-variant:#6c5c52;--primary:#865328;--on-primary:#fff;
+  --primary-container:#f9b582;--on-primary-container:#5f330a;--secondary-container:#ffdcc4;--on-secondary-container:#674c39;
+  --tertiary-container:#fdf3ac;--on-tertiary-container:#625b24;--error-container:#ffdad6;--on-error-container:#93000a;
+  --sc-low:#fff1e9;--sc:#feeee5;--sc-high:#f9e5d9;--sc-highest:#f3dfd3;--outline-variant:#dac3b6;--mini:#ffe3d0;--rail:#fff8f5}
+.scheme-tv{--surface:#0c0e12;--on-surface:#e2e5ef;--on-surface-variant:#c3c7cf;--primary:#afc8ec;--on-primary:#17314f;
+  --primary-container:#3c5472;--on-primary-container:#d3e4ff;--secondary-container:#303c4c;--on-secondary-container:#cdd9ec;
+  --tertiary-container:#d3c8f9;--on-tertiary-container:#352a63;--error-container:#93000a;--on-error-container:#ffdad6;
+  --sc-low:#14181d;--sc:#181c21;--sc-high:#1c2026;--sc-highest:#262a31;--outline-variant:#434850;--rail:#101418}
+.ic{display:block;flex:none;fill:currentColor}
+.vcol{display:flex;flex-direction:column;min-width:0;min-height:0;flex:1}
+.hrow{display:flex;min-height:0;flex:1}
+.full{position:absolute;inset:0;display:flex;flex-direction:column}
+.scroll{position:relative;flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;scrollbar-width:thin;scrollbar-color:rgba(0,0,0,.18) transparent}
+.scheme-tv .scroll{scrollbar-color:rgba(255,255,255,.15) transparent}
+.list>.it+.it{margin-top:2px}
+.it{position:relative}
+.it.st{position:sticky;top:0;z-index:4}
+/* 标注 */
+.mks{position:absolute;top:-8px;right:-6px;display:flex;gap:3px;z-index:3;pointer-events:none}
+.mk{width:20px;height:20px;border-radius:50%;font:800 12px/20px var(--font);text-align:center;color:#fff;background:#b3261e;box-shadow:0 0 0 2px #fff}
+.v-after .mk{background:#1f6f43}
+.nomarks .mks{display:none}
+.list>.it:first-child>.mks,.tvl>.it:first-child>.mks,.it.st>.mks{top:4px}
+/* 状态栏 / 系统导航 */
+.sbar{height:52px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 20px 0 22px;font:500 15px/1 var(--font);color:var(--on-surface)}
+.sbar.t{height:24px;font-size:12px;padding:0 12px}
+.sbar .r{display:flex;gap:5px;align-items:center}
+.sysnav{height:48px;display:flex;align-items:center;justify-content:space-around;padding:0 64px;background:var(--sc);color:var(--on-surface)}
+/* 顶栏 */
+.ab{flex:none;background:var(--surface)}
+.ab .acts{height:64px;display:flex;align-items:center;justify-content:flex-end;padding:0 4px;gap:0}
+.ibtn{width:48px;height:48px;display:grid;place-items:center;border-radius:50%;color:var(--on-surface-variant);position:relative;flex:none}
+.ibtn .badge{position:absolute;top:11px;right:11px;width:6px;height:6px;border-radius:50%;background:#ba1a1a}
+.ab .tt{padding:6px 16px 0;font:400 36px/44px var(--font);letter-spacing:-.01em}
+.ab .ts{padding:4px 16px 0;font:400 16px/24px var(--font);color:var(--on-surface-variant);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ab .pad{height:14px}
+/* 分组 tab（PlaylistGroupTabs） */
+.tabs{position:relative;background:var(--surface)}
+.tabrow{display:flex;border-bottom:1px solid var(--outline-variant);overflow-x:auto;scrollbar-width:none}
+.tab{position:relative;display:flex;align-items:center;gap:6px;min-height:48px;min-width:64px;padding:6px 10px;border:0;background:none;color:var(--on-surface);font:500 14px/20px var(--font);white-space:nowrap;cursor:pointer;flex:none}
+.tab .cnt{font:500 12px/16px var(--font)}
+.tab.on::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:2px;background:var(--primary)}
+.tab:hover{background:color-mix(in srgb,var(--on-surface) 6%,transparent)}
+.pv{width:20px;height:20px;border-radius:6px;display:grid;place-items:center;background:var(--sc-highest);color:var(--on-surface-variant);flex:none}
+.pv.on{background:var(--primary);color:var(--on-primary)}
+/* 小节标题 / 标签 */
+.sl{display:flex;align-items:center;gap:8px;padding:20px 0 8px 4px;min-height:52px}
+.sl .h{flex:1;font:700 16px/24px var(--font)}
+.tag{display:inline-flex;align-items:center;gap:4px;min-height:24px;padding:2px 8px;border-radius:8px;font:700 12px/16px var(--font);white-space:nowrap;flex:none}
+.tag.cnt{background:var(--secondary-container);color:var(--on-secondary-container)}
+.tag.off{background:var(--sc-highest);color:var(--on-surface-variant)}
+.tag.ok{background:var(--secondary-container);color:var(--on-secondary-container)}
+.tag.dirty{background:var(--tertiary-container);color:var(--on-tertiary-container)}
+.tag.err{background:var(--error-container);color:var(--on-error-container)}
+/* ListRow */
+.lr{display:flex;align-items:center;gap:14px;min-height:64px;padding:10px 16px;background:var(--sc-low);position:relative;cursor:default}
+.lr.sel{background:var(--secondary-container);color:var(--on-secondary-container)}
+.lr[data-pl]{cursor:pointer}
+.lr .tx{flex:1;min-width:0}
+.lr .t{font:500 16px/24px var(--font);word-break:break-word}
+.lr .s{font:400 14px/20px var(--font);color:var(--on-surface-variant)}
+.lr.sel .s{color:color-mix(in srgb,var(--on-secondary-container) 80%,transparent)}
+.lr .chev{color:var(--on-surface-variant)}
+.tone{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;flex:none}
+.tone.secondary{background:var(--secondary-container);color:var(--on-secondary-container)}
+.tone.primary{background:var(--primary-container);color:var(--on-primary-container)}
+.tone.error{background:var(--error-container);color:var(--on-error-container)}
+.cv{display:grid;place-items:center;flex:none;background:var(--secondary-container);color:color-mix(in srgb,var(--on-secondary-container) 70%,transparent);font-weight:900;line-height:1;overflow:hidden}
+/* 磁贴 */
+.heart{position:relative;display:inline-grid;place-items:center;flex:none;color:var(--on-primary)}
+.heart>svg:first-child{position:absolute;inset:0;fill:var(--primary)}
+.heart>.ic{position:relative}
+.play{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;background:var(--primary);color:var(--on-primary);position:absolute}
+.bento{display:flex;gap:8px}
+.bento .fav{flex:1.2;border-radius:28px;background:var(--primary-container);color:var(--on-primary-container);padding:14px 16px;display:flex;flex-direction:column;justify-content:space-between;position:relative}
+.bento .fav .play{right:8px;bottom:8px}
+.bento .num{font:800 36px/44px var(--font)}.bento .num.c{font-size:32px;line-height:40px}
+.bento .lbl{font:400 14px/20px var(--font)}
+.bento .side{flex:1;display:flex;flex-direction:column;gap:8px}
+.tile{border-radius:28px;padding:14px 16px;display:flex;flex-direction:column;justify-content:space-between;flex:1}
+.tile .st{font:700 16px/24px var(--font)}.tile .sd{font:400 14px/20px var(--font)}
+.ter{background:var(--tertiary-container);color:var(--on-tertiary-container)}
+.sec{background:var(--secondary-container);color:var(--on-secondary-container)}
+.brow{display:flex;gap:8px}
+.brow>div{border-radius:24px;min-height:96px;display:flex;flex-direction:column;justify-content:space-between;position:relative;min-width:0}
+.brow .fav{flex:1.3;background:var(--primary-container);color:var(--on-primary-container);padding:12px}
+.brow .fav .play{top:4px;right:4px}
+.brow .num{font:800 22px/28px var(--font)}.brow .lbl{font:500 12px/16px var(--font)}
+.brow .mt{flex:1;padding:12px 10px}
+.brow .mt .st{font:700 14px/20px var(--font)}.brow .mt .sd{font:500 12px/16px var(--font)}
+/* 按钮 */
+.split{display:inline-flex;gap:2px;flex:none}
+.split .a{height:40px;display:inline-flex;align-items:center;gap:8px;padding:0 16px 0 14px;border-radius:20px 4px 4px 20px;background:var(--primary);color:var(--on-primary);font:500 14px/20px var(--font);white-space:nowrap}
+.split .b{width:40px;height:40px;display:grid;place-items:center;border-radius:4px 20px 20px 4px;background:var(--primary);color:var(--on-primary)}
+.fab{position:absolute;right:16px;width:56px;height:56px;border-radius:16px;background:var(--primary-container);color:var(--on-primary-container);display:grid;place-items:center;box-shadow:0 3px 6px rgba(0,0,0,.18),0 1px 2px rgba(0,0,0,.2);z-index:8}
+/* 手机底部 */
+.pbot{position:absolute;left:0;right:0;bottom:0;z-index:8}
+.mini{margin:8px 12px;height:64px;border-radius:20px;background:var(--mini);display:flex;align-items:center;gap:12px;padding:0 8px 0 8px;box-shadow:0 6px 14px rgba(0,0,0,.18)}
+.mini .tx{flex:1;min-width:0}.mini .t{font:500 16px/22px var(--font)}.mini .s{font:400 13px/18px var(--font);color:var(--on-surface-variant)}
+.mini .pl{width:40px;height:40px;border-radius:50%;background:var(--primary);color:var(--on-primary);display:grid;place-items:center}
+.snav{height:64px;display:flex;background:color-mix(in srgb,var(--sc) 96%,transparent)}
+.snav>div,.rail .ri{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font:500 12px/16px var(--font);color:var(--on-surface-variant)}
+.ind{width:56px;height:32px;border-radius:16px;display:grid;place-items:center}
+.on>.ind{background:var(--secondary-container);color:var(--on-secondary-container)}
+.snav .on,.rail .on{color:var(--on-surface)}
+/* 平板导航栏 / 底部播放条 */
+.rail{width:96px;flex:none;display:flex;flex-direction:column;align-items:center;padding-top:20px;background:var(--rail)}
+.rail .ri{flex:none;padding:4px 0;margin:4px 0;width:100%}
+.rail .gap{flex:1}
+.bpb{height:88px;flex:none;display:flex;align-items:center;gap:12px;padding:0 16px;background:var(--surface)}
+.bpb .tr{display:flex;align-items:center;gap:12px;flex:1;min-width:0;padding:4px;border-radius:16px}
+.bpb .tx{min-width:0}.bpb .t{font:600 16px/24px var(--font);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.bpb .s{font:400 14px/20px var(--font);color:var(--on-surface-variant);white-space:nowrap}
+.bpb .ctr{display:flex;align-items:center;gap:6px;color:var(--on-surface)}
+.bpb .big{width:56px;height:56px;border-radius:50%;background:var(--primary);color:var(--on-primary);display:grid;place-items:center}
+.bpb .prog{width:180px;font:500 12px/16px var(--font);color:var(--on-surface-variant)}
+.bpb .bar{height:4px;border-radius:2px;background:var(--sc-highest);margin:6px 0;position:relative}
+.bpb .bar::before{content:"";position:absolute;left:0;top:0;bottom:0;width:8%;border-radius:2px;background:var(--primary)}
+.bpb .times{display:flex;justify-content:space-between}
+.bpb.split2{padding:0;gap:0;background:transparent}
+.bpb.split2>div{height:88px;display:flex;align-items:center;gap:10px;padding:0 12px;background:var(--surface)}
+/* 两栏 */
+.pane-h{display:flex;align-items:center;padding-bottom:16px}
+.pane-h .x{flex:1;min-width:0}.pane-h .t{font:800 36px/44px var(--font)}.pane-h .s{font:400 14px/20px var(--font);color:var(--on-surface-variant)}
+.detail{flex:1;min-width:0;background:var(--sc-low);border-radius:28px 0 0 28px;overflow:hidden;display:flex;flex-direction:column}
+.detail.book{border-radius:28px 0 0 28px}
+.hinge{width:16px;flex:none;position:relative}
+.hinge::after{content:"";position:absolute;left:7px;top:0;bottom:0;width:2px;background:repeating-linear-gradient(180deg,rgba(0,0,0,.22) 0 6px,transparent 6px 12px)}
+.dp{padding:24px 24px 24px;overflow:hidden}
+.dph{display:flex;gap:18px;align-items:center}
+.dph .x{min-width:0}.dph .t{font:800 32px/40px var(--font);word-break:break-word}.dph .s{font:400 16px/24px var(--font);color:var(--on-surface-variant);margin:4px 0 8px}
+.dpa{display:flex;align-items:center;gap:10px;margin:22px 0 18px}
+.dpa .tonal{width:48px;height:48px;border-radius:50%;background:var(--secondary-container);color:var(--on-secondary-container);display:grid;place-items:center}
+.dpa .sp{flex:1}
+.dpa .split .a,.dpa .split .b{height:48px}.dpa .split .a{padding:0 20px 0 18px;font-size:16px;border-radius:24px 4px 4px 24px}.dpa .split .b{width:44px;border-radius:4px 24px 24px 4px}
+.search{height:56px;border:1px solid var(--on-surface-variant);border-radius:4px;display:flex;align-items:center;gap:14px;padding:0 14px;color:var(--on-surface-variant);font:400 16px/24px var(--font);margin-bottom:14px}
+.song{display:flex;align-items:center;gap:14px;min-height:64px;padding:8px 0 8px 12px;background:var(--sc-low);filter:brightness(.985)}
+.song .tx{flex:1;min-width:0}.song .t{font:500 16px/24px var(--font)}.song .s{font:400 14px/20px var(--font);color:var(--on-surface-variant)}
+.song .d{font:400 14px/20px var(--font);color:var(--on-surface-variant)}
+.skel{height:64px;display:flex;align-items:center;gap:14px;padding:8px 12px}
+.skel i{display:block;background:var(--sc-highest);border-radius:12px}
+.list .song{background:var(--sc)}
+/* 电视 */
+.tvrail{width:88px;flex:none;background:var(--rail);display:flex;flex-direction:column;align-items:center;padding:44px 0 40px;gap:16px;color:var(--on-surface-variant)}
+.tvrail .ti{width:56px;height:56px;border-radius:28px;display:grid;place-items:center}
+.tvrail .ti.on{background:var(--secondary-container);color:var(--on-surface)}
+.tvrail .gap{flex:1}
+.tvh{display:flex;align-items:center;gap:12px;padding:28px 48px 16px 48px;flex:none}
+.tvh .x{flex:1}.tvh .t{font:700 32px/40px var(--font)}.tvh .s{font:400 16px/24px var(--font);color:var(--on-surface-variant)}
+.tvl{padding-bottom:48px}
+.tvl>*+*{margin-top:24px}
+.tvtiles{display:flex;gap:20px;padding:8px 48px;overflow-x:auto;scrollbar-width:none}
+.tvt{flex:none;min-height:140px;border-radius:28px;padding:20px;display:flex;flex-direction:column;justify-content:center;gap:4px;position:relative}
+.tvt .h{font:700 22px/28px var(--font)}.tvt .d{font:400 14px/20px var(--font);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.tvt.pc{background:var(--primary-container);color:var(--on-primary-container)}
+.tvt.sc{background:var(--secondary-container);color:var(--on-secondary-container)}
+.tvt.tc{background:var(--tertiary-container);color:var(--on-tertiary-container)}
+.tvt.hi{background:var(--sc-high);color:var(--on-surface)}
+.tvt .favrow{display:flex;align-items:center;gap:16px}
+.tvt .num{font:800 36px/44px var(--font)}
+.focus{outline:3px solid var(--primary);outline-offset:3px}
+.tab.focus{outline-offset:-3px;border-radius:16px}
+.tvl>.it>.mks{right:12px;top:0}
+.tvrow .h{font:700 22px/28px var(--font);padding:0 48px 4px}
+.tvrow .cards{display:flex;gap:24px;padding:16px 48px;overflow-x:auto;scrollbar-width:none}
+.tc{width:150px;flex:none}
+.tc .tl{margin-top:10px;font:600 16px/24px var(--font);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tc .st{font:400 14px/20px var(--font);color:var(--on-surface-variant);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tc .ft{margin-top:6px}
+.tnew{width:150px;height:150px;border-radius:20px;background:var(--sc-high);color:var(--primary);display:grid;place-items:center}
+.tvsec .h{font:700 22px/28px var(--font);padding:0 48px 4px}
 </style>
 </head>
 <body>
-<svg width="0" height="0" style="position:absolute" aria-hidden="true">
-  <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z"/></symbol>
-  <symbol id="i-settings" viewBox="0 0 24 24"><path d="M19.14 12.94c.04-.3.06-.61.06-.94s-.02-.64-.07-.94l2.03-1.58-1.92-3.32-2.39.96a7.3 7.3 0 0 0-1.62-.94l-.36-2.54h-3.84l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96-1.92 3.32 2.03 1.58c-.05.3-.07.63-.07.94s.02.64.07.94l-2.03 1.58 1.92 3.32 2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54h3.84l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96 1.92-3.32-2.01-1.58zM12 15.6a3.6 3.6 0 1 1 0-7.2 3.6 3.6 0 0 1 0 7.2z"/></symbol>
-  <symbol id="i-grid" viewBox="0 0 24 24"><path d="M4 4h6v6H4zm10 0h6v6h-6zM4 14h6v6H4zm10 0h6v6h-6z"/></symbol>
-  <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09A6.04 6.04 0 0 1 16.5 3C19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></symbol>
-  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></symbol>
-  <symbol id="i-next" viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6v12zM16 6h2v12h-2z"/></symbol>
-  <symbol id="i-history" viewBox="0 0 24 24"><path d="M13 3a9 9 0 0 0-9 9H1l3.89 3.89.07.14L9 12H6a7 7 0 1 1 7 7 6.96 6.96 0 0 1-4.95-2.05L6.64 18.36A8.96 8.96 0 0 0 12 21a9 9 0 0 0 0-18zm-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8H12z"/></symbol>
-  <symbol id="i-download" viewBox="0 0 24 24"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></symbol>
-  <symbol id="i-audio" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm-1 11.5v3a2.5 2.5 0 1 1-2-2.45V9h4v2h-2v2.5zM13 9V3.5L18.5 9H13z"/></symbol>
-  <symbol id="i-gift" viewBox="0 0 24 24"><path d="M20 6h-2.18c.11-.31.18-.65.18-1 0-1.66-1.34-3-3-3-1.05 0-1.96.54-2.5 1.35L12 4l-.5-.68A3.02 3.02 0 0 0 9 2C7.34 2 6 3.34 6 5c0 .35.07.69.18 1H4a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2zm-5-2c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zM9 4c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zm11 15H4v-2h16v2zm0-5H4V8h5.08L7 10.83 8.62 12 11 8.76l1-1.36 1 1.36L15.38 12 17 10.83 14.92 8H20v6z"/></symbol>
-  <symbol id="i-upload" viewBox="0 0 24 24"><path d="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM14 13v4h-4v-4H7l5-5 5 5h-3z"/></symbol>
-  <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M9.29 6.71a1 1 0 0 0 0 1.42L13.17 12l-3.88 3.88a1 1 0 1 0 1.42 1.42l4.59-4.59a1 1 0 0 0 0-1.42L10.7 6.7a1 1 0 0 0-1.41.01z"/></symbol>
-  <symbol id="i-add" viewBox="0 0 24 24"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></symbol>
-  <symbol id="i-down" viewBox="0 0 24 24"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></symbol>
-  <symbol id="i-chart" viewBox="0 0 24 24"><path d="M3.5 18.5l6-6 4 4 7-8-1.4-1.4-5.9 6.7-4-4L2 17l1.5 1.5zM18 5h3v3h-2V6.5h-1V5z"/></symbol>
-  <symbol id="i-playlist" viewBox="0 0 24 24"><path d="M3 6h12v2H3zm0 4h12v2H3zm0 4h8v2H3zm12-3v6.18A3 3 0 1 0 17 20h2v-9h4V7h-6v4z"/></symbol>
-  <symbol id="i-search" viewBox="0 0 24 24"><path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></symbol>
-  <symbol id="i-library" viewBox="0 0 24 24"><path d="M20 2H8a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2zm-2 5h-3v5.5a2.5 2.5 0 1 1-2-2.45V5h4v2zM4 6H2v14a2 2 0 0 0 2 2h14v-2H4V6z"/></symbol>
-  <symbol id="i-sync" viewBox="0 0 24 24"><path d="M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46A7.93 7.93 0 0 0 20 12c0-4.42-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74A7.93 7.93 0 0 0 4 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3z"/></symbol>
-  <symbol id="i-more" viewBox="0 0 24 24"><path d="M12 8a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm0 2a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm0 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4z"/></symbol>
-  <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M1 9l2 2c4.97-4.97 13.03-4.97 18 0l2-2C16.93 2.93 7.08 2.93 1 9zm8 8 3 3 3-3a4.24 4.24 0 0 0-6 0zm-4-4 2 2a7.07 7.07 0 0 1 10 0l2-2C15.14 9.14 8.87 9.14 5 13z"/></symbol>
-  <symbol id="i-battery" viewBox="0 0 24 24"><path d="M17 5h-2V3H9v2H7a2 2 0 0 0-2 2v14h14V7a2 2 0 0 0-2-2zm0 14H7V9h10v10z"/></symbol>
-</svg>
-
-<header class="doc-nav">
-  <div class="wrap">
-    <a class="brand" href="#top"><i></i>myMusic / 我的</a>
-    <nav><a href="#compare">前后对比</a><a href="#structure">信息架构</a><a href="#adaptive">设备规则</a><a href="#baseline">代码依据</a></nav>
-  </div>
-</header>
-
-<div class="wrap" id="top">
-  <section class="hero">
-    <div>
-      <h1>我的，<br>先看到歌单。</h1>
-      <p class="lede">现在的问题不是功能少，而是<strong>音乐库、会员任务和同步提示同时抢首屏</strong>。这版只重排当前已有组件：四个音乐入口先收成一组，歌单提前；会员福利保留但让位；电视先露出最近、下载和本地音乐。</p>
-      <div class="facts"><span class="fact">不新增账号页</span><span class="fact">不删除任何入口</span><span class="fact">沿用 M3E / 动态配色</span><span class="fact">五种设备前后对比</span></div>
-    </div>
-    <aside class="baseline">
-      <b>基线是当前工作区，不是旧截图想象</b>
-      <p>当前 HEAD <code>2f2ef18</code>；页面主体最后变更 <code>8555d60</code>。逐行核对 <code>LibraryScreen.kt</code>、<code>Lists.kt</code>、<code>PlaylistGroupTabs.kt</code> 和 <code>Window.kt</code>，并对照现有实机截图。</p>
-      <p>示例名称与计数取自截图中的 Run、Default、Running、网易云绑定歌单及「慌啥子嘛」；封面使用当前 Cover 的首字占位，不虚构专辑图。</p>
-    </aside>
-  </section>
-</div>
-
-<div class="controls" aria-label="设计稿视图控制">
-  <div class="wrap control-row">
-    <div class="control-group" id="device-controls" aria-label="设备">
-      <button data-device="phone" aria-pressed="true">手机</button><button data-device="landscape" aria-pressed="false">横屏</button><button data-device="tablet" aria-pressed="false">平板</button><button data-device="fold" aria-pressed="false">折叠屏</button><button data-device="tv" aria-pressed="false">电视</button>
-    </div>
-    <span class="control-label">设备</span>
-    <div class="control-group" id="sync-controls" aria-label="同步状态">
-      <button data-sync="offline" aria-pressed="true">未连接</button><button data-sync="connected" aria-pressed="false">已同步</button><button data-sync="conflict" aria-pressed="false">有冲突</button>
-    </div>
-    <span class="control-spacer"></span>
-    <div class="control-group" id="view-controls" aria-label="对比方式"><button data-view="both" aria-pressed="true">并排</button><button data-view="after" aria-pressed="false">仅优化后</button></div>
-    <div class="control-group" id="theme-controls" aria-label="主题"><button data-theme="light" aria-pressed="true">浅色</button><button data-theme="dark" aria-pressed="false">深色</button></div>
-  </div>
-</div>
+<div class="top"><div class="wrap"><b><i></i>myMusic · 「我的」页优化稿</b>
+<nav><a href="#problems">哪里别扭</a><a href="#compare">前后对比</a><a href="#changes">改动清单</a><a href="#keep">不动的部分</a></nav></div></div>
 
 <main class="wrap">
-  <section class="compare-section" id="compare">
-    <div class="compare-heading"><div><h2 id="device-title">手机竖屏 · 360 × 800</h2><p id="device-caption">PhoneLibrary · LargeFlexibleTopAppBar + FAB menu + 迷你播放器</p></div><div class="legend"><span><i class="before-dot"></i>当前代码结构</span><span><i class="after-dot"></i>本次优化</span></div></div>
-    <div class="compare-grid" id="compare-grid">
-      <section class="compare-panel before-panel" id="before-panel"><div class="panel-label before">优化前 <span>按当前组件与顺序复原</span></div><div class="device-stage" id="before-stage"></div></section>
-      <section class="compare-panel after-panel" id="after-panel"><div class="panel-label after">优化后 <span>同一批数据与同一批入口</span></div><div class="device-stage" id="after-stage"></div><div class="after-note" id="after-note"></div></section>
-    </div>
-    <div class="change-summary">
-      <article class="change-panel"><h3>当前为什么别扭</h3><p id="before-explain"></p></article>
-      <article class="change-panel after"><h3>这版具体改了什么</h3><p id="after-explain"></p></article>
-    </div>
-  </section>
+<div class="hero">
+  <h1>「我的」页优化稿</h1>
+  <p class="lead">页面上的东西都没错，别扭在顺序和层级：分组 tab 挂在页头，管的却只是歌单；首屏被磁贴和会员任务占满，一张歌单都看不到；同一个数量、同一个同步状态在一屏里说好几遍。这版只调整现有组件的位置和显示条件，不新增页面，也不删入口。</p>
+  <div class="base">
+    <div>基线：<code>main</code> @ <code>90ec524</code>（2026-11-28 23:56）。「我的」页在 <code>ui/library/LibraryScreen.kt</code>，最后一次改动是 <code>8555d60</code>（11-28 18:46，给分组 tab 加了数量）。</div>
+    <div>参照截图：<code>pr54-screenshots/</code>（11-28 17:47 拍的，比 <code>8555d60</code> 早，所以截图里的 tab 还没有数字；「优化前」按现在的代码把数字补上了）。</div>
+    <div>示例数据都在这些截图里出现过：本地歌单 Run 3 首、Running 5 首、Default 1 首；网易云绑定歌单「[一周原创发现] 低苦艾陪你注视镜中的自己」30 首、「不得了！这些英文歌的热评信息量好大……」61 首；喜欢 1 首、最近共 5 首、下载 4 首 · 83.0 MB；正在播放「慌啥子嘛」。歌单的更新时间是示意值。没有封面图，封面统一按 <code>Cover</code> 的首字占位来画。</div>
+    <div>配色：手机、平板、折叠屏用手机截图里跟随封面取出来的那套（截图里平板跟的是另一首歌，所以是粉色）；电视用电视截图里固定的深色。尺寸 1px = 1dp。</div>
+  </div>
+</div>
 
-  <section class="spec-section" id="structure">
-    <div class="section-head"><h2>把「音乐」和「任务」分开</h2><p>不是把功能塞进新页面，而是调整同一条 LazyColumn 的出现顺序。来源筛选仍保持当前规则：切到具体来源后，只显示该来源的歌单。</p></div>
-    <div class="structure">
-      <article class="structure-col"><h3>当前 · 全部来源</h3><ul class="tree"><li><b>喜欢 / 最近 / 下载</b> · 208dp 大磁贴</li><li><b>本地音乐</b> · ListRow</li><li><b>汽水天天送会员</b> · ListRow</li><li><b>酷狗概念版听歌领会员</b> · ListRow</li><li><b>同步状态卡</b> · 未连接也占一行</li><li><b>歌单</b> · 总数标题</li><li class="subitem">本地歌单 · 分组标题与列表</li><li class="subitem">绑定平台 · 分组标题与列表</li></ul></article>
-      <article class="structure-col"><h3>优化后 · 全部来源</h3><ul class="tree"><li><b>同步异常卡</b> · 仅失败 / 冲突 / 同步中时置顶</li><li><b>喜欢 / 最近 / 下载 / 本地音乐</b> · 自适应快捷格</li><li><b>本地歌单</b> · 直接进入列表，不再先垫一层「歌单」</li><li><b>绑定平台</b> · 分组标题与列表不变</li><li><b>会员福利</b> · 原来的两个入口并成一组放在歌单后</li><li class="kept">未连接同步：保留页头状态与云朵入口，不再重复一张卡</li><li class="kept">新建 FAB / Split button、同步标签、详情页与底部播放条全部保留</li></ul></article>
-    </div>
-  </section>
+<section id="problems">
+  <h2>哪里别扭</h2>
+  <p class="sub">每条都能在代码里找到出处；行号对应 <code>90ec524</code> 的 <code>LibraryScreen.kt</code>。下面稿子里的红色编号就是这几条。</p>
+  <div class="probs">
+    <div class="prob"><h3><span class="n">1</span>分组 tab 挂在页头，管的却只是歌单</h3>
+      <p>「全部 / 本地 / 网易云音乐」放在页头下面，看着像在切整个页面。切到「本地」后，磁贴、本地音乐、两个会员入口和同步卡会一起消失，页面往上一跳，因为它们都包在 <code>if (playlists.source == null)</code> 里。平时只是看磁贴，tab 也一直钉在页头，占着 48dp。平板和电视也是同样的结构。</p>
+      <p class="ref">手机 <code>:300</code> belowHeader、<code>:312</code>；平板 <code>:519</code> stickyHeader、<code>:523</code>；电视 <code>:621</code>、<code>:629</code></p></div>
+    <div class="prob"><h3><span class="n">2</span>首屏看不到一张歌单</h3>
+      <p>拿截图里那台 411×914dp 的手机算：页头加 tab 到 257dp；左大右二的磁贴占 208dp；三行入口 196dp；同步卡的说明折成两行，占 84dp；再往下是「歌单」「本地歌单」两层标题。所以第一张歌单从约 883dp 才开始，而迷你播放器的上沿在约 730dp。</p>
+      <p class="ref"><code>:323</code> tileHeight 100dp；<code>phoneOverlayHeight</code> 64+64+16 加三键导航 48</p></div>
+    <div class="prob"><h3><span class="n">3</span>同一个数说三遍</h3>
+      <p>tab 上写着「全部 5」，「歌单」旁边又挂一个「5 个」，「全部」下面每组的小标题还要再挂「3 个」「2 个」。网易云那一组里，每一行都写着「已绑定网易云音乐」，可这一组本来就只放绑定的歌单，这句话每行都成立。</p>
+      <p class="ref"><code>:329</code>、<code>:436</code> CountTag；<code>:461</code> playlistRowSummary</p></div>
+    <div class="prob"><h3><span class="n">4</span>本地音乐和会员任务拼在一组</h3>
+      <p>「本地音乐」和两个会员入口按同一组画圆角。可前者是音乐库，后两个是平台活动。两个会员行用的都是礼盒图标；没登录时，两行写的都是「扫码登录…后即可参与」，白占首屏两行。</p>
+      <p class="ref"><code>:392–401</code> libraryEntryItems</p></div>
+    <div class="prob"><h3><span class="n">5</span>同步状态说四遍，该处理的却排在后面</h3>
+      <p>没连接同步时，页头副标题、右上角的云朵、「把音乐库同步到云端」卡片、每个歌单行尾的「仅本机」，四处说的是同一件事。真正需要处理的冲突卡和失败卡，却排在磁贴和三行入口后面（约 680dp），手机上差不多被迷你播放器压住。另外，一进页面就会跑一次 <code>syncIfStaleOnScreen()</code>，「正在同步…」卡在歌单上方冒出来又消失，歌单跟着上下跳。</p>
+      <p class="ref"><code>:233</code>、<code>:402</code>、<code>:1180</code> SyncStatusCard、<code>:1215</code> 仅本机</p></div>
+    <div class="prob"><h3><span class="n">6</span>手机的「新建」FAB 压住行尾</h3>
+      <p>截图里，FAB 刚好盖住「酷狗概念版听歌领会员」那一行的箭头。行尾放的是同步标签和箭头，列表滚到哪里，FAB 就压到哪里。同样的三个动作，平板早就放在「歌单」标题右边的 Split button 里了。</p>
+      <p class="ref"><code>:334–344</code> LibraryFabMenu、<code>:308</code> +88dp；平板 <code>:555</code></p></div>
+    <div class="prob"><h3><span class="n">7</span>电视磁贴把会员排在前面</h3>
+      <p>磁贴的顺序是喜欢、汽水、酷狗、最近播放、下载、本地音乐。左边留白 48dp，加上前三张 280 + 220 + 240，再加两道 20 的间距，一共 828dp；内容区只有 872dp 宽。结果最近播放只露出 24dp，下载和本地音乐整张都在屏幕外。汽水那张又和「喜欢」一样用 primaryContainer，看上去像是同一级的东西。</p>
+      <p class="ref"><code>:638–698</code> TvTile</p></div>
+  </div>
+</section>
 
-  <section class="spec-section" id="adaptive">
-    <div class="section-head"><h2>压缩，但不把窄屏挤坏</h2><p>快捷格只改变现有磁贴的排列；遇到当前代码已经识别的窄双栏，不强行上四宫格。尺寸按标准字号标注，系统字体放大时仍由 heightIn 与可滚动列表兜底。</p></div>
-    <div class="table-scroll"><table class="matrix"><thead><tr><th>实际可用宽度</th><th>优化后排法</th><th>保留的当前行为</th><th>首屏目标</th></tr></thead><tbody>
-      <tr><td>&lt; 300dp<br>折叠屏窄左页</td><td>喜欢 / 最近 / 下载三小卡；本地音乐独占一行</td><td>沿用 LibraryBentoRow 的退化思路；FoldRow 与折痕避让不变</td><td>歌单标题和第一行进入视野</td></tr>
-      <tr><td>300–599dp<br>手机与普通平板左栏</td><td>四个入口组成 2 × 2；每张约 75–80dp 高</td><td>喜欢卡仍带播放按钮；本地音乐的扫描 / 上传摘要最多两行，暂停原因不能被省略号藏掉</td><td>至少露出 2–3 张歌单</td></tr>
-      <tr><td>600–839dp<br>横屏单栏</td><td>四个入口一行四列</td><td>侧导航、页头 Split button 与底部播放条不变</td><td>不再让 208dp 磁贴吃掉半屏</td></tr>
-      <tr><td>≥ 840dp<br>平板 / 折叠双栏</td><td>左栏按实际宽度选上面两种；右栏完全不改</td><td>默认选中、列表 + 详情、歌单内搜索与播放全部</td><td>左栏更快找到歌单，右栏不跳页</td></tr>
-      <tr><td>电视</td><td>磁贴顺序改为喜欢、最近、下载、本地、汽水、酷狗</td><td>TvTile、横向滚动、tvCardFocus、歌单行与最近播放行</td><td>四个音乐入口先完整露出，福利向右滚动</td></tr>
-    </tbody></table></div>
-  </section>
-
-  <section class="spec-section">
-    <div class="section-head"><h2>三条实现边界</h2><p>设计稿不把视觉偏好伪装成新需求，后续落地应限制在这些现有组件内。</p></div>
-    <div class="rules">
-      <article class="rule"><h3>只改顺序，不改路由</h3><p>LibraryNav 的 openFavorites、openHistory、openDownloads、openLocalMusic、openWelfare、openKugouWelfare、openSync 全部沿用。福利下移不是删除，本地音乐变成快捷格也不是新页面。</p></article>
-      <article class="rule"><h3>同步状态只留一个视觉出口</h3><p>未连接时页头副标题和云朵已经表达状态，SyncStatusCard 不再重复。失败、冲突与同步中仍需 ListRow；优化后把它放在内容顶部，PlaylistSyncTag 的逐歌单状态不动。</p></article>
-      <article class="rule"><h3>不引入第二套视觉语言</h3><p>继续使用 Surface、ListRow、SectionLabel、ToneIcon、Tag、FilledIconButton、PlaylistGroupTabs 和原底部外壳。浅色 / 深色与电视固定深色遵循当前主题，不加渐变、头像横幅或新图表。</p></article>
+<section id="compare">
+  <h2>前后对比</h2>
+  <p class="sub">稿子里的 tab 能点，列表也能滚。点 tab 时，左边会照现在的代码把上半截收起来，右边只换下面的歌单。两栏形态下点歌单，右栏详情会跟着换；只有 Run 画了歌曲，其余歌单用骨架占位。</p>
+  <div class="ctl">
+    <div class="seg" id="devSeg" role="group" aria-label="设备">
+      <button data-dev="phone" aria-pressed="true">手机竖屏</button>
+      <button data-dev="land" aria-pressed="false">手机横屏</button>
+      <button data-dev="tabletP" aria-pressed="false">平板竖屏</button>
+      <button data-dev="fold" aria-pressed="false">折叠屏展开</button>
+      <button data-dev="book" aria-pressed="false">书本姿态</button>
+      <button data-dev="tv" aria-pressed="false">电视</button>
     </div>
-  </section>
-
-  <section class="spec-section" id="baseline">
-    <div class="section-head"><h2>代码依据</h2><p>「优化前」不是照旧设计稿画的：它对应下面这些当前文件中的真实分支和尺寸。设计说明里的约 606dp，是手机未连接同步时，从内容区顶部到第一张歌单之间各组件最小高度的合计；优化后约 214dp，实际会随字体与文案增长。</p></div>
-    <div class="source-list">
-      <a href="../app/src/main/java/com/mytv/mymusic/ui/library/LibraryScreen.kt">LibraryScreen.kt · PhoneLibrary / TabletLibrary / TvLibrary</a>
-      <a href="../app/src/main/java/com/mytv/mymusic/ui/components/Lists.kt">Lists.kt · ListRow / SectionLabel / SegmentGap</a>
-      <a href="../app/src/main/java/com/mytv/mymusic/ui/components/PlaylistGroupTabs.kt">PlaylistGroupTabs.kt · 来源与计数</a>
-      <a href="../app/src/main/java/com/mytv/mymusic/ui/components/Window.kt">Window.kt · 600 / 840 / 1200dp 断点与 gutter</a>
-      <a href="../app/src/main/java/com/mytv/mymusic/ui/local/LocalMusicCommon.kt">LocalMusicCommon.kt · 本地音乐动态摘要</a>
-      <a href="../app/src/main/java/com/mytv/mymusic/ui/theme/Theme.kt">Theme.kt · 动态配色与电视深色</a>
+    <span class="lab">同步</span>
+    <div class="seg" id="syncSeg" role="group" aria-label="同步状态">
+      <button data-sync="off" aria-pressed="true">未连接</button>
+      <button data-sync="ok" aria-pressed="false">已同步</button>
+      <button data-sync="conflict" aria-pressed="false">有冲突</button>
     </div>
-  </section>
+    <label><input type="checkbox" id="marks" checked> 显示编号</label>
+  </div>
+  <div class="pair">
+    <figure class="fig before"><figcaption><i class="dot"></i>优化前<span id="capB"></span></figcaption><div class="stage v-before" id="stB"></div></figure>
+    <figure class="fig after"><figcaption><i class="dot"></i>优化后<span id="capA"></span></figcaption><div class="stage v-after" id="stA"></div></figure>
+  </div>
+  <div class="notes"><ul id="noteB"></ul><ul id="noteA"></ul></div>
+</section>
+
+<section id="changes">
+  <h2>改动清单</h2>
+  <p class="sub">编号和上面的问题一一对应。全部改动都在 <code>LibraryScreen.kt</code> 里，用到的组件都是页面现在就在用的。</p>
+  <div class="tbl"><table>
+    <thead><tr><th>#</th><th>位置</th><th>优化前</th><th>优化后</th><th>代码落点</th></tr></thead>
+    <tbody>
+      <tr><td><span class="n g">1</span></td><td>分组 tab</td><td class="was">放在页头（平板是列表最上面的 stickyHeader）；切换后上半截全部消失</td><td>挪进「歌单」小节，接在「歌单」标题后面，作为 stickyHeader，往下滚时钉在顶栏下面。它只筛选歌单，磁贴和各个入口始终显示</td><td>PhoneLibrary 去掉 <code>belowHeader</code>，在 LazyColumn 里加 <code>stickyHeader("playlistSources")</code>；三处 <code>if (playlists.source == null)</code> 删掉；切 tab 时，只有已经滚过 tab 才回到 tab 这一项，不再 <code>requestScrollToItem(0)</code></td></tr>
+      <tr><td><span class="n g">2</span></td><td>喜欢 / 最近 / 下载</td><td class="was">左大右二：手机 208dp，平板竖屏 232dp，两栏 176dp</td><td>一律排成一行三张，96dp 起（字号放大时跟着长高）。内容宽不小于 360dp（手机、平板竖屏）时用完整文案「最近播放」「4 首 · 83.0 MB」；两栏左栏只有 340dp，放不下「83.0 MB」，和书本姿态一样用现在的短文案「最近」「4 首」</td><td>改用现成的 <code>LibraryBentoRow</code>，加一个 <code>full</code> 参数，由外面的 <code>BoxWithConstraints</code> 按 360dp 决定；<code>LibraryBento</code> 和 <code>LibraryBentoRowWidth</code> 删掉</td></tr>
+      <tr><td><span class="n g">3</span></td><td>数量</td><td class="was">tab、「歌单 · N 个」、分组小标题，各说一次；绑定歌单每行还写「已绑定X」</td><td>有分组 tab 时，数量只写在 tab 上；分组小标题只写名字；行摘要只写「30 首 · 1 小时前」。如果只有本地歌单、没有 tab，「歌单」旁边照旧挂「N 个」</td><td><code>plHead</code> 和 <code>plGroup</code> 的 CountTag 改成只在 <code>!hasPlatformSources</code> 时挂；<code>playlistRowSummary</code> 去掉「已绑定X」</td></tr>
+      <tr><td><span class="n g">4</span></td><td>本地音乐 / 会员</td><td class="was">三行拼成一组，排在歌单前面</td><td>本地音乐单独一行，紧跟在磁贴后面；两个会员入口挪到歌单后面，加小节标题「会员福利」，两行一组</td><td><code>libraryEntryItems</code> 拆成两段：<code>LocalMusicEntryRow(index = 0, count = 1)</code>；会员两行放在 <code>playlistItems</code> 后面，前面加 <code>SectionLabel("会员福利")</code></td></tr>
+      <tr><td><span class="n g">5</span></td><td>同步</td><td class="was">未连接卡和同步中卡插在歌单上方；冲突 / 失败卡排第五位；每行都挂「仅本机」</td><td>冲突、失败卡放到列表第一项。同步中不出卡，页头副标题和云朵已经在显示。未连接卡挪到页面最后，前面加小节标题「云端同步」。没连接时，歌单行不挂「仅本机」，详情页的长标签照旧</td><td><code>SyncStatusCard</code> 拆开调用位置，Syncing 分支去掉；列表行在 <code>sync.account == null</code> 时不传 trailing（行尾回到箭头）；电视卡片的 footer 同样处理</td></tr>
+      <tr><td><span class="n g">6</span></td><td>新建</td><td class="was">手机用 FAB 菜单加遮罩；平板竖屏放在页头；两栏放在「歌单」右边</td><td>所有形态都放在「歌单」标题右边，用同一个 Split button：左边「新建歌单」，右边下拉「导入歌单链接 / 从文件导入」</td><td>删掉 <code>LibraryFabMenu</code>、遮罩和 contentPadding 里的 +88dp；<code>SectionLabel("歌单", trailing = NewPlaylistSplitButton)</code> 在手机和平板竖屏上也这样用</td></tr>
+      <tr><td><span class="n g">7</span></td><td>电视</td><td class="was">喜欢 / 汽水 / 酷狗 / 最近播放 / 下载 / 本地音乐，宽 280 / 220 / 240 / 200 / 200 / 240；默认焦点落在 tab 上</td><td>改成喜欢 / 最近播放 / 下载 / 本地音乐 / 汽水 / 酷狗，宽 220 / 170 / 170 / 190 / 220 / 240，前四张一屏放得下，会员两张要往右走才看得到。会员磁贴换成 surfaceContainerHigh。tab 挪到「歌单」标题下面；默认焦点固定给「喜欢」；分组行标题去掉「· N 个」；「最近播放」行不再跟着 tab 显示或隐藏</td><td><code>TvLibrary</code>：TvTile 的顺序、宽度和颜色；<code>PlaylistSourceTabs</code> 挪进 LazyColumn；<code>TvDefaultFocus(first)</code> 只挂在「喜欢」上</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="keep">
+  <h2>不动的部分</h2>
+  <div class="keep">
+    <div><b>所有跳转</b><code>LibraryNav</code> 的 openFavorites / openHistory / openDownloads / openLocalMusic / openWelfare / openKugouWelfare / openSync / openSettings 都还在，只是换了位置。</div>
+    <div><b>列表 + 详情</b>两栏的右栏、默认选中第一项、<code>FoldRow</code> 按折痕分栏、详情页里的播放全部、搜索和歌曲行，都不改。</div>
+    <div><b>组件外观</b><code>ListRow</code>、<code>SectionLabel</code>、<code>Tag</code>、<code>PlaylistGroupTabs</code>（「加到歌单」面板也在用）、<code>HeartBadge</code>、电视的 <code>TvTile</code> / <code>TvCard</code> 和 <code>TvNewCard</code>，外观都照旧。</div>
+    <div><b>其他页面</b>会员页、同步页、本地音乐页、新建 / 导入链接 / 从文件导入这几个弹窗，本稿都不涉及。</div>
+    <div><b>配色与字号</b>继续跟随封面取色；电视固定深色；系统字号放大时，磁贴和行都用 heightIn 跟着长高。</div>
+  </div>
+</section>
+
+<footer>本稿只改了 <code>docs/</code>，<code>app/</code> 没有动。基线 <code>90ec524</code>，2026-11-29。</footer>
 </main>
 
-<footer class="footer"><div class="wrap">「我的」页面优化设计稿 · 仅修改 docs，不代表 app/ 已落地 · 当前基线 2f2ef18</div></footer>
-
 <script>
-const $=s=>document.querySelector(s);
-const state={device:'phone',sync:'offline',view:'both',theme:'light'};
-const devices={
-  phone:{title:'手机竖屏 · 360 × 800',caption:'PhoneLibrary · LargeFlexibleTopAppBar + FAB menu + 迷你播放器',before:'208dp 大磁贴之后，连续三条本地 / 会员行和一张未连接同步卡，再叠加「歌单」与「本地歌单」两层标题。按当前最小高度，第一张歌单约在内容区 606dp 后才出现。',after:'喜欢、最近、下载、本地音乐组成 2 × 2 快捷格；去掉重复的歌单总标题，未连接同步不再重复占行，会员福利移到歌单之后。',note:'第一张歌单从约 606dp 提前到约 214dp；新建 FAB、云朵同步、设置和底部外壳原位保留。'},
-  landscape:{title:'手机 / 小平板横屏 · 单栏 + 侧轨',caption:'600–839dp · PhoneLibrary 的非手机分支 + Split button + 底部播放条',before:'横屏仍使用竖向的大磁贴与三条服务行；高度变小后，歌单比手机竖屏更难露出。',after:'快捷格在 ≥600dp 时改为四列一行，页头新建 Split button、侧导航与底部播放条完全不动。',note:'只利用横向空间重排四个已有入口，不把横屏强行改成列表 + 详情。'},
-  tablet:{title:'平板 · 列表 + 详情',caption:'TabletLibrary · 380dp 左栏 + 右侧 LocalPlaylistScreen',before:'左栏的大磁贴、三条服务行与同步卡把歌单推到下方；右栏详情很完整，左栏却难以承担选歌单的职责。',after:'左栏按实际宽度使用 2 × 2 快捷格，第一层标题直接是「本地歌单」；右栏封面、播放全部、搜索和曲目列表保持现状。',note:'双栏不是重做：只减少左栏非歌单内容，让默认选中与原地切换真正好用。'},
-  fold:{title:'折叠屏书本姿态 · 窄左页 + 铰链',caption:'FoldRow · 左页不足 300dp 时使用紧凑三小卡',before:'当前代码已经把大磁贴退化成三张 96dp 小卡，但本地音乐、两个会员入口和同步卡仍然完整堆在下面。',after:'不足 300dp 时不塞四宫格：保留三小卡，单行放本地音乐；歌单随后出现，会员福利下移。铰链与右侧详情原样保留。',note:'窄屏采用另一套退化，而不是把 2 × 2 等比缩小到难以阅读。'},
-  tv:{title:'电视 · 磁贴行 + 歌单行 + 最近播放行',caption:'TvLibrary · 深色主题 + 横向滚动 + 遥控器焦点',before:'当前顺序是喜欢、汽水、酷狗、最近、下载、本地；两个会员入口占据第二、第三张，三个音乐入口被推到横向屏幕外。',after:'只调整 TvTile 顺序：喜欢、最近、下载、本地先完整出现，汽水和酷狗仍保留在同一行，继续向右滚动。',note:'电视不新增同步卡、不改焦点模型，也不动歌单卡片、最近播放行与左侧导航。'}
+(() => {
+const P = {
+  favorite:"M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z",
+  play_arrow:"M8 5v14l11-7z",
+  chevron_right:"M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z",
+  settings:"M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z",
+  cloud:"M12 6c2.62 0 4.88 1.86 5.39 4.43l.3 1.5 1.53.11c1.56.1 2.78 1.41 2.78 2.96 0 1.65-1.35 3-3 3H6c-2.21 0-4-1.79-4-4 0-2.05 1.53-3.76 3.56-3.97l1.07-.11.5-.95C8.08 7.14 9.94 6 12 6m0-2C9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96C18.67 6.59 15.64 4 12 4z",
+  cloud_done:"M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM10 17l-3.5-3.5 1.41-1.41L10 14.17 15.18 9l1.41 1.41L10 17z",
+  cloud_off:"M19.35 10.04C18.67 6.59 15.64 4 12 4c-1.48 0-2.85.43-4.01 1.17l1.46 1.46C10.21 6.23 11.08 6 12 6c3.04 0 5.5 2.46 5.5 5.5v.5H19c1.66 0 3 1.34 3 3 0 1.13-.64 2.11-1.56 2.62l1.45 1.45C23.16 18.16 24 16.68 24 15c0-2.64-2.05-4.78-4.65-4.96zM3 5.27l2.75 2.74C2.56 8.15 0 10.77 0 14c0 3.31 2.69 6 6 6h11.73l2 2L21 20.73 4.27 4 3 5.27zM7.73 10l8 8H6c-2.21 0-4-1.79-4-4s1.79-4 4-4h1.73z",
+  cloud_upload:"M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM14 13v4h-4v-4H7l5-5 5 5h-3z",
+  sync_problem:"M3 12c0 2.21.91 4.2 2.36 5.64L3 20h6v-6l-2.24 2.24C5.68 15.15 5 13.66 5 12c0-2.61 1.67-4.83 4-5.65V4.26C5.55 5.15 3 8.27 3 12zm8 5h2v-2h-2v2zM21 4h-6v6l2.24-2.24C18.32 8.85 19 10.34 19 12c0 2.61-1.67 4.83-4 5.65v2.09c3.45-.89 6-4.01 6-7.74 0-2.21-.91-4.2-2.36-5.64L21 4zm-10 9h2V7h-2v6z",
+  audio_file:"M14 2H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zm2 11h-3v3.75c0 1.24-1.01 2.25-2.25 2.25S8.5 17.99 8.5 16.75s1.01-2.25 2.25-2.25c.46 0 .89.14 1.25.38V11h4v2zm-3-4V3.5L18.5 9H13z",
+  card_giftcard:"M20 6h-2.18c.11-.31.18-.65.18-1 0-1.66-1.34-3-3-3-1.05 0-1.96.54-2.5 1.35l-.5.67-.5-.68C10.96 2.54 10.05 2 9 2 7.34 2 6 3.34 6 5c0 .35.07.69.18 1H4c-1.11 0-1.99.89-1.99 2L2 19c0 1.11.89 2 2 2h16c1.11 0 2-.89 2-2V8c0-1.11-.89-2-2-2zm-5-2c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zM9 4c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zm11 15H4v-2h16v2zm0-5H4V8h5.08L7 10.83 8.62 12 11 8.76l1-1.36 1 1.36L15.38 12 17 10.83 14.92 8H20v6z",
+  add:"M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z",
+  keyboard_arrow_down:"M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6 1.41-1.41z",
+  apps:"M4 8h4V4H4v4zm6 12h4v-4h-4v4zm-6 0h4v-4H4v4zm0-6h4v-4H4v4zm6 0h4v-4h-4v4zm6-10v4h4V4h-4zm-6 4h4V4h-4v4zm6 6h4v-4h-4v4zm0 6h4v-4h-4v4z",
+  insights:"M21 8c-1.45 0-2.26 1.44-1.93 2.51l-3.55 3.56c-.3-.09-.74-.09-1.04 0l-2.55-2.55C12.27 10.45 11.46 9 10 9c-1.45 0-2.27 1.44-1.93 2.52l-4.56 4.55C2.44 15.74 1 16.55 1 18c0 1.1.9 2 2 2 1.45 0 2.26-1.44 1.93-2.51l4.55-4.56c.3.09.74.09 1.04 0l2.55 2.55C12.73 16.55 13.54 18 15 18c1.45 0 2.27-1.44 1.93-2.52l3.56-3.55c1.07.33 2.51-.48 2.51-1.93 0-1.1-.9-2-2-2zM15 9l.94-2.07L18 6l-2.06-.93L15 3l-.92 2.07L12 6l2.08.93zM3.5 11L4 9l2-.5L4 8l-.5-2L3 8l-2 .5L3 9z",
+  queue_music:"M15 6H3v2h12V6zm0 4H3v2h12v-2zM3 16h8v-2H3v2zM17 6v8.18c-.31-.11-.65-.18-1-.18-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3V8h3V6h-5z",
+  search:"M15.5 14h-.79l-.28-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3S3 5.91 3 9.5 5.91 16 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z",
+  library_music:"M20 2H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-2 5h-3v5.5c0 1.38-1.12 2.5-2.5 2.5S10 13.88 10 12.5s1.12-2.5 2.5-2.5c.57 0 1.08.19 1.5.51V5h4v2zM4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6z",
+  skip_next:"M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z",
+  skip_previous:"M6 6h2v12H6zm3.5 6l8.5 6V6z",
+  more_vert:"M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z",
+  open_full:"M21 11V3h-8l3.29 3.29-10 10L3 13v8h8l-3.29-3.29 10-10z",
+  netease:"M12 2.5a9.5 9.5 0 1 0 0 19 9.5 9.5 0 0 0 0-19zm.3 3.6c1 0 1.8.2 2.5.6l-.8 1.5a3.6 3.6 0 0 0-1.7-.4c-1.9 0-3.4 1.4-3.4 3.3s1.5 3.3 3.4 3.3c1.8 0 3.2-1.3 3.2-3.1v-.5h1.9v.5c0 2.9-2.3 5-5.1 5s-5.3-2.3-5.3-5.2 2.4-5 5.3-5z",
+  wifi:"M1 9l2 2c4.97-4.97 13.03-4.97 18 0l2-2C16.93 2.93 7.08 2.93 1 9zm8 8l3 3 3-3c-1.65-1.66-4.34-1.66-6 0zm-4-4l2 2c2.76-2.76 7.24-2.76 10 0l2-2C15.14 9.14 8.87 9.14 5 13z",
+  signal:"M2 22h20V2z",
+  battery:"M15.67 4H14V2h-4v2H8.33C7.6 4 7 4.6 7 5.33v15.33C7 21.4 7.6 22 8.33 22h7.33c.74 0 1.34-.6 1.34-1.33V5.33C17 4.6 16.4 4 15.67 4z",
+  back:"M17 5v14L6 12z",
 };
-const localPlaylists=[{name:'Run',detail:'3 首 · 5 分钟前',letter:'R'},{name:'Default',detail:'1 首 · 昨天',letter:'D'},{name:'Running',detail:'5 首 · 3 天前',letter:'R'}];
-const boundPlaylists=[{name:'不得了！这些英文歌的热评信息量好大……',detail:'61 首 · 已绑定网易云音乐 · 上周',letter:'不'}];
-function ic(name,cls=''){return `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-${name}"></use></svg>`}
-function syncInfo(){return state.sync==='offline'?{headline:'本机音乐库 · 未连接同步',badge:false}:state.sync==='connected'?{headline:'已同步到 WebDAV · 5 分钟前',badge:false}:{headline:'WebDAV · 1 个冲突待处理',badge:true}}
-function statusBar(){return `<div class="status"><span>9:12</span><span class="sicons">${ic('wifi')}${ic('battery')}</span></div>`}
-function splitButton(){return `<div class="split-button"><span>${ic('add')}新建歌单</span><span>${ic('down')}</span></div>`}
-function appBar(device){const sync=syncInfo();return `<div class="appbar"><div class="appbar-actions"><button class="icon-button" aria-label="音乐库同步：${sync.headline}">${ic(state.sync==='conflict'?'sync':'cloud')}${sync.badge?'<i class="badge"></i>':''}</button>${device==='phone'?`<button class="icon-button" aria-label="设置">${ic('settings')}</button>`:''}${device==='landscape'?splitButton():''}</div><div class="appbar-title"><h3>我的</h3><p>${sync.headline}</p></div></div>`}
-function tabs(){return `<div class="tabs"><div class="tab on">${ic('grid')}全部 <span>4</span></div><div class="tab"><span class="provider-icon">♪</span>本地 <span>3</span></div><div class="tab"><span class="provider-icon">云</span>网易云音乐 <span>1</span></div></div>`}
-function miniTiles(){return `<div class="quick-mini"><div class="quick-tile favorite"><div class="quick-top"><span class="heart-badge">${ic('heart')}</span></div><div><span class="fav-mini-number">1</span><div class="quick-detail">首喜欢的歌</div></div><span class="play-button">${ic('play')}</span></div><div class="quick-tile"><div class="quick-top"><b>最近</b></div><div class="quick-detail">共 5 首</div></div><div class="quick-tile"><div class="quick-top"><b>下载</b></div><div class="quick-detail">4 首</div></div></div>`}
-function bento(device){if(device==='fold')return miniTiles();return `<div class="bento"><div class="fav-tile"><div class="heart-badge">${ic('heart')}</div><div><div class="fav-number">1</div><div class="fav-caption">首喜欢的歌</div></div><div class="play-button">${ic('play')}</div></div><div class="bento-side"><div class="small-tile tertiary"><b>最近播放</b><span>共 5 首</span></div><div class="small-tile secondary"><b>下载</b><span>4 首 · 83.0 MB</span></div></div></div>`}
-function row(icon,title,summary,tone='',trailing='chevron'){return `<div class="list-row"><span class="tone-icon ${tone}">${ic(icon)}</span><div class="row-text"><b>${title}</b><small>${summary}</small></div>${trailing==='chevron'?ic('chevron','chev'):trailing}</div>`}
-function entriesBefore(){return `<div class="segment">${row('audio','本地音乐','扫描手机里的歌，自动补封面和歌词')}${row('gift','汽水天天送会员','扫码登录汽水音乐后即可参与','tertiary')}${row('gift','酷狗概念版听歌领会员','扫码登录酷狗音乐后即可参与','tertiary')}</div>`}
-function welfareAfter(){return `<div class="section-label">会员福利</div><div class="segment welfare-after">${row('gift','汽水天天送会员','扫码登录汽水音乐后即可参与','tertiary')}${row('gift','酷狗概念版领会员','扫码登录酷狗音乐后即可参与','tertiary')}</div>`}
-function syncCard(){if(state.sync==='connected')return '';if(state.sync==='conflict')return `<div class="sync-card">${row('sync','1 个歌单有冲突','本机和云端都改过，处理前不会上传','error')}</div>`;return `<div class="sync-card">${row('upload','把音乐库同步到云端','连接 GitHub Gist、Gitee 或 WebDAV，同步歌单、收藏和平台账号')}</div>`}
-function syncTag(name){if(state.sync==='conflict'&&name==='Running')return `<span class="sync-tag error">${ic('sync')}有冲突</span>`;if(state.sync!=='offline')return `<span class="sync-tag">${ic('cloud')}已同步</span>`;return `<span class="sync-tag gray">${ic('cloud')}仅本机</span>`}
-function playlistRow(p,selected=false){return `<div class="playlist-row ${selected?'selected':''}"><span class="cover">${p.letter}</span><div class="row-text"><b>${p.name}</b><small>${p.detail}</small></div>${syncTag(p.name)}</div>`}
-function playlistSections(device,version){const tablet=device==='tablet'||device==='fold';const firstTrail=version==='before'?'':tablet?splitButton():'<span class="count-tag">3 个</span>';return `<div class="playlist-group"><div class="section-label">本地歌单${firstTrail}</div><div class="playlist-rows">${localPlaylists.map((p,i)=>playlistRow(p,tablet&&i===0)).join('')}</div><div class="section-label">网易云音乐<span class="spacer"></span><span class="count-tag">1 个</span></div><div class="playlist-rows">${boundPlaylists.map(p=>playlistRow(p)).join('')}</div></div>`}
-function quickTile(icon,title,detail,favorite=false){return `<div class="quick-tile ${favorite?'favorite':''} ${icon==='audio'?'local':''}"><div class="quick-top">${favorite?`<span class="heart-badge">${ic('heart')}</span>`:`<span class="tone-icon">${ic(icon)}</span>`}<b>${title}</b></div><div class="quick-detail">${detail}</div>${favorite?`<span class="play-button">${ic('play')}</span>`:''}</div>`}
-function quickAfter(device){if(device==='fold')return `${miniTiles()}<div class="local-after">${row('audio','本地音乐','扫描手机里的歌，自动补封面和歌词')}</div>`;return `<div class="quick-grid">${quickTile('heart','喜欢','1 首喜欢的歌',true)}${quickTile('history','最近播放','共 5 首')}${quickTile('download','下载','4 首 · 83.0 MB')}${quickTile('audio','本地音乐','扫描手机里的歌')}</div>`}
-function mainContent(device,version){if(version==='before')return `${bento(device)}${entriesBefore()}${syncCard()}<div class="section-label">歌单<span class="spacer"></span>${device==='tablet'||device==='fold'?splitButton():'<span class="count-tag">4 个</span>'}</div>${playlistSections(device,version)}`;return `${state.sync==='conflict'?`<div class="attention-after">${syncCard()}</div>`:''}${quickAfter(device)}${playlistSections(device,version)}${welfareAfter()}`}
-function rail(tv=false){const items=tv?[['search','搜索'],['chart','榜单'],['playlist','歌单'],['library','我的']]:[['chart','榜单'],['playlist','歌单'],['search','搜索'],['library','我的']];return `<div class="rail">${tv?'<div class="rail-logo">F</div>':''}${items.map(([icon,label])=>navItem(icon,label,label==='我的')).join('')}${navItem('settings','设置',false,'settings')}</div>`}
-function navItem(icon,label,on=false,extra=''){return `<div class="nav-item ${on?'on':''} ${extra}"><i>${ic(icon)}</i>${label}</div>`}
-function bottomNav(){return `<div class="bottom-nav">${navItem('chart','榜单')}${navItem('playlist','歌单')}${navItem('search','搜索')}${navItem('library','我的',true)}</div>`}
-function miniPlayer(device){const phone=device==='phone';return `<div class="mini-player"><span class="cover">${phone?'慌':'F'}</span><div class="row-text"><b>${phone?'慌啥子嘛':'Faded'}</b><small>${phone?'赵本山 · 酷狗音乐':'ZHU · 咪咕音乐'}</small></div><span class="play-button">${ic('play')}</span>${ic('next','next')}</div>`}
-function bottomPlayer(device){const phone=device==='landscape';return `<div class="bottom-player"><span class="cover">${phone?'慌':'F'}</span><div class="row-text"><b>${phone?'慌啥子嘛':'Faded'}</b><small>${phone?'赵本山 · 酷狗音乐':'ZHU · 咪咕音乐'}</small></div><span class="play-button">${ic('play')}</span>${ic('next','next')}<div class="progress"></div></div>`}
-function detailPane(){return `<div class="detail-pane"><div class="detail-head"><span class="cover detail-cover">R</span><div><h4>Run</h4><p>3 首 · 10 分钟</p>${syncTag('Run')}</div></div><div class="detail-actions"><span class="detail-play">${ic('play')}播放全部</span><span class="icon-button">${ic('add')}</span><span class="icon-button optional">${ic('more')}</span></div><div class="detail-search">${ic('search')}搜索本页歌名、歌手或专辑</div><div class="song-row"><span class="cover">二</span><div class="row-text"><b>二十几</b><small>L13 · 二十几</small></div><span class="song-time">03:42</span>${ic('more','chev')}</div><div class="song-row"><span class="cover">5</span><div class="row-text"><b>5th</b><small>石衍恺 · 5th</small></div><span class="song-time">03:25</span>${ic('more','chev')}</div><div class="song-row"><span class="cover">在</span><div class="row-text"><b>在流水平静之前</b><small>石衍恺 · 在流水平静之前</small></div><span class="song-time">03:08</span>${ic('more','chev')}</div></div>`}
-function tvTile(title,detail,tertiary=false,favorite=false){return `<div class="tv-tile ${tertiary?'tertiary':''}">${favorite?`<div class="fav-line"><span class="heart-badge">${ic('heart')}</span><div><strong>1</strong><small>首喜欢的歌</small></div></div>`:`<b>${title}</b><small>${detail}</small>`}</div>`}
-function tvCards(){return `<div class="tv-section-title">本地歌单 · 3 个</div><div class="tv-row"><div class="tv-card new"><span class="cover">${ic('add')}</span><b>新建</b></div>${localPlaylists.map(p=>`<div class="tv-card"><span class="cover">${p.letter}</span><b>${p.name}</b>${syncTag(p.name)}</div>`).join('')}</div>`}
-function tvRecent(){return `<div class="tv-section-title">最近播放</div><div class="tv-row">${['Faded','5th','二十几'].map((n,i)=>`<div class="tv-card"><span class="cover">${n[0]}</span><b>${n}</b><small>${i===0?'ZHU':'石衍恺'}</small></div>`).join('')}</div>`}
-function tvContent(version){const tiles=version==='before'?`${tvTile('喜欢','',false,true)}${tvTile('汽水天天送会员','扫码登录后即可参与')}${tvTile('酷狗概念版领会员','扫码登录后即可参与')}${tvTile('最近播放','共 5 首',true)}${tvTile('下载','4 首 · 83.0 MB')}${tvTile('本地音乐','扫描手机里的歌')}`:`${tvTile('喜欢','',false,true)}${tvTile('最近播放','共 5 首',true)}${tvTile('下载','4 首 · 83.0 MB')}${tvTile('本地音乐','扫描手机里的歌')}${tvTile('汽水天天送会员','扫码登录后即可参与')}${tvTile('酷狗概念版领会员','扫码登录后即可参与')}`;return `<div class="tv-tiles">${tiles}</div>${tvCards()}${tvRecent()}`}
-function renderDevice(device,version){if(device==='tv')return `<div class="device tv"><div class="screen dark"><div class="app">${rail(true)}<div class="app-main">${appBar(device)}${tabs()}<div class="content">${tvContent(version)}</div></div></div></div></div>`;if(device==='tablet'||device==='fold')return `<div class="device ${device}"><div class="screen ${state.theme==='dark'?'dark':''}"><div class="app">${rail()}<div class="app-main">${statusBar()}<div class="tablet-list">${appBar(device)}${tabs()}<div class="content">${mainContent(device,version)}</div></div>${detailPane()}${bottomPlayer(device)}</div></div></div></div>`;const phone=device==='phone';return `<div class="device ${device}"><div class="screen ${state.theme==='dark'?'dark':''}"><div class="app">${phone?'':rail()}<div class="app-main">${statusBar()}${appBar(device)}${tabs()}<div class="content">${mainContent(device,version)}</div>${phone?`<div class="fab">${ic('add')}</div>${miniPlayer(device)}${bottomNav()}`:bottomPlayer(device)}</div></div></div></div>`}
-function pressed(selector,key,value){document.querySelectorAll(selector).forEach(b=>b.setAttribute('aria-pressed',String(b.dataset[key]===value)))}
-function render(){const d=devices[state.device];$('#device-title').textContent=d.title;$('#device-caption').textContent=d.caption;$('#before-explain').textContent=d.before;$('#after-explain').textContent=d.after;$('#after-note').innerHTML=`<b>对比结果：</b>${d.note}`;$('#before-stage').innerHTML=renderDevice(state.device,'before');$('#after-stage').innerHTML=renderDevice(state.device,'after');$('#before-panel').hidden=state.view==='after';$('#compare-grid').classList.toggle('single',state.view==='after');$('#after-panel').classList.toggle('after-only',state.view==='after');pressed('#device-controls button','device',state.device);pressed('#sync-controls button','sync',state.sync);pressed('#view-controls button','view',state.view);pressed('#theme-controls button','theme',state.theme);document.querySelectorAll('.screen').forEach(s=>s.setAttribute('aria-label',`${d.title}设计画面`))}
-$('#device-controls').addEventListener('click',e=>{const b=e.target.closest('button[data-device]');if(!b)return;state.device=b.dataset.device;render()});
-$('#sync-controls').addEventListener('click',e=>{const b=e.target.closest('button[data-sync]');if(!b)return;state.sync=b.dataset.sync;render()});
-$('#view-controls').addEventListener('click',e=>{const b=e.target.closest('button[data-view]');if(!b)return;state.view=b.dataset.view;render()});
-$('#theme-controls').addEventListener('click',e=>{const b=e.target.closest('button[data-theme]');if(!b)return;state.theme=b.dataset.theme;render()});
-render();
+const ic = (n, s = 24) => `<svg class="ic" viewBox="0 0 24 24" width="${s}" height="${s}" aria-hidden="true"><path d="${P[n]}"/></svg>`;
+function cookie(s) { // MaterialShapes.Cookie9Sided 的近似
+  const R = s / 2; let d = "";
+  for (let i = 0; i <= 360; i += 3) { const t = i * Math.PI / 180, r = R * (0.9 + 0.1 * Math.cos(9 * t)); d += (i ? "L" : "M") + (R + r * Math.sin(t)).toFixed(2) + " " + (R - r * Math.cos(t)).toFixed(2); }
+  return d + "Z";
+}
+const heart = s => `<span class="heart" style="width:${s}px;height:${s}px"><svg viewBox="0 0 ${s} ${s}" width="${s}" height="${s}" aria-hidden="true"><path d="${cookie(s)}"/></svg>${ic("favorite", Math.round(s * .5))}</span>`;
+
+/* ---------- 数据（全部取自 PR #54 截图） ---------- */
+const D = {
+  pls: [
+    { id: "run", name: "Run", n: 3, t: "10 分钟前", g: "" },
+    { id: "running", name: "Running", n: 5, t: "2 小时前", g: "", dirty: true },
+    { id: "default", name: "Default", n: 1, t: "3 天前", g: "" },
+    { id: "ne1", name: "[一周原创发现] 低苦艾陪你注视镜中的自己", n: 30, t: "1 小时前", g: "netease" },
+    { id: "ne2", name: "不得了！这些英文歌的热评信息量好大……", n: 61, t: "1 小时前", g: "netease" },
+  ],
+  recent: [["慌啥子嘛", "赵本山"], ["Faded", "ZHU"], ["二十几", "L13"], ["5th", "石衍恺"], ["在流水平静之前", ""]],
+  run: [["二十几", "L13 · 二十几", "03:42"], ["5th", "石衍恺 · 5th", "03:25"], ["在流水平静之前", "", "03:08"]],
+};
+const GROUPS = ["", "netease"];
+const GNAME = { "": "本地歌单", netease: "网易云音乐" };
+const S = { dev: "phone", sync: "off", tab: null, sel: null, marks: true };
+const inGroup = g => D.pls.filter(p => p.g === g);
+const count = g => g === null ? D.pls.length : inGroup(g).length;
+const visGroups = () => S.tab === null ? GROUPS : [S.tab];
+const visCount = () => visGroups().reduce((a, g) => a + inGroup(g).length, 0);
+const tabKey = g => g === null ? "all" : g === "" ? "local" : g;
+const tabFrom = k => k === "all" ? null : k === "local" ? "" : k;
+
+/* ---------- 小部件 ---------- */
+const mk = n => n == null ? "" : `<span class="mks">${[].concat(n).map(x => `<i class="mk">${x}</i>`).join("")}</span>`;
+const it = (html, o = {}) => html ? `<div class="it${o.st ? " st" : ""}"${o.mt ? ` style="margin-top:${2 + o.mt}px"` : ""}>${mk(o.mk)}${html}</div>` : "";
+const seg = (i, n) => n <= 1 ? "16px" : i === 0 ? "16px 16px 4px 4px" : i === n - 1 ? "4px 4px 16px 16px" : "4px";
+const tone = (icon, t = "secondary") => `<span class="tone ${t}">${ic(icon, 22)}</span>`;
+function row(o) {
+  const lead = o.leading || (o.icon ? tone(o.icon, o.tone) : "");
+  const chev = o.trailing ? o.trailing : (o.chev === false ? "" : `<span class="chev">${ic("chevron_right")}</span>`);
+  return `<div class="lr${o.sel ? " sel" : ""}"${o.pl ? ` data-pl="${o.pl}"` : ""} style="border-radius:${o.sel ? "16px" : seg(o.i || 0, o.n || 1)}">${lead}<div class="tx"><div class="t">${o.title}</div>${o.sum ? `<div class="s">${o.sum}</div>` : ""}</div>${chev}</div>`;
+}
+const label = (text, trailing = "") => `<div class="sl"><div class="h">${text}</div>${trailing}</div>`;
+const tag = (text, kind, icon) => `<span class="tag ${kind}">${icon ? ic(icon, 14) : ""}${text}</span>`;
+const countTag = n => tag(`${n} 个`, "cnt");
+const cover = (name, size, corner) => `<span class="cv" style="width:${size}px;height:${size}px;border-radius:${corner}px;font-size:${Math.round(size * .36)}px">${[...name.trim()][0] || "音"}</span>`;
+const split = () => `<span class="split"><span class="a">${ic("add", 20)}新建歌单</span><span class="b">${ic("keyboard_arrow_down", 22)}</span></span>`;
+const pv = (g, on) => `<span class="pv${on ? " on" : ""}">${ic(g === "" ? "library_music" : "netease", 14)}</span>`;
+
+function headline() {
+  return S.sync === "off" ? "本机音乐库 · 未连接同步" : S.sync === "ok" ? "已同步到 WebDAV · 3 分钟前" : "WebDAV · 1 个冲突待处理";
+}
+function cloudBtn() {
+  const name = S.sync === "off" ? "cloud" : S.sync === "ok" ? "cloud_done" : "sync_problem";
+  return `<span class="ibtn">${ic(name)}${S.sync === "conflict" ? '<i class="badge"></i>' : ""}</span>`;
+}
+function syncCard(i = 0, n = 1) {
+  if (S.sync === "conflict") return row({ icon: "sync_problem", tone: "error", title: "1 个歌单有冲突", sum: "本机和云端都改过，处理前不会上传", i, n });
+  if (S.sync === "off") return row({ icon: "cloud_upload", title: "把音乐库同步到云端", sum: "连接 GitHub Gist、Gitee 或 WebDAV，同步歌单、收藏和平台账号", i, n });
+  return "";
+}
+function syncTag(p, long) {
+  if (S.sync === "conflict" && p.id === "run") return tag("有冲突", "err", "sync_problem");
+  if (S.sync === "off") return tag("仅本机", "off", "cloud_off");
+  if (p.dirty) return tag("待同步", "dirty", "cloud_upload");
+  return tag(long ? "已同步到 WebDAV" : "已同步", "ok", "cloud_done");
+}
+function tabs(o = {}) {
+  const items = [null, ...GROUPS];
+  return `<div class="tabs" style="padding:0 ${o.gutter || 0}px">${mk(o.mk)}<div class="tabrow">${items.map(g => {
+    const on = g === S.tab;
+    return `<button class="tab${on ? " on" : ""}${o.focus && on ? " focus" : ""}" data-tab="${tabKey(g)}">${g === null ? ic("apps", 18) : pv(g, on)}<span>${g === null ? "全部" : g === "" ? "本地" : "网易云音乐"}</span><span class="cnt">${count(g)}</span></button>`;
+  }).join("")}</div></div>`;
+}
+const localRow = (i, n) => row({ icon: "audio_file", title: "本地音乐", sum: "扫描手机里的歌，自动补封面和歌词", i, n });
+const sodaRow = (i, n) => row({ icon: "card_giftcard", title: "汽水天天送会员", sum: "扫码登录汽水音乐后即可参与", i, n });
+const kugouRow = (i, n) => row({ icon: "card_giftcard", title: "酷狗概念版听歌领会员", sum: "扫码登录酷狗音乐后即可参与", i, n });
+
+function bento(h, compact) {
+  return `<div class="bento"><div class="fav" style="min-height:${h * 2 + 8}px">${heart(compact ? 44 : 56)}<div style="padding-right:44px"><div class="num${compact ? " c" : ""}">1</div><div class="lbl">首喜欢的歌</div></div><span class="play">${ic("play_arrow")}</span></div>`
+    + `<div class="side"><div class="tile ter" style="min-height:${h}px"><div class="st">${compact ? "最近" : "最近播放"}</div><div class="sd">共 5 首</div></div><div class="tile sec" style="min-height:${h}px"><div class="st">下载</div><div class="sd">4 首 · 83.0 MB</div></div></div></div>`;
+}
+function bentoRow(full) {
+  return `<div class="brow"><div class="fav">${heart(28)}<div><div class="num">1</div><div class="lbl">首喜欢的歌</div></div><span class="play">${ic("play_arrow")}</span></div>`
+    + `<div class="mt ter"><div class="st">${full ? "最近播放" : "最近"}</div><div class="sd">共 5 首</div></div><div class="mt sec"><div class="st">下载</div><div class="sd">${full ? "4 首 · 83.0 MB" : "4 首"}</div></div></div>`;
+}
+function plRow(p, i, n, after, sel) {
+  const sum = (!after && p.g) ? `${p.n} 首 · 已绑定网易云音乐 · ${p.t}` : `${p.n} 首 · ${p.t}`;
+  const trailing = after && S.sync === "off" ? "" : syncTag(p);
+  return row({ leading: cover(p.name, 52, 14), title: p.name, sum, i, n, trailing, sel: sel === p.id, pl: sel !== undefined ? p.id : null });
+}
+function playlists(after, sel) {
+  let out = "";
+  visGroups().forEach(g => {
+    const ps = inGroup(g);
+    if (S.tab === null) out += it(label(GNAME[g], after ? "" : countTag(ps.length)), { mk: !after && g === "" ? 3 : null });
+    ps.forEach((p, i) => out += it(plRow(p, i, ps.length, after, sel), { mk: !after && S.sync === "off" && i === 0 && g === "" ? 5 : null }));
+  });
+  return out;
+}
+const selected = () => {
+  const vis = visGroups().flatMap(inGroup);
+  return vis.some(p => p.id === S.sel) ? S.sel : vis[0]?.id;
+};
+
+/* ---------- 列表内容 ---------- */
+function listBefore(kind, sel) { // 现在的 PhoneLibrary / TabletLibrary
+  const two = kind === "two" || kind === "book";
+  const all = S.tab === null;
+  let out = "";
+  if (two) out += it(paneHead());
+  if (two) out += it(tabs(), { st: true, mk: 1 });
+  if (all) {
+    out += it(two ? (kind === "book" ? bentoRow(false) : bento(84, true)) : bento(kind === "phone" ? 100 : 112, false), { mk: 2 });
+    out += it(localRow(0, 3), { mt: 12, mk: 4 }) + it(sodaRow(1, 3)) + it(kugouRow(2, 3));
+    out += it(syncCard(), { mt: 12, mk: S.sync === "ok" ? null : 5 });
+  }
+  out += it(two ? label("歌单", split()) : label("歌单", countTag(visCount())), { mk: two ? null : 3 });
+  out += playlists(false, two ? sel : undefined);
+  return out;
+}
+function listAfter(kind, sel) {
+  const two = kind === "two" || kind === "book";
+  let out = "";
+  if (two) out += it(paneHead());
+  if (S.sync === "conflict") out += it(syncCard(), { mk: 5 });
+  out += it(bentoRow(kind === "phone" || kind === "tabletP"), { mk: 2, mt: S.sync === "conflict" ? 12 : 0 });
+  out += it(localRow(0, 1), { mt: 12, mk: 4 });
+  out += it(label("歌单", split()), { mk: [3, 6] });
+  out += it(tabs(), { st: true, mk: 1 });
+  out += playlists(true, two ? sel : undefined);
+  out += it(label("会员福利"), { mk: 4 }) + it(sodaRow(0, 2)) + it(kugouRow(1, 2));
+  if (S.sync === "off") out += it(label("云端同步"), { mk: 5 }) + it(syncCard());
+  return out;
+}
+const paneHead = () => `<div class="pane-h"><div class="x"><div class="t">我的</div><div class="s">${headline()}</div></div>${cloudBtn()}</div>`;
+
+/* ---------- 外壳 ---------- */
+const sbar = (thin) => `<div class="sbar${thin ? " t" : ""}"><span>9:12</span><span class="r">${ic("wifi", thin ? 14 : 18)}${ic("signal", thin ? 13 : 16)}${ic("battery", thin ? 14 : 18)}</span></div>`;
+function appBar(acts) {
+  return `<div class="ab"><div class="acts">${acts}</div><div class="tt">我的</div><div class="ts">${headline()}</div><div class="pad"></div></div>`;
+}
+const NAV = [["insights", "榜单"], ["queue_music", "歌单"], ["search", "搜索"], ["library_music", "我的"]];
+function phoneBottom() {
+  return `<div class="pbot"><div class="mini">${cover("慌啥子嘛", 48, 12)}<div class="tx"><div class="t">慌啥子嘛</div><div class="s">赵本山 · 酷狗音乐</div></div><span class="pl">${ic("play_arrow")}</span><span class="ibtn" style="color:var(--on-surface)">${ic("skip_next")}</span></div>`
+    + `<div class="snav">${NAV.map(([i, l], k) => `<div class="${k === 3 ? "on" : ""}"><span class="ind">${ic(i)}</span>${l}</div>`).join("")}</div>`
+    + `<div class="sysnav">${ic("back", 20)}<svg width="18" height="18" viewBox="0 0 18 18"><circle cx="9" cy="9" r="8" fill="currentColor"/></svg><svg width="16" height="16" viewBox="0 0 16 16"><rect width="16" height="16" rx="2" fill="currentColor"/></svg></div></div>`;
+}
+function rail() {
+  return `<div class="rail">${NAV.map(([i, l], k) => `<div class="ri${k === 3 ? " on" : ""}"><span class="ind">${ic(i)}</span>${l}</div>`).join("")}<div class="gap"></div><div class="ri" style="margin-bottom:16px"><span class="ind">${ic("settings")}</span>设置</div></div>`;
+}
+function bottomBar(book) {
+  const track = `${cover("慌啥子嘛", 56, 14)}<div class="tx"><div class="t">慌啥子嘛</div><div class="s">赵本山 · 酷狗音乐</div></div>`;
+  const ctr = `<div class="ctr"><span class="ibtn" style="color:inherit">${ic("skip_previous")}</span><span class="big">${ic("play_arrow", 28)}</span><span class="ibtn" style="color:inherit">${ic("skip_next")}</span></div>`;
+  const prog = `<div class="prog"><div class="bar"></div><div class="times"><span>00:18</span><span>03:43</span></div></div>`;
+  const tail = `<span class="ibtn">${ic("queue_music")}</span><span class="ibtn">${ic("open_full")}</span>`;
+  if (book) return `<div class="bpb split2"><div style="width:316px"><div class="tr">${track}</div></div><div style="width:16px"></div><div style="flex:1;justify-content:space-between">${ctr}${prog}${tail}</div></div>`;
+  return `<div class="bpb"><div class="tr">${track}</div>${ctr}${prog}${tail}</div>`;
+}
+function detail(id) {
+  const p = D.pls.find(x => x.id === id); if (!p) return "";
+  const run = id === "run";
+  const songs = run ? D.run.map(([t, s, d], i) => `<div class="song" style="border-radius:${seg(i, 3)}">${cover(t, 48, 12)}<div class="tx"><div class="t">${t}</div><div class="s">${s || "&nbsp;"}</div></div><span class="d">${d}</span><span class="ibtn">${ic("more_vert")}</span></div>`).join('<div style="height:2px"></div>')
+    : [0, 1, 2].map(() => `<div class="skel"><i style="width:48px;height:48px"></i><div style="flex:1"><i style="width:60%;height:16px;margin-bottom:8px"></i><i style="width:36%;height:12px"></i></div></div>`).join("");
+  return `<div class="dp"><div class="dph">${cover(p.name, 140, 28)}<div class="x"><div class="t">${p.name}</div><div class="s">${p.n} 首${run ? " · 10 分钟" : ""}</div>${syncTag(p, true)}</div></div>`
+    + `<div class="dpa"><span class="split"><span class="a">${ic("play_arrow", 22)}播放全部</span><span class="b">${ic("keyboard_arrow_down", 22)}</span></span><span class="tonal">${ic("add")}</span><span class="sp"></span><span class="ibtn">${ic("more_vert")}</span></div>`
+    + `<div class="search">${ic("search")}<span>搜索本页歌名、歌手或专辑</span></div>${songs}</div>`;
+}
+
+/* ---------- 各形态 ---------- */
+const FRAMES = {
+  phone(v) {
+    const before = v === "before";
+    const overlay = 64 + 64 + 16 + 48;
+    const list = before ? listBefore("phone") : listAfter("phone");
+    return `<div class="dev scheme-light" style="width:411px;height:914px;border-radius:32px"><div class="full">${sbar()}${appBar(cloudBtn() + `<span class="ibtn">${ic("settings")}</span>`)}`
+      + (before ? tabs({ gutter: 16, mk: 1 }) : "")
+      + `<div class="scroll"><div class="list" style="padding:0 16px ${overlay + 24 + (before ? 88 : 0)}px">${list}</div></div></div>`
+      + (before ? `<div class="fab" style="bottom:${overlay + 16}px">${mk(6)}${ic("add")}</div>` : "")
+      + phoneBottom() + `</div>`;
+  },
+  tabletP(v) {
+    const before = v === "before";
+    const list = before ? listBefore("tabletP") : listAfter("tabletP");
+    return `<div class="dev scheme-light" style="width:800px;height:1280px;border-radius:24px"><div class="full">${sbar(true)}<div class="hrow">${rail()}<div class="vcol">`
+      + appBar(cloudBtn() + (before ? `<span style="margin:0 8px 0 4px">${split()}</span>` : ""))
+      + (before ? tabs({ gutter: 24, mk: 1 }) : "")
+      + `<div class="scroll"><div class="list" style="padding:0 24px 24px">${list}</div></div>${bottomBar()}</div></div></div></div>`;
+  },
+  two(v, w, h, book) {
+    const before = v === "before";
+    const sel = selected();
+    const listW = book ? 316 : 380;
+    const list = before ? listBefore(book ? "book" : "two", sel) : listAfter(book ? "book" : "two", sel);
+    return `<div class="dev scheme-light" style="width:${w}px;height:${h}px;border-radius:24px"><div class="full">${sbar(true)}<div class="hrow">${rail()}<div class="vcol"><div class="hrow">`
+      + `<div class="scroll" style="width:${listW}px;flex:none"><div class="list" style="padding:28px 16px 24px 24px">${list}</div></div>`
+      + (book ? `<div class="hinge"></div>` : "")
+      + `<div class="detail"><div class="scroll">${detail(sel)}</div></div></div>${bottomBar(book)}</div></div></div></div>`;
+  },
+  land: v => FRAMES.two(v, 914, 411, false),
+  fold: v => FRAMES.two(v, 841, 701, false),
+  book: v => FRAMES.two(v, 841, 701, true),
+  tv(v) {
+    const before = v === "before";
+    const all = S.tab === null;
+    const T = {
+      fav: w => [w, "pc", `<div class="favrow">${heart(48)}<div><div class="num">1</div><div style="font:400 14px/20px var(--font)">首喜欢的歌</div></div></div>`],
+      soda: (w, c) => [w, c, `<div class="h">汽水天天送会员</div><div class="d">扫码登录汽水音乐后即可参与</div>`],
+      kugou: (w, c) => [w, c, `<div class="h">酷狗概念版领会员</div><div class="d">扫码登录酷狗音乐后即可参与</div>`],
+      hist: w => [w, "tc", `<div class="h">最近播放</div><div class="d">共 5 首</div>`],
+      dl: w => [w, "sc", `<div class="h">下载</div><div class="d">4 首 · 83.0 MB</div>`],
+      local: w => [w, "sc", `<div class="h">本地音乐</div><div class="d">扫描手机里的歌，自动补封面和歌词</div>`],
+    };
+    const tiles = before
+      ? [T.fav(280), T.soda(220, "pc"), T.kugou(240, "sc"), T.hist(200), T.dl(200), T.local(240)]
+      : [T.fav(220), T.hist(170), T.dl(170), T.local(190), T.soda(220, "hi"), T.kugou(240, "hi")];
+    const tileRow = `<div class="it">${mk(7)}<div class="tvtiles">${tiles.map(([w, c, body], i) => `<div class="tvt ${c}${!before && i === 0 ? " focus" : ""}" style="width:${w}px">${body}</div>`).join("")}</div></div>`;
+    const card = p => `<div class="tc">${cover(p.name, 150, 20)}<div class="tl">${p.name}</div>${before || S.sync !== "off" ? `<div class="ft">${syncTag(p)}</div>` : ""}</div>`;
+    const sources = visGroups();
+    const rows = sources.map((g, k) => {
+      const ps = inGroup(g);
+      const title = before ? `${GNAME[g]} · ${ps.length} 个` : GNAME[g];
+      return `<div class="tvrow it">${mk(k === 0 ? (before ? [3, 5] : 3) : null)}<div class="h">${title}</div><div class="cards">${k === 0 ? `<div><div class="tnew">${ic("add", 48)}</div><div class="tc"><div class="tl">新建</div></div></div>` : ""}${ps.map(card).join("")}</div></div>`;
+    }).join("");
+    const recent = `<div class="tvrow"><div class="h">最近播放</div><div class="cards">${D.recent.map(([t, a]) => `<div class="tc">${cover(t, 150, 20)}<div class="tl">${t}</div>${a ? `<div class="st">${a}</div>` : ""}</div>`).join("")}</div></div>`;
+    const body = before
+      ? (all ? tileRow : "") + rows + (all ? recent : "")
+      : tileRow + `<div class="tvsec it">${mk(1)}<div class="h">歌单</div>${tabs({ gutter: 48 })}</div>` + rows + recent;
+    const railIcons = ["search", "insights", "queue_music", "library_music"];
+    return `<div class="dev scheme-tv" style="width:960px;height:540px;border-radius:14px"><div class="full" style="flex-direction:row">`
+      + `<div class="tvrail">${cover("慌啥子嘛", 40, 10)}${railIcons.map((n, i) => `<span class="ti${i === 3 ? " on" : ""}">${ic(n)}</span>`).join("")}<span class="gap"></span><span class="ti">${ic("settings")}</span></div>`
+      + `<div class="vcol"><div class="tvh"><div class="x"><div class="t">我的</div><div class="s">${headline()}</div></div>${cloudBtn()}</div>`
+      + (before ? tabs({ gutter: 48, mk: 1, focus: true }) : "")
+      + `<div class="scroll"><div class="tvl" style="padding-top:${before ? 0 : 0}px">${body}</div></div></div></div></div>`;
+  },
+};
+
+/* ---------- 说明 ---------- */
+const NOTES = {
+  phone: {
+    cap: "PhoneLibrary · 411×914dp · 三键导航",
+    b: ["从页头到第一张歌单：257（页头 + tab）+ 208（磁贴）+ 196（三行入口）+ 84（同步卡）+ 两层标题，约 <b>883dp</b>；迷你播放器上沿约 <b>730dp</b>，所以首屏一张歌单都看不到。",
+        "点「本地」或「网易云音乐」：磁贴、本地音乐、会员、同步卡整块收起，列表回到顶部。",
+        "右下角 FAB 盖在列表上，滚到歌单时压住行尾的标签。"],
+    a: ["第一张歌单从约 <b>559dp</b> 开始，迷你播放器上面能放下两张半。",
+        "tab 跟在「歌单」后面，往下滚时钉在顶栏下面。切换时上半截不动，只换歌单；滚过 tab 以后再切，列表回到 tab 这一项，不会跳回页面顶部。",
+        "「新建歌单 ▾」放在「歌单」右边，和平板一样，FAB 和遮罩都去掉了。"],
+  },
+  land: {
+    cap: "TabletLibrary · 914×411dp（宽 ≥ 840，走两栏）",
+    b: ["手机横屏宽 914dp，用的是平板的列表 + 详情两栏，加底部播放条；内容区只剩约 300dp 高。",
+        "左栏依次是「我的」、钉住的 tab、176dp 的左大右二磁贴，第一屏只放得下这些。"],
+    a: ["磁贴变成一行，高 96dp；本地音乐紧跟在后面，往下滚一屏就能看到歌单。",
+        "这么矮的窗口放不下歌单，但磁贴省出 80dp，tab 也只在滚到歌单时才钉住。"],
+  },
+  tabletP: {
+    cap: "PhoneLibrary（600–839dp）· 800×1280dp",
+    b: ["600–839dp 走手机那套布局，只是没有 FAB：「新建歌单 ▾」放在页头，磁贴每格 112dp，左大右二一共 232dp。",
+        "tab 在页头下面，切换时上半截照样收起。"],
+    a: ["和手机完全同一个顺序；Split button 挪到「歌单」右边，页头只留云朵。",
+        "这个宽度下，一行三张的磁贴每张都有 180dp 以上，完整文案放得下。"],
+  },
+  fold: {
+    cap: "TabletLibrary · 841×701dp（Pixel Fold 展开）",
+    b: ["列表 380dp，tab 是列表最上面的 stickyHeader，一直钉在「我的」下面。",
+        "选中「本地」时磁贴和入口收起；右栏默认选中第一张歌单。"],
+    a: ["tab 挪到「歌单」后面；磁贴变成一行（两栏左栏用短文案），左栏首屏能看到「歌单」标题、tab 和第一张歌单。",
+        "右栏详情不变；切 tab 后右栏改为选中这一组的第一张。"],
+  },
+  book: {
+    cap: "FoldRow 书本姿态 · 左页约 276dp 内容宽",
+    b: ["列表收到折痕为止，宽度不到 300dp，所以现在已经是一行三张小卡（LibraryBentoRow）。",
+        "其余顺序跟展开时一样：tab 在最上面，三行入口和同步卡排在歌单前面。"],
+    a: ["小卡照旧用短文案「最近」「4 首」；只改顺序，tab 也跟着挪。",
+        "底部播放条照旧在折痕两侧分成两段；右页详情不动。"],
+  },
+  tv: {
+    cap: "TvLibrary · 960×540dp",
+    b: ["默认焦点落在 tab 上（焦点框在「全部」）；磁贴行只看得到喜欢、汽水、酷狗，最近播放只露出 24dp。",
+        "选中「本地」后磁贴行和「最近播放」行都消失；每个歌单下面都挂着「仅本机」。"],
+    a: ["默认焦点在「喜欢」；喜欢、最近播放、下载、本地音乐四张一屏放得下，会员两张要按右键才看得到，颜色也压低了。",
+        "「歌单」下面才是 tab，只筛选歌单行；「最近播放」行一直都在。"],
+  },
+};
+
+/* ---------- 渲染 ---------- */
+const stB = document.getElementById("stB"), stA = document.getElementById("stA");
+function scrollsOf(st) { return [...st.querySelectorAll(".scroll")]; }
+function render(keepScroll = true, tabChanged = false) {
+  const saved = [stB, stA].map(st => scrollsOf(st).map(s => s.scrollTop));
+  const f = FRAMES[S.dev];
+  stB.innerHTML = f("before");
+  stA.innerHTML = f("after");
+  [stB, stA].forEach(st => st.classList.toggle("nomarks", !S.marks));
+  if (keepScroll) {
+    [stB, stA].forEach((st, k) => scrollsOf(st).forEach((s, i) => {
+      let top = saved[k][i] || 0;
+      if (tabChanged && i === 0) {
+        if (k === 0) top = 0; // 现在：requestScrollToItem(0)
+        else { const t = s.querySelector(".it.st"), prev = t && t.previousElementSibling; const at = prev ? prev.offsetTop + prev.offsetHeight + 2 : 0; if (t && top > at) top = at; }
+      }
+      s.scrollTop = top;
+    }));
+  }
+  const n = NOTES[S.dev];
+  document.getElementById("capB").textContent = n.cap;
+  document.getElementById("capA").textContent = "同样的数据和入口";
+  document.getElementById("noteB").innerHTML = n.b.map(x => `<li>${x}</li>`).join("");
+  document.getElementById("noteA").innerHTML = n.a.map(x => `<li>${x}</li>`).join("");
+  fit();
+}
+function fit() {
+  [stB, stA].forEach(st => {
+    const dev = st.firstElementChild; if (!dev) return;
+    const w = dev.offsetWidth, h = dev.offsetHeight;
+    const s = Math.min(1, st.clientWidth / w);
+    dev.style.transform = `scale(${s})`;
+    st.style.height = Math.ceil(h * s) + "px";
+  });
+}
+document.getElementById("devSeg").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  S.dev = b.dataset.dev; S.tab = null; S.sel = null;
+  document.querySelectorAll("#devSeg button").forEach(x => x.setAttribute("aria-pressed", x === b));
+  render(false);
+});
+document.getElementById("syncSeg").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  S.sync = b.dataset.sync;
+  document.querySelectorAll("#syncSeg button").forEach(x => x.setAttribute("aria-pressed", x === b));
+  render();
+});
+document.getElementById("marks").addEventListener("change", e => { S.marks = e.target.checked; render(); });
+document.querySelector(".pair").addEventListener("click", e => {
+  const t = e.target.closest("[data-tab]");
+  if (t) { const next = tabFrom(t.dataset.tab); if (next !== S.tab) { S.tab = next; S.sel = null; render(true, true); } return; }
+  const p = e.target.closest("[data-pl]");
+  if (p) { S.sel = p.dataset.pl; render(); }
+});
+let raf = 0;
+addEventListener("resize", () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(fit); });
+render(false);
+if (document.fonts) document.fonts.ready.then(fit);
+})();
 </script>
 </body>
 </html>
