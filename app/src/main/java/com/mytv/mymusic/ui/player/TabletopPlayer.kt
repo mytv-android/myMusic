@@ -34,6 +34,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.State
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.ui.unit.Dp
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -76,7 +78,9 @@ import com.mytv.mymusic.ui.player.stage.StageBinding
 import com.mytv.mymusic.ui.player.stage.StageInsets
 import com.mytv.mymusic.ui.player.stage.CoverColumnStyle
 import com.mytv.mymusic.ui.player.stage.coverColumn
+import com.mytv.mymusic.ui.player.stage.coverColumnFits
 import com.mytv.mymusic.ui.player.stage.coverColumnMetaWidth
+import com.mytv.mymusic.ui.player.stage.rememberLyricsFallback
 import com.mytv.mymusic.ui.player.stage.ToolbarAnimationButton
 import java.util.Calendar
 import kotlin.math.roundToInt
@@ -172,6 +176,7 @@ internal fun TabletopPlayer(
                         coverShape = coverShape,
                         transitionAnimation = transitionAnimation,
                         wide = window.widthDp >= 600,
+                        widthDp = window.widthDp,
                         onSkip = onSkip,
                         onFavoriteBurst = onFavoriteBurst,
                     )
@@ -248,6 +253,7 @@ private fun TabletopStage(
     coverShape: CoverShapeChoice,
     transitionAnimation: CrossfadeAnimation,
     wide: Boolean,
+    widthDp: Int,
     onSkip: (Int) -> Unit,
     onFavoriteBurst: () -> Unit,
 ) {
@@ -258,8 +264,12 @@ private fun TabletopStage(
             // 舞台上下边（顶栏下沿、折痕上方）硬切很显眼，各渐隐 [TabletopStageFade]，文字区让出这两条带
             TabletopTop.Lyrics -> {
                 val insets = remember { StageInsets() }
-                // 大折叠（宽 ≥ 600dp）上，经典、Rush、AMLL 在上半屏左边放封面一栏，歌词排在右边
-                val column = if (!wide) null else if (stage.custom) stage.mode.coverColumn else CoverColumnStyle.Centered
+                // 大折叠（宽 ≥ 600dp）上，经典、Rush、AMLL 在上半屏左边放封面一栏，歌词排在右边；因为歌词退回经典时照经典摆
+                val fallback = stage.rememberLyricsFallback(lyricsLoading, song.key)
+                val panelEnd = animateDpAsState(stage.coverEnd, MaterialTheme.motionScheme.defaultSpatialSpec(), label = "tabletopClassicEnd")
+                // 动画面板开着、栏右边的歌词不够宽时收起这一栏（按 dp 算：上半屏左右各留 24dp，右边再让开面板）
+                val column = (if (!wide) null else if (stage.custom && !fallback) stage.mode.coverColumn else CoverColumnStyle.Centered)
+                    ?.takeIf { coverColumnFits(it, tabletopSafe(widthDp.toFloat(), stage.coverEnd.value), tabletopSafe(widthDp.toFloat(), stage.coverEnd.value), 1f, tv = false, short = true) }
                 val lyricStage: @Composable (Modifier) -> Unit = { stageModifier -> LyricStage(
                     mode = stage.mode,
                     lyrics = stage.lyrics,
@@ -292,8 +302,8 @@ private fun TabletopStage(
                             songKey = song.key,
                         )
                     } else {
-                        // 经典照原样排，不用舞台的安全区
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                        // 经典照原样排，不用舞台的安全区；只让开动画面板盖住的右边
+                        Box(Modifier.fillMaxSize().padding(end = panelEnd.value), contentAlignment = Alignment.TopCenter) {
                             LyricsList(
                                 lyrics,
                                 active,
@@ -319,7 +329,7 @@ private fun TabletopStage(
                         },
                     )
                 } else {
-                    TabletopColumn(song, playing, column, insets, pulse, coverShape, transitionAnimation, onSkip, onFavoriteBurst, lyricStage)
+                    TabletopColumn(song, playing, column, insets, stage.coverEnd, pulse, coverShape, transitionAnimation, onSkip, onFavoriteBurst, lyricStage)
                 }
             }
             TabletopTop.Cover -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -343,9 +353,13 @@ private fun TabletopStage(
     }
 }
 
+/** 上半屏封面一栏判断放不放得下时用的文字区（只管左右）：左右各留 24、右边让开动画面板盖住的 [panel]，单位和 [width] 一致。 */
+private fun tabletopSafe(width: Float, panel: Float): Rect = Rect(24f, 0f, (width - maxOf(24f, panel)).coerceAtLeast(24f), 1f)
+
 /**
  * 上半屏的封面一栏（[coverColumn]，矮文字区那一档）：左边形状封面（Rush、AMLL 是圆角方形）和歌名歌手，
  * 右边是 [stage]，它的安全区在这里写：上下和不放封面栏时一样让出渐隐带，左边从栏右边起，文字区最宽 760dp。
+ * 动画面板盖住右边（[coverEnd]）时封面一栏按面板左边那一块算。
  */
 @Composable
 private fun TabletopColumn(
@@ -353,6 +367,7 @@ private fun TabletopColumn(
     playing: Boolean,
     column: CoverColumnStyle,
     insets: StageInsets,
+    coverEnd: Dp,
     pulse: BackdropPulse,
     coverShape: CoverShapeChoice,
     transitionAnimation: CrossfadeAnimation,
@@ -360,6 +375,7 @@ private fun TabletopColumn(
     onFavoriteBurst: () -> Unit,
     stage: @Composable (Modifier) -> Unit,
 ) {
+    val panelEnd = animateDpAsState(coverEnd, MaterialTheme.motionScheme.defaultSpatialSpec(), label = "tabletopPanelEnd")
     Layout(
         contents = listOf<@Composable () -> Unit>(
             { stage(Modifier.fillMaxSize()) },
@@ -386,10 +402,11 @@ private fun TabletopColumn(
         val side = 24.dp.toPx()
         val fade = TabletopStageFade.toPx()
         val bottom = 8.dp.toPx() + fade
-        val safe = Rect(side, fade, (width - side).coerceAtLeast(side), (height - bottom).coerceAtLeast(fade))
-        val metaWidth = coverColumnMetaWidth(column, safe, safe, width.toFloat(), density, tv = false, short = true).roundToInt().coerceAtLeast(0)
+        val right = width - maxOf(side, panelEnd.value.toPx())
+        val safe = Rect(side, fade, right.coerceAtLeast(side), (height - bottom).coerceAtLeast(fade))
+        val metaWidth = coverColumnMetaWidth(column, safe, safe, density, tv = false, short = true).roundToInt().coerceAtLeast(0)
         val meta = metaSlot.firstOrNull()?.measure(Constraints(minWidth = metaWidth, maxWidth = metaWidth))
-        val col = coverColumn(column, safe, safe, width.toFloat(), (meta?.height ?: 0).toFloat(), density, tv = false, short = true)
+        val col = coverColumn(column, safe, safe, (meta?.height ?: 0).toFloat(), density, tv = false, short = true)
         val end = maxOf(side, width - col.text.left - TabletopLyricsMaxWidth.toPx())
         insets.set(top = fade, bottom = bottom, start = col.text.left, end = end)
         val stagePlaceable = stageSlot.first().measure(Constraints.fixed(width, height))

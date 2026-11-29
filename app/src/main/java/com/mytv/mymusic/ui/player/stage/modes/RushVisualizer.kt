@@ -60,7 +60,7 @@ object RushVisualizer : LyricVisualizer {
     override val hostSubtitles = false
     override val interactive = true
 
-    /** 7.5.3 横屏三栏：宿主在歌词左边放占舞台宽 30% 的封面栏，封面占栏宽 80%、圆角方形，歌名歌手左对齐。 */
+    /** 7.5.3 横屏三栏：宿主在歌词左边放占可用区宽 30% 的封面栏，封面占栏宽 80%、圆角方形，歌名歌手左对齐。 */
     override val coverColumn = CoverColumnStyle.Rush
 
     /** 景深模糊的默认值随设备（电视、低内存、Android 12 以下默认关），两份表各建一次，设置值的表身份不变。 */

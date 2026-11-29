@@ -9,7 +9,7 @@ enum class CoverColumnStyle {
     /** 经典：用户选的形状封面，歌名歌手居中在封面下面；栏宽占文字区 40%（矮文字区 36%），电视放左半屏正中。 */
     Centered,
 
-    /** Rush 7.5.3 横屏：栏从文字区左边起、宽占舞台 30%，封面占栏宽 80%、圆角方形，歌名歌手和封面左边对齐。 */
+    /** Rush 7.5.3 横屏：栏从文字区左边起、宽占可用区 30%（电视就是屏宽），封面占栏宽 80%、圆角方形，歌名歌手和封面左边对齐。 */
     Rush,
 
     /** AMLL（照 Apple Music 横屏）：栏位和经典一样，圆角方形封面，歌名歌手和封面左边对齐。 */
@@ -30,17 +30,16 @@ internal class CoverColumnFrame(val cover: Rect, val metaX: Float, val metaY: Fl
 
 /**
  * 封面一栏的摆放，纯函数，宿主在测量阶段算。[safe] 是宿主原来的文字区，[area] 是可用区（电视整屏，见 [StageInsets.areaStart]），
- * [stageWidth] 舞台宽，[metaHeight] 是歌名歌手那一块的高，[dp] 每 dp 的像素数；[short] 是桌面姿态上半屏这种矮文字区。
+ * [metaHeight] 是歌名歌手那一块的高，[dp] 每 dp 的像素数；[short] 是桌面姿态上半屏这种矮文字区。
  * - 电视（经典、AMLL）：封面最大 288dp，圆心在可用区 25% 处（和黑胶同一条线），文字区从可用区中线右边 24dp 起。
  * - 其余（经典、AMLL）：栏宽占文字区 40%（矮的 36%），封面最大 340dp、不过文字区高的 60%，栏两边各留 24dp（矮的 12dp、不限高）。
- * - Rush：栏从文字区左边起、宽占舞台 30%，封面占栏宽 80%。
+ * - Rush：栏从文字区左边起、宽占可用区 30%（电视没开面板时就是屏宽 30%，开着面板时跟着收），封面占栏宽 80%。
  * 封面加歌名一整块在文字区里竖向居中，放不下时缩封面；文字区从栏右边 24dp 起（矮的 16dp）。
  */
 internal fun coverColumn(
     style: CoverColumnStyle,
     safe: Rect,
     area: Rect,
-    stageWidth: Float,
     metaHeight: Float,
     dp: Float,
     tv: Boolean,
@@ -54,7 +53,7 @@ internal fun coverColumn(
     when {
         style == CoverColumnStyle.Rush -> {
             colLeft = safe.left
-            colRight = safe.left + stageWidth * RUSH_COLUMN
+            colRight = safe.left + area.width * RUSH_COLUMN
             maxCover = (colRight - colLeft) * RUSH_COVER
             textLeft = colRight + TEXT_GAP * dp
         }
@@ -82,9 +81,19 @@ internal fun coverColumn(
     return CoverColumnFrame(cover, metaX, cover.bottom + gap, metaWidth, text)
 }
 
+/**
+ * 排完封面一栏后歌词还有没有 [COLUMN_MIN_TEXT] 宽。宿主在组合阶段用它决定放不放这一栏：
+ * 折叠屏内屏开着动画面板时，栏右边只剩三四个字宽，这时收起封面一栏，歌词照没有栏时排。
+ */
+internal fun coverColumnFits(style: CoverColumnStyle, safe: Rect, area: Rect, dp: Float, tv: Boolean, short: Boolean = false): Boolean =
+    coverColumn(style, safe, area, metaHeight = 0f, dp = dp, tv = tv, short = short).text.width >= COLUMN_MIN_TEXT * dp
+
+/** 封面一栏右边的歌词最窄多宽（dp），见 [coverColumnFits]。 */
+internal const val COLUMN_MIN_TEXT = 300f
+
 /** 先按这个宽量歌名歌手，再拿量到的高去算 [coverColumn]：两次的宽差一点也不重叠（左对齐时文字最多宽出封面几 dp）。 */
-internal fun coverColumnMetaWidth(style: CoverColumnStyle, safe: Rect, area: Rect, stageWidth: Float, dp: Float, tv: Boolean, short: Boolean = false): Float =
-    coverColumn(style, safe, area, stageWidth, metaHeight = 0f, dp = dp, tv = tv, short = short).metaWidth
+internal fun coverColumnMetaWidth(style: CoverColumnStyle, safe: Rect, area: Rect, dp: Float, tv: Boolean, short: Boolean = false): Float =
+    coverColumn(style, safe, area, metaHeight = 0f, dp = dp, tv = tv, short = short).metaWidth
 
 private const val COVER_META_GAP = 16f
 private const val COVER_META_GAP_SHORT = 10f

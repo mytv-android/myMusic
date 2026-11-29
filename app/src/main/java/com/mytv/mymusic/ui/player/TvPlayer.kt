@@ -102,6 +102,7 @@ import com.mytv.mymusic.ui.player.stage.StageInsets
 import com.mytv.mymusic.ui.player.stage.CoverColumnStyle
 import com.mytv.mymusic.ui.player.stage.coverColumn
 import com.mytv.mymusic.ui.player.stage.coverColumnMetaWidth
+import com.mytv.mymusic.ui.player.stage.rememberLyricsFallback
 import com.mytv.mymusic.data.TvNowPlaying
 import com.mytv.mymusic.data.TvProgressStyle
 import com.mytv.mymusic.ui.CoverBox
@@ -204,9 +205,11 @@ internal fun TvPlayer(
     val fade = animateFloatAsState(if (ambient) 1f else 0f, motion.defaultEffectsSpec(), label = "tvFade")
     val chromeAlpha = remember(fade) { { 1f - fade.value } }
     // 选了经典以外的歌词动画：环境模式整屏给舞台，歌词栏跟控制条一起淡出，完全进入后歌词栏不再组合。
-    // 封面和歌名：模式要封面一栏（经典、Rush、AMLL）时飞到那一栏，否则一起淡出，左上换成「正在播放」胶囊
+    // 封面和歌名：模式要封面一栏（经典、Rush、AMLL）时飞到那一栏，否则一起淡出，左上换成「正在播放」胶囊；
+    // 选的模式因为歌词退回经典（只有纯文本、没有歌词）时照经典摆，不然黑胶退回后整页没有封面
     val custom = stage.custom
-    val column = if (custom) stage.mode.coverColumn else CoverColumnStyle.Centered
+    val fallback = stage.rememberLyricsFallback(lyricsLoading, song.key)
+    val column = if (custom && !fallback) stage.mode.coverColumn else CoverColumnStyle.Centered
     val pageAlpha = remember(fade, custom) { if (custom) ({ 1f - fade.value }) else ({ 1f }) }
     val coverAlpha = if (column == null) pageAlpha else ({ 1f })
     val nowPlayingShown = custom && column == null && !stage.mode.drawsCover && nowPlaying != TvNowPlaying.Never
@@ -219,8 +222,10 @@ internal fun TvPlayer(
     val waveBpm = remember(pulse) { { pulseWaveBpm(pulse) } }
     // 面板盖住右边时时钟跟着左移，不被面板挡住；经典模式环境里歌名还在上面，左移会压到歌名，留在面板下面
     val clockEnd = animateDpAsState(if (custom) stage.coverEnd else 0.dp, motion.defaultSpatialSpec(), label = "tvClockEnd")
-    val policy = remember(progress, ambient, ambientClock, stageInsets, bottomChrome, clockEnd, progressStyle, column, nowPlayingShown) {
-        TvStagePolicy(progress, ambient, ambientClock, stageInsets, bottomChrome, clockEnd, progressStyle, column, nowPlayingShown)
+    // 动画面板盖住右边时封面一栏连同文字区一起往左收（和舞台让开面板同一条弹簧），不然歌词被挤成一列
+    val panelEnd = animateDpAsState(stage.coverEnd, motion.defaultSpatialSpec(), label = "tvPanelEnd")
+    val policy = remember(progress, ambient, ambientClock, stageInsets, bottomChrome, clockEnd, progressStyle, column, nowPlayingShown, panelEnd) {
+        TvStagePolicy(progress, ambient, ambientClock, stageInsets, bottomChrome, clockEnd, progressStyle, column, nowPlayingShown, panelEnd)
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -737,6 +742,7 @@ private val TvSeekHintBottom = (TvDp.DockBottom + TvDp.ThinHeight + TvDp.HintGap
  * 封面按环境模式的大小测量一次，默认模式用图层缩小，过渡中不重新排版封面；歌词栏逐帧改高度（只重新测量列表）。
  * [column] 不为 null 时环境模式按封面一栏摆（[coverColumn]）：封面飞到左半屏，歌名歌手挪到封面下面，歌词（或舞台的文字区）在右边。
  * [nowPlaying]：左上放「正在播放」，舞台顶上和开时钟时一样让出那一条。
+ * [panelEnd] 是动画面板从右边盖住的宽度：封面一栏按面板左边那一块算。
  */
 private class TvStagePolicy(
     private val stage: State<Float>,
@@ -748,6 +754,7 @@ private class TvStagePolicy(
     private val progressStyle: TvProgressStyle,
     private val column: CoverColumnStyle?,
     private val nowPlaying: Boolean,
+    private val panelEnd: State<Dp>,
 ) : MultiContentMeasurePolicy {
     override fun MeasureScope.measure(measurables: List<List<Measurable>>, constraints: Constraints): MeasureResult {
         val width = constraints.maxWidth
@@ -767,19 +774,21 @@ private class TvStagePolicy(
         val edge = TvDp.CoverStart * unit
         val stageTop = (if (clock || nowPlaying) TvDp.StageTopClock else TvDp.StageTop) * unit
         val stageBottom = (if (flush) TvDp.StageBottomFlush else TvDp.StageBottom) * unit
-        val safe = Rect(edge, stageTop, width - edge, height - stageBottom)
-        val area = Rect(0f, stageTop, width.toFloat(), height - stageBottom)
+        val panel = if (column != null) panelEnd.value.toPx() else 0f
+        val right = (width - maxOf(edge, panel)).coerceAtLeast(edge)
+        val safe = Rect(edge, stageTop, right, height - stageBottom)
+        val area = Rect(0f, stageTop, width - panel, height - stageBottom)
 
         val coverSide = frame.coverAmbient.roundToInt()
         val cover = measurables[SlotCover].first().measure(Constraints.fixed(coverSide, coverSide))
         // 封面一栏：歌名歌手先按栏宽量，再拿量到的高定封面大小和位置
         val metaWidth = if (ambient && column != null) {
-            coverColumnMetaWidth(column, safe, area, width.toFloat(), unit, tv = true)
+            coverColumnMetaWidth(column, safe, area, unit, tv = true)
         } else {
             frame.titleWidth(ambient)
         }
         val meta = measurables[SlotMeta].firstOrNull()?.measure(Constraints(maxWidth = metaWidth.roundToInt().coerceAtLeast(0)))
-        val col = column?.let { coverColumn(it, safe, area, width.toFloat(), (meta?.height ?: 0).toFloat(), unit, tv = true) }
+        val col = column?.let { coverColumn(it, safe, area, (meta?.height ?: 0).toFloat(), unit, tv = true) }
         val metaY = TvDp.MetaTop * unit
         val textX = if (col != null) lerp(frame.textX(0f), col.text.left, p) else frame.textX(p)
         val metaBottom = metaY + (meta?.height ?: 0)
@@ -804,6 +813,9 @@ private class TvStagePolicy(
         }
 
         return layout(width, height) {
+            // 封面一栏时封面和歌名要压在舞台上面（AMLL、Rush 自己画整屏背景），舞台先摆；
+            // 否则封面随环境模式淡出，舞台照旧盖在它上面
+            if (col != null) stagePlaceable?.place(0, 0)
             val coverSize = if (col != null) lerp(frame.coverDefault, col.cover.width, p) else frame.coverSize(p)
             val coverX = if (col != null) lerp(edge, col.cover.left, p) else edge
             val coverY = if (col != null) lerp(TvDp.CoverTop * unit, col.cover.top, p) else frame.coverY(p)
@@ -819,7 +831,7 @@ private class TvStagePolicy(
                 meta?.place(textX.roundToInt(), metaY.roundToInt())
             }
             pill?.place((TvDp.CoverStart * unit).roundToInt(), frame.pillY.roundToInt())
-            stagePlaceable?.place(0, 0)
+            if (col == null) stagePlaceable?.place(0, 0)
             lyrics?.place(textX.roundToInt() - rowPadding, lyricsTop.roundToInt())
             if (flush) thin?.place(0, height - thinHeight) else thin?.place(side, height - (TvDp.DockBottom * unit).roundToInt())
             val clockRight = maxOf(TvDp.ClockEnd * unit, clockEnd.value.toPx())

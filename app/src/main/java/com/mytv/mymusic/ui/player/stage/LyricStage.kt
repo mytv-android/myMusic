@@ -206,6 +206,28 @@ internal fun stageUsesClassic(
     (!holdInMode && ((noLyrics && !mode.drawsWithoutLyrics) || (!noLyrics && !synced)))
 
 /**
+ * 舞台因为歌词退回经典：[stageUsesClassic] 里歌词那两条（[blank] 没有歌词且模式不画空场，有歌词但没同步）。
+ * 宿主拿它摆封面（[rememberLyricsFallback]）。
+ */
+internal fun lyricsFallBack(mode: LyricVisualizer, blank: Boolean, synced: Boolean): Boolean =
+    mode.id != ClassicVisualizer.id && if (blank) !mode.drawsWithoutLyrics else !synced
+
+/**
+ * 选的模式这会儿是不是因为歌词退回了经典（[lyricsFallBack]），给宿主摆封面用：退回经典时宿主照经典放封面一栏，
+ * 不然黑胶这类自己画封面、或者不要封面一栏的模式退回经典后整页一张封面都没有。
+ * 加载中、换歌后旧词还没换掉时沿用上一次的结论，免得每次换歌封面在两种摆法之间来回飞；文字区太矮那一条在测量阶段才知道，不管。
+ */
+@Composable
+internal fun StageBinding.rememberLyricsFallback(loading: Boolean, songKey: String): Boolean {
+    val lyricsSong = remember(lyrics) { songKey }
+    val last = remember { booleanArrayOf(false) }
+    if (!loading && (lyricsSong == songKey || lyrics.raw.isBlank())) {
+        last[0] = lyricsFallBack(mode, lyrics.raw.isBlank(), lyrics.synced)
+    }
+    return last[0]
+}
+
+/**
  * 文字区放不下 [mode]。量的是扣掉安全区后的文字区，不是整窗：横屏手机整窗常常不到 320dp，
  * 文字区却还有 220dp 上下，按整窗判会把所有动画都关掉。
  */

@@ -52,6 +52,8 @@ import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.State
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.ui.unit.Dp
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -100,7 +102,9 @@ import com.mytv.mymusic.ui.player.stage.StageBinding
 import com.mytv.mymusic.ui.player.stage.StageInsets
 import com.mytv.mymusic.ui.player.stage.CoverColumnStyle
 import com.mytv.mymusic.ui.player.stage.coverColumn
+import com.mytv.mymusic.ui.player.stage.coverColumnFits
 import com.mytv.mymusic.ui.player.stage.coverColumnMetaWidth
+import com.mytv.mymusic.ui.player.stage.rememberLyricsFallback
 import com.mytv.mymusic.ui.player.stage.ToolbarAnimationButton
 import com.mytv.mymusic.ui.components.tvFocusRing
 import com.mytv.mymusic.ui.theme.LocalAppearance
@@ -189,12 +193,18 @@ internal fun WidePlayer(
         val full = estimate.full
         val stageInsets = remember { StageInsets() }
         // 专注歌词的封面放哪：书本姿态放左页（自己画封面的黑胶把左页那块让给唱片），
-        // 经典、Rush、AMLL 放在文字区左边的封面一栏，其余收成竖向工具栏顶上的小圆
+        // 经典、Rush、AMLL 放在文字区左边的封面一栏，其余收成竖向工具栏顶上的小圆；因为歌词退回经典时照经典摆
         val book = split != null
-        val column = if (book) null else if (stage.custom) stage.mode.coverColumn else CoverColumnStyle.Centered
-        val discSlot = book && stage.custom && stage.mode.drawsCover
-        val policy = remember(move, focusTarget, estimate, split, stageInsets, column, discSlot) {
-            WideStagePolicy(move, focusTarget, estimate, split, stageInsets, column, discSlot)
+        val coverMode = if (stage.custom && !stage.rememberLyricsFallback(lyricsLoading, song.key)) stage.mode else null
+        // 动画面板开着、栏右边的歌词不够宽（折叠屏内屏）时收起这一栏，封面回到工具栏顶上的小圆
+        val panelPx = with(density) { stage.coverEnd.toPx() }
+        val column = (if (book) null else if (coverMode != null) coverMode.coverColumn else CoverColumnStyle.Centered)
+            ?.takeIf { focusColumnFits(it, constraints.maxWidth, constraints.maxHeight, density.density, estimate, panelPx) }
+        val discSlot = book && coverMode?.drawsCover == true
+        // 动画面板盖住右边时封面一栏、经典歌词连同文字区一起往左收（和舞台让开面板同一条弹簧）
+        val panelEnd = animateDpAsState(stage.coverEnd, motion.defaultSpatialSpec(), label = "widePanelEnd")
+        val policy = remember(move, focusTarget, estimate, split, stageInsets, column, discSlot, panelEnd) {
+            WideStagePolicy(move, focusTarget, estimate, split, stageInsets, column, discSlot, panelEnd)
         }
         Layout(
             contents = listOf<@Composable () -> Unit>(
@@ -651,6 +661,21 @@ internal fun WideNotice(notice: String) {
     }
 }
 
+/**
+ * 专注歌词放得下封面一栏（[coverColumnFits]）：文字区按 [wideFocusFrame] 估（工具栏按 [DockWidth]、估出的高度），
+ * 右边再让开动画面板盖住的 [panel]（px），和测量阶段 [WideStagePolicy] 的算法一致。
+ */
+internal fun focusColumnFits(style: CoverColumnStyle, width: Int, height: Int, dp: Float, dockHeight: Int, headerHeight: Int, panel: Float): Boolean {
+    val frame = wideFocusFrame(width, height, dp, (DockWidth.value * dp).roundToInt(), dockHeight, headerHeight)
+    val left = frame.contentX.toFloat()
+    val right = minOf(left + frame.lyricsWidth, width - panel).coerceAtLeast(left)
+    val safe = Rect(left, frame.lyricsY.toFloat(), right, (frame.lyricsY + frame.lyricsHeight).toFloat())
+    return coverColumnFits(style, safe, safe, dp, tv = false)
+}
+
+private fun focusColumnFits(style: CoverColumnStyle, width: Int, height: Int, dp: Float, estimate: WideEstimate, panel: Float): Boolean =
+    focusColumnFits(style, width, height, dp, estimate.dock, estimate.header, panel)
+
 /** 组合阶段按字号估出的高度（像素）。默认布局不在组合里时（专注歌词稳定后）也用它们推算封面的起点。 */
 @Immutable
 private data class WideEstimate(
@@ -693,6 +718,7 @@ private class WideStagePolicy(
     private val stageInsets: StageInsets,
     private val columnStyle: CoverColumnStyle?,
     private val discSlot: Boolean,
+    private val panelEnd: State<Dp>,
 ) : MultiContentMeasurePolicy {
     private var lastMeta = estimate.meta
     private var lastSeek = estimate.seek
@@ -752,10 +778,12 @@ private class WideStagePolicy(
         val miniY = frame.dockY + DockPadding.toPx() * frame.dockScale
 
         // 专注歌词那一栏（安全区）和可用区（竖向工具栏右边那一块，黑胶按它分两半）
+        // 动画面板开着时右边按面板左缘收：封面一栏、经典歌词都不排到面板底下（书本姿态面板在左页，不管）
+        val panel = if (!book) panelEnd.value.toPx() else 0f
         val focusSafe = Rect(
             frame.contentX.toFloat(),
             frame.lyricsY.toFloat(),
-            (frame.contentX + frame.lyricsWidth).toFloat(),
+            minOf((frame.contentX + frame.lyricsWidth).toFloat(), width - panel).coerceAtLeast(frame.contentX.toFloat()),
             (frame.lyricsY + frame.lyricsHeight).toFloat(),
         )
         val dockRight = frame.dockX + dockWidth * frame.dockScale
@@ -764,12 +792,12 @@ private class WideStagePolicy(
         val bookMetaWidth = (cols.left - 48.dp.roundToPx()).coerceAtLeast(0)
         val columnMetaWidth = when {
             book -> bookMetaWidth
-            columnStyle != null -> coverColumnMetaWidth(columnStyle, focusSafe, focusArea, width.toFloat(), dp, tv = false).roundToInt()
+            columnStyle != null -> coverColumnMetaWidth(columnStyle, focusSafe, focusArea, dp, tv = false).roundToInt()
             else -> 0
         }
         val columnMeta = measurables[SlotColumnMeta].firstOrNull()?.measure(Constraints(minWidth = columnMetaWidth, maxWidth = columnMetaWidth))
         val metaHeight = (columnMeta?.height ?: 0).toFloat()
-        val col = if (book) null else columnStyle?.let { coverColumn(it, focusSafe, focusArea, width.toFloat(), metaHeight, dp, tv = false) }
+        val col = if (book) null else columnStyle?.let { coverColumn(it, focusSafe, focusArea, metaHeight, dp, tv = false) }
         val controls = measurables[SlotBookControls].firstOrNull()?.measure(Constraints(maxWidth = bookMetaWidth))
         val page = if (book) {
             bookLeftPage(cols.left.toFloat(), height.toFloat(), dp, metaHeight, (controls?.height ?: estimate.group).toFloat(), discSlot)
@@ -781,7 +809,7 @@ private class WideStagePolicy(
 
         // 歌词栏直接按目标模式的尺寸排版（只在切换时重排一次），位置在图层里随过渡平移；封面一栏时排在栏右边
         val focusLyricsX = col?.text?.left?.roundToInt() ?: frame.contentX
-        val focusLyricsWidth = col?.text?.width?.roundToInt() ?: frame.lyricsWidth
+        val focusLyricsWidth = (col?.text?.width ?: focusSafe.width).roundToInt().coerceAtLeast(0)
         val lyricsTop = DefaultLyricsTop.roundToPx()
         val defaultLyricsHeight = (height - lyricsTop - DefaultLyricsBottom.roundToPx()).coerceAtLeast(0)
         val lyricsX = if (focused) focusLyricsX else cols.lyricsX

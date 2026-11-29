@@ -17,6 +17,7 @@ import com.mytv.mymusic.ui.player.stage.LyricSetting
 import com.mytv.mymusic.ui.player.stage.LyricVisualizers
 import com.mytv.mymusic.ui.player.stage.stageTooShort
 import com.mytv.mymusic.ui.player.stage.stageUsesClassic
+import com.mytv.mymusic.ui.player.stage.lyricsFallBack
 import com.mytv.mymusic.ui.player.stage.SettingValues
 import com.mytv.mymusic.ui.player.stage.StageDisplay
 import com.mytv.mymusic.ui.player.stage.StageInsets
@@ -84,6 +85,23 @@ class LyricStageTest {
         assertFalse(stageUsesClassic(rush, tall, noLyrics = true, synced = false, holdInMode = true))
         // 选的就是经典
         assertTrue(stageUsesClassic(ClassicVisualizer, tall, noLyrics = false, synced = true, holdInMode = false))
+    }
+
+    @Test
+    fun hostsLayOutTheCoverLikeClassicWhenLyricsForceTheFallback() {
+        val vinyl = LyricVisualizers.byId("vinyl")
+        // 纯文本歌词：舞台退回经典，宿主照经典摆封面一栏
+        assertTrue(lyricsFallBack(vinyl, blank = false, synced = false))
+        assertFalse(lyricsFallBack(vinyl, blank = false, synced = true))
+        // 没有歌词：只有不画空场的模式退回经典
+        LyricVisualizers.all.filter { it.id != ClassicVisualizer.id }.forEach { mode ->
+            assertEquals(mode.id, !mode.drawsWithoutLyrics, lyricsFallBack(mode, blank = true, synced = false))
+            // 和舞台自己的判断一致
+            assertEquals(mode.id, stageUsesClassic(mode, 400.dp, noLyrics = true, synced = false, holdInMode = false), lyricsFallBack(mode, blank = true, synced = false))
+            assertEquals(mode.id, stageUsesClassic(mode, 400.dp, noLyrics = false, synced = false, holdInMode = false), lyricsFallBack(mode, blank = false, synced = false))
+        }
+        // 选的就是经典：不算退回
+        assertFalse(lyricsFallBack(ClassicVisualizer, blank = false, synced = false))
     }
 
     // ---------- 句子和字的时间 ----------

@@ -3,11 +3,14 @@ package com.mytv.mymusic
 import androidx.compose.ui.geometry.Rect
 import com.mytv.mymusic.ui.player.TvDp
 import com.mytv.mymusic.ui.player.bookLeftPage
+import com.mytv.mymusic.ui.player.focusColumnFits
 import com.mytv.mymusic.ui.player.stage.CoverColumnStyle
 import com.mytv.mymusic.ui.player.stage.coverColumn
+import com.mytv.mymusic.ui.player.stage.coverColumnFits
 import com.mytv.mymusic.ui.player.stage.coverColumnMetaWidth
 import com.mytv.mymusic.ui.player.tvStageFrame
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -21,7 +24,7 @@ class StageCoverColumnTest {
 
     @Test
     fun tvClassicCoverSitsOnTheVinylLine() {
-        val col = coverColumn(CoverColumnStyle.Centered, tvSafe, tvArea, 960f, metaHeight = 64f, dp = 1f, tv = true)
+        val col = coverColumn(CoverColumnStyle.Centered, tvSafe, tvArea, metaHeight = 64f, dp = 1f, tv = true)
         assertEquals(288f, col.cover.width, 0.01f)
         assertEquals(col.cover.width, col.cover.height, 0.01f)
         // 圆心在屏宽 25%，和黑胶同一条线
@@ -41,7 +44,7 @@ class StageCoverColumnTest {
 
     @Test
     fun rushColumnTakesThirtyPercentOfTheStage() {
-        val col = coverColumn(CoverColumnStyle.Rush, tvSafe, tvArea, 960f, metaHeight = 56f, dp = 1f, tv = true)
+        val col = coverColumn(CoverColumnStyle.Rush, tvSafe, tvArea, metaHeight = 56f, dp = 1f, tv = true)
         // 栏从文字区左边（72）起、宽 288，封面占栏宽 80%
         assertEquals(288f * 0.8f, col.cover.width, 0.01f)
         assertEquals(72f + 144f, col.cover.center.x, 0.01f)
@@ -49,6 +52,10 @@ class StageCoverColumnTest {
         assertEquals(col.cover.left, col.metaX, 0.01f)
         assertEquals(col.cover.width, col.metaWidth, 0.01f)
         assertEquals(72f + 288f + 24f, col.text.left, 0.01f)
+        // 动画面板（400dp）盖住右边时栏跟着可用区收窄，歌词不被挤成一列
+        val panel = coverColumn(CoverColumnStyle.Rush, tvSafe.copy(right = 560f), tvArea.copy(right = 560f), metaHeight = 56f, dp = 1f, tv = true)
+        assertEquals(72f + 168f + 24f, panel.text.left, 0.01f)
+        assertEquals(168f * 0.8f, panel.cover.width, 0.01f)
     }
 
     @Test
@@ -56,7 +63,7 @@ class StageCoverColumnTest {
         // 平板专注歌词：文字区 x 180、宽 1000、高 680
         val safe = Rect(180f, 80f, 1180f, 760f)
         val area = safe.copy(left = 120f)
-        val col = coverColumn(CoverColumnStyle.Apple, safe, area, 1280f, metaHeight = 56f, dp = 1f, tv = false)
+        val col = coverColumn(CoverColumnStyle.Apple, safe, area, metaHeight = 56f, dp = 1f, tv = false)
         // 栏宽 400，封面 min(400 − 48, 340, 680 × 60%) = 340
         assertEquals(340f, col.cover.width, 0.01f)
         assertEquals(180f + 200f, col.cover.center.x, 0.01f)
@@ -64,15 +71,29 @@ class StageCoverColumnTest {
         assertEquals(1180f, col.text.right, 0.01f)
         // 矮的横屏手机：封面不过文字区高的 60%
         val low = Rect(140f, 60f, 760f, 330f)
-        val short = coverColumn(CoverColumnStyle.Centered, low, low, 800f, metaHeight = 48f, dp = 1f, tv = false)
+        val short = coverColumn(CoverColumnStyle.Centered, low, low, metaHeight = 48f, dp = 1f, tv = false)
         assertEquals(270f * 0.6f, short.cover.width, 0.01f)
         assertTrue(short.metaY + 48f <= low.bottom + 0.01f)
     }
 
     @Test
+    fun foldWithThePanelOpenDropsTheColumn() {
+        // Fold 内屏 841×701dp：没开面板时封面一栏右边的歌词够宽
+        assertTrue(focusColumnFits(CoverColumnStyle.Centered, 841, 701, 1f, dockHeight = 400, headerHeight = 24, panel = 0f))
+        // 动画面板（约 452dp）盖住右边：栏右边只剩三四个字宽，收起这一栏
+        assertFalse(focusColumnFits(CoverColumnStyle.Centered, 841, 701, 1f, dockHeight = 400, headerHeight = 24, panel = 452f))
+        // 1280 宽的平板开着 460dp 的面板仍然放得下
+        assertTrue(focusColumnFits(CoverColumnStyle.Apple, 1280, 800, 1f, dockHeight = 400, headerHeight = 24, panel = 460f))
+        val wide = Rect(24f, 0f, 817f, 1f)
+        assertTrue(coverColumnFits(CoverColumnStyle.Centered, wide, wide, 1f, tv = false, short = true))
+        val squeezed = wide.copy(right = 841f - 452f)
+        assertFalse(coverColumnFits(CoverColumnStyle.Centered, squeezed, squeezed, 1f, tv = false, short = true))
+    }
+
+    @Test
     fun tabletopColumnIsNarrowerAndUsesTheFullHeight() {
         val safe = Rect(24f, 32f, 677f, 300f)
-        val col = coverColumn(CoverColumnStyle.Centered, safe, safe, 701f, metaHeight = 50f, dp = 1f, tv = false, short = true)
+        val col = coverColumn(CoverColumnStyle.Centered, safe, safe, metaHeight = 50f, dp = 1f, tv = false, short = true)
         val colWidth = 653f * 0.36f
         // 封面 = min(栏宽 − 24, 高 − 10 − 歌名)
         assertEquals(minOf(colWidth - 24f, 268f - 10f - 50f), col.cover.width, 0.01f)
@@ -82,7 +103,7 @@ class StageCoverColumnTest {
     @Test
     fun coverShrinksBeforeTheTitleLeavesTheTextArea() {
         val tight = Rect(72f, 104f, 888f, 300f)
-        val col = coverColumn(CoverColumnStyle.Centered, tight, tight.copy(left = 0f, right = 960f), 960f, metaHeight = 64f, dp = 1f, tv = true)
+        val col = coverColumn(CoverColumnStyle.Centered, tight, tight.copy(left = 0f, right = 960f), metaHeight = 64f, dp = 1f, tv = true)
         assertEquals(196f - 16f - 64f, col.cover.width, 0.01f)
         assertEquals(tight.top, col.cover.top, 0.01f)
         assertEquals(tight.bottom, col.metaY + 64f, 0.01f)
@@ -90,7 +111,7 @@ class StageCoverColumnTest {
 
     @Test
     fun metaWidthMatchesTheFinalColumnForCenteredStyles() {
-        val width = coverColumnMetaWidth(CoverColumnStyle.Centered, tvSafe, tvArea, 960f, 1f, tv = true)
+        val width = coverColumnMetaWidth(CoverColumnStyle.Centered, tvSafe, tvArea, 1f, tv = true)
         assertEquals(480f, width, 0.01f)
     }
 
