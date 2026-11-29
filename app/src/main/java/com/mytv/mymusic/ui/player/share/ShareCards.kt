@@ -60,6 +60,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
@@ -89,20 +90,23 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.mytv.mymusic.data.ShareCardStyle
 import com.mytv.mymusic.ui.player.stage.modes.RushHypnoticShader
+import com.mytv.mymusic.ui.settings.QrEncoder
 import com.mytv.mymusic.ui.player.stage.modes.drawRushHypnoticStill
 import kotlin.math.PI
+import kotlin.math.floor
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
 // ---------- 数据 ----------
 
-/** 卡片上的文字：歌名、歌手、已按样式截好的行（[rowsForStyle]），乱排的种子。 */
+/** 卡片上的文字：歌名、歌手、已按样式截好的行（[rowsForStyle]），乱排的种子，以及右下角二维码的内容（这首歌在原平台的页面链接；为空就不画）。 */
 @Immutable
 internal class ShareCardData(
     val title: String,
     val artist: String,
     val rows: List<ShareRow>,
     val messySeed: Long,
+    val qrUrl: String? = null,
 )
 
 /** 播放页样式的颜色，都取自会话打开那一刻的 PlayerTheme；[glow] 是左上角光晕。 */
@@ -201,21 +205,66 @@ internal fun ShareCanvas(full: Boolean, color: Color, layer: GraphicsLayer?, car
  */
 @Composable
 internal fun ShareCard(data: ShareCardData, look: ShareCardLook, images: ShareImages, modifier: Modifier = Modifier) {
-    val card = modifier.requiredWidth(SHARE_CARD_WIDTH.dp)
-    CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides look.content) {
-        when (look.style) {
-            ShareCardStyle.Spotify -> SpotifyCard(data, look, images, card)
-            ShareCardStyle.Rushed -> RushedCard(data, look, images, card)
-            ShareCardStyle.Vertical -> VerticalCard(data, look, images, card)
-            ShareCardStyle.Couplet -> CoupletCard(data, look, images, card)
-            ShareCardStyle.AlbumArt -> AlbumArtCard(data, look, images, card)
-            ShareCardStyle.Hypnotic -> HypnoticCard(data, look, images, card)
-            ShareCardStyle.Quote -> QuoteCard(data, look, images, card)
-            ShareCardStyle.Messy -> MessyCard(data, look, images, card)
-            ShareCardStyle.Brat -> BratCard(data, look, card)
-            ShareCardStyle.Player -> PlayerCard(data, look, images, card)
+    // 二维码是卡片内容的一部分：叠在卡片外层，预览、缩略图和导出拿到的是同一张图
+    Box(modifier.requiredWidth(SHARE_CARD_WIDTH.dp)) {
+        CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides look.content) {
+            val card = Modifier.fillMaxWidth()
+            when (look.style) {
+                ShareCardStyle.Spotify -> SpotifyCard(data, look, images, card)
+                ShareCardStyle.Rushed -> RushedCard(data, look, images, card)
+                ShareCardStyle.Vertical -> VerticalCard(data, look, images, card)
+                ShareCardStyle.Couplet -> CoupletCard(data, look, images, card)
+                ShareCardStyle.AlbumArt -> AlbumArtCard(data, look, images, card)
+                ShareCardStyle.Hypnotic -> HypnoticCard(data, look, images, card)
+                ShareCardStyle.Quote -> QuoteCard(data, look, images, card)
+                ShareCardStyle.Messy -> MessyCard(data, look, images, card)
+                ShareCardStyle.Brat -> BratCard(data, look, card)
+                ShareCardStyle.Player -> PlayerCard(data, look, images, card)
+            }
+        }
+        data.qrUrl?.takeIf { it.isNotBlank() }?.let { url ->
+            CardQr(
+                text = url,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(24.dp)
+                    .size(112.dp)
+                    .clip(RoundedCornerShape(10.dp)),
+            )
         }
     }
+}
+
+/**
+ * 卡片上的二维码。矩阵同步算好再画：分享页会在动画停下、图片取完后立刻抓图层，
+ * 异步算二维码可能让导出拿到一块空白。二维码必须是白底黑码，不跟随卡片配色。
+ */
+@Composable
+private fun CardQr(text: String, modifier: Modifier) {
+    val matrix = remember(text) { QrEncoder.encode(text) }
+    Box(
+        modifier.drawBehind {
+            drawRect(Color.White)
+            if (matrix == null || matrix.isEmpty()) return@drawBehind
+            // 四周保留 4 格静区；格子取整像素，避免抗锯齿让扫码器读不出来
+            val cells = matrix.size + 8
+            val cell = floor(size.minDimension / cells)
+            if (cell <= 0f) return@drawBehind
+            val originX = (size.width - cell * matrix.size) / 2f
+            val originY = (size.height - cell * matrix.size) / 2f
+            for (y in matrix.indices) {
+                for (x in matrix.indices) {
+                    if (matrix[y][x]) {
+                        drawRect(
+                            Color.Black,
+                            topLeft = Offset(originX + x * cell, originY + y * cell),
+                            size = Size(cell, cell),
+                        )
+                    }
+                }
+            }
+        },
+    )
 }
 
 /** 一段文字；只有一行的（歌名、歌手）放不下时省略。 */
