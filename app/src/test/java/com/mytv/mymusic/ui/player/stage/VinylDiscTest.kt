@@ -25,16 +25,16 @@ class VinylDiscTest {
     private val portrait = Rect(0f, 200f, 1080f, 2400f)
 
     @Test
-    fun wideRightDiscSitsBesideTheLyrics() {
-        val g = vinylGeometry(landscape, wide = true, discLeft = false, discSize = 0.62f, showArm = true, minDisc = 176f)
-        val w = landscape.width
+    fun wideDiscSitsInTheMiddleOfItsHalf() {
+        val g = vinylGeometry(landscape, wide = true, discLeft = false, discSize = 0.62f, showArm = true, minDisc = 176f, gutter = 24f)
         val d = landscape.height * 0.62f
         assertEquals(d, g.disc.width, 0.01f)
         assertEquals(g.disc.width, g.disc.height, 0.01f)
-        assertEquals(landscape.right - w * 0.15f, g.disc.right, 0.01f)
-        assertEquals(landscape.left + w * 0.15f, g.text.left, 0.01f)
-        assertEquals(g.disc.left - w * 0.03f, g.text.right, 0.01f)
+        assertEquals(landscape.width * 0.75f, g.disc.center.x, 0.01f)
         assertEquals(landscape.center.y, g.disc.center.y, 0.01f)
+        // 唱片在右：歌词从安全区左边到中线左边 24
+        assertEquals(landscape.left, g.text.left, 0.01f)
+        assertEquals(landscape.center.x - 24f, g.text.right, 0.01f)
         assertTrue(g.header)
         assertInside(landscape, g.disc, armReach = 0.125f)
         assertInside(landscape, g.text)
@@ -42,35 +42,79 @@ class VinylDiscTest {
 
     @Test
     fun wideLeftDiscLeavesRoomForTheLiftedArm() {
-        val g = vinylGeometry(landscape, wide = true, discLeft = true, discSize = 0.62f, showArm = true, minDisc = 176f)
-        assertEquals(landscape.left + landscape.width * 0.15f, g.disc.left, 0.01f)
-        // 间隔 = 3% 宽 + 唱臂抬起伸出的 12% 直径
-        assertEquals(g.disc.right + landscape.width * 0.03f + g.disc.width * 0.12f, g.text.left, 0.01f)
-        assertEquals(landscape.right - landscape.width * 0.15f, g.text.right, 0.01f)
-        val noArm = vinylGeometry(landscape, wide = true, discLeft = true, discSize = 0.62f, showArm = false, minDisc = 176f)
-        assertEquals(noArm.disc.right + landscape.width * 0.03f, noArm.text.left, 0.01f)
+        val g = vinylGeometry(landscape, wide = true, discLeft = true, discSize = 0.62f, showArm = true, minDisc = 176f, gutter = 24f)
+        assertEquals(landscape.width * 0.25f, g.disc.center.x, 0.01f)
+        // 歌词从中线右边 24 起；唱片和唱臂伸出的 12% 直径不过中线时就是中线
+        assertEquals(landscape.center.x + 24f, g.text.left, 0.01f)
+        assertEquals(landscape.right, g.text.right, 0.01f)
+        // 半边很窄、唱片顶到中线时，歌词再让过唱臂
+        val tight = Rect(0f, 0f, 1000f, 600f)
+        val t = vinylGeometry(tight, wide = true, discLeft = true, discSize = 1f, showArm = true, minDisc = 64f, gutter = 24f)
+        assertEquals(t.disc.right + t.disc.width * 0.12f + 24f, t.text.left, 0.01f)
+        val noArm = vinylGeometry(tight, wide = true, discLeft = true, discSize = 1f, showArm = false, minDisc = 64f, gutter = 24f)
+        assertEquals(noArm.disc.right + 24f, noArm.text.left, 0.01f)
     }
 
     @Test
     fun tvDiscCentersWithinItsHalfOfTheStage() {
         val safe = Rect(72f, 104f, 888f, 484f)
-        val left = vinylGeometry(
-            safe, wide = true, discLeft = true, discSize = 0.62f, showArm = true, minDisc = 64f,
-            tv = true, stageWidth = 960f, stageHeight = 540f,
-        )
-        assertEquals(240f, left.disc.center.x, 0.01f)
-        assertEquals(270f, left.disc.center.y, 0.01f)
-        assertInside(safe, left.disc, armReach = 0.125f)
-        assertInside(safe, left.text)
+        val screen = Rect(0f, 104f, 960f, 484f)
+        for (size in listOf(0.3f, 0.62f, 0.8f, 1f)) {
+            val left = vinylGeometry(
+                safe, wide = true, discLeft = true, discSize = size, showArm = true, minDisc = 64f,
+                tv = true, area = screen, edge = 48f, gutter = 24f, stageHeight = 540f,
+            )
+            // 唱片大小怎么调，圆心都在左半屏正中（以前 100% 时被夹到 273.5）；横向只按屏幕安全边 48 夹，不再按安全区
+            assertEquals(240f, left.disc.center.x, 0.01f)
+            assertInside(Rect(48f, safe.top, 912f, safe.bottom), left.disc, armReach = 0.125f)
+            assertInside(safe, left.text)
+            assertTrue(left.text.left >= 504f - 0.01f)
 
-        val right = vinylGeometry(
-            safe, wide = true, discLeft = false, discSize = 0.62f, showArm = true, minDisc = 64f,
-            tv = true, stageWidth = 960f, stageHeight = 540f,
+            val right = vinylGeometry(
+                safe, wide = true, discLeft = false, discSize = size, showArm = true, minDisc = 64f,
+                tv = true, area = screen, edge = 48f, gutter = 24f, stageHeight = 540f,
+            )
+            assertEquals(720f, right.disc.center.x, 0.01f)
+            assertInside(Rect(48f, safe.top, 912f, safe.bottom), right.disc, armReach = 0.125f)
+            assertInside(safe, right.text)
+            assertEquals(456f, right.text.right, 0.01f)
+        }
+        // 默认大小时圆心在屏幕竖向中线；拉满时唱臂支点顶到时钟下面，往下收
+        val normal = vinylGeometry(
+            safe, wide = true, discLeft = true, discSize = 0.62f, showArm = true, minDisc = 64f,
+            tv = true, area = screen, edge = 48f, gutter = 24f, stageHeight = 540f,
         )
-        assertEquals(720f, right.disc.center.x, 0.01f)
-        assertEquals(270f, right.disc.center.y, 0.01f)
-        assertInside(safe, right.disc, armReach = 0.125f)
-        assertInside(safe, right.text)
+        assertEquals(270f, normal.disc.center.y, 0.01f)
+        assertEquals(380f * 0.62f, normal.disc.width, 0.01f)
+        val full = vinylGeometry(
+            safe, wide = true, discLeft = true, discSize = 1f, showArm = true, minDisc = 64f,
+            tv = true, area = screen, edge = 48f, gutter = 24f, stageHeight = 540f,
+        )
+        assertEquals(380f / 1.125f, full.disc.width, 0.01f)
+        assertEquals(104f, full.disc.top - 0.125f * full.disc.width, 0.01f)
+    }
+
+    @Test
+    fun dockedStageSplitsTheAreaBesideTheDock() {
+        // 平板专注歌词：可用区从竖向工具栏右边（120）起，安全区再往右（180）
+        val safe = Rect(180f, 80f, 1180f, 760f)
+        val area = Rect(120f, 80f, 1280f, 760f)
+        val g = vinylGeometry(safe, wide = true, discLeft = true, discSize = 0.62f, showArm = true, minDisc = 64f, area = area, edge = 16f, gutter = 24f)
+        assertEquals(120f + 1160f * 0.25f, g.disc.center.x, 0.01f)
+        assertEquals(700f + 24f, g.text.left, 0.01f)
+        assertEquals(1180f, g.text.right, 0.01f)
+    }
+
+    @Test
+    fun coverSlotPutsTheDiscOnTheLeftPage() {
+        val safe = Rect(452f, 84f, 809f, 677f)
+        val slot = Rect(52f, 108f, 352f, 446f)
+        val g = vinylGeometry(safe, wide = true, discLeft = false, discSize = 0.62f, showArm = true, minDisc = 64f, slot = slot)
+        assertEquals(300f, g.disc.width, 0.01f)
+        assertEquals(slot.center.x, g.disc.center.x, 0.01f)
+        assertEquals(slot.top + 0.125f * 300f, g.disc.top, 0.01f)
+        assertEquals(safe, g.text)
+        assertFalse(g.header)
     }
 
     @Test
@@ -78,10 +122,10 @@ class VinylDiscTest {
         val g = vinylGeometry(landscape, wide = true, discLeft = false, discSize = 1f, showArm = true, minDisc = 176f)
         assertEquals(landscape.height / 1.125f, g.disc.width, 0.01f)
         assertInside(landscape, g.disc, armReach = 0.125f)
-        // 窄横屏：直径受宽度 42% 限制
+        // 窄横屏：直径受半边宽限制（除以唱臂抬起后伸出的 1.12）
         val narrow = Rect(0f, 0f, 900f, 800f)
-        val n = vinylGeometry(narrow, wide = true, discLeft = false, discSize = 1f, showArm = true, minDisc = 176f)
-        assertEquals(900f * 0.42f, n.disc.width, 0.01f)
+        val n = vinylGeometry(narrow, wide = true, discLeft = false, discSize = 1f, showArm = true, minDisc = 176f, edge = 16f)
+        assertEquals((450f - 32f) / 1.12f, n.disc.width, 0.01f)
     }
 
     @Test

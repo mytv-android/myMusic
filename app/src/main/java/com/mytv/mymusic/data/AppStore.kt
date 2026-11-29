@@ -260,6 +260,18 @@ enum class TabletopTop { Lyrics, Cover, Clock }
 private fun String?.toTabletopTop(): TabletopTop =
     TabletopTop.entries.firstOrNull { it.name == this } ?: TabletopTop.Lyrics
 
+/** 电视环境模式底部那条细进度：贴底（全宽、贴着屏幕最下沿）、悬浮（离底 24dp、两边各让 48dp）、隐藏。 */
+enum class TvProgressStyle { Flush, Float, Hidden }
+
+private fun String?.toTvProgressStyle(): TvProgressStyle =
+    TvProgressStyle.entries.firstOrNull { it.name == this } ?: TvProgressStyle.Flush
+
+/** 电视环境模式左上角的「正在播放」胶囊：一直显示、进环境模式和换歌后各露 10 秒、不显示。 */
+enum class TvNowPlaying { Always, Auto, Never }
+
+private fun String?.toTvNowPlaying(): TvNowPlaying =
+    TvNowPlaying.entries.firstOrNull { it.name == this } ?: TvNowPlaying.Always
+
 private fun String?.toPosterTint(): PosterTint =
     PosterTint.entries.firstOrNull { it.name == this } ?: PosterTint.Medium
 
@@ -325,6 +337,8 @@ class SettingsStore(private val context: Context) {
     private val rhythmIntensityKey = stringPreferencesKey("rhythm_intensity")
     private val coverShapeKey = stringPreferencesKey("cover_shape")
     private val tvAmbientClockKey = booleanPreferencesKey("tv_ambient_clock")
+    private val tvProgressStyleKey = stringPreferencesKey("tv_progress_style")
+    private val tvNowPlayingKey = stringPreferencesKey("tv_now_playing")
     private val tabletopTopKey = stringPreferencesKey("tabletop_top")
     private val keepScreenOnKey = booleanPreferencesKey("tv_keep_screen_on")
     private val tvBackgroundPlayKey = booleanPreferencesKey("tv_background_play")
@@ -424,6 +438,8 @@ class SettingsStore(private val context: Context) {
             rhythmIntensity = values[rhythmIntensityKey].toRhythmIntensity(),
             coverShape = values[coverShapeKey].toCoverShapeChoice(),
             tvAmbientClock = values[tvAmbientClockKey] ?: true,
+            tvProgressStyle = values[tvProgressStyleKey].toTvProgressStyle(),
+            tvNowPlaying = values[tvNowPlayingKey].toTvNowPlaying(),
             tabletopTop = values[tabletopTopKey].toTabletopTop(),
             keepScreenOn = values[keepScreenOnKey] ?: false,
             tvBackgroundPlay = values[tvBackgroundPlayKey] ?: false,
@@ -518,6 +534,8 @@ class SettingsStore(private val context: Context) {
     suspend fun rhythmIntensity(value: RhythmIntensity) = context.dataStore.edit { it[rhythmIntensityKey] = value.name }
     suspend fun coverShape(value: CoverShapeChoice) = context.dataStore.edit { it[coverShapeKey] = value.name }
     suspend fun tvAmbientClock(value: Boolean) = context.dataStore.edit { it[tvAmbientClockKey] = value }
+    suspend fun tvProgressStyle(value: TvProgressStyle) = context.dataStore.edit { it[tvProgressStyleKey] = value.name }
+    suspend fun tvNowPlaying(value: TvNowPlaying) = context.dataStore.edit { it[tvNowPlayingKey] = value.name }
     suspend fun tabletopTop(value: TabletopTop) = context.dataStore.edit { it[tabletopTopKey] = value.name }
     suspend fun keepScreenOn(value: Boolean) = context.dataStore.edit { it[keepScreenOnKey] = value }
     suspend fun tvBackgroundPlay(value: Boolean) = context.dataStore.edit { it[tvBackgroundPlayKey] = value }
@@ -1166,6 +1184,8 @@ data class AppSettings(
     val coverShape: CoverShapeChoice = CoverShapeChoice.Random,
     /** 电视环境模式右上角是否显示时钟。 */
     val tvAmbientClock: Boolean = true,
+    val tvProgressStyle: TvProgressStyle = TvProgressStyle.Flush,
+    val tvNowPlaying: TvNowPlaying = TvNowPlaying.Always,
     /** 折叠屏桌面姿态播放页的上半屏：默认歌词。 */
     val tabletopTop: TabletopTop = TabletopTop.Lyrics,
     /**

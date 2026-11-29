@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -53,12 +55,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -95,6 +99,12 @@ import com.mytv.mymusic.ui.components.WavySeekBar
 import com.mytv.mymusic.ui.player.stage.LyricStage
 import com.mytv.mymusic.ui.player.stage.StageBinding
 import com.mytv.mymusic.ui.player.stage.StageInsets
+import com.mytv.mymusic.ui.player.stage.CoverColumnStyle
+import com.mytv.mymusic.ui.player.stage.coverColumn
+import com.mytv.mymusic.ui.player.stage.coverColumnMetaWidth
+import com.mytv.mymusic.data.TvNowPlaying
+import com.mytv.mymusic.data.TvProgressStyle
+import com.mytv.mymusic.ui.CoverBox
 import com.mytv.mymusic.ui.components.tvFocusRing
 import com.mytv.mymusic.ui.formatTime
 import com.mytv.mymusic.ui.theme.LocalAppearance
@@ -139,6 +149,8 @@ internal fun TvPlayer(
     coverShape: CoverShapeChoice,
     transitionAnimation: CrossfadeAnimation,
     ambientClock: Boolean,
+    progressStyle: TvProgressStyle,
+    nowPlaying: TvNowPlaying,
     seekHint: SeekHint,
     onOpenQueue: () -> Unit,
     onOpenTimer: () -> Unit,
@@ -191,9 +203,13 @@ internal fun TvPlayer(
     val progress = animateFloatAsState(if (ambient) 1f else 0f, if (reduceMotion) snap() else motion.slowSpatialSpec(), label = "tvStage")
     val fade = animateFloatAsState(if (ambient) 1f else 0f, motion.defaultEffectsSpec(), label = "tvFade")
     val chromeAlpha = remember(fade) { { 1f - fade.value } }
-    // 选了经典以外的歌词动画：环境模式整屏给舞台，封面、歌名和歌词栏跟控制条一起淡出，完全进入后歌词栏不再组合
+    // 选了经典以外的歌词动画：环境模式整屏给舞台，歌词栏跟控制条一起淡出，完全进入后歌词栏不再组合。
+    // 封面和歌名：模式要封面一栏（经典、Rush、AMLL）时飞到那一栏，否则一起淡出，左上换成「正在播放」胶囊
     val custom = stage.custom
+    val column = if (custom) stage.mode.coverColumn else CoverColumnStyle.Centered
     val pageAlpha = remember(fade, custom) { if (custom) ({ 1f - fade.value }) else ({ 1f }) }
+    val coverAlpha = if (column == null) pageAlpha else ({ 1f })
+    val nowPlayingShown = custom && column == null && !stage.mode.drawsCover && nowPlaying != TvNowPlaying.Never
     val stageShown by remember(fade) { derivedStateOf { fade.value > 0.001f } }
     val listHidden by remember(fade) { derivedStateOf { fade.value >= 0.999f } }
     val stageInsets = remember { StageInsets() }
@@ -203,8 +219,8 @@ internal fun TvPlayer(
     val waveBpm = remember(pulse) { { pulseWaveBpm(pulse) } }
     // 面板盖住右边时时钟跟着左移，不被面板挡住；经典模式环境里歌名还在上面，左移会压到歌名，留在面板下面
     val clockEnd = animateDpAsState(if (custom) stage.coverEnd else 0.dp, motion.defaultSpatialSpec(), label = "tvClockEnd")
-    val policy = remember(progress, ambient, ambientClock, stageInsets, bottomChrome, clockEnd) {
-        TvStagePolicy(progress, ambient, ambientClock, stageInsets, bottomChrome, clockEnd)
+    val policy = remember(progress, ambient, ambientClock, stageInsets, bottomChrome, clockEnd, progressStyle, column, nowPlayingShown) {
+        TvStagePolicy(progress, ambient, ambientClock, stageInsets, bottomChrome, clockEnd, progressStyle, column, nowPlayingShown)
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -218,11 +234,12 @@ internal fun TvPlayer(
                         playing = playing,
                         shapeChoice = coverShape,
                         pulse = pulse,
+                        squared = ambient && column?.squared == true,
                         transitionAnimation = transitionAnimation,
-                        modifier = if (custom) Modifier.graphicsLayer { alpha = pageAlpha() } else Modifier,
+                        modifier = if (column == null) Modifier.graphicsLayer { alpha = coverAlpha() } else Modifier,
                     )
                 },
-                { TvMeta(song, progress, ambient, pageAlpha) },
+                { TvMeta(song, progress, ambient, coverAlpha, center = column?.centerMeta == true) },
                 {
                     // 只展示：换源走控制条上的按钮，这里不能拿遥控器焦点，否则多出一个和右下角重复的焦点位
                     SourcePill(
@@ -281,7 +298,11 @@ internal fun TvPlayer(
                         onOpenSheet = stage.onOpenSheet,
                     )
                 },
-                { TvThinProgress(position, duration, fade, song.isLive) },
+                {
+                    if (progressStyle != TvProgressStyle.Hidden) {
+                        TvThinProgress(position, duration, fade, song.isLive, rounded = progressStyle == TvProgressStyle.Float)
+                    }
+                },
                 { if (ambientClock) TvClock(fade) },
                 {
                     // 环境模式的歌词动画舞台：整屏，文字排在时钟下面、细进度上面（安全区由摆放策略写）。
@@ -331,12 +352,78 @@ internal fun TvPlayer(
             live = song.isLive,
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = TvSeekHintBottom),
         )
+        // 「正在播放」也是浮层：位置固定在左上（和右上时钟同一高度），舞台顶上本来就让出了这一条
+        if (nowPlayingShown) {
+            TvNowPlayingPill(
+                song = song,
+                ambient = ambient,
+                fade = fade,
+                auto = nowPlaying == TvNowPlaying.Auto,
+                modifier = Modifier.padding(start = TvDp.NowPlayingStart.dp, top = TvDp.NowPlayingTop.dp),
+            )
+        }
     }
 }
 
-/** 歌名 34sp 粗体、歌手 20sp primary；环境模式缩到 30 / 19sp（图层缩放，过渡中不重新排版）。切歌时整块淡出淡入。 */
+/**
+ * 环境模式左上角的「正在播放」：48dp 圆封面 + 18sp 歌名、14sp 歌手，surfaceContainerHigh 72% 底、32dp 圆角，照 Folia 的歌曲卡片。
+ * [auto] 时进环境模式和换歌后各露 [TvNowPlayingAutoMs] 再淡出；不在环境模式时不组合。
+ */
 @Composable
-private fun TvMeta(song: Song, stage: State<Float>, ambient: Boolean, alpha: () -> Float) {
+private fun TvNowPlayingPill(song: Song, ambient: Boolean, fade: State<Float>, auto: Boolean, modifier: Modifier = Modifier) {
+    val shown by remember(fade) { derivedStateOf { fade.value > 0.001f } }
+    var awake by remember { mutableStateOf(true) }
+    LaunchedEffect(auto, ambient, song.key) {
+        awake = true
+        if (auto && ambient) {
+            delay(TvNowPlayingAutoMs)
+            awake = false
+        }
+    }
+    val wake = animateFloatAsState(if (awake) 1f else 0f, MaterialTheme.motionScheme.slowEffectsSpec(), label = "tvNowPlaying")
+    if (!shown) return
+    Row(
+        modifier
+            .graphicsLayer { alpha = fade.value * wake.value }
+            .widthIn(max = 380.dp)
+            .height(64.dp)
+            .clip(RoundedCornerShape(32.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f))
+            .padding(start = 8.dp, end = 22.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        CoverBox(url = song.cover, key = song.title, modifier = Modifier.size(48.dp), shape = CircleShape, fontSize = 20f)
+        Column(Modifier.weight(1f, fill = false)) {
+            Text(
+                song.title,
+                style = NowPlayingTitleStyle,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                song.artist,
+                style = NowPlayingArtistStyle,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/** 「正在播放」选「自动」时每次露多久，照 Folia 歌曲卡片的默认值。 */
+private const val TvNowPlayingAutoMs = 10_000L
+private val NowPlayingTitleStyle = TextStyle(fontSize = 18.sp, lineHeight = 22.sp, fontWeight = FontWeight.ExtraBold)
+private val NowPlayingArtistStyle = TextStyle(fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium)
+
+/**
+ * 歌名 34sp 粗体、歌手 20sp primary；环境模式缩到 30 / 19sp（图层缩放，过渡中不重新排版）。切歌时整块淡出淡入。
+ * [center]：环境模式里歌名歌手居中在封面下面（经典的封面一栏），两行随过渡从左对齐挪到居中，整块宽度取约束宽。
+ */
+@Composable
+private fun TvMeta(song: Song, stage: State<Float>, ambient: Boolean, alpha: () -> Float, center: Boolean = false) {
     val fade = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
     val titleStyle = MaterialTheme.typography.displaySmall.merge(TitleStyle)
     val artistStyle = MaterialTheme.typography.titleLarge.merge(ArtistStyle)
@@ -374,14 +461,17 @@ private fun TvMeta(song: Song, stage: State<Float>, ambient: Boolean, alpha: () 
             val titleScale = lerp(1f, TitleAmbientScale, p)
             val artistScale = lerp(1f, ArtistAmbientScale, p)
             val artistY = (title.height * titleScale + 4.dp.toPx()).roundToInt()
-            val width = max(title.width * titleScale, artist.width * artistScale).roundToInt()
+            val natural = max(title.width * titleScale, artist.width * artistScale).roundToInt()
+            val width = if (center && constraints.hasBoundedWidth) constraints.maxWidth else natural
+            // 居中时按过渡进度从左边挪到正中：退出环境模式时一路回到左对齐
+            fun shift(lineWidth: Float): Int = if (center) ((width - lineWidth) / 2f * p).roundToInt() else 0
             layout(width, artistY + (artist.height * artistScale).roundToInt()) {
-                title.placeWithLayer(0, 0) {
+                title.placeWithLayer(shift(title.width * titleScale), 0) {
                     scaleX = titleScale
                     scaleY = titleScale
                     transformOrigin = TransformOrigin(0f, 0f)
                 }
-                artist.placeWithLayer(0, artistY) {
+                artist.placeWithLayer(shift(artist.width * artistScale), artistY) {
                     scaleX = artistScale
                     scaleY = artistScale
                     transformOrigin = TransformOrigin(0f, 0f)
@@ -557,9 +647,12 @@ private fun TvNotice(notice: String, alpha: () -> Float) {
     }
 }
 
-/** 环境模式底部的细进度线（3dp）。只在环境模式（含淡入淡出途中）组合，进度只在绘制阶段读。 */
+/**
+ * 环境模式底部的细进度线（3dp）。只在环境模式（含淡入淡出途中）组合，进度只在绘制阶段读。
+ * [rounded] 是悬浮那一档（两头圆角）；贴底那一档全宽直线、没有圆角。
+ */
 @Composable
-private fun TvThinProgress(position: State<Long>, duration: Long, fade: State<Float>, live: Boolean = false) {
+private fun TvThinProgress(position: State<Long>, duration: Long, fade: State<Float>, live: Boolean = false, rounded: Boolean = true) {
     val shown by remember(fade) { derivedStateOf { fade.value > 0.001f } }
     if (!shown) return
     val track = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f)
@@ -569,7 +662,7 @@ private fun TvThinProgress(position: State<Long>, duration: Long, fade: State<Fl
             .fillMaxSize()
             .graphicsLayer { alpha = fade.value }
             .drawBehind {
-                val radius = CornerRadius(size.height / 2f)
+                val radius = if (rounded) CornerRadius(size.height / 2f) else CornerRadius.Zero
                 drawRoundRect(track, cornerRadius = radius)
                 val fraction = if (!live && duration > 0) (position.value.toFloat() / duration).coerceIn(0f, 1f) else 0f
                 drawRoundRect(fill, size = Size(size.width * fraction, size.height), cornerRadius = radius)
@@ -642,6 +735,8 @@ private val TvSeekHintBottom = (TvDp.DockBottom + TvDp.ThinHeight + TvDp.HintGap
 /**
  * 电视播放页的摆放：过渡进度 [stage]（0 控制条显示，1 环境模式）只在测量和摆放阶段读，逐帧不重组。
  * 封面按环境模式的大小测量一次，默认模式用图层缩小，过渡中不重新排版封面；歌词栏逐帧改高度（只重新测量列表）。
+ * [column] 不为 null 时环境模式按封面一栏摆（[coverColumn]）：封面飞到左半屏，歌名歌手挪到封面下面，歌词（或舞台的文字区）在右边。
+ * [nowPlaying]：左上放「正在播放」，舞台顶上和开时钟时一样让出那一条。
  */
 private class TvStagePolicy(
     private val stage: State<Float>,
@@ -650,6 +745,9 @@ private class TvStagePolicy(
     private val stageInsets: StageInsets,
     private val bottomChrome: PlayerBottomChrome,
     private val clockEnd: State<Dp>,
+    private val progressStyle: TvProgressStyle,
+    private val column: CoverColumnStyle?,
+    private val nowPlaying: Boolean,
 ) : MultiContentMeasurePolicy {
     override fun MeasureScope.measure(measurables: List<List<Measurable>>, constraints: Constraints): MeasureResult {
         val width = constraints.maxWidth
@@ -662,43 +760,68 @@ private class TvStagePolicy(
         // 控制条占的那一截（含它离底边的让位）；环境模式下控制条淡出，只剩细进度，仍按控制条让开，免得胶囊在唤醒前后跳一下
         bottomChrome.report(PlayerBottomChrome.Tv, height - dockTop)
         val pill = measurables[SlotPill].firstOrNull()?.measure(Constraints(maxWidth = width))
-        val frame = tvStageFrame(width.toFloat(), height.toFloat(), dockTop.toFloat(), (pill?.height ?: 0).toFloat(), clock, unit)
+        val flush = progressStyle != TvProgressStyle.Float
+        val frame = tvStageFrame(width.toFloat(), height.toFloat(), dockTop.toFloat(), (pill?.height ?: 0).toFloat(), clock, unit, flush)
+
+        // 环境模式的文字区（舞台安全区）：左右按封面左边距留边，顶上让开时钟或「正在播放」，底下让开细进度（贴底、隐藏时只留 32dp）
+        val edge = TvDp.CoverStart * unit
+        val stageTop = (if (clock || nowPlaying) TvDp.StageTopClock else TvDp.StageTop) * unit
+        val stageBottom = (if (flush) TvDp.StageBottomFlush else TvDp.StageBottom) * unit
+        val safe = Rect(edge, stageTop, width - edge, height - stageBottom)
+        val area = Rect(0f, stageTop, width.toFloat(), height - stageBottom)
 
         val coverSide = frame.coverAmbient.roundToInt()
         val cover = measurables[SlotCover].first().measure(Constraints.fixed(coverSide, coverSide))
-        val meta = measurables[SlotMeta].firstOrNull()?.measure(Constraints(maxWidth = frame.titleWidth(ambient).roundToInt().coerceAtLeast(0)))
+        // 封面一栏：歌名歌手先按栏宽量，再拿量到的高定封面大小和位置
+        val metaWidth = if (ambient && column != null) {
+            coverColumnMetaWidth(column, safe, area, width.toFloat(), unit, tv = true)
+        } else {
+            frame.titleWidth(ambient)
+        }
+        val meta = measurables[SlotMeta].firstOrNull()?.measure(Constraints(maxWidth = metaWidth.roundToInt().coerceAtLeast(0)))
+        val col = column?.let { coverColumn(it, safe, area, width.toFloat(), (meta?.height ?: 0).toFloat(), unit, tv = true) }
         val metaY = TvDp.MetaTop * unit
-        val textX = frame.textX(p)
-        val lyricsTop = frame.lyricsTop(p, metaY + (meta?.height ?: 0))
+        val textX = if (col != null) lerp(frame.textX(0f), col.text.left, p) else frame.textX(p)
+        val metaBottom = metaY + (meta?.height ?: 0)
+        val lyricsTop = if (col != null) lerp(frame.lyricsTop(0f, metaBottom), col.text.top, p) else frame.lyricsTop(p, metaBottom)
         val lyricsHeight = (frame.lyricsBottom(p) - lyricsTop).roundToInt().coerceAtLeast(0)
+        // 歌词栏宽只在进出环境模式时变一次（封面一栏时右边那一块更窄），过渡中不重新折行
+        val lyricsWidth = if (ambient && col != null) col.text.width else frame.lyricsWidth
         // 歌词行自带 8dp 横向内边距，整栏往左挪 8dp，字和歌名左对齐
         val rowPadding = (8 * unit).roundToInt()
         val lyrics = measurables[SlotLyrics].firstOrNull()
-            ?.measure(Constraints.fixed((frame.lyricsWidth.roundToInt() + rowPadding * 2).coerceAtLeast(0), lyricsHeight))
+            ?.measure(Constraints.fixed((lyricsWidth.roundToInt() + rowPadding * 2).coerceAtLeast(0), lyricsHeight))
         val notice = measurables[SlotNotice].firstOrNull()?.measure(Constraints(maxWidth = frame.lyricsWidth.roundToInt().coerceAtLeast(0)))
+        val thinHeight = (TvDp.ThinHeight * unit).roundToInt()
         val thin = measurables[SlotThin].firstOrNull()
-            ?.measure(Constraints.fixed((width - side * 2).coerceAtLeast(0), (TvDp.ThinHeight * unit).roundToInt()))
+            ?.measure(Constraints.fixed(if (flush) width else (width - side * 2).coerceAtLeast(0), thinHeight))
         val clockText = measurables[SlotClock].firstOrNull()?.measure(Constraints())
-        // 歌词动画舞台整屏：左右按封面左边距留边，顶上让开时钟，底下让开细进度
+        // 歌词动画舞台整屏；可用区是整屏（黑胶按半屏摆），要封面一栏时文字区从栏右边起
         val stagePlaceable = measurables[SlotStage].firstOrNull()?.let {
-            val edge = TvDp.CoverStart * unit
-            val top = (if (clock) TvDp.StageTopClock else TvDp.StageTop) * unit
-            stageInsets.set(top = top, bottom = TvDp.StageBottom * unit, start = edge, end = edge)
+            stageInsets.set(top = stageTop, bottom = stageBottom, start = col?.text?.left ?: edge, end = edge)
+            stageInsets.setArea(0f, 0f)
             it.measure(Constraints.fixed(width, height))
         }
 
         return layout(width, height) {
-            val coverScale = frame.coverSize(p) / coverSide.coerceAtLeast(1)
-            cover.placeWithLayer((TvDp.CoverStart * unit).roundToInt(), frame.coverY(p).roundToInt()) {
+            val coverSize = if (col != null) lerp(frame.coverDefault, col.cover.width, p) else frame.coverSize(p)
+            val coverX = if (col != null) lerp(edge, col.cover.left, p) else edge
+            val coverY = if (col != null) lerp(TvDp.CoverTop * unit, col.cover.top, p) else frame.coverY(p)
+            val coverScale = coverSize / coverSide.coerceAtLeast(1)
+            cover.placeWithLayer(coverX.roundToInt(), coverY.roundToInt()) {
                 scaleX = coverScale
                 scaleY = coverScale
                 transformOrigin = TransformOrigin(0f, 0f)
             }
-            meta?.place(textX.roundToInt(), metaY.roundToInt())
+            if (col != null) {
+                meta?.place(lerp(frame.textX(0f), col.metaX, p).roundToInt(), lerp(metaY, col.metaY, p).roundToInt())
+            } else {
+                meta?.place(textX.roundToInt(), metaY.roundToInt())
+            }
             pill?.place((TvDp.CoverStart * unit).roundToInt(), frame.pillY.roundToInt())
             stagePlaceable?.place(0, 0)
             lyrics?.place(textX.roundToInt() - rowPadding, lyricsTop.roundToInt())
-            thin?.place(side, height - (TvDp.DockBottom * unit).roundToInt())
+            if (flush) thin?.place(0, height - thinHeight) else thin?.place(side, height - (TvDp.DockBottom * unit).roundToInt())
             val clockRight = maxOf(TvDp.ClockEnd * unit, clockEnd.value.toPx())
             clockText?.place(width - clockRight.roundToInt() - clockText.width, (TvDp.ClockTop * unit).roundToInt())
             notice?.place(frame.textX(0f).roundToInt(), dockTop - (TvDp.NoticeGap * unit).roundToInt() - notice.height)
@@ -746,7 +869,15 @@ internal class TvStageFrame(
 /**
  * 纯函数，便于测试：[width] × [height] 是屏幕，[dockTop] 是控制条顶边，[pillHeight] 是音源胶囊高度，[unit] 是每 dp 的像素数。
  */
-internal fun tvStageFrame(width: Float, height: Float, dockTop: Float, pillHeight: Float, clock: Boolean, unit: Float): TvStageFrame {
+internal fun tvStageFrame(
+    width: Float,
+    height: Float,
+    dockTop: Float,
+    pillHeight: Float,
+    clock: Boolean,
+    unit: Float,
+    flush: Boolean = false,
+): TvStageFrame {
     val room = dockTop - TvDp.PillDockGap * unit - pillHeight - TvDp.PillGap * unit - TvDp.CoverTop * unit
     val coverDefault = room.coerceIn(TvDp.CoverMin * unit, TvDp.CoverMax * unit)
     val coverAmbient = coverDefault + TvDp.CoverGrow * unit
@@ -761,7 +892,8 @@ internal fun tvStageFrame(width: Float, height: Float, dockTop: Float, pillHeigh
         titleDefaultWidth = (width - textDefault - TvDp.TitleEnd * unit).coerceAtLeast(0f),
         titleAmbientWidth = (width - textAmbient - titleAmbientEnd * unit).coerceAtLeast(0f),
         lyricsDefaultBottom = dockTop - TvDp.LyricsDockGap * unit,
-        lyricsAmbientBottom = height - TvDp.LyricsAmbientBottom * unit,
+        // 细进度贴底或隐藏时底下少一条横带，歌词往下多排 24dp
+        lyricsAmbientBottom = height - (if (flush) TvDp.LyricsAmbientBottomFlush else TvDp.LyricsAmbientBottom) * unit,
         unit = unit,
     )
 }
@@ -786,6 +918,7 @@ internal object TvDp {
     const val LyricsEnd = 60f
     const val LyricsDockGap = 12f
     const val LyricsAmbientBottom = 42f
+    const val LyricsAmbientBottomFlush = 18f
     const val PillGap = 20f
     const val PillDockGap = 16f
     const val NoticeGap = 10f
@@ -799,6 +932,13 @@ internal object TvDp {
     const val StageTop = 48f
     const val StageTopClock = 104f
     const val StageBottom = 56f
+
+    /** 细进度贴底或隐藏时舞台底边只留 32dp。 */
+    const val StageBottomFlush = 32f
+
+    /** 「正在播放」胶囊的左上角：左边和时钟右边对称，顶边比时钟高 4dp（胶囊 64dp 高，和时钟两行对齐）。 */
+    const val NowPlayingStart = 56f
+    const val NowPlayingTop = 36f
 }
 
 private const val SlotCover = 0

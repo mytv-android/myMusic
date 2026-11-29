@@ -96,6 +96,7 @@ import kotlin.math.sqrt
  * - 旋转：播放时外轮廓 40 秒一圈（没有封面图时转的是首字占位的轮廓），画面本身保持正向；暂停时停下并随形变转回正向。
  *   减少动画时不转、形变直接切换。电视上旋转和背景共用 30 帧节拍（[TvFrameGate]）。
  * - [collapsed]：收成圆形（手机歌词页左上角的小封面），光晕淡出，手势和读屏描述交给调用方。
+ * - [squared]：固定成圆角方形、不转（Rush、AMLL 宽屏封面一栏的样子），播放和暂停一样。
  * - 跟拍（[pulse]）：封面弹一下、光晕亮一下并放大一点，封面轮廓往外散开同形状的光环（画在光晕后面）。
  *
  * 形变和旋转都只在绘制阶段读：遮罩路径按 Morph 进度缓存，旋转是画布变换，逐帧不触发重组和布局。
@@ -117,6 +118,7 @@ fun CoverStage(
     modifier: Modifier = Modifier,
     pulse: BackdropPulse? = null,
     collapsed: Boolean = false,
+    squared: Boolean = false,
     halo: Boolean = true,
     transitionAnimation: CrossfadeAnimation = CrossfadeAnimation.Off,
     onSkip: ((Int) -> Unit)? = null,
@@ -129,7 +131,7 @@ fun CoverStage(
     val songShape = remember(shapeChoice, trackKey) { NowPlayingShape.resolve(shapeChoice, trackKey) }
     val target = when {
         collapsed -> CollapsedPolygon
-        !playing -> PausedPolygon
+        squared || !playing -> PausedPolygon
         else -> coverPolygon(songShape)
     }
     // 打开播放页时从圆角方形（迷你播放器的样子）形变到当前形状，和共享封面的飞入同时进行
@@ -146,7 +148,7 @@ fun CoverStage(
         }
         stage.morphTo(target, spec)
     }
-    val spin = !collapsed && ambientSpinEnabled(playing, reduceMotion)
+    val spin = !collapsed && !squared && ambientSpinEnabled(playing, reduceMotion)
     val tv = LocalAppWindow.current.isTv
     LaunchedEffect(stage, spin, reduceMotion, tv) {
         when {

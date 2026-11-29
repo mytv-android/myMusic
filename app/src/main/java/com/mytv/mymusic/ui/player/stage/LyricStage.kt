@@ -129,6 +129,10 @@ internal fun LyricStage(
         modifier.layout { measurable, constraints ->
             adjusted.set(insets.top + tagReserve.value.toPx(), insets.bottom, insets.start, max(insets.end, coverEndPx.value.toPx()))
             adjusted.setOuter(insets.outerTop, insets.outerBottom)
+            // 面板盖住的那一截也不算可用区：黑胶按可用区分两半，面板开着时唱片和歌词一起往左收
+            val areaEnd = if (insets.areaEnd >= 0f) max(insets.areaEnd, coverEndPx.value.toPx()) else -1f
+            adjusted.setArea(insets.areaStart, areaEnd)
+            adjusted.coverSlot = insets.coverSlot
             val placeable = measurable.measure(constraints)
             layout(placeable.width, placeable.height) { placeable.place(0, 0) }
         },

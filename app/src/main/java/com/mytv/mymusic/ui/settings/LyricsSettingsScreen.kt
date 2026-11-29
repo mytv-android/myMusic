@@ -65,6 +65,8 @@ import com.mytv.mymusic.data.MiniPlayerTarget
 import com.mytv.mymusic.data.RHYTHM_OFFSET_MAX_MS
 import com.mytv.mymusic.data.RhythmIntensity
 import com.mytv.mymusic.data.TabletopTop
+import com.mytv.mymusic.data.TvNowPlaying
+import com.mytv.mymusic.data.TvProgressStyle
 import com.mytv.mymusic.lyricon.LyriconSubscriptionState
 import com.mytv.mymusic.overlay.FloatingLyricsService
 import com.mytv.mymusic.ui.MusicActions
@@ -102,6 +104,20 @@ internal val RhythmIntensity.label: String
         RhythmIntensity.Soft -> "柔和"
         RhythmIntensity.Standard -> "标准"
         RhythmIntensity.Strong -> "强烈"
+    }
+
+internal val TvProgressStyle.label: String
+    get() = when (this) {
+        TvProgressStyle.Flush -> "贴底"
+        TvProgressStyle.Float -> "悬浮"
+        TvProgressStyle.Hidden -> "隐藏"
+    }
+
+internal val TvNowPlaying.label: String
+    get() = when (this) {
+        TvNowPlaying.Always -> "一直"
+        TvNowPlaying.Auto -> "自动"
+        TvNowPlaying.Never -> "不显示"
     }
 
 internal val TabletopTop.label: String
@@ -489,8 +505,28 @@ internal fun LyricsSettingsScreen(
                     checked = state.tvAmbientClock,
                     onCheckedChange = actions::setTvAmbientClock,
                     index = 0,
-                    count = 2,
+                    count = 1,
                     summary = "空闲 4 秒进入环境模式后，右上角显示时间（跟随系统 12/24 小时制）",
+                )
+            }
+            item(key = "tvProgressHead", contentType = "sectionHeader") { SectionLabel("环境模式进度条") }
+            item(key = "tvProgress", contentType = "toggleGroup") {
+                ConnectedToggleGroup(
+                    options = TvProgressStyle.entries,
+                    selected = state.tvProgressStyle,
+                    onSelect = actions::setTvProgressStyle,
+                    label = { it.label },
+                    modifier = Modifier.widthIn(max = 480.dp).fillMaxWidth(),
+                )
+            }
+            item(key = "tvNowPlayingHead", contentType = "sectionHeader") { SectionLabel("环境模式「正在播放」") }
+            item(key = "tvNowPlaying", contentType = "toggleGroup") {
+                ConnectedToggleGroup(
+                    options = TvNowPlaying.entries,
+                    selected = state.tvNowPlaying,
+                    onSelect = actions::setTvNowPlaying,
+                    label = { it.label },
+                    modifier = Modifier.widthIn(max = 480.dp).fillMaxWidth(),
                 )
             }
             item(key = "keepScreenOn", contentType = "switch") {
@@ -498,8 +534,8 @@ internal fun LyricsSettingsScreen(
                     title = "播放时阻止屏保",
                     checked = state.keepScreenOn,
                     onCheckedChange = actions::setKeepScreenOn,
-                    index = 1,
-                    count = 2,
+                    index = 0,
+                    count = 1,
                     summary = "播放期间屏幕保持常亮，系统屏保不再启动；OLED 屏幕有烧屏风险，息屏听歌、离开应用都不受影响",
                 )
             }
@@ -511,8 +547,8 @@ internal fun LyricsSettingsScreen(
                     title = "后台播放",
                     checked = state.tvBackgroundPlay,
                     onCheckedChange = actions::setTvBackgroundPlay,
-                    index = 2,
-                    count = 3,
+                    index = 0,
+                    count = 1,
                     summary = "离开应用后音乐不中断：按 Home、切到别的应用、退出应用都接着放，和手机上一样",
                 )
             }

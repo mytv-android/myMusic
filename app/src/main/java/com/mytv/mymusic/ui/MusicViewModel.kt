@@ -78,6 +78,8 @@ import com.mytv.mymusic.data.CoverShapeChoice
 import com.mytv.mymusic.data.LyricsBackgroundMode
 import com.mytv.mymusic.data.RhythmIntensity
 import com.mytv.mymusic.data.TabletopTop
+import com.mytv.mymusic.data.TvNowPlaying
+import com.mytv.mymusic.data.TvProgressStyle
 import com.mytv.mymusic.data.ListeningMode
 import com.mytv.mymusic.data.MiniPlayerTarget
 import com.mytv.mymusic.data.Playlist
@@ -296,6 +298,8 @@ data class MusicUiState(
     val coverShape: CoverShapeChoice = CoverShapeChoice.Random,
     val tvAmbientClock: Boolean = true,
     val tabletopTop: TabletopTop = TabletopTop.Lyrics,
+    val tvProgressStyle: TvProgressStyle = TvProgressStyle.Flush,
+    val tvNowPlaying: TvNowPlaying = TvNowPlaying.Always,
     /** 电视播放时保持屏幕常亮，阻止系统屏保；默认关，见 AppSettings.keepScreenOn。 */
     val keepScreenOn: Boolean = false,
     /** 电视上离开应用后继续播放（后台播放）；默认关，见 AppSettings.tvBackgroundPlay。 */
@@ -692,6 +696,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             coverShape = settings.coverShape,
             tvAmbientClock = settings.tvAmbientClock,
             tabletopTop = settings.tabletopTop,
+            tvProgressStyle = settings.tvProgressStyle,
+            tvNowPlaying = settings.tvNowPlaying,
             keepScreenOn = settings.keepScreenOn,
             tvBackgroundPlay = settings.tvBackgroundPlay,
             rhythmOffsetMs = settings.rhythmOffsetMs,
@@ -6878,6 +6884,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     fun setCoverShape(value: CoverShapeChoice) = viewModelScope.launch { app.settings.coverShape(value) }
     fun setTvAmbientClock(value: Boolean) = viewModelScope.launch { app.settings.tvAmbientClock(value) }
     fun setTabletopTop(value: TabletopTop) = viewModelScope.launch { app.settings.tabletopTop(value) }
+    fun setTvProgressStyle(value: TvProgressStyle) = viewModelScope.launch { app.settings.tvProgressStyle(value) }
+    fun setTvNowPlaying(value: TvNowPlaying) = viewModelScope.launch { app.settings.tvNowPlaying(value) }
     fun setKeepScreenOn(value: Boolean) = viewModelScope.launch { app.settings.keepScreenOn(value) }
     fun setTvBackgroundPlay(value: Boolean) = viewModelScope.launch { app.settings.tvBackgroundPlay(value) }
     fun setRhythmOffset(value: Int) = viewModelScope.launch { app.settings.rhythmOffsetMs(value) }

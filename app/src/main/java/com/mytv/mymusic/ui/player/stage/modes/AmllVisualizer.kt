@@ -36,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import com.mytv.mymusic.ui.player.BackdropScrimLayer
+import com.mytv.mymusic.ui.player.stage.CoverColumnStyle
 import com.mytv.mymusic.ui.player.stage.LocalStageBackdrop
 import com.mytv.mymusic.ui.player.stage.LyricSetting
 import com.mytv.mymusic.ui.player.stage.LyricStageContext
@@ -60,6 +61,9 @@ object AmllVisualizer : LyricVisualizer {
     override val hostBackground = false
     override val hostSubtitles = false
     override val interactive = true
+
+    /** 宽屏照 Apple Music 横屏：左边圆角封面，歌名歌手和封面左边对齐（宿主摆），歌词在右边。 */
+    override val coverColumn = CoverColumnStyle.Apple
 
     /** 景深模糊的默认值随设备（电视、低内存、Android 12 以下默认关），两份表各建一次，设置值的表身份不变。 */
     override val settings: List<LyricSetting>

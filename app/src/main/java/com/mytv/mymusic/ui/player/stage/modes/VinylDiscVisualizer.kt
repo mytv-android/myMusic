@@ -80,7 +80,7 @@ import android.graphics.Paint as NativePaint
 import android.graphics.Path as NativePath
 
 /**
- * 黑胶唱片（vinyl-disc 1.7.10，作者 pomepii，MIT）：仿 QQ 音乐、网易云的黑胶播放页。数值、配色照原模组。
+ * 黑胶唱片（vinyl-disc 1.8.0，作者 pomepii，MIT）：仿 QQ 音乐、网易云的黑胶播放页。数值、配色照原模组。
  *
  * - 唱片：深灰径向渐变的盘面、每 4dp 一道 1dp 的细纹、碟心是封面（占直径 60%，外圈一道黑边一道淡白边），
  *   盘面上一道固定不转的光泽（从 205° 起的锥形渐变，46°、214° 两处亮），背后一圈封面主色（或主题色）的弥散光晕和一片落地阴影。
@@ -91,9 +91,11 @@ import android.graphics.Path as NativePath
  *   横屏顶上还有歌名、歌手。换句时当前句从下面 0.35em 处淡入。句间、空行保持上一句；“歌名 - 歌手”这种元数据行跳过。
  *
  * 移植取舍：
- * - 横屏照原模组左右排：唱片直径取安全区高度 × 唱片大小（最多宽度的 42%、最少 64dp），两边各留 15% 宽、中间隔 3%；
- *   唱片在左时把唱臂抬起后伸出的那一截加进间隔，免得压到歌词。竖屏改成唱片在上、歌词在下（唱片大小按宽度算，最多宽 80%、高 46%），
- *   省掉歌名行（顶栏已经有），前后句放不下就从最远的开始省。唱片、唱臂、歌词都在安全区里，光晕和阴影是背景可以出界。
+ * - 横屏左右排，但不照原模组两边各留 15%：唱片放在可用区（电视整屏、平板专注栏右边那一块）自己那半边的正中，
+ *   唱片大小只改直径、不挪圆心（直径取安全区高度 × 唱片大小，最少 64dp，横向不超过半边减两边留白）；歌词从中线 ± 24dp 起，
+ *   唱片在左时再让过唱臂抬起后伸出的那一截。书本姿态唱片放在宿主给的左页位置（[com.mytv.mymusic.ui.player.stage.StageInsets.coverSlot]），歌词占整个右页。
+ *   竖屏改成唱片在上、歌词在下（唱片大小按宽度算，最多宽 80%、高 46%），省掉歌名行（顶栏已经有），前后句放不下就从最远的开始省。
+ *   唱臂、歌词在安全区里，光晕和阴影是背景可以出界。
  * - 盘面和纹路在缓存块里画进一张位图，唱臂（含投影）用软件画布画进另一张位图，投影是 extractAlpha + BlurMaskFilter，
  *   和原模组的 feDropShadow 一样；每帧只改碟心那一层的旋转角（图层属性，不重画），唱臂只在抬落的弹簧动画期间重画。
  * - 原模组盘面的白色描边（rim）用的是 farthest-corner 尺寸的径向渐变，落在唱片外面被裁掉了，实际看不见，这里不画；
@@ -108,7 +110,8 @@ import android.graphics.Path as NativePath
 object VinylDiscVisualizer : LyricVisualizer {
     override val id = "vinyl"
     override val label = "黑胶唱片"
-    override val origin = ModOrigin("vinyl-disc", "1.7.10", "pomepii", "MIT")
+    override val origin = ModOrigin("vinyl-disc", "1.8.0", "pomepii", "MIT")
+    override val drawsCover = true
     override val order = 50
     override val hostBackground = true
     override val hostSubtitles = false
@@ -170,8 +173,11 @@ private class VinylConfig(settings: SettingValues) {
         showArm = showArm,
         minDisc = with(density) { MIN_DISC.toPx() },
         tv = ctx.display.tv,
-        stageWidth = size.width,
+        area = ctx.display.area(size),
+        edge = with(density) { (if (ctx.display.tv) TV_EDGE else WIDE_EDGE).toPx() },
+        gutter = with(density) { TEXT_GUTTER.toPx() },
         stageHeight = size.height,
+        slot = ctx.display.insets.coverSlot,
     )
 }
 
@@ -465,10 +471,12 @@ internal fun vinylAngle(seconds: Float, spinSeconds: Float): Float {
 internal class VinylGeometry(val disc: Rect, val text: Rect, val header: Boolean)
 
 /**
- * 唱片和歌词区，都在安全区 [safe] 里。
- * - 横屏：直径 = 高 × [discSize]，最多宽的 42%、最少 [minDisc]，唱臂支点（直径的 12.5%）露在唱片上面也不出安全区；
- *   两边各留 15% 宽，唱片和歌词隔 3% 宽，唱片在左时再让出唱臂抬起后伸出的那一截；唱片竖向居中。
- *   电视上唱片直接以所在半屏的几何中心为圆心；只有面板挤占空间时才收进剩余安全区。
+ * 唱片和歌词区（px）。
+ * - 横屏：唱片在可用区 [area]（电视整屏、平板专注栏右边那一块；没给时就是安全区）自己那半边的正中，圆心在 25%（在右时 75%），
+ *   唱片大小怎么调圆心都不动。直径 = 文字区高 × [discSize]，宽不超过半边减两倍 [edge]（再除以唱臂抬起后伸出的 1.12），
+ *   唱臂支点（直径的 12.5%）露在唱片上面也不出安全区。电视竖向以屏幕中线为圆心，放不下才往安全区里收。
+ *   歌词从可用区中线 ± [gutter] 起，唱片在左时再让过唱臂抬起后伸出的那一截；顶上排歌名歌手。
+ * - [slot]（书本姿态左页）：唱片放进这块地方，顶边让出唱臂支点；歌词占整个安全区，不排歌名（宿主在唱片下面排）。
  * - 竖屏：直径 = 宽 × [discSize]，最多宽 80%、高 46%；唱片水平居中贴顶，歌词区在下面，左右各留 8%。
  */
 internal fun vinylGeometry(
@@ -479,31 +487,43 @@ internal fun vinylGeometry(
     showArm: Boolean,
     minDisc: Float,
     tv: Boolean = false,
-    stageWidth: Float = safe.right,
+    area: Rect = safe,
+    edge: Float = 0f,
+    gutter: Float = 0f,
     stageHeight: Float = safe.bottom,
+    slot: Rect? = null,
 ): VinylGeometry {
     val w = safe.width
     val h = safe.height
     val reach = if (showArm) ARM_REACH_TOP else 0f
+    if (slot != null) {
+        val d = min(slot.width, slot.height / (1f + reach)).coerceAtLeast(0f)
+        val top = slot.top + reach * d
+        val disc = Rect(slot.center.x - d / 2f, top, slot.center.x + d / 2f, top + d)
+        return VinylGeometry(disc, safe, header = false)
+    }
     if (wide) {
-        val d = min(h * discSize, w * 0.42f).coerceAtLeast(minDisc).coerceAtMost(h / (1f + reach)).coerceAtLeast(0f)
-        val gap = w * 0.03f + if (discLeft && showArm) d * ARM_OVERHANG else 0f
-        val minCenter = safe.left + w * 0.04f + d / 2f
-        val maxCenter = safe.right - w * 0.04f - d / 2f
-        val halfCenter = stageWidth * (if (discLeft) 0.25f else 0.75f)
-        val tvCenter = if (minCenter <= maxCenter) halfCenter.coerceIn(minCenter, maxCenter) else safe.center.x
-        val pad = if (tv) {
-            if (discLeft) tvCenter - d / 2f - safe.left else safe.right - tvCenter - d / 2f
+        val overhang = if (showArm) ARM_OVERHANG else 0f
+        val half = area.width / 2f
+        val d = min(h * discSize, (half - 2f * edge) / (1f + overhang))
+            .coerceAtLeast(minDisc)
+            .coerceAtMost(h / (1f + reach))
+            .coerceAtLeast(0f)
+        val cx = area.left + area.width * (if (discLeft) 0.25f else 0.75f)
+        val lowest = safe.top + reach * d + d / 2f
+        val cy = if (tv) {
+            (stageHeight / 2f).coerceIn(lowest, max(lowest, safe.bottom - d / 2f))
         } else {
-            w * 0.15f
+            max(safe.center.y, lowest)
         }
-        val cy = if (tv) stageHeight / 2f else max(safe.center.y, safe.top + reach * d + d / 2f)
-        val discX = if (discLeft) safe.left + pad else safe.right - pad - d
-        val disc = Rect(discX, cy - d / 2f, discX + d, cy + d / 2f)
+        val disc = Rect(cx - d / 2f, cy - d / 2f, cx + d / 2f, cy + d / 2f)
+        val mid = area.center.x
         val text = if (discLeft) {
-            Rect(disc.right + gap, safe.top, max(disc.right + gap, safe.right - pad), safe.bottom)
+            val left = min(safe.right, max(max(safe.left, mid + gutter), disc.right + d * overhang + gutter))
+            Rect(left, safe.top, safe.right, safe.bottom)
         } else {
-            Rect(safe.left + pad, safe.top, max(safe.left + pad, disc.left - gap), safe.bottom)
+            val right = max(safe.left, min(min(safe.right, mid - gutter), disc.left - gutter))
+            Rect(safe.left, safe.top, right, safe.bottom)
         }
         return VinylGeometry(disc, text, header = true)
     }
@@ -881,6 +901,13 @@ internal fun vinylWordScale(ms: Long, startMs: Long, endMs: Long): Float {
 // ---------------------------------------------------------------------------------------------
 
 private val MIN_DISC = 64.dp
+
+/** 横屏唱片离可用区左右边至少这么远：电视按屏幕安全边，其余 16dp。 */
+private val TV_EDGE = 48.dp
+private val WIDE_EDGE = 16.dp
+
+/** 横屏歌词离可用区中线的距离。 */
+private val TEXT_GUTTER = 24.dp
 private const val LABEL_RATIO = 0.6f
 private const val SQRT2 = 1.4142135f
 private val GROOVE_SPACING = 4.dp

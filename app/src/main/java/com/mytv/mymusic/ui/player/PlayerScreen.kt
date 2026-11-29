@@ -450,6 +450,8 @@ fun PlayerScreen(
                     coverShape = state.coverShape,
                     transitionAnimation = state.crossfadeAnimation,
                     ambientClock = state.tvAmbientClock,
+                    progressStyle = state.tvProgressStyle,
+                    nowPlaying = state.tvNowPlaying,
                     seekHint = seekHint,
                     addedToPlaylist = addedToPlaylist,
                     playlistSheetOpen = playlistSong != null,

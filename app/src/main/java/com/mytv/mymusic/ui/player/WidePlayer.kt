@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -77,6 +78,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
@@ -96,6 +98,9 @@ import com.mytv.mymusic.ui.components.WavySeekBar
 import com.mytv.mymusic.ui.player.stage.LyricStage
 import com.mytv.mymusic.ui.player.stage.StageBinding
 import com.mytv.mymusic.ui.player.stage.StageInsets
+import com.mytv.mymusic.ui.player.stage.CoverColumnStyle
+import com.mytv.mymusic.ui.player.stage.coverColumn
+import com.mytv.mymusic.ui.player.stage.coverColumnMetaWidth
 import com.mytv.mymusic.ui.player.stage.ToolbarAnimationButton
 import com.mytv.mymusic.ui.components.tvFocusRing
 import com.mytv.mymusic.ui.theme.LocalAppearance
@@ -183,7 +188,14 @@ internal fun WidePlayer(
         }
         val full = estimate.full
         val stageInsets = remember { StageInsets() }
-        val policy = remember(move, focusTarget, estimate, split, stageInsets) { WideStagePolicy(move, focusTarget, estimate, split, stageInsets) }
+        // 专注歌词的封面放哪：书本姿态放左页（自己画封面的黑胶把左页那块让给唱片），
+        // 经典、Rush、AMLL 放在文字区左边的封面一栏，其余收成竖向工具栏顶上的小圆
+        val book = split != null
+        val column = if (book) null else if (stage.custom) stage.mode.coverColumn else CoverColumnStyle.Centered
+        val discSlot = book && stage.custom && stage.mode.drawsCover
+        val policy = remember(move, focusTarget, estimate, split, stageInsets, column, discSlot) {
+            WideStagePolicy(move, focusTarget, estimate, split, stageInsets, column, discSlot)
+        }
         Layout(
             contents = listOf<@Composable () -> Unit>(
                 {
@@ -245,10 +257,15 @@ internal fun WidePlayer(
                 },
                 {
                     if (showFocus) {
-                        FocusHeader(song, favorite, addedToPlaylist, actions, onAddToPlaylist, idle, !lyricsMode, focusChrome)
+                        // 封面一栏、书本左页已经写着歌名歌手，标题行只留两个按钮
+                        FocusHeader(song, favorite, addedToPlaylist, actions, onAddToPlaylist, idle, !lyricsMode, focusChrome, title = !book && column == null)
                     }
                 },
-                { if (showFocus) FocusDock(playing, actions, idle, !lyricsMode, focusChrome, onLyricsMode, onOpenQueue, stage.onOpenSheet) },
+                {
+                    if (showFocus && !book) {
+                        FocusDock(playing, actions, idle, !lyricsMode, focusChrome, onLyricsMode, onOpenQueue, stage.onOpenSheet, coverSpace = column == null)
+                    }
+                },
                 {
                     // 专注歌词换成了动画舞台时，歌词栏随过渡淡出，稳定后不再组合
                     if (!stage.custom || showDefault) {
@@ -276,10 +293,12 @@ internal fun WidePlayer(
                         playing = playing,
                         shapeChoice = coverShape,
                         pulse = pulse,
-                        collapsed = lyricsMode,
+                        collapsed = lyricsMode && !book && column == null,
+                        squared = lyricsMode && column?.squared == true,
                         transitionAnimation = transitionAnimation,
-                        onSkip = onSkip,
-                        onDoubleTap = onFavoriteBurst,
+                        // 专注歌词里封面（小圆、封面一栏、书本左页）只当“回到封面”按钮，横滑切歌和双击收藏只在默认布局
+                        onSkip = if (lyricsMode) null else onSkip,
+                        onDoubleTap = if (lyricsMode) null else onFavoriteBurst,
                         // 专注歌词里工具栏顶上的小圆就是“回到封面”按钮；图层缩放后点按范围也跟着缩到小圆
                         modifier = if (lyricsMode) {
                             Modifier
@@ -324,6 +343,14 @@ internal fun WidePlayer(
                             )
                         }
                     }
+                },
+                {
+                    // 封面一栏、书本左页封面下面的歌名歌手，跟专注歌词一起淡入；空闲时不淡出（和封面一样一直在）
+                    if (showFocus && (book || column != null)) ColumnMeta(song, centered = book || column?.centerMeta == true, alpha = focusAlpha)
+                },
+                {
+                    // 书本姿态左页底下一排：小号按钮组和工具栏（不再用竖向工具栏）
+                    if (showFocus && book) BookControls(playing, actions, idle, !lyricsMode, focusChrome, onLyricsMode, onOpenQueue, stage.onOpenSheet)
                 },
             ),
             modifier = Modifier.fillMaxSize(),
@@ -399,6 +426,7 @@ private fun WideMeta(
 /**
  * 专注歌词顶部的标题行：“歌名 · 歌手”，右端「加到歌单」和收藏两个 40dp 按钮（左边的竖向工具栏已经塞满，放不下）。
  * 空闲时整行和控件一起淡出、不接点按。行比文字高，摆放时按文字那一行的中线对齐（见 [WideStagePolicy]），歌词位置不变。
+ * [title] 为 false（封面一栏、书本左页已经有歌名）时只有两个按钮，摆在文字区右上角。
  */
 @Composable
 private fun FocusHeader(
@@ -410,17 +438,20 @@ private fun FocusHeader(
     idle: IdleState,
     blocked: Boolean,
     alpha: () -> Float,
+    title: Boolean = true,
 ) {
     WideGuard(idle, blocked, Modifier.graphicsLayer { this.alpha = alpha() }) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-                "${song.title} · ${song.artist}",
-                Modifier.weight(1f),
-                style = MaterialTheme.typography.titleMedium.merge(HeaderStyle),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            if (title) {
+                Text(
+                    "${song.title} · ${song.artist}",
+                    Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleMedium.merge(HeaderStyle),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             AddToPlaylistButton(addedToPlaylist, onAddToPlaylist, size = FocusHeaderButton)
             FavoriteToggle(song, favorite, actions, size = FocusHeaderButton, onLongClick = onAddToPlaylist)
         }
@@ -430,6 +461,7 @@ private fun FocusHeader(
 /**
  * 专注歌词左侧的竖向浮动工具栏：顶上空出 64dp 给小圆封面（封面节点由舞台飞到这里，整页只有一个封面），
  * 下面是上一首、72dp 播放键、下一首，分隔线后是选中的「歌词」（点了退出专注）和队列。空闲时整条淡出。
+ * [coverSpace] 为 false（封面飞到了封面一栏）时不留小圆那一格。
  */
 @Composable
 private fun FocusDock(
@@ -441,6 +473,7 @@ private fun FocusDock(
     onLyricsMode: (Boolean) -> Unit,
     onOpenQueue: () -> Unit,
     onOpenSheet: () -> Unit,
+    coverSpace: Boolean = true,
 ) {
     WideGuard(idle, blocked, Modifier.graphicsLayer { this.alpha = alpha() }) {
         VerticalFloatingToolbar(
@@ -458,11 +491,87 @@ private fun FocusDock(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(DockSpacing),
             ) {
-                Spacer(Modifier.size(DockCoverSize))
+                if (coverSpace) Spacer(Modifier.size(DockCoverSize))
                 DockSkipButton(Icons.Filled.SkipPrevious, "上一首") { actions.transport("previous") }
                 DockPlayButton(playing) { actions.transport("play") }
                 DockSkipButton(Icons.Filled.SkipNext, "下一首") { actions.transport("next") }
                 Box(Modifier.size(40.dp, 1.dp).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.2f)))
+                ToolbarLyricsButton(on = true, onToggle = onLyricsMode)
+                ToolbarAnimationButton(onOpenSheet)
+                ToolbarQueueButton(onOpenQueue)
+            }
+        }
+    }
+}
+
+/**
+ * 专注歌词里封面下面的歌名歌手：封面一栏（经典居中，Rush、AMLL 和封面左边对齐）、书本姿态左页（居中）；
+ * 桌面姿态上半屏的封面一栏也用它。
+ * 歌名最大 26sp 粗体、两行内放不下逐级缩到 18sp，歌手 17sp primary；切歌时淡出淡入。宽度由摆放策略定。
+ */
+@Composable
+internal fun ColumnMeta(song: Song, centered: Boolean, alpha: () -> Float) {
+    val fade = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+    val align = if (centered) TextAlign.Center else TextAlign.Start
+    AnimatedContent(
+        targetState = song,
+        modifier = Modifier.graphicsLayer { this.alpha = alpha() },
+        transitionSpec = { (fadeIn(fade) togetherWith fadeOut(fade)).using(null) },
+        contentKey = { it.key },
+        label = "columnMeta",
+    ) { shown ->
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start) {
+            Text(
+                shown.title,
+                style = ColumnTitleStyle,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = align,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                autoSize = TextAutoSize.StepBased(minFontSize = 18.sp, maxFontSize = 26.sp, stepSize = 2.sp),
+            )
+            Text(
+                shown.artist,
+                Modifier.padding(top = 4.dp),
+                style = ColumnArtistStyle,
+                color = MaterialTheme.colorScheme.primary,
+                textAlign = align,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/**
+ * 书本姿态专注歌词左页底下的控件：小号按钮组（上一首、播放、下一首）和工具栏（歌词、动画、队列），
+ * 一行放得下就并排，放不下按钮组在上、工具栏在下。空闲时一起淡出。
+ */
+@Composable
+private fun BookControls(
+    playing: Boolean,
+    actions: MusicActions,
+    idle: IdleState,
+    blocked: Boolean,
+    alpha: () -> Float,
+    onLyricsMode: (Boolean) -> Unit,
+    onOpenQueue: () -> Unit,
+    onOpenSheet: () -> Unit,
+) {
+    WideGuard(idle, blocked, Modifier.graphicsLayer { this.alpha = alpha() }) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            TransportButtonGroup(
+                playing = playing,
+                onPrevious = { actions.transport("previous") },
+                onPlayPause = { actions.transport("play") },
+                onNext = { actions.transport("next") },
+                size = TransportGroupSize.Compact,
+            )
+            PlayerToolbar(height = ToolbarHeight) {
                 ToolbarLyricsButton(on = true, onToggle = onLyricsMode)
                 ToolbarAnimationButton(onOpenSheet)
                 ToolbarQueueButton(onOpenQueue)
@@ -573,6 +682,8 @@ private fun wideEstimate(density: Density, width: Int, height: Int, split: FoldS
  * 歌词列表按目标模式的尺寸测量，位置在图层里从一种模式平移到另一种；封面以左上角为原点缩放平移到竖向工具栏的小圆处。
  * 过渡进度只在图层里读，切换模式只重新测量一次。专注歌词稳定后默认布局已移出组合，封面按上一次量到的高度推算起点。
  * [split] 是竖折痕切出的左右两页（本地像素），没有时为 null。
+ * 专注歌词里封面的去处：[columnStyle] 不为 null 时飞到文字区左边的封面一栏（[coverColumn]），书本姿态飞到左页（[bookLeftPage]，
+ * [discSlot] 时左页那块交给黑胶画唱片，封面淡出），否则缩到竖向工具栏顶上的小圆。
  */
 private class WideStagePolicy(
     private val move: State<Float>,
@@ -580,6 +691,8 @@ private class WideStagePolicy(
     private val estimate: WideEstimate,
     private val split: FoldSplit?,
     private val stageInsets: StageInsets,
+    private val columnStyle: CoverColumnStyle?,
+    private val discSlot: Boolean,
 ) : MultiContentMeasurePolicy {
     private var lastMeta = estimate.meta
     private var lastSeek = estimate.seek
@@ -638,22 +751,54 @@ private class WideStagePolicy(
         val miniX = frame.dockX + (dockWidth - DockCoverSize.toPx()) / 2f * frame.dockScale
         val miniY = frame.dockY + DockPadding.toPx() * frame.dockScale
 
-        // 歌词栏直接按目标模式的尺寸排版（只在切换时重排一次），位置在图层里随过渡平移
+        // 专注歌词那一栏（安全区）和可用区（竖向工具栏右边那一块，黑胶按它分两半）
+        val focusSafe = Rect(
+            frame.contentX.toFloat(),
+            frame.lyricsY.toFloat(),
+            (frame.contentX + frame.lyricsWidth).toFloat(),
+            (frame.lyricsY + frame.lyricsHeight).toFloat(),
+        )
+        val dockRight = frame.dockX + dockWidth * frame.dockScale
+        val focusArea = focusSafe.copy(left = minOf(dockRight, focusSafe.left))
+        // 封面下面的歌名歌手：先按栏宽（书本是左页宽减两边 24dp）量，再拿量到的高排封面
+        val bookMetaWidth = (cols.left - 48.dp.roundToPx()).coerceAtLeast(0)
+        val columnMetaWidth = when {
+            book -> bookMetaWidth
+            columnStyle != null -> coverColumnMetaWidth(columnStyle, focusSafe, focusArea, width.toFloat(), dp, tv = false).roundToInt()
+            else -> 0
+        }
+        val columnMeta = measurables[SlotColumnMeta].firstOrNull()?.measure(Constraints(minWidth = columnMetaWidth, maxWidth = columnMetaWidth))
+        val metaHeight = (columnMeta?.height ?: 0).toFloat()
+        val col = if (book) null else columnStyle?.let { coverColumn(it, focusSafe, focusArea, width.toFloat(), metaHeight, dp, tv = false) }
+        val controls = measurables[SlotBookControls].firstOrNull()?.measure(Constraints(maxWidth = bookMetaWidth))
+        val page = if (book) {
+            bookLeftPage(cols.left.toFloat(), height.toFloat(), dp, metaHeight, (controls?.height ?: estimate.group).toFloat(), discSlot)
+        } else {
+            null
+        }
+        // 封面在专注歌词里的落点
+        val focusCover = page?.cover ?: col?.cover ?: Rect(miniX, miniY, miniX + miniSize, miniY + miniSize)
+
+        // 歌词栏直接按目标模式的尺寸排版（只在切换时重排一次），位置在图层里随过渡平移；封面一栏时排在栏右边
+        val focusLyricsX = col?.text?.left?.roundToInt() ?: frame.contentX
+        val focusLyricsWidth = col?.text?.width?.roundToInt() ?: frame.lyricsWidth
         val lyricsTop = DefaultLyricsTop.roundToPx()
         val defaultLyricsHeight = (height - lyricsTop - DefaultLyricsBottom.roundToPx()).coerceAtLeast(0)
-        val lyricsX = if (focused) frame.contentX else cols.lyricsX
+        val lyricsX = if (focused) focusLyricsX else cols.lyricsX
         val lyricsY = if (focused) frame.lyricsY else lyricsTop
-        val lyricsWidth = if (focused) frame.lyricsWidth else cols.lyricsWidth
+        val lyricsWidth = if (focused) focusLyricsWidth else cols.lyricsWidth
         val lyricsHeight = if (focused) frame.lyricsHeight else defaultLyricsHeight
         val lyrics = measurables[SlotLyrics].firstOrNull()?.measure(Constraints.fixed(lyricsWidth, lyricsHeight))
-        // 动画舞台铺满窗口，安全区就是专注歌词那一栏
+        // 动画舞台铺满窗口，安全区就是专注歌词那一栏（封面一栏时从栏右边起）
         val stagePlaceable = measurables[SlotStage].firstOrNull()?.let {
             stageInsets.set(
                 top = frame.lyricsY.toFloat(),
                 bottom = (height - frame.lyricsY - frame.lyricsHeight).toFloat(),
-                start = frame.contentX.toFloat(),
+                start = focusLyricsX.toFloat(),
                 end = (width - frame.contentX - frame.lyricsWidth).toFloat(),
             )
+            if (book) stageInsets.setArea(-1f, -1f) else stageInsets.setArea(focusArea.left, width - focusArea.right)
+            stageInsets.coverSlot = page?.slot
             it.measure(Constraints.fixed(width, height))
         }
         val notice = measurables[SlotNotice].firstOrNull()?.measure(Constraints(maxWidth = lyricsWidth))
@@ -674,7 +819,7 @@ private class WideStagePolicy(
             stagePlaceable?.place(0, 0)
             lyrics?.placeWithLayer(lyricsX, lyricsY) {
                 val t = move.value
-                translationX = lerp(cols.lyricsX.toFloat(), frame.contentX.toFloat(), t) - lyricsX
+                translationX = lerp(cols.lyricsX.toFloat(), focusLyricsX.toFloat(), t) - lyricsX
                 translationY = lerp(lyricsTop.toFloat(), frame.lyricsY.toFloat(), t) - lyricsY
             }
             dock?.placeWithLayer(frame.dockX, frame.dockY) {
@@ -683,20 +828,32 @@ private class WideStagePolicy(
                 scaleY = frame.dockScale
                 translationX = -(1f - move.value) * slide
             }
-            // 标题行带 40dp 按钮，比文字高：按文字那一行（estimate.header）的中线放，歌词的位置不跟着变
-            header?.let { it.place(frame.contentX, (frame.headerY + (estimate.header - it.height) / 2).coerceAtLeast(0)) }
+            // 标题行带 40dp 按钮，比文字高：按文字那一行（estimate.header）的中线放，歌词的位置不跟着变。
+            // 只有按钮时（封面一栏、书本姿态）靠文字区右边
+            header?.let {
+                val x = if (book || columnStyle != null) frame.contentX + frame.lyricsWidth - it.width else frame.contentX
+                it.place(x, (frame.headerY + (estimate.header - it.height) / 2).coerceAtLeast(0))
+            }
             // 封面压在竖向工具栏上面，但在标题等默认控件下面：光晕画在封面边界外，不能盖住歌名
             val coverLeft = coverX.roundToInt()
             val coverTop = coverY.roundToInt()
             cover.placeWithLayer(coverLeft, coverTop) {
                 val t = move.value
                 transformOrigin = TransformOrigin(0f, 0f)
-                val scale = lerp(coverSize * s, miniSize, t) / coverSize.coerceAtLeast(1)
+                val scale = lerp(coverSize * s, focusCover.width, t) / coverSize.coerceAtLeast(1)
                 scaleX = scale
                 scaleY = scale
-                translationX = lerp(coverX, miniX, t) - coverLeft
-                translationY = lerp(coverY, miniY, t) - coverTop
+                translationX = lerp(coverX, focusCover.left, t) - coverLeft
+                translationY = lerp(coverY, focusCover.top, t) - coverTop
+                // 书本姿态选了黑胶：左页那块是唱片，封面随过渡淡出
+                if (page?.slot != null) alpha = 1f - t
             }
+            // 封面下面的歌名歌手、书本左页底下的控件
+            columnMeta?.let {
+                if (page != null) it.place((cols.left - it.width) / 2, page.metaY.roundToInt())
+                else if (col != null) it.place(col.metaX.roundToInt(), col.metaY.roundToInt())
+            }
+            if (page != null) controls?.let { it.place((cols.left - it.width) / 2, page.controlsY.roundToInt()) }
             var row = 1
             meta?.placeInStack(blockX, stack.tops[row])
             row++
@@ -866,6 +1023,30 @@ internal fun wideFocusFrame(
     return WideFocusFrame(dockX, dockY, dockScale, contentX, headerY, lyricsY, lyricsWidth, lyricsHeight)
 }
 
+/** [bookLeftPage] 的结果（px）：封面、歌名歌手顶边、控件顶边，以及给黑胶的位置（连唱臂支点露出的那截，没有时为 null）。 */
+internal class BookLeftPage(val cover: Rect, val metaY: Float, val controlsY: Float, val slot: Rect?)
+
+/**
+ * 书本姿态专注歌词的左页（宽 [page]，高 [height]，px）：底下离底边 28dp 放控件（高 [controlsHeight]），
+ * 上面封面加歌名歌手（高 [metaHeight]）一整块在剩下的高度里竖向居中。封面最大 280dp、左右各留 48dp；
+ * [disc]（黑胶）时这块是唱片，最大 300dp、左右各留 32dp，顶上再让出唱臂支点那 12.5%。
+ */
+internal fun bookLeftPage(page: Float, height: Float, dp: Float, metaHeight: Float, controlsHeight: Float, disc: Boolean): BookLeftPage {
+    val controlsY = height - BookBottom * dp - controlsHeight
+    val top = BookTop * dp
+    val room = controlsY - BookControlsGap * dp - top
+    val gap = BookMetaGap * dp
+    val headroom = if (disc) 1f + BookArmReach else 1f
+    val maxSide = if (disc) minOf(BookDiscMax * dp, page - 64 * dp) else minOf(BookCoverMax * dp, page - 96 * dp)
+    val side = minOf(maxSide, (room - gap - metaHeight) / headroom).coerceAtLeast(0f)
+    val blockTop = top + ((room - side * headroom - gap - metaHeight) / 2f).coerceAtLeast(0f)
+    val cx = page / 2f
+    val coverTop = blockTop + side * (headroom - 1f)
+    val cover = Rect(cx - side / 2f, coverTop, cx + side / 2f, coverTop + side)
+    val slot = if (disc) Rect(cover.left, blockTop, cover.right, cover.bottom) else null
+    return BookLeftPage(cover, cover.bottom + gap, controlsY, slot)
+}
+
 private fun IntArray.toPx(dp: Float): IntArray = IntArray(size) { (this[it] * dp).roundToInt() }
 
 private const val SlotClose = 0
@@ -881,6 +1062,19 @@ private const val SlotLyrics = 9
 private const val SlotNotice = 10
 private const val SlotCover = 11
 private const val SlotStage = 12
+private const val SlotColumnMeta = 13
+private const val SlotBookControls = 14
+
+// 书本姿态专注歌词左页（dp）：控件离底边、控件和上面一块的间距、顶边、封面和歌名的间距、封面 / 唱片最大边长
+private const val BookBottom = 28f
+private const val BookControlsGap = 24f
+private const val BookTop = 24f
+private const val BookMetaGap = 22f
+private const val BookCoverMax = 280f
+private const val BookDiscMax = 300f
+
+/** 黑胶唱臂支点露在唱片上面的比例，和 VinylDiscVisualizer 的 ARM_REACH_TOP 一致。 */
+private const val BookArmReach = 0.125f
 
 /** 平板专注歌词舞台的正文字号（sp）。 */
 private const val WIDE_STAGE_SP = 40f
@@ -923,3 +1117,5 @@ private val WideFoldMinPage = 240.dp
 private val TitleLineHeight = (34 * 1.18f).sp
 private val ArtistStyle = TextStyle(fontSize = 19.sp, lineHeight = 26.sp, fontWeight = FontWeight.Medium)
 private val HeaderStyle = TextStyle(fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold)
+private val ColumnTitleStyle = TextStyle(fontSize = 26.sp, lineHeight = 1.2.em, fontWeight = FontWeight.Black)
+private val ColumnArtistStyle = TextStyle(fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium)

@@ -8,6 +8,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
@@ -34,6 +35,7 @@ import com.mytv.mymusic.ui.LyricWord
 import com.mytv.mymusic.ui.ParsedLyrics
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.random.Random
 
@@ -93,6 +95,18 @@ interface LyricVisualizer {
 
     /** 没有同步歌词（纯音乐、电台）时也画；false 时宿主显示和经典一样的“这首歌没有歌词”。 */
     val drawsWithoutLyrics: Boolean get() = false
+
+    /**
+     * 模式自己画封面（黑胶的碟心就是封面）：电视环境模式不放「正在播放」胶囊；书本姿态左页不放宿主的封面，
+     * 那一块经 [StageInsets.coverSlot] 交给模式。
+     */
+    val drawsCover: Boolean get() = false
+
+    /**
+     * 宽屏（平板、横屏、桌面姿态上半屏、电视）时宿主在文字区左边放一栏封面：宿主的封面节点飞过去，歌名歌手排在封面下面，
+     * 整页还是只有一个封面；模式拿到的安全区已经扣掉这一栏，照常在 [StageDisplay.safeRect] 里排字。null 是不放。
+     */
+    val coverColumn: CoverColumnStyle? get() = null
 
     /**
      * 文字区（舞台扣掉安全区上下边）至少多高才放这个模式，不够时宿主退回经典列表。
@@ -686,6 +700,19 @@ class StageInsets {
     var outerTop by mutableFloatStateOf(0f)
     var outerBottom by mutableFloatStateOf(0f)
 
+    /**
+     * 可用区的左右边（px，离舞台左右边）：宿主控件以外、模式能拿来分左右两半的横向范围。电视是整屏（0），
+     * 平板专注歌词是竖向工具栏右边那一块；负数表示和安全区一样。按半屏摆东西的模式（黑胶）用，见 [StageDisplay.area]。
+     */
+    var areaStart by mutableFloatStateOf(-1f)
+    var areaEnd by mutableFloatStateOf(-1f)
+
+    /**
+     * 书本姿态左页留给 [LyricVisualizer.drawsCover] 模式的位置（舞台坐标，px）：宿主在那里不放封面，模式把自己的封面画进来。
+     * 没有时为 null。
+     */
+    var coverSlot by mutableStateOf<Rect?>(null)
+
     fun set(top: Float, bottom: Float, start: Float, end: Float) {
         this.top = top
         this.bottom = bottom
@@ -696,6 +723,11 @@ class StageInsets {
     fun setOuter(top: Float, bottom: Float) {
         outerTop = top
         outerBottom = bottom
+    }
+
+    fun setArea(start: Float, end: Float) {
+        areaStart = start
+        areaEnd = end
     }
 
     /** 尺寸为 [size] 的舞台上的安全区。 */
@@ -722,6 +754,14 @@ class StageDisplay(
     fun safeRect(size: Size): Rect {
         val rect = insets.rect(size)
         return if (reserveBottom > 0f) rect.copy(bottom = max(rect.top, rect.bottom - reserveBottom)) else rect
+    }
+
+    /** 可用区（见 [StageInsets.areaStart]）：横向按宿主给的范围，没给时和安全区一样；上下和安全区一样。 */
+    fun area(size: Size): Rect {
+        val safe = safeRect(size)
+        val left = if (insets.areaStart >= 0f) min(insets.areaStart, safe.left) else safe.left
+        val right = if (insets.areaEnd >= 0f) max(size.width - insets.areaEnd, safe.right) else safe.right
+        return safe.copy(left = left, right = right)
     }
 
     /** 电视上星星、年轮这类数量按六成画。 */

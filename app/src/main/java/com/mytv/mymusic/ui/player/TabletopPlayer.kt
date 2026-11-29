@@ -39,6 +39,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.layout.MeasureResult
@@ -73,6 +74,9 @@ import com.mytv.mymusic.ui.components.WavySeekBar
 import com.mytv.mymusic.ui.player.stage.LyricStage
 import com.mytv.mymusic.ui.player.stage.StageBinding
 import com.mytv.mymusic.ui.player.stage.StageInsets
+import com.mytv.mymusic.ui.player.stage.CoverColumnStyle
+import com.mytv.mymusic.ui.player.stage.coverColumn
+import com.mytv.mymusic.ui.player.stage.coverColumnMetaWidth
 import com.mytv.mymusic.ui.player.stage.ToolbarAnimationButton
 import java.util.Calendar
 import kotlin.math.roundToInt
@@ -254,7 +258,9 @@ private fun TabletopStage(
             // 舞台上下边（顶栏下沿、折痕上方）硬切很显眼，各渐隐 [TabletopStageFade]，文字区让出这两条带
             TabletopTop.Lyrics -> {
                 val insets = remember { StageInsets() }
-                LyricStage(
+                // 大折叠（宽 ≥ 600dp）上，经典、Rush、AMLL 在上半屏左边放封面一栏，歌词排在右边
+                val column = if (!wide) null else if (stage.custom) stage.mode.coverColumn else CoverColumnStyle.Centered
+                val lyricStage: @Composable (Modifier) -> Unit = { stageModifier -> LyricStage(
                     mode = stage.mode,
                     lyrics = stage.lyrics,
                     loading = lyricsLoading,
@@ -270,28 +276,50 @@ private fun TabletopStage(
                     coverEnd = stage.coverEnd,
                     modeFade = stage.modeFade,
                     // 上半屏放歌词时就是这台设备的全屏歌词：长按选句（歌词分享）
-                    modifier = Modifier.fillMaxSize().lyricPickGesture(LocalLyricPickProbe.current).layout { measurable, constraints ->
-                        val side = maxOf(24.dp.toPx(), (constraints.maxWidth - TabletopLyricsMaxWidth.toPx()) / 2f + 24.dp.toPx())
-                        val fade = TabletopStageFade.toPx()
-                        insets.set(top = fade, bottom = 8.dp.toPx() + fade, start = side, end = side)
-                        val placeable = measurable.measure(constraints)
-                        layout(placeable.width, placeable.height) { placeable.place(0, 0) }
-                    },
-                ) {
-                    // 经典照原样排，不用舞台的安全区
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                    modifier = stageModifier.lyricPickGesture(LocalLyricPickProbe.current),
+                ) { classicModifier ->
+                    if (column != null) {
+                        // 有封面一栏时经典也排在栏右边那块（舞台的安全区）
                         LyricsList(
                             lyrics,
                             active,
                             actions::seek,
-                            Modifier.widthIn(max = TabletopLyricsMaxWidth).padding(horizontal = 24.dp),
+                            classicModifier,
                             loading = lyricsLoading,
                             position = position,
                             playing = playing,
-                            sizing = if (wide) LyricsSizing.TabletFocus else LyricsSizing.Tablet,
+                            sizing = LyricsSizing.TabletFocus,
                             songKey = song.key,
                         )
+                    } else {
+                        // 经典照原样排，不用舞台的安全区
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                            LyricsList(
+                                lyrics,
+                                active,
+                                actions::seek,
+                                Modifier.widthIn(max = TabletopLyricsMaxWidth).padding(horizontal = 24.dp),
+                                loading = lyricsLoading,
+                                position = position,
+                                playing = playing,
+                                sizing = if (wide) LyricsSizing.TabletFocus else LyricsSizing.Tablet,
+                                songKey = song.key,
+                            )
+                        }
                     }
+                } }
+                if (column == null) {
+                    lyricStage(
+                        Modifier.fillMaxSize().layout { measurable, constraints ->
+                            val side = maxOf(24.dp.toPx(), (constraints.maxWidth - TabletopLyricsMaxWidth.toPx()) / 2f + 24.dp.toPx())
+                            val fade = TabletopStageFade.toPx()
+                            insets.set(top = fade, bottom = 8.dp.toPx() + fade, start = side, end = side)
+                            val placeable = measurable.measure(constraints)
+                            layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+                        },
+                    )
+                } else {
+                    TabletopColumn(song, playing, column, insets, pulse, coverShape, transitionAnimation, onSkip, onFavoriteBurst, lyricStage)
                 }
             }
             TabletopTop.Cover -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -311,6 +339,66 @@ private fun TabletopStage(
                 )
             }
             TabletopTop.Clock -> TabletopClock(song.title, Modifier.fillMaxSize().padding(horizontal = 24.dp))
+        }
+    }
+}
+
+/**
+ * 上半屏的封面一栏（[coverColumn]，矮文字区那一档）：左边形状封面（Rush、AMLL 是圆角方形）和歌名歌手，
+ * 右边是 [stage]，它的安全区在这里写：上下和不放封面栏时一样让出渐隐带，左边从栏右边起，文字区最宽 760dp。
+ */
+@Composable
+private fun TabletopColumn(
+    song: Song,
+    playing: Boolean,
+    column: CoverColumnStyle,
+    insets: StageInsets,
+    pulse: BackdropPulse,
+    coverShape: CoverShapeChoice,
+    transitionAnimation: CrossfadeAnimation,
+    onSkip: (Int) -> Unit,
+    onFavoriteBurst: () -> Unit,
+    stage: @Composable (Modifier) -> Unit,
+) {
+    Layout(
+        contents = listOf<@Composable () -> Unit>(
+            { stage(Modifier.fillMaxSize()) },
+            {
+                CoverStage(
+                    cover = song.cover,
+                    title = song.title,
+                    trackKey = song.key,
+                    playing = playing,
+                    shapeChoice = coverShape,
+                    pulse = pulse,
+                    squared = column.squared,
+                    transitionAnimation = transitionAnimation,
+                    onSkip = onSkip,
+                    onDoubleTap = onFavoriteBurst,
+                )
+            },
+            { ColumnMeta(song, centered = column.centerMeta, alpha = { 1f }) },
+        ),
+        modifier = Modifier.fillMaxSize(),
+    ) { (stageSlot, coverSlot, metaSlot), constraints ->
+        val width = constraints.maxWidth
+        val height = constraints.maxHeight
+        val side = 24.dp.toPx()
+        val fade = TabletopStageFade.toPx()
+        val bottom = 8.dp.toPx() + fade
+        val safe = Rect(side, fade, (width - side).coerceAtLeast(side), (height - bottom).coerceAtLeast(fade))
+        val metaWidth = coverColumnMetaWidth(column, safe, safe, width.toFloat(), density, tv = false, short = true).roundToInt().coerceAtLeast(0)
+        val meta = metaSlot.firstOrNull()?.measure(Constraints(minWidth = metaWidth, maxWidth = metaWidth))
+        val col = coverColumn(column, safe, safe, width.toFloat(), (meta?.height ?: 0).toFloat(), density, tv = false, short = true)
+        val end = maxOf(side, width - col.text.left - TabletopLyricsMaxWidth.toPx())
+        insets.set(top = fade, bottom = bottom, start = col.text.left, end = end)
+        val stagePlaceable = stageSlot.first().measure(Constraints.fixed(width, height))
+        val coverSide = col.cover.width.roundToInt().coerceAtLeast(0)
+        val cover = coverSlot.firstOrNull()?.measure(Constraints.fixed(coverSide, coverSide))
+        layout(width, height) {
+            stagePlaceable.place(0, 0)
+            cover?.place(col.cover.left.roundToInt(), col.cover.top.roundToInt())
+            meta?.place(col.metaX.roundToInt(), col.metaY.roundToInt())
         }
     }
 }
