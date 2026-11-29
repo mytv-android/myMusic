@@ -491,7 +491,8 @@ private fun AlbumArtCard(data: ShareCardData, look: ShareCardLook, images: Share
 
 @Composable
 private fun HypnoticCard(data: ShareCardData, look: ShareCardLook, images: ShareImages, modifier: Modifier) {
-    val shader = remember { if (Build.VERSION.SDK_INT >= 33) RushHypnoticShader.createOrNull() else null }
+    // 流光改成网格渐变后所有系统版本都能画，不再按 Android 13 分支
+    val shader = remember { RushHypnoticShader.createOrNull() }
     Box(modifier.clip(RoundedCornerShape(look.corner))) {
         Spacer(Modifier.matchParentSize().drawBehind { drawRushHypnoticStill(shader, look.hypnotic) })
         SpotifyBody(data, look, images)

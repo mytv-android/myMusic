@@ -3,6 +3,7 @@ package com.mytv.mymusic.ui.player.stage
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import com.mytv.mymusic.ui.LyricWord
+import com.mytv.mymusic.ui.player.stage.modes.DriftGlyph
 import com.mytv.mymusic.ui.player.stage.modes.DriftLine
 import com.mytv.mymusic.ui.player.stage.modes.DriftLook
 import com.mytv.mymusic.ui.player.stage.modes.DriftLyrics
@@ -151,10 +152,28 @@ class StardriftTest {
 
     @Test
     fun punctuationAndLatinFollowTheWhitelist() {
-        listOf("，", "。", "·", "…", "!", "?", "\"", "~").forEach { assertTrue(it, isStardriftPunct(it)) }
+        listOf("，", "。", "、", "…", "‥", "!", "?", "\"", "~").forEach { assertTrue(it, isStardriftPunct(it)) }
         listOf("字", "a", "★", "々").forEach { assertFalse(it, isStardriftPunct(it)) }
         listOf("a", "Z", "5").forEach { assertTrue(it, isStardriftLatin(it)) }
         listOf("字", "é", "あ", "，").forEach { assertFalse(it, isStardriftLatin(it)) }
+    }
+
+    @Test
+    fun interpunctIsShownSince139() {
+        // stardrift 1.39.0：间隔号 · ・（U+00B7 / U+30FB）不在屏蔽名单里，开着“屏蔽标点”也照常显示、亮圈；省略号 … 照旧屏蔽
+        for (dot in listOf("·", "・")) {
+            assertFalse(dot, isStardriftPunct(dot))
+            assertFalse(dot, DriftGlyph(Unit, dot, 0f, 1f, 0f, 0f).punct)
+        }
+        assertTrue(isStardriftPunct("…"))
+        assertTrue(DriftGlyph(Unit, "…", 0f, 1f, 0f, 0f).punct)
+        // 人名里的间隔号跟着字一起排进时间轴
+        val line = StageLine(
+            index = 0, startMs = 0, endMs = 3000, text = "艾·米",
+            words = listOf(LyricWord(0, 1000, "艾"), LyricWord(1000, 2000, "·"), LyricWord(2000, 3000, "米")),
+            translation = "", romanization = "",
+        )
+        assertEquals(listOf("艾", "·", "米"), stardriftTimings(line).map { it.char })
     }
 
     @Test

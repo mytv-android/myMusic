@@ -19,8 +19,12 @@
 // 的波形字节换成舞台的低 / 中 / 高频（0..1，按交互稿换算到原来的 0..128 刻度），不需要录音权限；
 // RuntimeShader 只建一次、每帧只更新 uniform（原版每次重组都新建）；弹簧在绘制阶段按舞台时钟积分，减少动画时背景停住。
 // 2026-11-18 myMusic 改动：流光着色器开放给歌词分享的「流光」卡画静止帧（drawRushHypnoticStill），对应 Rush 分享卡的 animated = false。
+// 2026-11-29 myMusic 改动：跟到 Rush 7.5.3（@546e72f）：流光从 AGSL 着色器换成 3×3 网格渐变（RushMesh.kt），在 CPU 上算进
+// 长边最多 160px 的小图再放大，所有 Android 版本都画（原版要 Android 14，不再退回上下渐变）；每秒最多重算 30 次，
+// 暂停时不算，减少动画时停在相位 0.17；分享卡的静止帧同一套。上面“两个 AGSL 着色器”现在只剩条纹那个。
 package com.mytv.mymusic.ui.player.stage.modes
 
+import android.graphics.Bitmap
 import android.graphics.RuntimeShader
 import android.os.Build
 import androidx.annotation.RequiresApi
@@ -29,6 +33,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -42,6 +47,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
@@ -52,6 +58,7 @@ import com.mytv.mymusic.ui.player.loadBackdropCover
 import com.mytv.mymusic.ui.player.stage.LyricStageContext
 import com.mytv.mymusic.ui.player.stage.StageAudio
 import com.mytv.mymusic.ui.player.stage.StageClock
+import kotlin.math.ceil
 import kotlin.math.exp
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
@@ -69,7 +76,7 @@ internal class RushBackgroundColors(
 internal fun RushBackground(ctx: LyricStageContext, look: RushLook, colors: RushBackgroundColors, modifier: Modifier) {
     when (look.background) {
         RUSH_BG_COVER -> RushCoverBackground(ctx.song.cover, colors.background, modifier)
-        RUSH_BG_HYPNOTIC -> RushHypnoticBackground(ctx.clock, colors, modifier)
+        RUSH_BG_HYPNOTIC -> RushHypnoticBackground(ctx.clock, ctx.display.reduceMotion, colors, modifier)
         RUSH_BG_RHYTHM -> when (look.rhythm) {
             RUSH_RHYTHM_GRADIENT -> RushGradientBackground(ctx.clock, ctx.audio, colors, modifier)
             RUSH_RHYTHM_CURVE -> RushCurveBackground(ctx.clock, ctx.audio, colors, modifier)
@@ -118,35 +125,94 @@ private fun RushCoverBackground(url: String, background: State<Color>, modifier:
     }
 }
 
-/** 流光：Android 13 起是 Rush 的 AGSL 着色器（6 个色按正弦权重混合、慢慢上下流动），更早退回上下渐变（Rush 自己也这样退）。 */
+/**
+ * 流光：Rush 7.5.3 的网格渐变（顶点漂移、颜色沿 12 色串流动，见 RushMesh.kt），所有 Android 版本都一样。
+ * 舞台时钟按 1/30 秒分档，跨档才重画这一层、重算网格；暂停时时钟不走，什么都不算；减少动画时停在相位 0.17。
+ */
 @Composable
-private fun RushHypnoticBackground(clock: StageClock, colors: RushBackgroundColors, modifier: Modifier) {
-    val shader = remember { if (Build.VERSION.SDK_INT >= 33) RushHypnoticShader.createOrNull() else null }
+private fun RushHypnoticBackground(clock: StageClock, reduceMotion: Boolean, colors: RushBackgroundColors, modifier: Modifier) {
+    val mesh = remember { RushMeshCanvas() }
+    val tick = remember(clock, reduceMotion) {
+        if (reduceMotion) null else derivedStateOf { (clock.seconds * RUSH_MESH_FPS).toLong() }
+    }
     Spacer(
         modifier.drawBehind {
-            val palette = rushGradientColors(colors.hypnoticLight.value, colors.hypnoticDark.value, RUSH_HYPNOTIC_COLORS)
-            if (shader != null && Build.VERSION.SDK_INT >= 33) {
-                shader.update(clock.seconds * RUSH_SHADER_TIME_SCALE, size.width, size.height, palette)
-                drawRect(shader.brush)
-            } else {
-                drawRect(Brush.verticalGradient(palette))
-            }
+            val phase = if (tick == null) RUSH_MESH_STATIC_PHASE else rushMeshPhase(tick.value / RUSH_MESH_FPS)
+            with(mesh) { drawMesh(phase, colors.hypnoticLight.value, colors.hypnoticDark.value) }
         },
     )
 }
 
 /**
- * 流光的静止帧（时间 0）：歌词分享的「流光」卡用，导出结果确定。[shader] 在 Android 13 起由调用方建一次
- * （[RushHypnoticShader.createOrNull]），更早或建不出来时退回上下渐变（Rush 自己也这样退）。
+ * 流光的静止帧（相位 0.17，Rush 分享卡的 animated = false）：歌词分享的「流光」卡用，导出结果确定。
+ * [cache] 是调用方记住的 [RushMeshCanvas]（分享卡还按旧名 [RushHypnoticShader] 建，没建时传 null，这里临时建一个）。
+ * [colors] 是浅 → 深的渐变，只取两端，按 7.5.3 扩成 12 色串。
  */
-internal fun DrawScope.drawRushHypnoticStill(shader: Any?, colors: List<Color>) {
-    if (Build.VERSION.SDK_INT >= 33 && shader is RushHypnoticShader) {
-        shader.update(0f, size.width, size.height, colors)
-        drawRect(shader.brush)
-    } else {
-        drawRect(Brush.verticalGradient(colors))
+internal fun DrawScope.drawRushHypnoticStill(cache: Any?, colors: List<Color>) {
+    if (colors.isEmpty()) return
+    val mesh = cache as? RushMeshCanvas ?: RushMeshCanvas()
+    with(mesh) { drawMesh(RUSH_MESH_STATIC_PHASE, colors.first(), colors.last()) }
+}
+
+/**
+ * 网格画进小图（舞台的 1/4、长边最多 160px，见 [rushMeshImageSize]）再拉伸铺满、双线性过滤。
+ * 相位、两端色、尺寸都没变就直接画上一张；两张图轮流写，渲染线程还在画上一帧的那张时不会被改到。
+ */
+internal class RushMeshCanvas {
+    private val mesh = RushMesh()
+    private val bitmaps = arrayOfNulls<Bitmap>(2)
+    private val images = arrayOfNulls<ImageBitmap>(2)
+    private var front = -1
+    private var pixels = IntArray(0)
+    private var phase = Float.NaN
+    private var light = Color.Unspecified
+    private var dark = Color.Unspecified
+    private var palette: List<Color> = emptyList()
+
+    fun DrawScope.drawMesh(phase: Float, light: Color, dark: Color) {
+        if (size.width < 1f || size.height < 1f) return
+        val image = rushMeshImageSize(size.width, size.height)
+        val w = image.width
+        val h = image.height
+        val shown = front.takeIf { it >= 0 }?.let { bitmaps[it] }
+        val stale = shown == null || shown.width != w || shown.height != h ||
+            phase != this@RushMeshCanvas.phase || light != this@RushMeshCanvas.light || dark != this@RushMeshCanvas.dark
+        if (stale) {
+            if (light != this@RushMeshCanvas.light || dark != this@RushMeshCanvas.dark || palette.isEmpty()) {
+                palette = rushHypnoticColors(light, dark)
+                this@RushMeshCanvas.light = light
+                this@RushMeshCanvas.dark = dark
+            }
+            this@RushMeshCanvas.phase = phase
+            if (pixels.size != w * h) pixels = IntArray(w * h)
+            mesh.render(phase, palette, w, h, pixels)
+            val next = if (front == 0) 1 else 0
+            val target = bitmaps[next]?.takeIf { it.width == w && it.height == h }
+                ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also {
+                    it.setHasAlpha(false)
+                    bitmaps[next] = it
+                    images[next] = it.asImageBitmap()
+                }
+            target.setPixels(pixels, 0, w, 0, 0, w, h)
+            front = next
+        }
+        drawImage(
+            images[front] ?: return,
+            srcOffset = IntOffset.Zero,
+            srcSize = IntSize(w, h),
+            dstSize = IntSize(ceil(size.width).toInt(), ceil(size.height).toInt()),
+            filterQuality = FilterQuality.Low,
+        )
+    }
+
+    companion object {
+        /** 照着色器时代的写法留着（分享卡这样建）；网格在所有版本都能画，不会是 null。 */
+        fun createOrNull(): RushMeshCanvas? = RushMeshCanvas()
     }
 }
+
+/** 旧名：流光以前是 AGSL 着色器，分享卡（ShareCards）还按这个名字建缓存。 */
+internal typealias RushHypnoticShader = RushMeshCanvas
 
 /** 波浪：下半屏一道曲线，左端跟中频、中间跟低频、右端跟高频，弹簧刚度 50、不回弹（Rush 的 WaveVisualizer）。 */
 @Composable
@@ -257,31 +323,6 @@ internal class RushSpring(stiffness: Float) {
 }
 
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
-internal class RushHypnoticShader private constructor(private val shader: RuntimeShader) {
-    val brush = ShaderBrush(shader)
-    private val uniforms = FloatArray(RUSH_HYPNOTIC_COLORS * 3)
-
-    fun update(time: Float, width: Float, height: Float, colors: List<Color>) {
-        colors.forEachIndexed { i, c ->
-            uniforms[i * 3] = c.red
-            uniforms[i * 3 + 1] = c.green
-            uniforms[i * 3 + 2] = c.blue
-        }
-        shader.setFloatUniform("uResolution", width, height, if (height > 0f) width / height else 1f)
-        shader.setFloatUniform("uTime", time)
-        shader.setFloatUniform("uColor", uniforms)
-    }
-
-    companion object {
-        fun createOrNull(): RushHypnoticShader? = try {
-            RushHypnoticShader(RuntimeShader(HYPNOTIC_AGSL))
-        } catch (_: RuntimeException) {
-            null
-        }
-    }
-}
-
-@RequiresApi(Build.VERSION_CODES.TIRAMISU)
 private class RushCurveShader private constructor(private val shader: RuntimeShader) {
     val brush = ShaderBrush(shader)
 
@@ -303,29 +344,6 @@ private class RushCurveShader private constructor(private val shader: RuntimeSha
         }
     }
 }
-
-private const val HYPNOTIC_AGSL = """
-uniform float uTime;
-uniform vec3 uResolution;
-const int MAX_COLORS = 6;
-uniform vec3 uColor[MAX_COLORS];
-
-vec4 main(vec2 fragCoord) {
-    vec2 uv = fragCoord.xy / uResolution.xy;
-    float t = uTime * 0.1;
-    vec3 finalColor = vec3(0.0);
-    float totalWeight = 0.0;
-    for (int i = 0; i < MAX_COLORS; i++) {
-        float fi = float(i);
-        float wave = sin(uv.y * 3.0 + t + fi * 2.0 * 3.14159 / float(MAX_COLORS));
-        wave = (wave + 1.0) * 0.5;
-        float weight = pow(wave, 4.0);
-        finalColor += uColor[i] * weight;
-        totalWeight += weight;
-    }
-    return vec4(finalColor / max(totalWeight, 0.0001), 1.0);
-}
-"""
 
 private const val CURVE_AGSL = """
 uniform float uTime;
@@ -359,7 +377,7 @@ internal const val RUSH_RHYTHM_WAVE = "wave"
 internal const val RUSH_RHYTHM_GRADIENT = "gradient"
 internal const val RUSH_RHYTHM_CURVE = "curve"
 
-/** 原版的着色器时间是“帧数 / 10”（按 60 帧算）：秒 × 1000 / 16.6 / 10。 */
+/** 原版条纹着色器的时间是“帧数 / 10”（按 60 帧算）：秒 × 1000 / 16.6 / 10。 */
 private const val RUSH_SHADER_TIME_SCALE = 1000f / 16.6f / 10f
 /** 原版律动的刻度是 0..128（波形字节的绝对值）。 */
 private const val RUSH_WAVE_RANGE = 128f

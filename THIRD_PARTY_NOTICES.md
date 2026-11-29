@@ -204,9 +204,9 @@ Location: `app/src/main/java/com/mytv/mymusic/ui/player/stage` (`modes/` holds o
 | Animation in myMusic | Mod | Copyright holder | Source |
 | --- | --- | --- | --- |
 | MiSide 掉落 | miside-drop 2.5.3 | baiyangmuzz | https://github.com/baiyangmuzz/miside-drop @ a9d5b1b5b52527e26fa1a8ef1be2e7b08fd3bda8 |
-| 动感波光 | wave-light 1.5.1 | pomepii | https://github.com/Zhangyx0824/folia-mod-wave-light @ ad7358b3fa7af98e98d18da2753054ea9d84e2d5 |
-| 黑胶唱片 | vinyl-disc 1.7.10 | pomepii | https://github.com/Zhangyx0824/folia-mod-vinyl-disc @ e4f1e270df114d5af5b574fc53b756a6ea88fc80 |
-| 星潮·银河 | stardrift 1.38.0 | w0w1w2 | https://github.com/w0w1w2/stardrift @ fefdc328349c5746ff80825037f565632e003b16 |
+| 动感波光 | wave-light 1.6.0 | pomepii | https://github.com/Zhangyx0824/folia-mod-wave-light @ eb950c3530694533ff63acfc9d17565d2a11a858 |
+| 黑胶唱片 | vinyl-disc 1.8.0 | pomepii | https://github.com/Zhangyx0824/folia-mod-vinyl-disc @ 8c8a3acc4ee5d21b84bc646e60ec48f59c40922c |
+| 星潮·银河 | stardrift 1.39.0 | w0w1w2 | https://github.com/w0w1w2/stardrift @ c931c6ec94dadcca8265ef0d816de884bf57c8f6 |
 
 "按速度" (switching animations by tempo) takes its idea — measure the song's BPM, then map tempo bands to animations — from bpm-style-director 1.0.0 (Copyright (c) 2026 LingShiQwQ, https://github.com/LingShiQwQ/folia-bpm-style-director @ 0620874b93087ccfb8e96392b6796c4620e119bc, MIT). No code was taken; the BPM comes from myMusic's existing beat tracker.
 
@@ -248,8 +248,8 @@ These features were written from the mods' public descriptions only; none of the
 ## Rush (full-screen lyric animation "Rush" and lyric share cards)
 
 - Upstream: https://github.com/shub39/Rush
-- Revision checked: 9fa1391c4b4b472f7d03c9bfbd47612330574463 (master on 2026-11-09, app version 7.2.1)
-- Metadata fallback: the LRCLIB search sequence (cleaned title/artist/album, combined query, then original title) follows the same revision's `LrcLibApi`. Lyrics come from the public LRCLIB service. Rush uses Genius search artwork; myMusic instead uses tokenless Apple Search results so no upstream credential is bundled. Matching and candidate scoring use myMusic's existing `TrackMatcher`. Implementation: `app/src/main/java/com/mytv/mymusic/data/metadata/CommunityMetadata.kt`.
+- Revision checked: 546e72fd3c2afe1fdaf6a934cc8a9471dc839cb4 (release 7.5.3, 2026-11-27) for the lyric animation; first ported from 9fa1391c4b4b472f7d03c9bfbd47612330574463 (master on 2026-11-09, app version 7.2.1)
+- Metadata fallback: the LRCLIB search sequence (cleaned title/artist/album, combined query, then original title) follows the 7.2.1 revision's `LrcLibApi`. Lyrics come from the public LRCLIB service. Rush uses Genius search artwork; myMusic instead uses tokenless Apple Search results so no upstream credential is bundled. Matching and candidate scoring use myMusic's existing `TrackMatcher`. Implementation: `app/src/main/java/com/mytv/mymusic/data/metadata/CommunityMetadata.kt`.
 - Share cards revision checked: 5a952bf6894df97b63819bdb372abad479c503f6 (master on 2026-11-18)
 - Copyright (C) 2026 Shubham Gorai
 - License: GNU General Public License v3.0 or (at your option) any later version
@@ -259,19 +259,30 @@ These features were written from the mods' public descriptions only; none of the
   the synced lyric list (current line anchored at one third of the viewport,
   0.8 scale and distance blur for other lines, auto-scroll pause after dragging),
   the per-word feathered highlight with optional duration-based font weight,
-  the three-dot interlude indicator, and the six lyric backgrounds (solid, blurred
-  album art, the "hypnotic" and "curve" AGSL shaders, the wave and gradient
-  visualizers). Audio input comes from myMusic's own PCM analysis instead of
-  android.media.audiofx.Visualizer. No fonts, icons, strings or other assets
-  from Rush are bundled.
+  the three-dot interlude indicator, the gradient blur over the top and bottom
+  10% of the lyric list (6 dp at the edge falling to 0), the landscape cover
+  column (30% of the screen width, cover at 80% of the column, title and artist
+  below; myMusic's player lays it out next to its own controls), and the six lyric
+  backgrounds (solid, blurred album art, the "hypnotic" 3×3 animated mesh
+  gradient with its 12-colour palette, the "curve" AGSL shader, the wave and
+  gradient visualizers). Audio input comes from myMusic's own PCM analysis
+  instead of android.media.audiofx.Visualizer. Rush draws the mesh with Compose's
+  `MeshGradientPainter` on Android 14+ and the edge blur with `BlurRadiusSpec`;
+  myMusic evaluates the same mesh on the CPU on every Android version, following
+  the Bezier-patch and Oklab Catmull-Rom colour interpolation of AndroidX
+  Compose's `MeshGradientConfig` / `BaseMeshGradientRenderer` (Apache License
+  2.0), and approximates the edge blur with stepped blur layers on Android 12+.
+  No fonts, icons, strings or other assets from Rush are bundled.
 - Usage (lyric share cards): the nine share card layouts (Spotify, Rushed,
   Vertical, Couplet, Album Art, Hypnotic, Quote, Messy, Brat) with their pixel
   sizes on a 720 px wide card, the mapping of the 21 album art shapes to
   Material shapes, the card corner / color options and the full-screen 9:16
   (1080×1920) canvas, the "randomize" action and the Messy card's per-word
   random parameters, the ScaledToFit preview layout and the order of the share
-  page options. Some of these styles require Rush Pro; myMusic offers all of
-  them for free. No fonts, icons, strings or other assets from Rush are bundled.
+  page options. Since 7.5.3 the Hypnotic card's background is the frozen frame
+  of the same mesh gradient (phase 0.17). Some of these styles require Rush
+  Pro; myMusic offers all of them for free. No fonts, icons, strings or other
+  assets from Rush are bundled.
 - These files keep the upstream GPL-3.0-or-later header and copyright line and
   carry a notice of the changes made and the date. They are combined with the
   AGPL-3.0 code of myMusic under section 13 of both licenses; the combined

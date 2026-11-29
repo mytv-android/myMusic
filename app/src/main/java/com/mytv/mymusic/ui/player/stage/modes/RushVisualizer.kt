@@ -20,6 +20,8 @@
 // 2026-11-18 myMusic 改动：景深模糊从开关改成强度滑块（关 · 弱 · 中 · 强，0–1.5 倍），旧的开关值读成 0 或 1。
 // 2026-11-18 myMusic 改动：配色加回“自定义”，选了以后多出“背景”“文字”两个色块（取色面板见 ColorPickerSheet）；
 // 上面“自定义取色器换成播放页”那句不再成立，播放页配色保留。
+// 2026-11-29 myMusic 改动：跟到 Rush 7.5.3（@546e72f）：横屏三栏（按钮列、占屏宽 30% 的封面栏、歌词）照 LyricsPage 的横屏排法，
+// 封面栏由宿主摆（宿主的竖向工具栏就是按钮列，电视没有按钮列），这里只声明 coverColumn。
 package com.mytv.mymusic.ui.player.stage.modes
 
 import androidx.compose.animation.animateColorAsState
@@ -31,6 +33,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import com.mytv.mymusic.ui.player.stage.CoverColumnStyle
 import com.mytv.mymusic.ui.player.stage.LyricSetting
 import com.mytv.mymusic.ui.player.stage.LyricStageContext
 import com.mytv.mymusic.ui.player.stage.LyricVisualizer
@@ -48,7 +51,7 @@ import kotlin.math.roundToInt
 object RushVisualizer : LyricVisualizer {
     override val id = "rush"
     override val label = "Rush"
-    override val origin = ModOrigin("Rush", "7.2.1", "shub39", "GPL-3.0", kind = "应用")
+    override val origin = ModOrigin("Rush", "7.5.3", "shub39", "GPL-3.0", kind = "应用")
     override val order = 1
 
     /** 行高、字距保持 Rush 默认。 */
@@ -56,6 +59,9 @@ object RushVisualizer : LyricVisualizer {
     override val hostBackground = false
     override val hostSubtitles = false
     override val interactive = true
+
+    /** 7.5.3 横屏三栏：宿主在歌词左边放占舞台宽 30% 的封面栏，封面占栏宽 80%、圆角方形，歌名歌手左对齐。 */
+    override val coverColumn = CoverColumnStyle.Rush
 
     /** 景深模糊的默认值随设备（电视、低内存、Android 12 以下默认关），两份表各建一次，设置值的表身份不变。 */
     override val settings: List<LyricSetting>

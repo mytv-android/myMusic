@@ -2209,7 +2209,7 @@ fun LicensesScreen(onBack: () -> Unit, embedded: Boolean = false) {
         "Folia 社区歌词动画模组" to "巨幕、跳一跳移植自 tumuyan 的 cinerama 1.0.0、visualizer-jump 1.2.0（AGPL-3.0）；" +
             "MiSide 掉落、动感波光、黑胶唱片、星潮·银河分别移植自 miside-drop、wave-light、vinyl-disc、stardrift（MIT），" +
             "“按速度”换动画的思路来自 bpm-style-director（MIT）。全部用 Kotlin 原生重写，不运行、也不打包原模组的代码和素材。",
-        "Rush（shub39）" to "歌词动画“Rush”照 Rush 7.2.1 的歌词页用 Kotlin 改写：封面取色底、左对齐大字、景深模糊、逐字羽化扫光、间奏三点和六种背景。" +
+        "Rush（shub39）" to "歌词动画“Rush”照 Rush 7.5.3 的歌词页用 Kotlin 改写：封面取色底、左对齐大字、景深模糊、逐字羽化扫光、间奏三点、六种背景（流光是网格渐变）和横屏的封面栏。" +
             "GPL-3.0-or-later，与本应用的 AGPL-3.0 代码按两份许可的第 13 条组合分发。不打包它的字体和图标。",
         "AMLL（amll-dev）" to "歌词动画“AMLL”照 AMLL core 0.7.2 的歌词播放器和网格背景用 Kotlin 改写：一句推一句的错峰、景深模糊、逐字扫光和上浮、" +
             "长音强调、和声与对唱、间奏三点和封面网格；换句的时机、曲线和位置按 Apple Music 实测调过。AGPL-3.0。不运行、也不打包它的脚本、着色器和素材。",

@@ -41,7 +41,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
- * 星潮·银河（Folia 模组 stardrift 1.38.0，作者 w0w1w2，MIT）。
+ * 星潮·银河（Folia 模组 stardrift 1.39.0，作者 w0w1w2，MIT）。
  * 整页是一片不断更替的星海：四角星（圆润星芒）在随机位置、随机时刻冒出来，按各自的大小和较慢的节奏闪亮，再淡出消失；
  * 约四成聚在斜向的银河带里，中央一团很淡的星云光晕。流星不时从屏幕外滑入、斜穿画面再滑出，拖尾由亮到透明，头部也是四角星。
  * 当前句的每个字出现在安全区里的随机位置（同句和还亮着的旧字之间尽量不重叠）：先是一颗小光点，放大成字、颜色从强调色变成文字色，
@@ -62,7 +62,7 @@ import kotlin.math.sin
 object StardriftVisualizer : LyricVisualizer {
     override val id = "stardrift"
     override val label = "星潮·银河"
-    override val origin = ModOrigin("stardrift", "1.38.0", "w0w1w2", "MIT")
+    override val origin = ModOrigin("stardrift", "1.39.0", "w0w1w2", "MIT")
     override val order = 70
     override val hostBackground = true
     override val hostSubtitles = true

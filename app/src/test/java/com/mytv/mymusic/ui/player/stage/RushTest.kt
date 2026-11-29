@@ -1,7 +1,10 @@
 package com.mytv.mymusic.ui.player.stage
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.colorspace.ColorSpaces
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.unit.IntSize
 import com.materialkolor.hct.Hct
 import com.materialkolor.ktx.blend
 import com.materialkolor.ktx.darken
@@ -14,21 +17,38 @@ import com.mytv.mymusic.ui.player.stage.modes.RUSH_COLORS_CUSTOM
 import com.mytv.mymusic.ui.player.stage.modes.RUSH_COLORS_MUTED
 import com.mytv.mymusic.ui.player.stage.modes.RUSH_COLORS_PLAYER
 import com.mytv.mymusic.ui.player.stage.modes.RUSH_COLORS_VIBRANT
+import com.mytv.mymusic.ui.player.stage.modes.RUSH_EDGE_FRACTION
+import com.mytv.mymusic.ui.player.stage.modes.RUSH_HYPNOTIC_PALETTE
+import com.mytv.mymusic.ui.player.stage.modes.RUSH_MESH_COLUMNS
+import com.mytv.mymusic.ui.player.stage.modes.RUSH_MESH_ROWS
+import com.mytv.mymusic.ui.player.stage.modes.RUSH_MESH_STATIC_PHASE
+import com.mytv.mymusic.ui.player.stage.modes.RUSH_MESH_WOBBLE
 import com.mytv.mymusic.ui.player.stage.modes.RushAlign
+import com.mytv.mymusic.ui.player.stage.modes.RushMesh
 import com.mytv.mymusic.ui.player.stage.modes.RushSpring
 import com.mytv.mymusic.ui.player.stage.modes.RushVisualizer
 import com.mytv.mymusic.ui.player.stage.modes.rushAnchorPadding
 import com.mytv.mymusic.ui.player.stage.modes.rushBlurDp
 import com.mytv.mymusic.ui.player.stage.modes.rushBlurLabel
 import com.mytv.mymusic.ui.player.stage.modes.rushCurrentRow
+import com.mytv.mymusic.ui.player.stage.modes.rushCatmullRom
 import com.mytv.mymusic.ui.player.stage.modes.rushDotProgress
+import com.mytv.mymusic.ui.player.stage.modes.rushEdgeStrips
 import com.mytv.mymusic.ui.player.stage.modes.rushGradientColors
+import com.mytv.mymusic.ui.player.stage.modes.rushHypnoticColors
 import com.mytv.mymusic.ui.player.stage.modes.rushIsCjk
 import com.mytv.mymusic.ui.player.stage.modes.rushLineProgress
 import com.mytv.mymusic.ui.player.stage.modes.rushLook
+import com.mytv.mymusic.ui.player.stage.modes.rushMeshImageSize
+import com.mytv.mymusic.ui.player.stage.modes.rushMeshPhase
+import com.mytv.mymusic.ui.player.stage.modes.rushMeshSample
+import com.mytv.mymusic.ui.player.stage.modes.rushMeshVertex
+import com.mytv.mymusic.ui.player.stage.modes.rushMeshVertexColor
+import com.mytv.mymusic.ui.player.stage.modes.rushOklabToSrgb
 import com.mytv.mymusic.ui.player.stage.modes.rushPalette
 import com.mytv.mymusic.ui.player.stage.modes.rushRows
 import com.mytv.mymusic.ui.player.stage.modes.rushShouldSnap
+import com.mytv.mymusic.ui.player.stage.modes.rushSrgbToOklab
 import com.mytv.mymusic.ui.player.stage.modes.rushTokens
 import com.mytv.mymusic.ui.player.stage.modes.rushWordWeight
 import org.junit.Assert.assertEquals
@@ -37,6 +57,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 class RushTest {
@@ -395,6 +416,202 @@ class RushTest {
         assertEquals(0.6f, colors[2].red, 1e-5f)
     }
 
+    @Test
+    fun hypnoticPaletteIsTwelveColorsLikeRush753() {
+        val light = Color(0xFFB1D1F3)
+        val dark = Color(0xFF0068B4)
+        val colors = rushHypnoticColors(light, dark)
+        assertEquals(RUSH_HYPNOTIC_PALETTE, colors.size)
+        // 前 6 个是两端之间的渐变，后 6 个是两端各掺 20% 蓝、红、绿
+        assertEquals(rushGradientColors(light, dark, 6), colors.subList(0, 6))
+        assertEquals(light, colors[0])
+        assertEquals(dark, colors[5])
+        assertEquals(
+            listOf(Color.Blue, Color.Red, Color.Green).flatMap { listOf(light.blend(it, 0.2f), dark.blend(it, 0.2f)) },
+            colors.subList(6, 12),
+        )
+    }
+
+    // ---- 流光网格 ----
+
+    @Test
+    fun meshVerticesMatchRushGoldenValues() {
+        // 照 Rush 7.5.3 的式子另算的值：相位 0 和静止帧 0.17
+        assertOffset(Offset(0.229410f, 0.382142f), rushMeshVertex(1, 1, 0f))
+        assertOffset(Offset(0.562744f, 1f / 3f), rushMeshVertex(1, 2, 0f))
+        assertOffset(Offset(0.437256f, 0.780793f), rushMeshVertex(2, 1, 0f))
+        assertOffset(Offset(0.230690f, 0.260781f), rushMeshVertex(1, 1, RUSH_MESH_STATIC_PHASE))
+        assertOffset(Offset(0.669180f, 0.438490f), rushMeshVertex(1, 2, RUSH_MESH_STATIC_PHASE))
+        // 边上的顶点只沿边滑
+        assertOffset(Offset(0.435977f, 0f), rushMeshVertex(0, 1, RUSH_MESH_STATIC_PHASE))
+        assertOffset(Offset(0f, 0.360735f), rushMeshVertex(1, 0, RUSH_MESH_STATIC_PHASE))
+    }
+
+    @Test
+    fun meshCornersStayPinnedAndTheLoopIsSeamless() {
+        for (phase in listOf(0f, 0.17f, 0.42f, 0.9f)) {
+            for (row in 0..RUSH_MESH_ROWS) for (column in 0..RUSH_MESH_COLUMNS) {
+                val p = rushMeshVertex(row, column, phase)
+                val fx = column / RUSH_MESH_COLUMNS.toFloat()
+                val fy = row / RUSH_MESH_ROWS.toFloat()
+                assertTrue(abs(p.x - fx) <= RUSH_MESH_WOBBLE + 1e-6f && abs(p.y - fy) <= RUSH_MESH_WOBBLE + 1e-6f)
+                if (column == 0 || column == RUSH_MESH_COLUMNS) assertEquals(fx, p.x, 0f)
+                if (row == 0 || row == RUSH_MESH_ROWS) assertEquals(fy, p.y, 0f)
+                // 一圈接下一圈不跳
+                assertOffset(p, rushMeshVertex(row, column, phase + 1f))
+            }
+        }
+        // 相位从静止帧起步，60 秒一圈
+        assertEquals(RUSH_MESH_STATIC_PHASE, rushMeshPhase(0f), 1e-6f)
+        assertEquals(RUSH_MESH_STATIC_PHASE, rushMeshPhase(60f), 1e-5f)
+        assertEquals(RUSH_MESH_STATIC_PHASE + 0.5f, rushMeshPhase(30f), 1e-5f)
+    }
+
+    @Test
+    fun meshSampleWalksTheColorList() {
+        val colors = listOf(Color.Red, Color.Green, Color.Blue)
+        assertEquals(Color.Red, rushMeshSample(colors, 0f))
+        assertEquals(Color.Blue, rushMeshSample(colors, 1f))
+        assertEquals(Color.Green, rushMeshSample(colors, 0.5f))
+        assertEquals(Color.Blue, rushMeshSample(colors, 2f))
+        assertEquals(Color.Red, rushMeshSample(listOf(Color.Red), 0.7f))
+    }
+
+    @Test
+    fun catmullRomWeightsHitTheMiddlePointsAtTheEnds() {
+        val w = FloatArray(4)
+        rushCatmullRom(0f, w)
+        assertEquals(listOf(0f, 1f, 0f, 0f), w.toList())
+        rushCatmullRom(1f, w)
+        assertEquals(listOf(0f, 0f, 1f, 0f), w.toList())
+        rushCatmullRom(0.37f, w)
+        assertEquals(1f, w.sum(), 1e-6f)
+    }
+
+    @Test
+    fun oklabMatchesComposeAndRoundTrips() {
+        val lab = FloatArray(3)
+        val rgb = FloatArray(3)
+        for (c in listOf(Color(0xFF0068B4), Color(0xFFB1D1F3), Color(0xFFE0485A), Color.White, Color.Black, Color(0xFF2C5F5A))) {
+            rushSrgbToOklab(c.red, c.green, c.blue, lab)
+            val ref = c.convert(ColorSpaces.Oklab)
+            assertEquals(ref.red, lab[0], 2e-3f)
+            assertEquals(ref.green, lab[1], 2e-3f)
+            assertEquals(ref.blue, lab[2], 2e-3f)
+            rushOklabToSrgb(lab[0], lab[1], lab[2], rgb)
+            assertEquals(c.red, rgb[0], 1e-3f)
+            assertEquals(c.green, rgb[1], 1e-3f)
+            assertEquals(c.blue, rgb[2], 1e-3f)
+        }
+    }
+
+    @Test
+    fun meshPatchesHitTheVertexPositionsAndColorsExactly() {
+        val palette = rushHypnoticColors(Color(0xFFB1D1F3), Color(0xFF0068B4))
+        val phase = 0.42f
+        val mesh = RushMesh()
+        mesh.prepare(phase, palette)
+        for (pr in 0 until RUSH_MESH_ROWS) for (pc in 0 until RUSH_MESH_COLUMNS) {
+            for ((du, dv) in listOf(0 to 0, 1 to 0, 0 to 1, 1 to 1)) {
+                val row = pr + dv
+                val column = pc + du
+                assertOffset(rushMeshVertex(row, column, phase), mesh.position(pr, pc, du.toFloat(), dv.toFloat()))
+                assertColor(rushMeshVertexColor(row, column, phase, palette), mesh.color(pr, pc, du.toFloat(), dv.toFloat()), 1.5f / 255f)
+            }
+        }
+        // 相邻两片共用的边上位置和颜色一样，没有接缝
+        for (v in listOf(0.2f, 0.5f, 0.8f)) {
+            assertOffset(mesh.position(1, 0, 1f, v), mesh.position(1, 1, 0f, v))
+            assertColor(mesh.color(1, 0, 1f, v), mesh.color(1, 1, 0f, v), 1.5f / 255f)
+            assertOffset(mesh.position(0, 2, v, 1f), mesh.position(1, 2, v, 0f))
+            assertColor(mesh.color(0, 2, v, 1f), mesh.color(1, 2, v, 0f), 1.5f / 255f)
+        }
+    }
+
+    @Test
+    fun meshRenderCoversEveryPixelAndFollowsTheBicubicSurface() {
+        val palette = rushHypnoticColors(Color(0xFFFFE9B8), Color(0xFF2C5F5A))
+        val mesh = RushMesh()
+        for ((w, h) in listOf(72 to 160, 160 to 90, 50 to 50, 7 to 3)) {
+            val out = IntArray(w * h)
+            // 不铺底：三角形自己要把每个像素都盖到
+            mesh.render(RUSH_MESH_STATIC_PHASE, palette, w, h, out, ground = false)
+            assertTrue("${w}x$h", out.all { it ushr 24 == 0xFF })
+            if (w < 50) continue
+            // 像素中心反解回网格上的 (u, v)，和直接按 Bezier 片 + Catmull-Rom 算的颜色比
+            val pixels = listOf(0 to 0, w - 1 to 0, 0 to h - 1, w - 1 to h - 1, w / 2 to h / 2, w / 3 to h / 5, w * 4 / 5 to h * 2 / 3)
+            for ((x, y) in pixels) {
+                val expected = meshColorAt(mesh, (x + 0.5f) / w, (y + 0.5f) / h)
+                assertColor(expected, Color(out[y * w + x]), 3f / 255f)
+            }
+        }
+    }
+
+    /** 网格上归一化位置 (x, y) 的颜色：逐片用牛顿法解 position(u, v) = (x, y)，落在片内就取那里的颜色。 */
+    private fun meshColorAt(mesh: RushMesh, x: Float, y: Float): Color {
+        for (pr in 0 until RUSH_MESH_ROWS) for (pc in 0 until RUSH_MESH_COLUMNS) {
+            var u = 0.5f
+            var v = 0.5f
+            repeat(30) {
+                val p = mesh.position(pr, pc, u, v)
+                val d = 1e-3f
+                val pu = mesh.position(pr, pc, u + d, v)
+                val pv = mesh.position(pr, pc, u, v + d)
+                val a = (pu.x - p.x) / d
+                val b = (pv.x - p.x) / d
+                val c = (pu.y - p.y) / d
+                val e = (pv.y - p.y) / d
+                val det = a * e - b * c
+                val ex = x - p.x
+                val ey = y - p.y
+                u += (e * ex - b * ey) / det
+                v += (-c * ex + a * ey) / det
+            }
+            if (u in -1e-3f..1.001f && v in -1e-3f..1.001f) return mesh.color(pr, pc, u.coerceIn(0f, 1f), v.coerceIn(0f, 1f))
+        }
+        error("($x, $y) is not on the mesh")
+    }
+
+    @Test
+    fun meshImageIsAQuarterCappedAt160() {
+        assertEquals(IntSize(72, 160), rushMeshImageSize(1080f, 2400f))
+        assertEquals(IntSize(160, 90), rushMeshImageSize(1920f, 1080f))
+        assertEquals(IntSize(100, 75), rushMeshImageSize(400f, 300f))
+        assertEquals(IntSize(2, 2), rushMeshImageSize(3f, 2f))
+    }
+
+    // ---- 两端渐变模糊 ----
+
+    @Test
+    fun edgeStripsCoverTenPercentAtEachEndWithFallingRadius() {
+        val strips = rushEdgeStrips(1000f, 18f)
+        assertEquals(6, strips.size)
+        val top = strips.take(3)
+        val bottom = strips.drop(3)
+        assertEquals(0f, top.first().top, 0f)
+        assertEquals(1000f * RUSH_EDGE_FRACTION, top.last().bottom, 1e-3f)
+        assertEquals(1000f * (1f - RUSH_EDGE_FRACTION), bottom.first().top, 1e-3f)
+        assertEquals(1000f, bottom.last().bottom, 1e-3f)
+        // 条与条首尾相接，从上往下排
+        for (i in 1 until strips.size) if (i != 3) assertEquals(strips[i - 1].bottom, strips[i].top, 1e-3f)
+        // 边上 5/6、中间 1/2、靠里 1/6 倍
+        top.map { it.radius }.zip(listOf(15f, 9f, 3f)).forEach { (r, e) -> assertEquals(e, r, 1e-4f) }
+        bottom.map { it.radius }.zip(listOf(3f, 9f, 15f)).forEach { (r, e) -> assertEquals(e, r, 1e-4f) }
+        assertTrue(rushEdgeStrips(0f, 18f).isEmpty())
+        assertTrue(rushEdgeStrips(1000f, 0f).isEmpty())
+    }
+
+    private fun assertOffset(expected: Offset, actual: Offset) {
+        assertEquals("x of $actual", expected.x, actual.x, 1e-5f)
+        assertEquals("y of $actual", expected.y, actual.y, 1e-5f)
+    }
+
+    private fun assertColor(expected: Color, actual: Color, tolerance: Float) {
+        assertEquals("red of $actual", expected.red, actual.red, tolerance)
+        assertEquals("green of $actual", expected.green, actual.green, tolerance)
+        assertEquals("blue of $actual", expected.blue, actual.blue, tolerance)
+    }
+
     // ---- 律动弹簧 ----
 
     @Test
@@ -416,7 +633,7 @@ class RushTest {
         assertEquals("rush", RushVisualizer.id)
         assertEquals("Rush", RushVisualizer.label)
         assertEquals(1, RushVisualizer.order)
-        assertEquals(ModOrigin("Rush", "7.2.1", "shub39", "GPL-3.0", kind = "应用"), RushVisualizer.origin)
+        assertEquals(ModOrigin("Rush", "7.5.3", "shub39", "GPL-3.0", kind = "应用"), RushVisualizer.origin)
         assertEquals(2, RushVisualizer.hiddenSettings)
         assertFalse(RushVisualizer.hostBackground)
         assertFalse(RushVisualizer.hostSubtitles)

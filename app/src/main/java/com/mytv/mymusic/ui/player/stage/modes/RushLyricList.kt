@@ -20,8 +20,11 @@
 // 间奏三点按句间空档合成（myMusic 的解析器不保留空行）；换歌后新歌词到之前只显示三点；减少动画时整页静止。
 // 2026-11-18 myMusic 改动：景深模糊有强度（0–1.5 倍），每句的模糊和上限都乘它。
 // 2026-11-18 myMusic 改动：有歌词的行登记长按选句的命中区域，读屏多一个「选这一句分享」操作（歌词分享）。
+// 2026-11-29 myMusic 改动：跟到 Rush 7.5.3（@546e72f）的 fadeTopToBottom：上下两端从固定 44 / 60dp 渐隐改成各占列表高度 10%，
+// Android 12 起再叠一道渐变模糊（边上 6dp、往里减到 0），见 rushEdgeBlur。
 package com.mytv.mymusic.ui.player.stage.modes
 
+import android.os.Build
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
@@ -55,13 +58,20 @@ import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
@@ -73,11 +83,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextMotion
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mytv.mymusic.ui.player.lyricAnchorError
 import com.mytv.mymusic.ui.player.stage.LyricStageContext
+import com.mytv.mymusic.ui.player.stage.StageDevice
 import com.mytv.mymusic.ui.player.stage.StageDisplay
 import com.mytv.mymusic.ui.player.stage.StageLine
 import com.mytv.mymusic.ui.player.share.LocalLyricPickProbe
@@ -87,6 +100,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -173,7 +188,7 @@ internal class RushLook(
 )
 
 /**
- * Rush 的歌词列表，排在舞台安全区里：宽度最多 720dp、靠起始边，上下两端渐隐。
+ * Rush 的歌词列表，排在舞台安全区里：宽度最多 720dp、靠起始边，上下两端各 10% 渐隐，Android 12 起再叠渐变模糊。
  * 每行按离当前行的距离缩放、模糊、调透明度（换行时各动画一次）；只有当前行的词每帧重画。
  * 拖动时暂停跟随、去掉模糊，松手 3 秒后滚回当前行；点一句从这句开头播放（[StageDisplay.touch] 时）。
  */
@@ -231,7 +246,7 @@ internal fun RushLyricList(ctx: LyricStageContext, look: RushLook, content: Stat
         RushAlign.End -> TransformOrigin(if (rtl) 0f else 1f, 0.5f)
     }
     // Android 12 以下没有实时模糊，强度一律按 0；开着模糊时当前句的发光也跟着开
-    val depth = if (android.os.Build.VERSION.SDK_INT >= 31) look.blur else 0f
+    val depth = if (Build.VERSION.SDK_INT >= 31) look.blur else 0f
     val blur = depth > RUSH_BLUR_OFF
     val shape = MaterialTheme.shapes.medium
     val haptics = LocalHapticFeedback.current
@@ -240,7 +255,7 @@ internal fun RushLyricList(ctx: LyricStageContext, look: RushLook, content: Stat
         modifier = modifier
             .fillMaxSize()
             .rushSafeArea(display, padding)
-            .rushEdgeFade(),
+            .rushEdgeBlur(),
         contentPadding = padding,
         verticalArrangement = Arrangement.spacedBy(spacing),
         userScrollEnabled = display.touch,
@@ -408,19 +423,82 @@ private fun Modifier.rushSafeArea(display: StageDisplay, padding: RushAnchorPadd
     layout(width, height) { placeable.placeRelative(rect.left.roundToInt(), rect.top.roundToInt()) }
 }
 
-/** 上下两端渐隐（上 44dp、下 60dp，矮的时候按高度收），离屏合成一次再用 DstIn 擦。 */
-private fun Modifier.rushEdgeFade(): Modifier = this
+/** 渐变模糊的一条：列表里 [top]..[bottom] 这一段用半径 [radius]（像素）的模糊。 */
+@Immutable
+internal class RushEdgeStrip(val top: Float, val bottom: Float, val radius: Float)
+
+/**
+ * 上下两端的渐变模糊切成的条：每端占 [height] 的 10%，切成三条，半径取这一条上线性半径（边上 [edgePx]、往里到 0）的平均，
+ * 即 5/6、1/2、1/6 倍，从上往下排；中间那段不模糊。
+ */
+internal fun rushEdgeStrips(height: Float, edgePx: Float): List<RushEdgeStrip> {
+    val band = height * RUSH_EDGE_FRACTION
+    if (band <= 0f || edgePx <= 0f) return emptyList()
+    val step = band / RUSH_EDGE_STEPS
+    val top = List(RUSH_EDGE_STEPS) { k ->
+        RushEdgeStrip(k * step, (k + 1) * step, edgePx * (1f - (k + 0.5f) / RUSH_EDGE_STEPS))
+    }
+    val bottom = List(RUSH_EDGE_STEPS) { k ->
+        val inner = RUSH_EDGE_STEPS - 1 - k
+        RushEdgeStrip(height - (inner + 1) * step, height - inner * step, edgePx * (1f - (inner + 0.5f) / RUSH_EDGE_STEPS))
+    }
+    return top + bottom
+}
+
+/**
+ * 上下两端（Rush 7.5.3 的 fadeTopToBottom）：各占列表高度 10%，按 DstIn 渐隐（原版只隐上端；myMusic 的列表下面还有控件，
+ * 下端也隐）。Android 12 起、不是电视和低内存设备时再叠渐变模糊，边上 6dp、往里减到 0：原版用 Compose 的 BlurRadiusSpec
+ * （逐像素变半径，要 Android 13 的运行时着色器），这里每端切成三条、各一层固定半径的模糊（见 [rushEdgeStrips]），
+ * 每条只画自己那一段；模糊层只录这一条加上模糊外溢的边距，离屏图不比条带大多少。尺寸按列表实际量出来的大小，跟着安全区变。
+ */
+private fun Modifier.rushEdgeBlur(): Modifier = this
     .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
     .drawWithCache {
         val h = size.height
-        val top = if (h > 0f) min(RUSH_FADE_TOP.toPx(), h * 0.12f) / h else 0f
-        val bottom = if (h > 0f) min(RUSH_FADE_BOTTOM.toPx(), h * 0.16f) / h else 0f
-        val mask = Brush.verticalGradient(0f to Color.Transparent, top to Color.Black, 1f - bottom to Color.Black, 1f to Color.Transparent)
+        val fade = RUSH_EDGE_FRACTION
+        val mask = Brush.verticalGradient(0f to Color.Transparent, fade to Color.Black, 1f - fade to Color.Black, 1f to Color.Transparent)
+        val strips = if (Build.VERSION.SDK_INT >= 31 && StageDevice.liveBlur) rushEdgeStrips(h, RUSH_EDGE_BLUR.toPx()) else emptyList()
+        // 条带不到 1px（缩略图里很矮的列表）就只渐隐
+        val blur = if (strips.isNotEmpty() && strips[0].bottom >= 1f) {
+            RushEdgeBlur(obtainGraphicsLayer(), strips.map { RushEdgeLayer(it, obtainGraphicsLayer(), size.width) })
+        } else {
+            null
+        }
         onDrawWithContent {
-            drawContent()
+            if (blur == null) drawContent() else blur.draw(this)
             if (h > 0f) drawRect(mask, blendMode = BlendMode.DstIn)
         }
     }
+
+/** 一条模糊层：图层只盖这一条上下各加模糊外溢的边距，固定半径、边外按透明算（Decal）。 */
+private class RushEdgeLayer(val strip: RushEdgeStrip, val layer: GraphicsLayer, width: Float) {
+    private val margin = ceil(strip.radius * 2f + 2f)
+    val layerTop = floor(strip.top - margin).toInt()
+    val size = IntSize(ceil(width).toInt().coerceAtLeast(1), (ceil(strip.bottom + margin).toInt() - layerTop).coerceAtLeast(1))
+
+    init {
+        layer.renderEffect = BlurEffect(strip.radius, strip.radius, TileMode.Decal)
+        layer.topLeft = IntOffset(0, layerTop)
+    }
+}
+
+/**
+ * 内容录一次，中间那段直接画，每条模糊层引用同一份内容、裁到自己那一段画。[layers] 按 [rushEdgeStrips] 的顺序：
+ * 前一半是上端、后一半是下端，中间那段就是上端最后一条的下沿到下端第一条的上沿。
+ */
+private class RushEdgeBlur(private val content: GraphicsLayer, private val layers: List<RushEdgeLayer>) {
+    private val middleTop = layers[layers.size / 2 - 1].strip.bottom
+    private val middleBottom = layers[layers.size / 2].strip.top
+
+    fun draw(scope: ContentDrawScope) = with(scope) {
+        content.record { this@with.drawContent() }
+        clipRect(top = middleTop, bottom = middleBottom) { drawLayer(content) }
+        for (edge in layers) {
+            edge.layer.record(edge.size) { translate(top = -edge.layerTop.toFloat()) { drawLayer(content) } }
+            clipRect(top = edge.strip.top, bottom = edge.strip.bottom) { drawLayer(edge.layer) }
+        }
+    }
+}
 
 /** 字号：宿主基准 × 0.93（手机 30sp → 28sp，Rush 的默认字号）。 */
 internal const val RUSH_TEXT_RATIO = 0.93f
@@ -438,5 +516,8 @@ private const val RUSH_OTHER_SCALE = 0.8f
 private const val RUSH_CURRENT_UNDER_ALPHA = 0.5f
 private const val RUSH_OTHER_UNDER_ALPHA = 0.2f
 private val RUSH_MAX_WIDTH = 720.dp
-private val RUSH_FADE_TOP = 44.dp
-private val RUSH_FADE_BOTTOM = 60.dp
+
+/** 两端各占列表高度的比例、边上的模糊半径（Rush 原样）和每端切几条。 */
+internal const val RUSH_EDGE_FRACTION = 0.1f
+internal const val RUSH_EDGE_STEPS = 3
+private val RUSH_EDGE_BLUR = 6.dp

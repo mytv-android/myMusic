@@ -62,7 +62,7 @@ import kotlin.math.sign
 import kotlin.math.sin
 
 /**
- * 动感波光（wave-light 1.5.1，作者 pomepii，MIT）：仿 QQ 音乐的“动感波光”。数值、时序、配色照原模组。
+ * 动感波光（wave-light 1.6.0，作者 pomepii，MIT）：仿 QQ 音乐的“动感波光”。数值、时序、配色照原模组。
  *
  * - 背景自己画：一个主色（封面主色或主题色）派生出整套配色。底色是压暗的主色铺成的椭圆径向渐变（135%×100%，中心在 44% 高处）；
  *   左右屏边各一组同心声波，每组是一团核心光晕 + 9 圈同心圈（逐圈此起彼伏地胀缩、明暗呼吸，竖向渐变描边让上下两端淡出，
@@ -91,7 +91,7 @@ import kotlin.math.sin
 object WaveLightVisualizer : LyricVisualizer {
     override val id = "wave"
     override val label = "动感波光"
-    override val origin = ModOrigin("wave-light", "1.5.1", "pomepii", "MIT")
+    override val origin = ModOrigin("wave-light", "1.6.0", "pomepii", "MIT")
     override val order = 40
     override val hostBackground = false
     override val hostSubtitles = false
