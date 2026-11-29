@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>「我的」页优化稿 · myMusic</title>
-<meta name="description" content="按 main@90ec524 的 LibraryScreen.kt 画的「我的」页前后对比：分组 tab 回到歌单小节、歌单回到首屏、数量和同步状态只说一次。手机竖屏、手机横屏、平板竖屏、折叠屏展开、书本姿态、电视六种形态。">
+<meta name="description" content="按 main@90ec524 的 LibraryScreen.kt 画的「我的」页前后对比：分组 tab 回到歌单小节、数量和同步状态只说一次、新建按钮不再压住列表。手机竖屏、手机横屏、平板竖屏、折叠屏展开、书本姿态、电视六种形态。">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700;900&family=Roboto+Flex:opsz,wght@8..144,400..900&display=swap" rel="stylesheet">
@@ -262,7 +262,7 @@ footer{padding:28px 0 56px;color:var(--muted);font-size:13px;border-top:1px soli
 <main class="wrap">
 <div class="hero">
   <h1>「我的」页优化稿</h1>
-  <p class="lead">页面上的东西都没错，别扭在顺序和层级：分组 tab 挂在页头，管的却只是歌单；首屏被磁贴和会员任务占满，一张歌单都看不到；同一个数量、同一个同步状态在一屏里说好几遍。这版只调整现有组件的位置和显示条件，不新增页面，也不删入口。</p>
+  <p class="lead">页面上的东西都没错，别扭在顺序和层级：分组 tab 挂在页头，管的却只是歌单；同一个数量、同一个同步状态在一屏里说好几遍；手机的「新建」悬浮按钮压在列表上。这版只调整现有组件的位置和显示条件，不新增页面，也不删入口。</p>
   <div class="base">
     <div>基线：<code>main</code> @ <code>90ec524</code>（2026-11-28 23:56）。「我的」页在 <code>ui/library/LibraryScreen.kt</code>，最后一次改动是 <code>8555d60</code>（11-28 18:46，给分组 tab 加了数量）。</div>
     <div>参照截图：<code>pr54-screenshots/</code>（11-28 17:47 拍的，比 <code>8555d60</code> 早，所以截图里的 tab 还没有数字；「优化前」按现在的代码把数字补上了）。</div>
@@ -278,22 +278,19 @@ footer{padding:28px 0 56px;color:var(--muted);font-size:13px;border-top:1px soli
     <div class="prob"><h3><span class="n">1</span>分组 tab 挂在页头，管的却只是歌单</h3>
       <p>「全部 / 本地 / 网易云音乐」放在页头下面，看着像在切整个页面。切到「本地」后，磁贴、本地音乐、两个会员入口和同步卡会一起消失，页面往上一跳，因为它们都包在 <code>if (playlists.source == null)</code> 里。平时只是看磁贴，tab 也一直钉在页头，占着 48dp。平板和电视也是同样的结构。</p>
       <p class="ref">手机 <code>:300</code> belowHeader、<code>:312</code>；平板 <code>:519</code> stickyHeader、<code>:523</code>；电视 <code>:621</code>、<code>:629</code></p></div>
-    <div class="prob"><h3><span class="n">2</span>首屏看不到一张歌单</h3>
-      <p>拿截图里那台 411×914dp 的手机算：页头加 tab 到 257dp；左大右二的磁贴占 208dp；三行入口 196dp；同步卡的说明折成两行，占 84dp；再往下是「歌单」「本地歌单」两层标题。所以第一张歌单从约 883dp 才开始，而迷你播放器的上沿在约 730dp。</p>
-      <p class="ref"><code>:323</code> tileHeight 100dp；<code>phoneOverlayHeight</code> 64+64+16 加三键导航 48</p></div>
-    <div class="prob"><h3><span class="n">3</span>同一个数说三遍</h3>
+    <div class="prob"><h3><span class="n">2</span>同一个数说三遍</h3>
       <p>tab 上写着「全部 5」，「歌单」旁边又挂一个「5 个」，「全部」下面每组的小标题还要再挂「3 个」「2 个」。网易云那一组里，每一行都写着「已绑定网易云音乐」，可这一组本来就只放绑定的歌单，这句话每行都成立。</p>
       <p class="ref"><code>:329</code>、<code>:436</code> CountTag；<code>:461</code> playlistRowSummary</p></div>
-    <div class="prob"><h3><span class="n">4</span>本地音乐和会员任务拼在一组</h3>
-      <p>「本地音乐」和两个会员入口按同一组画圆角。可前者是音乐库，后两个是平台活动。两个会员行用的都是礼盒图标；没登录时，两行写的都是「扫码登录…后即可参与」，白占首屏两行。</p>
+    <div class="prob"><h3><span class="n">3</span>本地音乐和会员任务拼在一组</h3>
+      <p>「本地音乐」和两个会员入口按同一组画圆角。可前者是音乐库，后两个是平台活动，画在一组里看着像同一类东西。</p>
       <p class="ref"><code>:392–401</code> libraryEntryItems</p></div>
-    <div class="prob"><h3><span class="n">5</span>同步状态说四遍，该处理的却排在后面</h3>
+    <div class="prob"><h3><span class="n">4</span>同步状态说四遍，该处理的却排在后面</h3>
       <p>没连接同步时，页头副标题、右上角的云朵、「把音乐库同步到云端」卡片、每个歌单行尾的「仅本机」，四处说的是同一件事。真正需要处理的冲突卡和失败卡，却排在磁贴和三行入口后面（约 680dp），手机上差不多被迷你播放器压住。另外，一进页面就会跑一次 <code>syncIfStaleOnScreen()</code>，「正在同步…」卡在歌单上方冒出来又消失，歌单跟着上下跳。</p>
       <p class="ref"><code>:233</code>、<code>:402</code>、<code>:1180</code> SyncStatusCard、<code>:1215</code> 仅本机</p></div>
-    <div class="prob"><h3><span class="n">6</span>手机的「新建」FAB 压住行尾</h3>
+    <div class="prob"><h3><span class="n">5</span>手机的「新建」FAB 压住行尾</h3>
       <p>截图里，FAB 刚好盖住「酷狗概念版听歌领会员」那一行的箭头。行尾放的是同步标签和箭头，列表滚到哪里，FAB 就压到哪里。同样的三个动作，平板早就放在「歌单」标题右边的 Split button 里了。</p>
       <p class="ref"><code>:334–344</code> LibraryFabMenu、<code>:308</code> +88dp；平板 <code>:555</code></p></div>
-    <div class="prob"><h3><span class="n">7</span>电视磁贴把会员排在前面</h3>
+    <div class="prob"><h3><span class="n">6</span>电视磁贴把会员排在前面</h3>
       <p>磁贴的顺序是喜欢、汽水、酷狗、最近播放、下载、本地音乐。左边留白 48dp，加上前三张 280 + 220 + 240，再加两道 20 的间距，一共 828dp；内容区只有 872dp 宽。结果最近播放只露出 24dp，下载和本地音乐整张都在屏幕外。汽水那张又和「喜欢」一样用 primaryContainer，看上去像是同一级的东西。</p>
       <p class="ref"><code>:638–698</code> TvTile</p></div>
   </div>
@@ -333,12 +330,11 @@ footer{padding:28px 0 56px;color:var(--muted);font-size:13px;border-top:1px soli
     <thead><tr><th>#</th><th>位置</th><th>优化前</th><th>优化后</th><th>代码落点</th></tr></thead>
     <tbody>
       <tr><td><span class="n g">1</span></td><td>分组 tab</td><td class="was">放在页头（平板是列表最上面的 stickyHeader）；切换后上半截全部消失</td><td>挪进「歌单」小节，接在「歌单」标题后面，作为 stickyHeader，往下滚时钉在顶栏下面。它只筛选歌单，磁贴和各个入口始终显示</td><td>PhoneLibrary 去掉 <code>belowHeader</code>，在 LazyColumn 里加 <code>stickyHeader("playlistSources")</code>；三处 <code>if (playlists.source == null)</code> 删掉；切 tab 时，只有已经滚过 tab 才回到 tab 这一项，不再 <code>requestScrollToItem(0)</code></td></tr>
-      <tr><td><span class="n g">2</span></td><td>喜欢 / 最近 / 下载</td><td class="was">左大右二：手机 208dp，平板竖屏 232dp，两栏 176dp</td><td>一律排成一行三张，96dp 起（字号放大时跟着长高）。内容宽不小于 360dp（手机、平板竖屏）时用完整文案「最近播放」「4 首 · 83.0 MB」；两栏左栏只有 340dp，放不下「83.0 MB」，和书本姿态一样用现在的短文案「最近」「4 首」</td><td>改用现成的 <code>LibraryBentoRow</code>，加一个 <code>full</code> 参数，由外面的 <code>BoxWithConstraints</code> 按 360dp 决定；<code>LibraryBento</code> 和 <code>LibraryBentoRowWidth</code> 删掉</td></tr>
-      <tr><td><span class="n g">3</span></td><td>数量</td><td class="was">tab、「歌单 · N 个」、分组小标题，各说一次；绑定歌单每行还写「已绑定X」</td><td>有分组 tab 时，数量只写在 tab 上；分组小标题只写名字；行摘要只写「30 首 · 1 小时前」。如果只有本地歌单、没有 tab，「歌单」旁边照旧挂「N 个」</td><td><code>plHead</code> 和 <code>plGroup</code> 的 CountTag 改成只在 <code>!hasPlatformSources</code> 时挂；<code>playlistRowSummary</code> 去掉「已绑定X」</td></tr>
-      <tr><td><span class="n g">4</span></td><td>本地音乐 / 会员</td><td class="was">三行拼成一组，排在歌单前面</td><td>本地音乐单独一行，紧跟在磁贴后面；两个会员入口挪到歌单后面，加小节标题「会员福利」，两行一组</td><td><code>libraryEntryItems</code> 拆成两段：<code>LocalMusicEntryRow(index = 0, count = 1)</code>；会员两行放在 <code>playlistItems</code> 后面，前面加 <code>SectionLabel("会员福利")</code></td></tr>
-      <tr><td><span class="n g">5</span></td><td>同步</td><td class="was">未连接卡和同步中卡插在歌单上方；冲突 / 失败卡排第五位；每行都挂「仅本机」</td><td>冲突、失败卡放到列表第一项。同步中不出卡，页头副标题和云朵已经在显示。未连接卡挪到页面最后，前面加小节标题「云端同步」。没连接时，歌单行不挂「仅本机」，详情页的长标签照旧</td><td><code>SyncStatusCard</code> 拆开调用位置，Syncing 分支去掉；列表行在 <code>sync.account == null</code> 时不传 trailing（行尾回到箭头）；电视卡片的 footer 同样处理</td></tr>
-      <tr><td><span class="n g">6</span></td><td>新建</td><td class="was">手机用 FAB 菜单加遮罩；平板竖屏放在页头；两栏放在「歌单」右边</td><td>所有形态都放在「歌单」标题右边，用同一个 Split button：左边「新建歌单」，右边下拉「导入歌单链接 / 从文件导入」</td><td>删掉 <code>LibraryFabMenu</code>、遮罩和 contentPadding 里的 +88dp；<code>SectionLabel("歌单", trailing = NewPlaylistSplitButton)</code> 在手机和平板竖屏上也这样用</td></tr>
-      <tr><td><span class="n g">7</span></td><td>电视</td><td class="was">喜欢 / 汽水 / 酷狗 / 最近播放 / 下载 / 本地音乐，宽 280 / 220 / 240 / 200 / 200 / 240；默认焦点落在 tab 上</td><td>改成喜欢 / 最近播放 / 下载 / 本地音乐 / 汽水 / 酷狗，宽 220 / 170 / 170 / 190 / 220 / 240，前四张一屏放得下，会员两张要往右走才看得到。会员磁贴换成 surfaceContainerHigh。tab 挪到「歌单」标题下面；默认焦点固定给「喜欢」；分组行标题去掉「· N 个」；「最近播放」行不再跟着 tab 显示或隐藏</td><td><code>TvLibrary</code>：TvTile 的顺序、宽度和颜色；<code>PlaylistSourceTabs</code> 挪进 LazyColumn；<code>TvDefaultFocus(first)</code> 只挂在「喜欢」上</td></tr>
+      <tr><td><span class="n g">2</span></td><td>数量</td><td class="was">tab、「歌单 · N 个」、分组小标题，各说一次；绑定歌单每行还写「已绑定X」</td><td>有分组 tab 时，数量只写在 tab 上；分组小标题只写名字；行摘要只写「30 首 · 1 小时前」。如果只有本地歌单、没有 tab，「歌单」旁边照旧挂「N 个」</td><td><code>plHead</code> 和 <code>plGroup</code> 的 CountTag 改成只在 <code>!hasPlatformSources</code> 时挂；<code>playlistRowSummary</code> 去掉「已绑定X」</td></tr>
+      <tr><td><span class="n g">3</span></td><td>本地音乐 / 会员</td><td class="was">三行拼成一组，排在歌单前面</td><td>本地音乐单独一行，紧跟在磁贴后面；两个会员入口另成一组（两行），中间隔开 12dp，位置不变，仍在「歌单」前面</td><td><code>libraryEntryItems</code> 拆成两组：<code>LocalMusicEntryRow(index = 0, count = 1)</code>；会员两行 <code>count = 2</code>，第一行带 <code>padding(top = 12.dp)</code></td></tr>
+      <tr><td><span class="n g">4</span></td><td>同步</td><td class="was">未连接卡和同步中卡插在歌单上方；冲突 / 失败卡排第五位；每行都挂「仅本机」</td><td>冲突、失败卡放到列表第一项。同步中不出卡，页头副标题和云朵已经在显示。未连接卡位置不变，还在会员入口后面、「歌单」前面。没连接时，歌单行不挂「仅本机」，详情页的长标签照旧</td><td>冲突 / 失败时 <code>SyncStatusCard</code> 放到列表第一项，未连接时留在原位，Syncing 分支去掉；列表行在 <code>sync.account == null</code> 时不传 trailing（行尾回到箭头）；电视卡片的 footer 同样处理</td></tr>
+      <tr><td><span class="n g">5</span></td><td>新建</td><td class="was">手机用 FAB 菜单加遮罩；平板竖屏放在页头；两栏放在「歌单」右边</td><td>所有形态都放在「歌单」标题右边，用同一个 Split button：左边「新建歌单」，右边下拉「导入歌单链接 / 从文件导入」</td><td>删掉 <code>LibraryFabMenu</code>、遮罩和 contentPadding 里的 +88dp；<code>SectionLabel("歌单", trailing = NewPlaylistSplitButton)</code> 在手机和平板竖屏上也这样用</td></tr>
+      <tr><td><span class="n g">6</span></td><td>电视</td><td class="was">喜欢 / 汽水 / 酷狗 / 最近播放 / 下载 / 本地音乐，宽 280 / 220 / 240 / 200 / 200 / 240；默认焦点落在 tab 上</td><td>改成喜欢 / 最近播放 / 下载 / 本地音乐 / 汽水 / 酷狗，宽 220 / 170 / 170 / 190 / 220 / 240，前四张一屏放得下，会员两张要往右走才看得到。会员磁贴换成 surfaceContainerHigh。tab 挪到「歌单」标题下面；默认焦点固定给「喜欢」；分组行标题去掉「· N 个」；「最近播放」行不再跟着 tab 显示或隐藏</td><td><code>TvLibrary</code>：TvTile 的顺序、宽度和颜色；<code>PlaylistSourceTabs</code> 挪进 LazyColumn；<code>TvDefaultFocus(first)</code> 只挂在「喜欢」上</td></tr>
     </tbody>
   </table></div>
 </section>
@@ -348,6 +344,7 @@ footer{padding:28px 0 56px;color:var(--muted);font-size:13px;border-top:1px soli
   <div class="keep">
     <div><b>所有跳转</b><code>LibraryNav</code> 的 openFavorites / openHistory / openDownloads / openLocalMusic / openWelfare / openKugouWelfare / openSync / openSettings 都还在，只是换了位置。</div>
     <div><b>列表 + 详情</b>两栏的右栏、默认选中第一项、<code>FoldRow</code> 按折痕分栏、详情页里的播放全部、搜索和歌曲行，都不改。</div>
+    <div><b>喜欢 / 最近 / 下载</b>三块磁贴照现在的设计：手机、平板竖屏、两栏都是左大右二，书本姿态的窄左页照旧一行三张小卡。</div>
     <div><b>组件外观</b><code>ListRow</code>、<code>SectionLabel</code>、<code>Tag</code>、<code>PlaylistGroupTabs</code>（「加到歌单」面板也在用）、<code>HeartBadge</code>、电视的 <code>TvTile</code> / <code>TvCard</code> 和 <code>TvNewCard</code>，外观都照旧。</div>
     <div><b>其他页面</b>会员页、同步页、本地音乐页、新建 / 导入链接 / 从文件导入这几个弹窗，本稿都不涉及。</div>
     <div><b>配色与字号</b>继续跟随封面取色；电视固定深色；系统字号放大时，磁贴和行都用 heightIn 跟着长高。</div>
@@ -481,8 +478,8 @@ function playlists(after, sel) {
   let out = "";
   visGroups().forEach(g => {
     const ps = inGroup(g);
-    if (S.tab === null) out += it(label(GNAME[g], after ? "" : countTag(ps.length)), { mk: !after && g === "" ? 3 : null });
-    ps.forEach((p, i) => out += it(plRow(p, i, ps.length, after, sel), { mk: !after && S.sync === "off" && i === 0 && g === "" ? 5 : null }));
+    if (S.tab === null) out += it(label(GNAME[g], after ? "" : countTag(ps.length)), { mk: !after && g === "" ? 2 : null });
+    ps.forEach((p, i) => out += it(plRow(p, i, ps.length, after, sel), { mk: !after && S.sync === "off" && i === 0 && g === "" ? 4 : null }));
   });
   return out;
 }
@@ -492,6 +489,7 @@ const selected = () => {
 };
 
 /* ---------- 列表内容 ---------- */
+const tiles = kind => kind === "book" ? bentoRow(false) : kind === "two" ? bento(84, true) : bento(kind === "phone" ? 100 : 112, false);
 function listBefore(kind, sel) { // 现在的 PhoneLibrary / TabletLibrary
   const two = kind === "two" || kind === "book";
   const all = S.tab === null;
@@ -499,11 +497,11 @@ function listBefore(kind, sel) { // 现在的 PhoneLibrary / TabletLibrary
   if (two) out += it(paneHead());
   if (two) out += it(tabs(), { st: true, mk: 1 });
   if (all) {
-    out += it(two ? (kind === "book" ? bentoRow(false) : bento(84, true)) : bento(kind === "phone" ? 100 : 112, false), { mk: 2 });
-    out += it(localRow(0, 3), { mt: 12, mk: 4 }) + it(sodaRow(1, 3)) + it(kugouRow(2, 3));
-    out += it(syncCard(), { mt: 12, mk: S.sync === "ok" ? null : 5 });
+    out += it(tiles(kind));
+    out += it(localRow(0, 3), { mt: 12, mk: 3 }) + it(sodaRow(1, 3)) + it(kugouRow(2, 3));
+    out += it(syncCard(), { mt: 12, mk: S.sync === "ok" ? null : 4 });
   }
-  out += it(two ? label("歌单", split()) : label("歌单", countTag(visCount())), { mk: two ? null : 3 });
+  out += it(two ? label("歌单", split()) : label("歌单", countTag(visCount())), { mk: two ? null : 2 });
   out += playlists(false, two ? sel : undefined);
   return out;
 }
@@ -511,14 +509,14 @@ function listAfter(kind, sel) {
   const two = kind === "two" || kind === "book";
   let out = "";
   if (two) out += it(paneHead());
-  if (S.sync === "conflict") out += it(syncCard(), { mk: 5 });
-  out += it(bentoRow(kind === "phone" || kind === "tabletP"), { mk: 2, mt: S.sync === "conflict" ? 12 : 0 });
-  out += it(localRow(0, 1), { mt: 12, mk: 4 });
-  out += it(label("歌单", split()), { mk: [3, 6] });
+  if (S.sync === "conflict") out += it(syncCard(), { mk: 4 });
+  out += it(tiles(kind), { mt: S.sync === "conflict" ? 12 : 0 });
+  out += it(localRow(0, 1), { mt: 12, mk: 3 });
+  out += it(sodaRow(0, 2), { mt: 12, mk: 3 }) + it(kugouRow(1, 2));
+  if (S.sync === "off") out += it(syncCard(), { mt: 12, mk: 4 });
+  out += it(label("歌单", split()), { mk: [2, 5] });
   out += it(tabs(), { st: true, mk: 1 });
   out += playlists(true, two ? sel : undefined);
-  out += it(label("会员福利"), { mk: 4 }) + it(sodaRow(0, 2)) + it(kugouRow(1, 2));
-  if (S.sync === "off") out += it(label("云端同步"), { mk: 5 }) + it(syncCard());
   return out;
 }
 const paneHead = () => `<div class="pane-h"><div class="x"><div class="t">我的</div><div class="s">${headline()}</div></div>${cloudBtn()}</div>`;
@@ -564,7 +562,7 @@ const FRAMES = {
     return `<div class="dev scheme-light" style="width:411px;height:914px;border-radius:32px"><div class="full">${sbar()}${appBar(cloudBtn() + `<span class="ibtn">${ic("settings")}</span>`)}`
       + (before ? tabs({ gutter: 16, mk: 1 }) : "")
       + `<div class="scroll"><div class="list" style="padding:0 16px ${overlay + 24 + (before ? 88 : 0)}px">${list}</div></div></div>`
-      + (before ? `<div class="fab" style="bottom:${overlay + 16}px">${mk(6)}${ic("add")}</div>` : "")
+      + (before ? `<div class="fab" style="bottom:${overlay + 16}px">${mk(5)}${ic("add")}</div>` : "")
       + phoneBottom() + `</div>`;
   },
   tabletP(v) {
@@ -602,13 +600,13 @@ const FRAMES = {
     const tiles = before
       ? [T.fav(280), T.soda(220, "pc"), T.kugou(240, "sc"), T.hist(200), T.dl(200), T.local(240)]
       : [T.fav(220), T.hist(170), T.dl(170), T.local(190), T.soda(220, "hi"), T.kugou(240, "hi")];
-    const tileRow = `<div class="it">${mk(7)}<div class="tvtiles">${tiles.map(([w, c, body], i) => `<div class="tvt ${c}${!before && i === 0 ? " focus" : ""}" style="width:${w}px">${body}</div>`).join("")}</div></div>`;
+    const tileRow = `<div class="it">${mk(6)}<div class="tvtiles">${tiles.map(([w, c, body], i) => `<div class="tvt ${c}${!before && i === 0 ? " focus" : ""}" style="width:${w}px">${body}</div>`).join("")}</div></div>`;
     const card = p => `<div class="tc">${cover(p.name, 150, 20)}<div class="tl">${p.name}</div>${before || S.sync !== "off" ? `<div class="ft">${syncTag(p)}</div>` : ""}</div>`;
     const sources = visGroups();
     const rows = sources.map((g, k) => {
       const ps = inGroup(g);
       const title = before ? `${GNAME[g]} · ${ps.length} 个` : GNAME[g];
-      return `<div class="tvrow it">${mk(k === 0 ? (before ? [3, 5] : 3) : null)}<div class="h">${title}</div><div class="cards">${k === 0 ? `<div><div class="tnew">${ic("add", 48)}</div><div class="tc"><div class="tl">新建</div></div></div>` : ""}${ps.map(card).join("")}</div></div>`;
+      return `<div class="tvrow it">${mk(k === 0 ? (before ? [2, 4] : 2) : null)}<div class="h">${title}</div><div class="cards">${k === 0 ? `<div><div class="tnew">${ic("add", 48)}</div><div class="tc"><div class="tl">新建</div></div></div>` : ""}${ps.map(card).join("")}</div></div>`;
     }).join("");
     const recent = `<div class="tvrow"><div class="h">最近播放</div><div class="cards">${D.recent.map(([t, a]) => `<div class="tc">${cover(t, 150, 20)}<div class="tl">${t}</div>${a ? `<div class="st">${a}</div>` : ""}</div>`).join("")}</div></div>`;
     const body = before
@@ -630,7 +628,7 @@ const NOTES = {
     b: ["从页头到第一张歌单：257（页头 + tab）+ 208（磁贴）+ 196（三行入口）+ 84（同步卡）+ 两层标题，约 <b>883dp</b>；迷你播放器上沿约 <b>730dp</b>，所以首屏一张歌单都看不到。",
         "点「本地」或「网易云音乐」：磁贴、本地音乐、会员、同步卡整块收起，列表回到顶部。",
         "右下角 FAB 盖在列表上，滚到歌单时压住行尾的标签。"],
-    a: ["第一张歌单从约 <b>559dp</b> 开始，迷你播放器上面能放下两张半。",
+    a: ["磁贴、会员入口和未连接的同步卡都留在原位，所以首屏仍然看不到歌单：第一张从约 <b>913dp</b> 开始，比现在晚 30dp。多出来的是「歌单」标题旁的 Split button（比 CountTag 高 16dp）和本地音乐、会员之间的 12dp 间隔。tab 不再钉在页头，看上半截时多出 49dp。",
         "tab 跟在「歌单」后面，往下滚时钉在顶栏下面。切换时上半截不动，只换歌单；滚过 tab 以后再切，列表回到 tab 这一项，不会跳回页面顶部。",
         "「新建歌单 ▾」放在「歌单」右边，和平板一样，FAB 和遮罩都去掉了。"],
   },
@@ -638,28 +636,29 @@ const NOTES = {
     cap: "TabletLibrary · 914×411dp（宽 ≥ 840，走两栏）",
     b: ["手机横屏宽 914dp，用的是平板的列表 + 详情两栏，加底部播放条；内容区只剩约 300dp 高。",
         "左栏依次是「我的」、钉住的 tab、176dp 的左大右二磁贴，第一屏只放得下这些。"],
-    a: ["磁贴变成一行，高 96dp；本地音乐紧跟在后面，往下滚一屏就能看到歌单。",
-        "这么矮的窗口放不下歌单，但磁贴省出 80dp，tab 也只在滚到歌单时才钉住。"],
+    a: ["磁贴照旧左大右二；tab 不再钉在列表最上面，滚到歌单时才钉住，上半截多出 48dp。",
+        "第一张歌单从约 835dp 变成约 847dp，晚了 12dp（本地音乐和会员之间的间隔）。"],
   },
   tabletP: {
     cap: "PhoneLibrary（600–839dp）· 800×1280dp",
     b: ["600–839dp 走手机那套布局，只是没有 FAB：「新建歌单 ▾」放在页头，磁贴每格 112dp，左大右二一共 232dp。",
         "tab 在页头下面，切换时上半截照样收起。"],
     a: ["和手机完全同一个顺序；Split button 挪到「歌单」右边，页头只留云朵。",
-        "这个宽度下，一行三张的磁贴每张都有 180dp 以上，完整文案放得下。"],
+        "第一张歌单从约 859dp 变成约 889dp，晚 30dp，原因和手机一样；首屏照旧能完整看到 3 张。"],
   },
   fold: {
     cap: "TabletLibrary · 841×701dp（Pixel Fold 展开）",
     b: ["列表 380dp，tab 是列表最上面的 stickyHeader，一直钉在「我的」下面。",
         "选中「本地」时磁贴和入口收起；右栏默认选中第一张歌单。"],
-    a: ["tab 挪到「歌单」后面；磁贴变成一行（两栏左栏用短文案），左栏首屏能看到「歌单」标题、tab 和第一张歌单。",
+    a: ["tab 挪到「歌单」后面，滚到歌单时才钉住；第一张歌单从约 835dp 变成约 847dp，晚 12dp（本地音乐和会员之间的间隔）。",
         "右栏详情不变；切 tab 后右栏改为选中这一组的第一张。"],
   },
   book: {
     cap: "FoldRow 书本姿态 · 左页约 276dp 内容宽",
     b: ["列表收到折痕为止，宽度不到 300dp，所以现在已经是一行三张小卡（LibraryBentoRow）。",
         "其余顺序跟展开时一样：tab 在最上面，三行入口和同步卡排在歌单前面。"],
-    a: ["小卡照旧用短文案「最近」「4 首」；只改顺序，tab 也跟着挪。",
+    a: ["小卡照旧一行三张、短文案；改的是 tab 位置、计数和同步标签。",
+        "本地音乐和会员入口之间多了 12dp 间隔，第一张歌单比现在晚 12dp（约 863dp → 875dp）。",
         "底部播放条照旧在折痕两侧分成两段；右页详情不动。"],
   },
   tv: {
