@@ -6,6 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * 一帧播放快照。播放器每 100ms 喂一次（见 MusicViewModel.startProgress），
@@ -141,8 +142,31 @@ object PlayReportHub {
     /** 已注册上报实现的平台；设置页用它说明哪些平台会回传播放记录。 */
     fun reportingProviders(): List<String> = reporters.keys.sorted()
 
+    /** 还没跑完的上报协程数：发起前加一、跑完减一（嵌套发起时子任务先加再父任务减，不会中途归零）。 */
+    private val inFlight = AtomicInteger()
+
     internal fun launch(block: suspend () -> Unit) {
-        scope.launch { runCatching { block() } }
+        inFlight.incrementAndGet()
+        scope.launch {
+            try {
+                runCatching { block() }
+            } finally {
+                inFlight.decrementAndGet()
+            }
+        }
+    }
+
+    /**
+     * 等已经发起的上报全部跑完，超时返回 false。给单测用：IO 线程在慢机器（CI）上可能几十毫秒后才开始跑，
+     * 按「事件数一段时间不变」判断稳定会在第一条落地前就返回。
+     */
+    internal fun awaitIdle(timeoutMs: Long = 5_000): Boolean {
+        val deadline = System.nanoTime() + timeoutMs * 1_000_000
+        while (inFlight.get() > 0) {
+            if (System.nanoTime() > deadline) return false
+            Thread.sleep(5)
+        }
+        return true
     }
 
     /** 供设置页 / 调试用：某个平台当前攒了多少条最近播放。 */

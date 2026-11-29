@@ -2,6 +2,7 @@ package com.mytv.mymusic.data.native
 
 import com.mytv.mymusic.data.playreport.PlayEndReason
 import com.mytv.mymusic.data.playreport.PlayFrame
+import com.mytv.mymusic.data.playreport.PlayReportHub
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -82,16 +83,9 @@ class SodaPlayReportTest {
             awaitQuiesce()
         }
 
-        /** 上报在自己的 IO scope 里跑，等到不再有新事件才算稳。 */
+        /** 上报在 [PlayReportHub] 的 IO scope 里跑，等发起的上报全部跑完再返回（不按睡眠猜，CI 上会提前返回）。 */
         private fun awaitQuiesce() {
-            val deadline = System.currentTimeMillis() + 5_000
-            var seen = -1
-            while (System.currentTimeMillis() < deadline) {
-                Thread.sleep(20)
-                if (events.size == seen) return
-                seen = events.size
-            }
-            throw AssertionError("上报没有稳定下来，最后 ${events.size} 条")
+            if (!PlayReportHub.awaitIdle()) throw AssertionError("上报没有跑完，已收到 ${events.size} 条")
         }
     }
 

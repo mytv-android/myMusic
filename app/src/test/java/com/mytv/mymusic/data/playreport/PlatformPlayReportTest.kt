@@ -40,15 +40,9 @@ class PlatformPlayReportTest {
             settle()
         }
 
-        /** 上报在自己的 IO scope 里跑，等到不再有新事件再返回。 */
+        /** 上报在 [PlayReportHub] 的 IO scope 里跑，等发起的上报全部跑完再返回（不按睡眠猜，CI 上会提前返回）。 */
         private fun settle() {
-            val deadline = System.currentTimeMillis() + 3_000
-            var seen = -1
-            while (System.currentTimeMillis() < deadline) {
-                Thread.sleep(20)
-                if (log.size == seen) return
-                seen = log.size
-            }
+            if (!PlayReportHub.awaitIdle()) throw AssertionError("上报没有跑完，已收到 ${log.size} 条")
         }
     }
 
