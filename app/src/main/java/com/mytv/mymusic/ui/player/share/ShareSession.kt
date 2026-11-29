@@ -44,6 +44,15 @@ internal class ShareSession(
     /** 换到粗糙卡时自动切成自定义配色前的配色（离开粗糙卡时换回）；用户在粗糙卡上手动点了配色就清掉。 */
     var paletteBeforeBrat by mutableStateOf<ShareCardPalette?>(null)
 
+    /**
+     * 卡片右下角二维码指向哪里。进页面时由 [defaultQrTarget] 给默认值；
+     * 用户手动选过以后（[qrTargetPinned]）不再覆盖。
+     */
+    var qrTarget by mutableStateOf(ShareQrTarget.Off)
+
+    /** 用户手动点过二维码目标：之后有没有原曲链接的变化也不改他的选择。 */
+    var qrTargetPinned by mutableStateOf(false)
+
     /** 有没有副行（翻译 / 罗马音）：没有就不显示「译文」开关。 */
     val hasSubline: Boolean = lines.any { it.sub.isNotBlank() }
 }

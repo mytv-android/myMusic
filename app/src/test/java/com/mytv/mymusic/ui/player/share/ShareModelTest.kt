@@ -164,6 +164,44 @@ class ShareModelTest {
         assertEquals("", shareLink(bare, null))
     }
 
+    // ---------- 卡片二维码 ----------
+
+    @Test
+    fun qrTargetDefaultFollowsTheSongLink() {
+        // 有原曲链接就放原曲码，没有（本地歌）就不放
+        assertEquals(ShareQrTarget.Song, defaultQrTarget(hasSongLink = true))
+        assertEquals(ShareQrTarget.Off, defaultQrTarget(hasSongLink = false))
+    }
+
+    @Test
+    fun qrOptionsOnlyOfferTargetsThatCanBeDrawn() {
+        assertEquals(listOf(ShareQrTarget.Off, ShareQrTarget.Song), qrTargetOptions(hasSongLink = true))
+        assertEquals(listOf(ShareQrTarget.Off), qrTargetOptions(hasSongLink = false))
+    }
+
+    @Test
+    fun qrUrlNeverFallsBackToAnotherTarget() {
+        assertNull(qrUrlFor(ShareQrTarget.Off, "https://song"))
+        assertEquals("https://song", qrUrlFor(ShareQrTarget.Song, "https://song"))
+        // 没有原曲链接时宁可不画，也不能拿别的地址凑一个码
+        assertNull(qrUrlFor(ShareQrTarget.Song, ""))
+    }
+
+    @Test
+    fun shareTextFollowsTheQrTarget() {
+        val rows = listOf(ShareRow.Line("a", ""), ShareRow.Line("b", ""))
+        // 原曲卡片：文字带原曲链接
+        assertEquals(
+            "a\nb\n\nT · A\nhttps://song",
+            shareTextForTarget(ShareQrTarget.Song, rows, false, ShareTextFormat.WithSong, "T", "A", "https://song"),
+        )
+        // 不放二维码：只歌词文字，不因为文字格式选了「链接」就偷偷带链接
+        assertEquals(
+            "a\nb\n\nT · A",
+            shareTextForTarget(ShareQrTarget.Off, rows, false, ShareTextFormat.WithLink, "T", "A", "https://song"),
+        )
+    }
+
     // ---------- 随机一套、粗糙卡 ----------
 
     @Test

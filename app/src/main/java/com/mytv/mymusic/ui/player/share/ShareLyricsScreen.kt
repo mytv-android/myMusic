@@ -266,6 +266,22 @@ private fun ShareLyricsScreen(
         if (reduceMotion) corner.snapTo(target) else corner.animateTo(target, motion.fastEffectsSpec())
     }
 
+    // 卡片上放什么码、分享文字带什么链接，只由「这首歌有没有原平台链接」决定；本地分享，不发任何请求
+    val hasSongLink = session.link.isNotBlank()
+    val availableQrTargets = remember(hasSongLink) { qrTargetOptions(hasSongLink) }
+
+    // 二维码目标默认值：有原曲链接就放原曲码，没有就不放。用户手动选过就尊重；
+    // 只有当前选择不可用（例如换成本地歌）时才退到还能用的目标。
+    LaunchedEffect(availableQrTargets) {
+        if (session.qrTarget in availableQrTargets) return@LaunchedEffect
+        session.qrTarget = if (!session.qrTargetPinned) {
+            defaultQrTarget(hasSongLink)
+        } else {
+            if (hasSongLink) ShareQrTarget.Song else ShareQrTarget.Off
+        }
+    }
+    val qrUrl = qrUrlFor(session.qrTarget, session.link)
+
     val playerColors = PlayerCardColors(
         surface = scheme.surface,
         text = scheme.onSurface,
@@ -274,14 +290,25 @@ private fun ShareLyricsScreen(
         track = scheme.secondaryContainer,
     )
     val look = cardLook(prefs.style, prefs, bg.value, fg.value, corner.value, withSub, playerColors)
-    val data = ShareCardData(song.title, song.artist, rowsForStyle(prefs.style, allRows), session.messySeed)
+    val data = ShareCardData(song.title, song.artist, rowsForStyle(prefs.style, allRows), session.messySeed, qrUrl)
     val canvasColor = bg.value.blend(scheme.surface, 0.5f)
     val cardLayer = rememberGraphicsLayer()
     val canvasLayer = rememberGraphicsLayer()
     var busy by remember { mutableStateOf<ShareAction?>(null) }
+    // 「复制文字」按文字格式给，与卡片二维码目标无关
     val text = shareText(allRows, withSub, prefs.textFormat, song.title, song.artist, session.link)
+    // 系统分享的正文按二维码目标统一：卡片上放什么码，文字里就带什么链接
+    val targetText = shareTextForTarget(
+        target = session.qrTarget,
+        rows = allRows,
+        withSub = withSub,
+        format = prefs.textFormat,
+        title = song.title,
+        artist = song.artist,
+        songLink = session.link,
+    )
 
-    fun export(kind: ShareAction) {
+    fun export(kind: ShareAction, textOverride: String? = null) {
         if (busy != null) return
         busy = kind
         scope.launch {
@@ -298,7 +325,7 @@ private fun ShareLyricsScreen(
                     if (saveToGallery(context, bitmap, name) != null) snack("已保存到相册 Pictures/$SHARE_ALBUM") else snack("保存失败")
                 } else {
                     val file = writeShareCache(context, bitmap, name)
-                    runCatching { context.startActivity(shareImageIntent(context, file, text)) }
+                    runCatching { context.startActivity(shareImageIntent(context, file, textOverride ?: targetText)) }
                         .onFailure { snack("没有能分享图片的应用") }
                 }
             } finally {
@@ -326,7 +353,7 @@ private fun ShareLyricsScreen(
         canExport = images.ready,
         onCopy = onCopy,
         onSave = onSave,
-        onShare = { export(ShareAction.Share) },
+        onShare = { export(ShareAction.Share, targetText) },
     )
     val onRandom = {
         update(randomLook(prefs, Random.Default))
@@ -350,11 +377,18 @@ private fun ShareLyricsScreen(
             thumbWidth = thumbWidth,
             modifier = modifier,
             thumb = { style ->
-                ThumbCard(style, prefs, session, allRows, colors, playerColors, images, withSub)
+                ThumbCard(style, prefs, session, allRows, colors, playerColors, images, withSub, qrUrl)
             },
             onChange = ::update,
             onPickPicture = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
             onEditColor = { editingColor = it },
+            qrOptions = availableQrTargets,
+            qrTarget = session.qrTarget,
+            onQrTarget = {
+                // 用户手动选过就锁定，之后有没有原曲链接的变化也不再改他的选择
+                session.qrTargetPinned = true
+                session.qrTarget = it
+            },
         )
     }
 
@@ -479,10 +513,11 @@ private fun ThumbCard(
     player: PlayerCardColors,
     images: ShareImages,
     withSub: Boolean,
+    qrUrl: String?,
 ) {
     val (bg, fg) = cardColors(prefs, colors)
     val look = cardLook(style, prefs, bg, fg, prefs.corners.px.toFloat(), withSub, player)
-    val data = ShareCardData(session.song.title, session.song.artist, rowsForStyle(style, rows), session.messySeed)
+    val data = ShareCardData(session.song.title, session.song.artist, rowsForStyle(style, rows), session.messySeed, qrUrl)
     ScaledToFit(allowUpscale = true) {
         CardPixels { ShareCard(data, look, images) }
     }
@@ -698,7 +733,7 @@ private fun TabletopBody(
 
 /**
  * 选项区（三种布局共用，顺序照稿子）：样式缩略图一排 → 用句提示 → 配色（自定义时两个色块）→ 卡片圆角 → 封面形状 →
- * 全屏 9:16、背景图（叠卡 / 封面）、重新打乱（乱排）、副行（有翻译或罗马音时）、文字格式。
+ * 全屏 9:16、背景图（叠卡 / 封面）、重新打乱（乱排）、副行（有翻译或罗马音时）、文字格式 → 卡片二维码。
  */
 @Composable
 private fun ShareOptions(
@@ -711,6 +746,10 @@ private fun ShareOptions(
     onChange: (SharePrefs) -> Unit,
     onPickPicture: () -> Unit,
     onEditColor: (text: Boolean) -> Unit,
+    // 卡片二维码：只有「不放」和「原歌曲链接」两种目标
+    qrOptions: List<ShareQrTarget>,
+    qrTarget: ShareQrTarget,
+    onQrTarget: (ShareQrTarget) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     Column(modifier) {
@@ -802,6 +841,22 @@ private fun ShareOptions(
         }
         SegmentedGroup {
             rows.forEachIndexed { i, row -> row(i, rows.size) }
+        }
+        if (qrOptions.size > 1) {
+            SectionLabel("卡片二维码")
+            ConnectedToggleGroup(
+                options = qrOptions,
+                selected = qrTarget.takeIf { it in qrOptions } ?: ShareQrTarget.Off,
+                onSelect = onQrTarget,
+                label = { it.label },
+                compact = true,
+            )
+            Text(
+                "二维码指向这首歌在原平台的页面；分享只带原曲链接，不上传任何副本。",
+                Modifier.padding(top = 6.dp, start = 4.dp),
+                fontSize = 11.5.sp,
+                color = scheme.onSurfaceVariant,
+            )
         }
         Spacer(Modifier.height(10.dp))
     }

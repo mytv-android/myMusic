@@ -120,6 +120,34 @@ internal fun unusedLinesNote(style: ShareCardStyle, selected: Int): String? = wh
     else -> null
 }
 
+// ---------- 卡片二维码 ----------
+
+/**
+ * 卡片右下角二维码指向哪里。分享只输出歌曲在原平台的页面链接：不复制音频、不上传歌词 / 封面 / 卡片，
+ * 也不生成第三方托管链接。卡片上的二维码、分享给系统的文字、保存的图片必须按同一个目标输出。
+ */
+internal enum class ShareQrTarget(val label: String) {
+    /** 卡片不放二维码，分享文字也只给歌词。 */
+    Off("不放二维码"),
+
+    /** 原歌曲页面：本地分享，不需要任何服务器，文字同时带原曲链接。 */
+    Song("原歌曲链接"),
+}
+
+/** 首次进分享页的二维码目标：有原曲链接就用原曲，没有就不放。用户手动改过以后不再套用这个默认值。 */
+internal fun defaultQrTarget(hasSongLink: Boolean): ShareQrTarget =
+    if (hasSongLink) ShareQrTarget.Song else ShareQrTarget.Off
+
+/** 界面上可选的目标：本地歌、没有平台链接时只有「不放」。 */
+internal fun qrTargetOptions(hasSongLink: Boolean): List<ShareQrTarget> =
+    if (hasSongLink) listOf(ShareQrTarget.Off, ShareQrTarget.Song) else listOf(ShareQrTarget.Off)
+
+/** 卡片上真正要画的二维码地址。目标不可用时返回 null——宁可不画，也不能画一个空码，更不能换成别的地址。 */
+internal fun qrUrlFor(target: ShareQrTarget, songLink: String): String? = when (target) {
+    ShareQrTarget.Off -> null
+    ShareQrTarget.Song -> songLink.takeIf { it.isNotBlank() }
+}
+
 // ---------- 文字、文件名、链接 ----------
 
 /**
@@ -149,6 +177,26 @@ internal fun shareText(
 }
 
 private fun songLine(title: String, artist: String): String = listOf(title, artist).filter { it.isNotBlank() }.joinToString(" · ")
+
+/**
+ * 分享给系统面板的文字：按二维码目标统一输出。
+ *
+ * - 原曲卡片：歌词 + 歌名 + 原曲链接；
+ * - 不放二维码：只有歌词（文字格式选了「链接」也不带，避免和卡片对不上）。
+ */
+internal fun shareTextForTarget(
+    target: ShareQrTarget,
+    rows: List<ShareRow>,
+    withSub: Boolean,
+    format: ShareTextFormat,
+    title: String,
+    artist: String,
+    songLink: String,
+): String = when (target) {
+    ShareQrTarget.Song -> shareText(rows, withSub, ShareTextFormat.WithLink, title, artist, songLink)
+    ShareQrTarget.Off ->
+        shareText(rows, withSub, if (format == ShareTextFormat.WithLink) ShareTextFormat.WithSong else format, title, artist, "")
+}
 
 /** 导出的 PNG 文件名：「歌名 - 歌手 yyyyMMdd-HHmmss.png」，去掉文件名里不能用的字符，歌名歌手部分最长 80 个字符。 */
 internal fun shareFileName(title: String, artist: String, now: Long, zone: TimeZone = TimeZone.getDefault()): String {
