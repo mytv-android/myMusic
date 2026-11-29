@@ -851,12 +851,6 @@ private fun ShareOptions(
                 label = { it.label },
                 compact = true,
             )
-            Text(
-                "二维码指向这首歌在原平台的页面；分享只带原曲链接，不上传任何副本。",
-                Modifier.padding(top = 6.dp, start = 4.dp),
-                fontSize = 11.5.sp,
-                color = scheme.onSurfaceVariant,
-            )
         }
         Spacer(Modifier.height(10.dp))
     }
