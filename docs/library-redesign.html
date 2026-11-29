@@ -330,7 +330,7 @@ footer{padding:28px 0 56px;color:var(--muted);font-size:13px;border-top:1px soli
     <thead><tr><th>#</th><th>位置</th><th>优化前</th><th>优化后</th><th>代码落点</th></tr></thead>
     <tbody>
       <tr><td><span class="n g">1</span></td><td>分组 tab</td><td class="was">放在页头（平板是列表最上面的 stickyHeader）；切换后上半截全部消失</td><td>挪进「歌单」小节，接在「歌单」标题后面，作为 stickyHeader，往下滚时钉在顶栏下面。它只筛选歌单，磁贴和各个入口始终显示</td><td>PhoneLibrary 去掉 <code>belowHeader</code>，在 LazyColumn 里加 <code>stickyHeader("playlistSources")</code>；三处 <code>if (playlists.source == null)</code> 删掉；切 tab 时，只有已经滚过 tab 才回到 tab 这一项，不再 <code>requestScrollToItem(0)</code></td></tr>
-      <tr><td><span class="n g">2</span></td><td>数量</td><td class="was">tab、「歌单 · N 个」、分组小标题，各说一次；绑定歌单每行还写「已绑定X」</td><td>有分组 tab 时，数量只写在 tab 上；分组小标题只写名字；行摘要只写「30 首 · 1 小时前」。如果只有本地歌单、没有 tab，「歌单」旁边照旧挂「N 个」</td><td><code>plHead</code> 和 <code>plGroup</code> 的 CountTag 改成只在 <code>!hasPlatformSources</code> 时挂；<code>playlistRowSummary</code> 去掉「已绑定X」</td></tr>
+      <tr><td><span class="n g">2</span></td><td>数量</td><td class="was">tab、「歌单 · N 个」、分组小标题，各说一次；绑定歌单每行还写「已绑定X」</td><td>有分组 tab 时，数量只写在 tab 上；分组小标题只写名字；行摘要只写「30 首 · 1 小时前」。如果只有本地歌单、没有 tab，「歌单」旁边照旧挂「N 个」，下面也不再多一层「本地歌单」小标题</td><td>「歌单」标题（<code>PlaylistsHead</code>）只在 <code>!hasPlatformSources</code> 时挂 CountTag；分组小标题只在有 tab 且选「全部」时出现，不挂数量；<code>playlistRowSummary</code> 去掉「已绑定X」</td></tr>
       <tr><td><span class="n g">3</span></td><td>本地音乐 / 会员</td><td class="was">三行拼成一组，排在歌单前面</td><td>本地音乐单独一行，紧跟在磁贴后面；两个会员入口另成一组（两行），中间隔开 12dp，位置不变，仍在「歌单」前面</td><td><code>libraryEntryItems</code> 拆成两组：<code>LocalMusicEntryRow(index = 0, count = 1)</code>；会员两行 <code>count = 2</code>，第一行带 <code>padding(top = 12.dp)</code></td></tr>
       <tr><td><span class="n g">4</span></td><td>同步</td><td class="was">未连接卡和同步中卡插在歌单上方；冲突 / 失败卡排第五位；每行都挂「仅本机」</td><td>冲突、失败卡放到列表第一项。同步中不出卡，页头副标题和云朵已经在显示。未连接卡位置不变，还在会员入口后面、「歌单」前面。没连接时，歌单行不挂「仅本机」，详情页的长标签照旧</td><td>冲突 / 失败时 <code>SyncStatusCard</code> 放到列表第一项，未连接时留在原位，Syncing 分支去掉；列表行在 <code>sync.account == null</code> 时不传 trailing（行尾回到箭头）；电视卡片的 footer 同样处理</td></tr>
       <tr><td><span class="n g">5</span></td><td>新建</td><td class="was">手机用 FAB 菜单加遮罩；平板竖屏放在页头；两栏放在「歌单」右边</td><td>所有形态都放在「歌单」标题右边，用同一个 Split button：左边「新建歌单」，右边下拉「导入歌单链接 / 从文件导入」</td><td>删掉 <code>LibraryFabMenu</code>、遮罩和 contentPadding 里的 +88dp；<code>SectionLabel("歌单", trailing = NewPlaylistSplitButton)</code> 在手机和平板竖屏上也这样用</td></tr>
@@ -351,7 +351,7 @@ footer{padding:28px 0 56px;color:var(--muted);font-size:13px;border-top:1px soli
   </div>
 </section>
 
-<footer>本稿只改了 <code>docs/</code>，<code>app/</code> 没有动。基线 <code>90ec524</code>，2026-11-29。</footer>
+<footer>基线 <code>90ec524</code>，2026-11-29。已按本稿改进 <code>app/src/main/java/com/mytv/mymusic/ui/library/LibraryScreen.kt</code>。</footer>
 </main>
 
 <script>

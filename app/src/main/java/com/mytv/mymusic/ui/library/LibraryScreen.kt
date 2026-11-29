@@ -2,7 +2,6 @@ package com.mytv.mymusic.ui.library
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
-import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -10,10 +9,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -46,7 +43,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudSync
@@ -66,8 +62,6 @@ import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.FloatingActionButtonMenu
-import androidx.compose.material3.FloatingActionButtonMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -83,16 +77,12 @@ import androidx.compose.material3.SplitButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.ToggleFloatingActionButton
-import androidx.compose.material3.ToggleFloatingActionButtonDefaults.animateIcon
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -106,8 +96,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -166,7 +154,6 @@ import com.mytv.mymusic.ui.local.LocalMusicEntryRow
 import com.mytv.mymusic.ui.local.rememberLocalEntrySummary
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.coroutines.cancellation.CancellationException
 import java.io.File
 import java.time.LocalDate
 import java.time.ZoneId
@@ -223,8 +210,13 @@ fun LibraryScreen(
     val listState = rememberLazyListState()
     val libraryPlaylists = LibraryPlaylists(groups, playlistSource, listState) { source ->
         playlistSource = source
-        // 切换分组时展示新列表的开头，避免沿用上一组的滚动位置。
-        listState.requestScrollToItem(0)
+        // tab 只管下面的歌单：已经滚过 tab 时回到 tab 这一项（钉在顶上，下面紧接新分组的第一张），
+        // 没滚过就不动，磁贴和入口留在原处
+        val tabs = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == PlaylistSourcesKey }?.index
+        if (tabs != null) {
+            val first = listState.firstVisibleItemIndex
+            if (first > tabs || (first == tabs && listState.firstVisibleItemScrollOffset > 0)) listState.requestScrollToItem(tabs)
+        }
     }
     val importFile = rememberImportLauncher(actions)
     val menu = remember(importFile) { NewMenu({ createOpen = true }, { linkOpen = true }, importFile) }
@@ -263,6 +255,7 @@ fun LibraryScreen(
 
 // ---------------- 手机（以及 600–839dp 的平板） ----------------
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PhoneLibrary(
     playlists: LibraryPlaylists,
@@ -279,68 +272,48 @@ private fun PhoneLibrary(
     providers: List<ProviderInfo> = emptyList(),
 ) {
     val window = LocalAppWindow.current
-    val phone = window.isPhone
-    var fabOpen by rememberSaveable { mutableStateOf(false) }
     val settled = rememberSettled()
     val conflictIds = sync.conflicts.map { it.playlistId }.toSet()
-    Box(Modifier.fillMaxSize()) {
-        PageScaffold(
-            title = "我的",
-            subtitle = syncHeadline(sync),
-            actions = {
-                SyncCloudButton(sync, nav.openSync)
-                if (phone) {
-                    IconButton(onClick = nav.openSettings, modifier = Modifier.tvFocusRing(CircleShape)) {
-                        Icon(Icons.Filled.Settings, "设置")
-                    }
-                } else {
-                    NewPlaylistSplitButton(menu, Modifier.padding(end = 8.dp))
+    PageScaffold(
+        title = "我的",
+        subtitle = syncHeadline(sync),
+        actions = {
+            SyncCloudButton(sync, nav.openSync)
+            if (window.isPhone) {
+                IconButton(onClick = nav.openSettings, modifier = Modifier.tvFocusRing(CircleShape)) {
+                    Icon(Icons.Filled.Settings, "设置")
                 }
-            },
-            belowHeader = { PlaylistSourceTabs(playlists, providers, Modifier.padding(horizontal = window.gutter)) },
-        ) { padding ->
-            LazyColumn(
-                Modifier.fillMaxSize().padding(top = padding.calculateTopPadding()),
-                state = playlists.listState,
-                contentPadding = PaddingValues(
-                    start = window.gutter,
-                    end = window.gutter,
-                    bottom = padding.calculateBottomPadding() + if (phone) 88.dp else 0.dp,
-                ),
-                verticalArrangement = Arrangement.spacedBy(SegmentGap),
-            ) {
-                if (playlists.source == null) {
-                    item(key = "bento", contentType = "bento") {
-                        LibraryBento(
-                            stats = stats,
-                            onFavorites = nav.openFavorites,
-                            // 解码和播放都交给 VM 的后台任务，回调里不做全量 JSON 解析
-                            onPlayFavorites = favorites.takeIf { it.isNotEmpty() }?.let { list ->
-                                { actions.playSavedSongs(list) }
-                            },
-                            onHistory = nav.openHistory,
-                            onDownloads = nav.openDownloads,
-                            tileHeight = if (phone) 100.dp else 112.dp,
-                        )
-                    }
-                    libraryEntryItems(soda, kugou, listen, sync, nav)
-                }
-                item(key = "plHead", contentType = "section") {
-                    SectionLabel("歌单", trailing = { CountTag("${playlists.visible.values.sumOf { it.size }} 个") })
-                }
-                playlistItems(playlists, covers, sync, conflictIds, settled, null, onOpen = nav.openPlaylist, onCreate = menu.onCreate, providers = providers)
             }
-        }
-        if (phone) {
-            if (fabOpen) {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.32f))
-                        .clickable(remember { MutableInteractionSource() }, indication = null) { fabOpen = false },
+        },
+    ) { padding ->
+        LazyColumn(
+            Modifier.fillMaxSize().padding(top = padding.calculateTopPadding()),
+            state = playlists.listState,
+            contentPadding = PaddingValues(
+                start = window.gutter,
+                end = window.gutter,
+                bottom = padding.calculateBottomPadding(),
+            ),
+            verticalArrangement = Arrangement.spacedBy(SegmentGap),
+        ) {
+            syncAlertItem(sync, nav)
+            item(key = "bento", contentType = "bento") {
+                LibraryBento(
+                    stats = stats,
+                    onFavorites = nav.openFavorites,
+                    // 解码和播放都交给 VM 的后台任务，回调里不做全量 JSON 解析
+                    onPlayFavorites = favorites.takeIf { it.isNotEmpty() }?.let { list ->
+                        { actions.playSavedSongs(list) }
+                    },
+                    onHistory = nav.openHistory,
+                    onDownloads = nav.openDownloads,
+                    tileHeight = if (window.isPhone) 100.dp else 112.dp,
                 )
             }
-            LibraryFabMenu(fabOpen, { fabOpen = it }, menu)
+            libraryEntryItems(soda, kugou, listen, sync, nav)
+            item(key = "plHead", contentType = "section") { PlaylistsHead(playlists, menu) }
+            playlistSourcesHeader(playlists, providers)
+            playlistItems(playlists, covers, sync, conflictIds, settled, null, onOpen = nav.openPlaylist, onCreate = menu.onCreate, providers = providers)
         }
     }
 }
@@ -362,12 +335,29 @@ internal fun libraryPlaylistTabCounts(
 private fun playlistGroupName(providerId: String, providers: List<ProviderInfo>): String =
     if (providerId.isBlank()) "本地歌单" else providerName(providers, providerId)
 
+/** 「歌单」标题：右边是新建（各形态同一个 Split button）；有分组 tab 时数量写在 tab 上，没有时这里挂总数。 */
+@Composable
+private fun PlaylistsHead(playlists: LibraryPlaylists, menu: NewMenu) {
+    SectionLabel(
+        "歌单",
+        trailing = {
+            if (!playlists.hasPlatformSources) {
+                CountTag("${playlists.visible.values.sumOf { it.size }} 个")
+                Spacer(Modifier.width(8.dp))
+            }
+            NewPlaylistSplitButton(menu)
+        },
+    )
+}
+
+/** 分组 tab 那一项的 key：切换分组时按它找回 tab 的位置。 */
+private const val PlaylistSourcesKey = "playlistSources"
+
 @Composable
 private fun PlaylistSourceTabs(
     playlists: LibraryPlaylists,
     providers: List<ProviderInfo>,
     modifier: Modifier = Modifier,
-    focus: FocusRequester? = null,
 ) {
     if (!playlists.hasPlatformSources) return
     // 歌单库的「本地」固定出现（哪怕暂时没有本地歌单），平台分组只在有绑定歌单时才有 tab
@@ -378,8 +368,27 @@ private fun PlaylistSourceTabs(
         onSelect = playlists.selectSource,
         modifier = modifier,
         counts = libraryPlaylistTabCounts(playlists.groups, includeEmptyLocal = true),
-        focus = focus,
     )
+}
+
+/** 手机、平板：分组 tab 接在「歌单」标题后面，往下滚时钉在顶上。它只筛歌单，上面的磁贴和入口不跟着变。 */
+@OptIn(ExperimentalFoundationApi::class)
+private fun LazyListScope.playlistSourcesHeader(playlists: LibraryPlaylists, providers: List<ProviderInfo>) {
+    if (!playlists.hasPlatformSources) return
+    stickyHeader(key = PlaylistSourcesKey, contentType = PlaylistSourcesKey) {
+        PlaylistSourceTabs(playlists, providers)
+    }
+}
+
+/** 冲突、失败要处理，放在列表最上面；同步中只看页头副标题和云朵，不出卡片，免得进页面时歌单上下跳。 */
+private fun syncNeedsAttention(sync: SyncUiState): Boolean =
+    sync.conflicts.isNotEmpty() || (sync.account != null && sync.error.isNotBlank())
+
+private fun LazyListScope.syncAlertItem(sync: SyncUiState, nav: LibraryNav) {
+    if (!syncNeedsAttention(sync)) return
+    item(key = "syncAlert", contentType = "card") {
+        SyncStatusCard(sync, nav.openSync, Modifier.padding(bottom = 12.dp))
+    }
 }
 
 private fun LazyListScope.libraryEntryItems(
@@ -389,17 +398,20 @@ private fun LazyListScope.libraryEntryItems(
     sync: SyncUiState,
     nav: LibraryNav,
 ) {
-    // 本地音乐和两个会员入口按相邻行绘制圆角。
+    // 本地音乐是音乐库，单独一行；两个会员入口另成一组
     item(key = "localMusic", contentType = "card") {
-        LocalMusicEntryRow(nav.openLocalMusic, index = 0, count = 3, modifier = Modifier.padding(top = 12.dp))
+        LocalMusicEntryRow(nav.openLocalMusic, index = 0, count = 1, modifier = Modifier.padding(top = 12.dp))
     }
     item(key = "welfare", contentType = "card") {
-        WelfareEntryCard(soda, listen.todayMinutes, nav.openWelfare, index = 1, count = 3, modifier = Modifier)
+        WelfareEntryCard(soda, listen.todayMinutes, nav.openWelfare, index = 0, count = 2, modifier = Modifier.padding(top = 12.dp))
     }
     item(key = "kugouWelfare", contentType = "card") {
-        KugouWelfareEntryCard(kugou, nav.openKugouWelfare, index = 2, count = 3, modifier = Modifier)
+        KugouWelfareEntryCard(kugou, nav.openKugouWelfare, index = 1, count = 2, modifier = Modifier)
     }
-    item(key = "sync", contentType = "card") { SyncStatusCard(sync, nav.openSync, Modifier.padding(top = 12.dp)) }
+    // 没连接同步：仍在会员入口后面、歌单前面
+    if (sync.account == null && !syncNeedsAttention(sync)) {
+        item(key = "sync", contentType = "card") { SyncStatusCard(sync, nav.openSync, Modifier.padding(top = 12.dp)) }
+    }
 }
 
 /** 歌单列表：手机、平板共用。selectedId 非空时用于平板的列表 + 详情。 */
@@ -431,9 +443,10 @@ private fun LazyListScope.playlistItems(
         return
     }
     playlists.visible.forEach { (providerId, group) ->
-        if (playlists.source == null) {
+        // 「全部」下按组插小标题；数量已经写在 tab 上。没有 tab（只有本地歌单）时不分组，「歌单」旁边挂总数
+        if (playlists.source == null && playlists.hasPlatformSources) {
             item(key = "plGroup:$providerId", contentType = "section") {
-                SectionLabel(playlistGroupName(providerId, providers), trailing = { CountTag("${group.size} 个") })
+                SectionLabel(playlistGroupName(providerId, providers))
             }
         }
         itemsIndexed(
@@ -441,24 +454,26 @@ private fun LazyListScope.playlistItems(
             key = { _, it -> "pl:${it.id}" },
             contentType = { _, _ -> "playlist" },
         ) { index, playlist ->
+            val conflict = playlist.id in conflictIds
             ListRow(
                 title = playlist.name,
                 index = index,
                 count = group.size,
                 onClick = { onOpen(playlist.id) },
                 selected = playlist.id == selectedId,
-                summary = playlistRowSummary(playlist, providers),
+                summary = playlistRowSummary(playlist),
                 leading = { PlaylistMosaic(covers[playlist.id].orEmpty(), playlist.name, 52.dp, 14.dp) },
-                trailing = { PlaylistSyncTag(playlist, sync, playlist.id in conflictIds) },
+                // 没连接同步时页头已经写了「本机音乐库」，每行不再挂「仅本机」，行尾回到箭头
+                trailing = if (sync.account != null || conflict) ({ PlaylistSyncTag(playlist, sync, conflict) }) else null,
             )
         }
     }
 }
 
-internal fun playlistRowSummary(playlist: LocalPlaylistSummary, providers: List<ProviderInfo>): String {
+/** 绑定歌单本来就排在它的平台分组里，摘要不再写「已绑定X」。 */
+internal fun playlistRowSummary(playlist: LocalPlaylistSummary): String {
     val time = relativeTime(playlist.updatedAt).ifBlank { "刚创建" }
-    if (!playlist.bound) return "${playlist.trackCount} 首 · $time"
-    return "${playlist.trackCount} 首 · 已绑定${providerName(providers, playlist.linkProvider)} · $time"
+    return "${playlist.trackCount} 首 · $time"
 }
 
 // ---------------- 平板 ≥840dp：列表 + 详情 ----------------
@@ -515,45 +530,38 @@ private fun TabletLibrary(
                         SyncCloudButton(sync, nav.openSync)
                     }
                 }
-                if (playlists.hasPlatformSources) {
-                    stickyHeader(key = "playlistSources", contentType = "playlistSources") {
-                        PlaylistSourceTabs(playlists, providers)
+                syncAlertItem(sync, nav)
+                item(key = "bento", contentType = "bento") {
+                    val onPlayFavorites: (() -> Unit)? = favorites.takeIf { it.isNotEmpty() }?.let { list ->
+                        { actions.playSavedSongs(list) }
                     }
-                }
-                if (playlists.source == null) {
-                    item(key = "bento", contentType = "bento") {
-                        val onPlayFavorites: (() -> Unit)? = favorites.takeIf { it.isNotEmpty() }?.let { list ->
-                            { actions.playSavedSongs(list) }
-                        }
-                        // 按列表实际宽度选排法：平常 380dp 的列表放得下“左大右二”；
-                        // 书本姿态下列表收到折痕为止（Pixel Fold 不到 300dp），改成一行三张小卡
-                        BoxWithConstraints(Modifier.fillMaxWidth()) {
-                            if (maxWidth < LibraryBentoRowWidth) {
-                                LibraryBentoRow(
-                                    stats = stats,
-                                    onFavorites = nav.openFavorites,
-                                    onPlayFavorites = onPlayFavorites,
-                                    onHistory = nav.openHistory,
-                                    onDownloads = nav.openDownloads,
-                                )
-                            } else {
-                                LibraryBento(
-                                    stats = stats,
-                                    onFavorites = nav.openFavorites,
-                                    onPlayFavorites = onPlayFavorites,
-                                    onHistory = nav.openHistory,
-                                    onDownloads = nav.openDownloads,
-                                    tileHeight = 84.dp,
-                                    compact = true,
-                                )
-                            }
+                    // 按列表实际宽度选排法：平常 380dp 的列表放得下“左大右二”；
+                    // 书本姿态下列表收到折痕为止（Pixel Fold 不到 300dp），改成一行三张小卡
+                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                        if (maxWidth < LibraryBentoRowWidth) {
+                            LibraryBentoRow(
+                                stats = stats,
+                                onFavorites = nav.openFavorites,
+                                onPlayFavorites = onPlayFavorites,
+                                onHistory = nav.openHistory,
+                                onDownloads = nav.openDownloads,
+                            )
+                        } else {
+                            LibraryBento(
+                                stats = stats,
+                                onFavorites = nav.openFavorites,
+                                onPlayFavorites = onPlayFavorites,
+                                onHistory = nav.openHistory,
+                                onDownloads = nav.openDownloads,
+                                tileHeight = 84.dp,
+                                compact = true,
+                            )
                         }
                     }
-                    libraryEntryItems(soda, kugou, listen, sync, nav)
                 }
-                item(key = "plHead", contentType = "section") {
-                    SectionLabel("歌单", trailing = { NewPlaylistSplitButton(menu) })
-                }
+                libraryEntryItems(soda, kugou, listen, sync, nav)
+                item(key = "plHead", contentType = "section") { PlaylistsHead(playlists, menu) }
+                playlistSourcesHeader(playlists, providers)
                 playlistItems(playlists, covers, sync, conflictIds, settled, selected, onOpen = { selectedId = it }, onCreate = menu.onCreate, providers = providers)
             }
         },
@@ -618,7 +626,6 @@ private fun TvLibrary(
         title = "我的",
         subtitle = syncHeadline(sync),
         actions = { SyncCloudButton(sync, nav.openSync) },
-        belowHeader = { PlaylistSourceTabs(playlists, state.providers, Modifier.padding(horizontal = window.gutter), focus = first) },
     ) { padding ->
         LazyColumn(
             Modifier.fillMaxSize(),
@@ -626,9 +633,11 @@ private fun TvLibrary(
             contentPadding = padding,
             verticalArrangement = Arrangement.spacedBy(24.dp),
         ) {
-            if (playlists.source == null) item(key = "tiles", contentType = "bento") {
-                // 磁贴加起来比屏宽：不横向滚动的话 Row 把后面几块压成一条缝（“最近播放”“下载”只露 50dp），
-                // 方向键也走不过去。横向滚动后焦点移到哪块，哪块自己滚进来
+            item(key = "tiles", contentType = "bento") {
+                // 磁贴加起来比屏宽：不横向滚动的话 Row 把后面几块压成一条缝，方向键也走不过去。
+                // 横向滚动后焦点移到哪块，哪块自己滚进来。
+                // 喜欢、最近播放、下载、本地音乐在前：宽 220 + 170 + 170 + 190，加间距和左边距 48 正好一屏（960dp 的电视去掉导航 872dp）；
+                // 两个会员往右走才看得到，颜色也压低一级
                 Row(
                     Modifier
                         .horizontalScroll(rememberScrollState())
@@ -636,8 +645,7 @@ private fun TvLibrary(
                     horizontalArrangement = Arrangement.spacedBy(20.dp),
                 ) {
                     TvTile(
-                        modifier = Modifier.width(280.dp)
-                            .then(if (playlists.hasPlatformSources) Modifier else Modifier.focusRequester(first)),
+                        modifier = Modifier.width(220.dp).focusRequester(first),
                         container = MaterialTheme.colorScheme.primaryContainer,
                         content = MaterialTheme.colorScheme.onPrimaryContainer,
                         onClick = nav.openFavorites,
@@ -652,25 +660,7 @@ private fun TvLibrary(
                         }
                     }
                     TvTile(
-                        modifier = Modifier.width(220.dp),
-                        container = MaterialTheme.colorScheme.primaryContainer,
-                        content = MaterialTheme.colorScheme.onPrimaryContainer,
-                        onClick = nav.openWelfare,
-                    ) {
-                        Text("汽水天天送会员", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                        Text(welfareHeadline(soda, listen.todayMinutes), style = MaterialTheme.typography.bodyMedium)
-                    }
-                    TvTile(
-                        modifier = Modifier.width(240.dp),
-                        container = MaterialTheme.colorScheme.secondaryContainer,
-                        content = MaterialTheme.colorScheme.onSecondaryContainer,
-                        onClick = nav.openKugouWelfare,
-                    ) {
-                        Text("酷狗概念版领会员", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                        Text(kugouWelfareHeadline(kugou), style = MaterialTheme.typography.bodyMedium)
-                    }
-                    TvTile(
-                        modifier = Modifier.width(200.dp),
+                        modifier = Modifier.width(170.dp),
                         container = MaterialTheme.colorScheme.tertiaryContainer,
                         content = MaterialTheme.colorScheme.onTertiaryContainer,
                         onClick = nav.openHistory,
@@ -679,7 +669,7 @@ private fun TvLibrary(
                         Text(stats.historyLabel, style = MaterialTheme.typography.bodyMedium)
                     }
                     TvTile(
-                        modifier = Modifier.width(200.dp),
+                        modifier = Modifier.width(170.dp),
                         container = MaterialTheme.colorScheme.secondaryContainer,
                         content = MaterialTheme.colorScheme.onSecondaryContainer,
                         onClick = nav.openDownloads,
@@ -688,7 +678,7 @@ private fun TvLibrary(
                         Text(stats.downloadLabel, style = MaterialTheme.typography.bodyMedium)
                     }
                     TvTile(
-                        modifier = Modifier.width(240.dp),
+                        modifier = Modifier.width(190.dp),
                         container = MaterialTheme.colorScheme.secondaryContainer,
                         content = MaterialTheme.colorScheme.onSecondaryContainer,
                         onClick = nav.openLocalMusic,
@@ -696,31 +686,66 @@ private fun TvLibrary(
                         Text("本地音乐", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                         Text(rememberLocalEntrySummary(), style = MaterialTheme.typography.bodyMedium, maxLines = 2)
                     }
+                    TvTile(
+                        modifier = Modifier.width(220.dp),
+                        container = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        content = MaterialTheme.colorScheme.onSurface,
+                        onClick = nav.openWelfare,
+                    ) {
+                        Text("汽水天天送会员", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        Text(welfareHeadline(soda, listen.todayMinutes), style = MaterialTheme.typography.bodyMedium)
+                    }
+                    TvTile(
+                        modifier = Modifier.width(240.dp),
+                        container = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        content = MaterialTheme.colorScheme.onSurface,
+                        onClick = nav.openKugouWelfare,
+                    ) {
+                        Text("酷狗概念版领会员", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        Text(kugouWelfareHeadline(kugou), style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+            // 分组 tab 跟在「歌单」下面，只筛下面的歌单行；默认焦点在「喜欢」
+            if (playlists.hasPlatformSources) item(key = PlaylistSourcesKey, contentType = PlaylistSourcesKey) {
+                Column {
+                    Text(
+                        "歌单",
+                        Modifier.padding(start = window.gutter, bottom = 4.dp).semantics { heading() },
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    PlaylistSourceTabs(playlists, state.providers, Modifier.padding(horizontal = window.gutter))
                 }
             }
             val sources = if (playlists.source == null) listOf("") + playlists.visible.keys.filter { it.isNotEmpty() }
             else playlists.visible.keys
             sources.forEach { providerId ->
                 val group = playlists.visible[providerId].orEmpty()
+                val name = playlistGroupName(providerId, state.providers)
                 item(key = "playlists:$providerId", contentType = "row") {
-                    TvRow("${playlistGroupName(providerId, state.providers)} · ${group.size} 个") {
+                    // 有 tab 时数量写在 tab 上
+                    TvRow(if (playlists.hasPlatformSources) name else "$name · ${group.size} 个") {
                         if (providerId == sources.firstOrNull()) {
                             item(key = "new", contentType = "card") {
                                 TvNewCard(onClick = { newOpen = true })
                             }
                         }
                         items(group, key = { it.id }, contentType = { "playlist" }) { playlist ->
+                            val conflict = playlist.id in conflictIds
                             TvCard(
                                 title = playlist.name,
                                 onClick = { nav.openPlaylist(playlist.id) },
                                 art = { PlaylistMosaic(covers[playlist.id].orEmpty(), playlist.name, 150.dp, 20.dp) },
-                                footer = { PlaylistSyncTag(playlist, sync, playlist.id in conflictIds) },
+                                // 没连接同步时页头已经写了「本机音乐库」，卡片下不再挂「仅本机」
+                                footer = if (sync.account != null || conflict) ({ PlaylistSyncTag(playlist, sync, conflict) }) else null,
                             )
                         }
                     }
                 }
             }
-            if (playlists.source == null && history.isNotEmpty()) {
+            // 「最近播放」不是歌单，不跟着分组 tab 显示或隐藏
+            if (history.isNotEmpty()) {
                 item(key = "recent", contentType = "row") {
                     TvRow("最近播放") {
                         items(recent, key = { "recent:${it.key}" }, contentType = { "song" }) { song ->
@@ -1175,7 +1200,10 @@ private fun SyncCloudButton(sync: SyncUiState, onClick: () -> Unit) {
     }
 }
 
-/** 只在需要用户注意时出现：未连接、同步中、冲突、失败。同步正常时状态只写在标题下面。 */
+/**
+ * 只在需要用户动手时出现：冲突、失败放在列表最上面（[syncAlertItem]），未连接放在会员入口后面。
+ * 同步中、同步正常时状态只写在标题下面和右上角的云朵上。
+ */
 @Composable
 private fun SyncStatusCard(sync: SyncUiState, onOpen: () -> Unit, modifier: Modifier = Modifier) {
     val (title, summary, tone) = when {
@@ -1185,7 +1213,6 @@ private fun SyncStatusCard(sync: SyncUiState, onOpen: () -> Unit, modifier: Modi
             IconTone.Error,
         )
         sync.account != null && sync.error.isNotBlank() -> Triple("同步失败", sync.error, IconTone.Error)
-        sync.status == SyncStatus.Syncing -> Triple("正在同步…", sync.phase.ifBlank { sync.providerLabel }, IconTone.Primary)
         sync.account == null -> Triple("把音乐库同步到云端", "连接 GitHub Gist、Gitee 或 WebDAV，同步歌单、收藏和平台账号", IconTone.Secondary)
         else -> return
     }
@@ -1248,66 +1275,7 @@ internal fun CountTag(text: String) {
 
 // ---------------- 新建菜单 ----------------
 
-/** 手机：FAB menu。打开时背景压暗，返回键收起。 */
-@Composable
-private fun BoxScope.LibraryFabMenu(expanded: Boolean, onExpandedChange: (Boolean) -> Unit, menu: NewMenu) {
-    // 新建菜单的返回：手势过程中菜单从右下角跟手缩小淡出，松手才收起
-    var backProgress by remember { mutableFloatStateOf(0f) }
-    PredictiveBackHandler(enabled = expanded) { events ->
-        try {
-            events.collect { event -> backProgress = event.progress }
-            onExpandedChange(false)
-        } catch (_: CancellationException) {
-        } finally {
-            backProgress = 0f
-        }
-    }
-    val bottom = LocalOverlayPadding.current.calculateBottomPadding()
-    FloatingActionButtonMenu(
-        expanded = expanded,
-        modifier = Modifier
-            .align(Alignment.BottomEnd)
-            .padding(bottom = bottom)
-            .graphicsLayer {
-                val scale = 1f - 0.08f * backProgress
-                alpha = 1f - backProgress
-                scaleX = scale
-                scaleY = scale
-                transformOrigin = TransformOrigin(1f, 1f)
-            },
-        button = {
-            ToggleFloatingActionButton(
-                checked = expanded,
-                onCheckedChange = onExpandedChange,
-                modifier = Modifier.semantics {
-                    contentDescription = "新建"
-                    stateDescription = if (expanded) "已展开" else "已收起"
-                },
-            ) {
-                val icon by remember { derivedStateOf { if (checkedProgress > 0.5f) Icons.Filled.Close else Icons.Filled.Add } }
-                Icon(icon, null, Modifier.animateIcon({ checkedProgress }))
-            }
-        },
-    ) {
-        FloatingActionButtonMenuItem(
-            onClick = { onExpandedChange(false); menu.onLink() },
-            text = { Text("导入歌单链接") },
-            icon = { Icon(Icons.Filled.Link, null) },
-        )
-        FloatingActionButtonMenuItem(
-            onClick = { onExpandedChange(false); menu.onFile() },
-            text = { Text("从文件导入") },
-            icon = { Icon(Icons.Filled.FileOpen, null) },
-        )
-        FloatingActionButtonMenuItem(
-            onClick = { onExpandedChange(false); menu.onCreate() },
-            text = { Text("新建歌单") },
-            icon = { Icon(Icons.AutoMirrored.Filled.PlaylistAdd, null) },
-        )
-    }
-}
-
-/** 平板：FAB 菜单不和导航栏同屏，改成标题旁的 Split button。 */
+/** 新建：「歌单」标题右边的 Split button，手机、平板、两栏都用这一个；电视用 [TvNewCard] 打开同样三项。 */
 @Composable
 private fun NewPlaylistSplitButton(menu: NewMenu, modifier: Modifier = Modifier) {
     var expanded by remember { mutableStateOf(false) }
