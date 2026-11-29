@@ -1,0 +1,1232 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>全屏歌词重设计 · myMusic 设计方案</title>
+<meta name="description" content="黑胶唱片在自己那半边居中、电视进度条贴底 / 悬浮 / 隐藏三档、电视「正在播放」胶囊与宽屏封面栏；11 种全屏歌词风格对照上游最新版逐个核对，手机、横屏、平板、折叠屏、电视五端重画。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;600;700;800;900&family=Roboto+Flex:opsz,wdth,wght@8..144,100..125,300..900&display=swap" rel="stylesheet">
+<style>
+:root {
+  --page: #f4f1f2; --paper: #ffffff; --ink: #1d1b20; --muted: #6b6772; --line: #e4e0e3;
+  --red: #c8102e; --soft-red: #fbe9ec; --dark: #151318; --blue: #2f5fd0; --green: #1b6b3a;
+  --body: "Roboto Flex", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  --lyric: "Noto Sans SC", "Roboto Flex", "Microsoft YaHei", sans-serif;
+  --mono: ui-monospace, "Cascadia Code", "SF Mono", Consolas, monospace;
+  --spring: cubic-bezier(.3,1.35,.4,1);
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 15px/1.7 var(--body); -webkit-font-smoothing: antialiased; }
+h1, h2, h3, h4, p { margin: 0; }
+svg { display: block; }
+.ico { width: 24px; height: 24px; fill: currentColor; flex: none; }
+.ico.s16 { width: 16px; height: 16px; } .ico.s18 { width: 18px; height: 18px; } .ico.s20 { width: 20px; height: 20px; } .ico.s28 { width: 28px; height: 28px; }
+.page-head, main, footer { width: min(1180px, calc(100% - 40px)); margin-inline: auto; }
+.page-head { padding: 62px 0 30px; }
+.doc-label { color: var(--red); font-size: 13px; font-weight: 800; letter-spacing: .16em; }
+h1 { max-width: 980px; margin-top: 14px; font-size: clamp(38px, 5.8vw, 72px); line-height: 1.08; letter-spacing: -.045em; font-weight: 900; text-wrap: balance; }
+h1 em { font-style: normal; color: var(--red); }
+.lede { max-width: 900px; margin-top: 24px; color: var(--muted); font-size: 17px; line-height: 1.85; }
+.lede strong { color: var(--ink); font-weight: 700; }
+.chips { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 26px; }
+.chip2 { display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 999px; background: var(--paper); color: var(--muted); font-size: 13px; }
+.chip2 b { color: var(--ink); font-weight: 700; }
+.chip2 .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--red); }
+nav.toc { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 22px; font-size: 13.5px; }
+nav.toc a { color: var(--muted); text-decoration: none; } nav.toc a:hover { color: var(--red); }
+nav.toc a b { color: var(--red); font: 700 12px var(--mono); margin-right: 4px; }
+section.block { padding: 46px 0; border-top: 1px solid var(--line); }
+.block-head { display: flex; align-items: baseline; gap: 14px; margin-bottom: 8px; }
+.kicker { color: var(--red); font-size: 13px; font-weight: 800; letter-spacing: .14em; }
+h2 { font-size: clamp(24px, 3vw, 31px); line-height: 1.25; letter-spacing: -.025em; font-weight: 800; }
+.sub { margin: 10px 0 22px; color: var(--muted); font-size: 14.5px; line-height: 1.8; max-width: 920px; }
+.sub strong { color: var(--ink); font-weight: 700; }
+h3 { margin: 30px 0 12px; font-size: 18px; font-weight: 750; letter-spacing: -.01em; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(176px, 1fr)); gap: 14px; margin-top: 20px; }
+.tile { padding: 18px 18px 15px; background: var(--paper); border: 1px solid var(--line); border-radius: 18px; }
+.tile b { display: block; font-size: 32px; line-height: 1.15; letter-spacing: -.03em; font-weight: 900; }
+.tile span { color: var(--muted); font-size: 13px; }
+.tile small { display: block; margin-top: 6px; color: #918d97; font-size: 12px; line-height: 1.5; }
+table { width: 100%; border-collapse: collapse; background: var(--paper); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; font-size: 13.5px; }
+th, td { padding: 11px 14px; border-top: 1px solid var(--line); text-align: left; vertical-align: top; line-height: 1.65; }
+thead th { border-top: 0; background: #faf7f8; color: var(--muted); font-size: 12.5px; font-weight: 700; }
+td code, p code, li code, .sub code, figcaption code, .note code { font-family: var(--mono); font-size: 12px; background: #f1edf1; border-radius: 6px; padding: 1px 6px; }
+.scroll { overflow-x: auto; border-radius: 16px; }
+.scroll table { min-width: 760px; }
+pre { margin: 12px 0 0; padding: 16px 18px; background: var(--dark); color: #d9d5df; border-radius: 16px; overflow: auto; font: 12.5px/1.75 var(--mono); }
+pre .c { color: #8c8797; } pre .k { color: #a9d8d6; } pre .n { color: #f2c98a; } pre .s { color: #ffb6c1; }
+.note { margin-top: 14px; padding: 14px 16px; border-left: 3px solid var(--red); background: #fbf6f7; border-radius: 0 14px 14px 0; color: var(--muted); font-size: 13.5px; line-height: 1.75; }
+.note b { color: var(--ink); }
+.note.plain { border-left-color: #cfcad4; background: #f7f5f7; }
+ul.clean { margin: 10px 0 0; padding-left: 20px; color: var(--muted); font-size: 14px; line-height: 1.85; }
+ul.clean b { color: var(--ink); }
+.yes { color: var(--green); font-weight: 700; } .no { color: var(--red); font-weight: 700; } .adj { color: #8a5a00; font-weight: 700; } .keep { color: var(--muted); font-weight: 700; }
+.phases { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 8px; }
+.phase { padding: 16px; background: var(--paper); border: 1px solid var(--line); border-radius: 18px; }
+.phase header { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.phase .tag { font: 700 11px var(--mono); padding: 2px 7px; border-radius: 999px; background: var(--soft-red); color: var(--red); }
+.phase h3 { margin: 0; font-size: 15px; }
+.phase ul { margin: 0; padding-left: 16px; color: var(--muted); font-size: 12.5px; line-height: 1.7; }
+footer { padding: 34px 0 70px; border-top: 1px solid var(--line); color: #8f8b95; font-size: 12.5px; line-height: 1.8; }
+footer b { color: var(--muted); font-weight: 700; }
+
+/* ── 演示控制条 ── */
+.demo-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 4px 0 18px; padding: 12px 14px; background: var(--paper); border: 1px solid var(--line); border-radius: 18px; font-size: 13px; color: var(--muted); position: sticky; top: 8px; z-index: 50; box-shadow: 0 10px 30px -24px rgb(0 0 0 / .5); }
+.demo-bar.static { position: static; box-shadow: none; }
+.demo-bar .grp { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.demo-bar button { height: 32px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--paper); color: var(--ink); font: 600 12.5px/1 var(--body); cursor: pointer; display: inline-flex; align-items: center; gap: 6px; transition: border-radius .3s var(--spring); }
+.demo-bar button.on { background: var(--ink); color: #fff; border-color: var(--ink); border-radius: 16px; }
+.demo-bar button.act { background: var(--soft-red); border-color: #f3c6cf; color: var(--red); }
+.demo-bar button i { width: 14px; height: 14px; border-radius: 50%; display: inline-block; }
+.demo-bar .sep { width: 1px; height: 22px; background: var(--line); }
+
+/* ── 手机外框与播放页（PlayerTheme 深色，令牌随封面色相换） ── */
+.demo { display: flex; gap: 28px; align-items: flex-start; flex-wrap: wrap; }
+.demo > figure { margin: 0; display: grid; gap: 10px; }
+.demo figcaption, .devpane figcaption, .devices figcaption { color: var(--muted); font-size: 12.5px; line-height: 1.7; max-width: 380px; }
+.demo figcaption b, .devpane figcaption b, .devices figcaption b { display: block; color: var(--ink); font-size: 13.5px; margin-bottom: 2px; }
+.phone { position: relative; width: 380px; height: 800px; padding: 10px; border-radius: 52px; background: #080b0b; box-shadow: 0 30px 70px -36px rgb(0 0 0 / .6); flex: none; }
+.scr { position: relative; width: 360px; height: 780px; border-radius: 43px; overflow: hidden; background: var(--pl-surface); color: var(--pl-on-surface); font-family: var(--body); user-select: none; }
+canvas.mbg { position: absolute; left: 0; top: 0; z-index: 0; image-rendering: auto; }
+.status { position: absolute; left: 0; right: 0; top: 0; height: 28px; display: flex; justify-content: space-between; align-items: center; padding: 0 26px; font: 600 12px/1 var(--body); color: rgb(255 255 255 / .9); z-index: 8; }
+.p-cover { position: absolute; left: 20px; top: 40px; width: 52px; height: 52px; border-radius: 50%; overflow: hidden; box-shadow: 0 4px 16px rgb(0 0 0 / .35); z-index: 6; }
+.p-cover i { position: absolute; inset: 0; background-size: cover; transition: opacity .35s ease; }
+.p-head { position: absolute; left: 86px; right: 8px; top: 40px; height: 52px; display: flex; align-items: center; z-index: 6; }
+.p-titles { flex: 1; min-width: 0; }
+.p-title { font-size: 17px; font-weight: 700; line-height: 22px; color: var(--pl-on-surface); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.p-artist { font-size: 14px; font-weight: 500; line-height: 19px; color: var(--pl-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ib { width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; color: var(--pl-on-surface); flex: none; border: 0; background: transparent; cursor: pointer; }
+.p-bottom { position: absolute; left: 20px; right: 16px; bottom: 32px; z-index: 6; }
+.wave { height: 28px; margin: 0 8px 0 4px; }
+.wave svg { width: 100%; height: 28px; overflow: visible; }
+.p-row { display: flex; justify-content: space-between; align-items: center; margin-top: 4px; }
+.ptg { display: flex; align-items: center; gap: 8px; height: 56px; }
+.ptg .side { width: 50px; height: 56px; display: grid; place-items: center; background: var(--pl-secondary-container); color: var(--pl-on-secondary-container); cursor: pointer; }
+.ptg .side.l { border-radius: 28px 14px 14px 28px; } .ptg .side.r { border-radius: 14px 28px 28px 14px; }
+.cookie { position: relative; width: 56px; height: 56px; border: 0; padding: 0; background: none; cursor: pointer; flex: none; }
+.cookie > svg { position: absolute; inset: 0; width: 56px; height: 56px; fill: var(--pl-primary); }
+.cookie i { position: absolute; inset: 0; display: grid; place-items: center; color: var(--pl-on-primary); }
+.cookie i .ico { width: 32px; height: 32px; }
+.toolbar { height: 60px; display: flex; align-items: center; padding: 0 6px; border-radius: 30px; background: color-mix(in srgb, var(--pl-surface-container-high) 84%, transparent); box-shadow: 0 6px 18px rgb(0 0 0 / .3); }
+.tb { width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; color: var(--pl-on-surface); border: 0; background: transparent; }
+.tb.sel { border-radius: 16px; background: var(--pl-primary-container); color: var(--pl-on-primary-container); }
+.navpill { position: absolute; left: 50%; bottom: 9px; width: 108px; height: 4px; margin-left: -54px; border-radius: 2px; background: rgb(255 255 255 / .45); z-index: 8; }
+.modechip { position: absolute; left: 20px; bottom: 130px; z-index: 9; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px; border-radius: 14px; background: rgb(0 0 0 / .42); color: #fff; font: 600 12px/1 var(--body); pointer-events: none; transition: opacity .4s; }
+
+/* ── 其它设备（照 user-feedback 稿的 devFrame / devBlock） ── */
+.devtabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 16px; }
+.devtabs button { height: 38px; padding: 0 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--paper); color: var(--ink); font: 600 13px/1 var(--body); cursor: pointer; display: inline-flex; align-items: center; gap: 8px; transition: border-radius .3s var(--spring); }
+.devtabs button small { font: 500 11px/1 var(--mono); color: var(--muted); }
+.devtabs button.on { background: var(--ink); color: #fff; border-color: var(--ink); border-radius: 19px; }
+.devtabs button.on small { color: #cfcad4; }
+.devpane { display: none; gap: 18px 26px; align-items: flex-start; flex-wrap: wrap; }
+.devpane.on { display: flex; }
+.devpane > figcaption { flex: 1 1 240px; max-width: 420px; }
+.dev { position: relative; flex: none; background: #0b0d0d; box-shadow: 0 30px 70px -36px rgb(0 0 0 / .6); }
+.dev .dscr { position: absolute; transform-origin: 0 0; overflow: hidden; font-family: var(--body); user-select: none; }
+.dscr.pl { background: var(--pl-surface); color: var(--pl-on-surface); }
+.dscr.lt { background: var(--md-surface); color: var(--md-on-surface); }
+.dev.tv { margin-bottom: 22px; }
+.dev.tv::after { content: ""; position: absolute; left: 50%; top: 100%; width: 22%; height: 16px; transform: translateX(-50%); background: linear-gradient(#1b1f1f, #0b0d0d); clip-path: polygon(14% 0, 86% 0, 100% 100%, 0 100%); }
+.dev .hinge { position: absolute; pointer-events: none; z-index: 60; }
+.dev .hinge.v { top: 6px; bottom: 6px; width: 12px; margin-left: -6px; background: linear-gradient(90deg, transparent, rgb(0 0 0 / .38) 38%, rgb(255 255 255 / .12) 50%, rgb(0 0 0 / .38) 62%, transparent); }
+.dev .hinge.h { left: 6px; right: 6px; height: 12px; margin-top: -6px; background: linear-gradient(180deg, transparent, rgb(0 0 0 / .38) 38%, rgb(255 255 255 / .12) 50%, rgb(0 0 0 / .38) 62%, transparent); }
+.dstat { position: absolute; left: 0; right: 0; top: 0; height: 24px; display: flex; justify-content: space-between; align-items: center; padding: 0 22px; font: 600 12px/1 var(--body); z-index: 40; opacity: .85; pointer-events: none; color: rgb(255 255 255 / .9); }
+.fdock { position: absolute; width: 88px; border-radius: 44px; padding: 12px 8px; display: flex; flex-direction: column; align-items: center; gap: 10px; background: color-mix(in srgb, var(--pl-surface-container-high) 90%, transparent); color: var(--pl-on-surface); transform-origin: 0 0; z-index: 8; }
+.fdock .cv0 { width: 64px; height: 64px; border-radius: 50%; flex: none; background-size: cover; }
+.fdock .b48 { width: 48px; height: 48px; display: grid; place-items: center; border-radius: 50%; flex: none; }
+.fdock .b48 .ico { width: 28px; height: 28px; }
+.fdock .play { width: 72px; height: 72px; display: grid; place-items: center; background: var(--pl-primary); color: var(--pl-on-primary); flex: none; }
+.fdock .play .ico { width: 36px; height: 36px; }
+.fdock .dv { width: 40px; height: 1px; background: rgb(255 255 255 / .2); flex: none; }
+.fdock .sel { border-radius: 16px; background: var(--pl-primary-container); color: var(--pl-on-primary-container); }
+.fhead { position: absolute; z-index: 8; display: flex; align-items: center; gap: 4px; font-size: 17px; font-weight: 500; color: var(--pl-on-surface-variant); white-space: nowrap; }
+.wcol { position: absolute; display: flex; flex-direction: column; justify-content: center; gap: 14px; z-index: 4; }
+.wmeta { display: flex; align-items: center; gap: 4px; }
+.wmeta .tt { flex: 1; min-width: 0; }
+.wmeta .tt b { display: block; font-size: 32px; font-weight: 900; line-height: 1.15; letter-spacing: -.02em; }
+.wmeta .tt span { font-size: 19px; color: var(--pl-primary); }
+.favbtn { width: 48px; height: 48px; display: grid; place-items: center; color: var(--pl-on-surface); }
+.srcpill { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 16px; background: var(--pl-secondary-container); color: var(--pl-on-secondary-container); font-size: 13px; font-weight: 600; white-space: nowrap; }
+.tm2 { display: flex; justify-content: space-between; font-size: 12px; color: var(--pl-on-surface-variant); }
+.ptgL { display: flex; align-items: center; justify-content: center; gap: 10px; height: 88px; }
+.ptgL .side { width: 72px; height: 72px; display: grid; place-items: center; background: var(--pl-secondary-container); color: var(--pl-on-secondary-container); }
+.ptgL .side.l { border-radius: 36px 18px 18px 36px; } .ptgL .side.r { border-radius: 18px 36px 36px 18px; }
+.ptgL .pp { width: 88px; height: 88px; display: grid; place-items: center; background: var(--pl-primary); color: var(--pl-on-primary); }
+.ptgL .ico { width: 32px; height: 32px; }
+.toolbar.wt { height: 56px; justify-content: space-around; }
+.tvcover { position: absolute; left: 72px; top: 50px; width: 280px; height: 280px; z-index: 4; background-size: cover; }
+.tvpill { position: absolute; left: 72px; top: 350px; height: 36px; display: inline-flex; align-items: center; gap: 6px; padding: 0 14px; border-radius: 18px; background: var(--pl-secondary-container); color: var(--pl-on-secondary-container); font-size: 14px; font-weight: 600; z-index: 4; }
+.tvtitle { position: absolute; left: 400px; top: 46px; right: 56px; z-index: 4; }
+.tvtitle b { display: block; font-size: 34px; font-weight: 900; line-height: 1.15; }
+.tvtitle span { font-size: 20px; color: var(--pl-primary); }
+.tvdock { position: absolute; left: 48px; right: 48px; bottom: 24px; border-radius: 38px; padding: 10px 16px; display: flex; flex-direction: column; gap: 6px; z-index: 8; background: color-mix(in srgb, var(--pl-surface-container-highest) 90%, transparent); }
+.tvdock .r1 { display: flex; align-items: center; gap: 12px; }
+.tvdock .tg { display: flex; gap: 6px; height: 56px; width: 192px; flex: none; }
+.tvdock .tg > span { display: grid; place-items: center; }
+.tvdock .tg .side { width: 56px; background: var(--pl-secondary-container); color: var(--pl-on-secondary-container); }
+.tvdock .tg .side.l { border-radius: 28px 12px 12px 28px; } .tvdock .tg .side.r { border-radius: 12px 28px 28px 12px; }
+.tvdock .tg .pp { flex: 1; border-radius: 16px; background: var(--pl-primary); color: var(--pl-on-primary); }
+.tvdock .c48 { width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; flex: none; background: var(--pl-surface-container-high); color: var(--pl-on-surface); }
+.tvdock .chip48 { height: 48px; border-radius: 12px; padding: 0 14px; display: flex; align-items: center; gap: 6px; font-size: 14px; background: var(--pl-surface-container-high); white-space: nowrap; }
+.tvdock .r2 { display: flex; align-items: center; gap: 14px; padding: 0 8px; font-size: 13px; color: var(--pl-on-surface-variant); }
+.tt-top { position: absolute; left: 0; right: 0; top: 0; height: calc(50% - 8px); overflow: hidden; }
+.tt-bot { position: absolute; left: 0; right: 0; bottom: 0; height: calc(50% - 8px); display: flex; flex-direction: column; overflow: hidden; z-index: 4; }
+.ttbar { position: absolute; left: 0; right: 0; top: 0; height: 52px; display: flex; align-items: center; padding: 0 8px; z-index: 5; }
+.ttbar .sp { flex: 1; }
+.ttc { width: min(560px, calc(100% - 48px)); margin: auto; display: flex; flex-direction: column; gap: 12px; }
+.ttmeta { display: flex; align-items: center; gap: 12px; height: 56px; }
+.ttmeta .cv { width: 48px; height: 48px; border-radius: 12px; flex: none; background-size: cover; }
+.ttmeta .tt { flex: 1; min-width: 0; } .ttmeta .tt b { display: block; font-size: 20px; font-weight: 800; } .ttmeta .tt span { font-size: 15px; color: var(--pl-primary); }
+/* ── 浅色设置页手机（沿用 expressive-redesign 的 M3E 令牌） ── */
+.devices { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 22px; align-items: start; margin: 10px 0 6px; }
+.lt, .devices {
+  --md-primary:#206a5f;--md-on-primary:#e2fff8;--md-primary-container:#a9f0e2;--md-on-primary-container:#095c52;
+  --md-secondary:#4b645f;--md-on-secondary:#e3fff8;--md-secondary-container:#cde8e1;--md-on-secondary-container:#3e5751;
+  --md-surface:#f6faf8;--md-surface-container-lowest:#ffffff;--md-surface-container-low:#eef5f2;--md-surface-container:#e7f0ec;
+  --md-surface-container-high:#e1eae7;--md-surface-container-highest:#dae5e1;
+  --md-on-surface:#2a3532;--md-on-surface-variant:#56615e;--md-outline:#727d7a;--md-outline-variant:#a9b4b1; }
+.devices .dv2 { margin: 0; display: grid; gap: 10px; }
+.lphone { position: relative; width: 100%; aspect-ratio: 380/800; padding: 2.5%; border-radius: 52px; background: #17191b; box-shadow: 0 18px 40px -18px rgb(0 0 0 / .45), inset 0 0 0 2px #34383c; }
+.m-app { position: absolute; inset: 2.5%; border-radius: 44px; overflow: hidden; background: var(--md-surface); color: var(--md-on-surface); font-size: 14px; line-height: 1.4; }
+.m-fit { position: absolute; left: 0; top: 0; width: 360px; height: 780px; transform-origin: 0 0; }
+.m-status { position: absolute; top: 0; left: 0; right: 0; height: 32px; display: flex; align-items: center; justify-content: space-between; padding: 0 26px; font-size: 13px; font-weight: 600; z-index: 30; color: var(--md-on-surface); }
+.m-appbar { height: 88px; padding: 32px 6px 0; display: flex; align-items: center; color: var(--md-on-surface-variant); }
+.m-big { padding: 0 20px 6px; }
+.m-big h5 { margin: 0; font-size: 30px; line-height: 1.15; font-weight: 800; letter-spacing: -.5px; }
+.s-label { margin: 18px 20px 8px; font-size: 16px; font-weight: 700; }
+.s-seg { display: flex; flex-direction: column; gap: 2px; margin: 0 16px; }
+.s-seg > * { background: var(--md-surface-container); border-radius: 4px; }
+.s-seg > :first-child { border-top-left-radius: 16px; border-top-right-radius: 16px; }
+.s-seg > :last-child { border-bottom-left-radius: 16px; border-bottom-right-radius: 16px; }
+.s-row { display: flex; align-items: center; gap: 14px; min-height: 64px; padding: 10px 16px; }
+.s-ic { width: 40px; height: 40px; border-radius: 50%; background: var(--md-secondary-container); color: var(--md-on-secondary-container); display: grid; place-items: center; flex: none; }
+.s-t { flex: 1; min-width: 0; }
+.s-t b { display: block; font-size: 15.5px; font-weight: 500; }
+.s-t small { display: block; margin-top: 1px; font-size: 13px; line-height: 1.4; color: var(--md-on-surface-variant); }
+.lsw { width: 52px; height: 32px; border-radius: 16px; flex: none; position: relative; background: var(--md-primary); }
+.lsw::after { content: ""; position: absolute; left: 24px; top: 4px; width: 24px; height: 24px; border-radius: 50%; background: var(--md-on-primary); }
+.lsw.off { background: var(--md-surface-container-highest); box-shadow: inset 0 0 0 2px var(--md-outline); }
+.lsw.off::after { left: 8px; top: 8px; width: 16px; height: 16px; background: var(--md-outline); }
+.lctg { display: flex; gap: 2px; margin: 0 16px; }
+.lctg span { flex: 1; height: 48px; display: grid; place-items: center; background: var(--md-surface-container); color: var(--md-on-surface-variant); font-weight: 600; font-size: 14px; border-radius: 8px; cursor: pointer; }
+.lctg span:first-child { border-radius: 24px 8px 8px 24px; } .lctg span:last-child { border-radius: 8px 24px 24px 8px; }
+.lctg span.on { background: var(--md-primary); color: var(--md-on-primary); border-radius: 24px; }
+.lnote { margin: 8px 20px 0; font-size: 14px; line-height: 1.55; color: var(--md-on-surface-variant); }
+.vcard { margin: 0 16px; padding: 14px 16px; border-radius: 16px; background: var(--md-surface-container); }
+.vcard .hd { display: flex; align-items: center; gap: 12px; }
+.vcard .hd .ico { color: var(--md-primary); }
+.vcard .hd div { flex: 1; } .vcard .hd b { display: block; font-size: 14px; font-weight: 700; } .vcard .hd small { display: block; font-size: 14px; color: var(--md-on-surface-variant); line-height: 1.45; }
+.vcard .hd em { font-style: normal; font-size: 16px; font-weight: 800; color: var(--md-primary); }
+.lsl { position: relative; height: 44px; margin-top: 6px; cursor: pointer; }
+.lsl .tr { position: absolute; left: 0; right: 0; top: 14px; height: 16px; border-radius: 8px; background: var(--md-secondary-container); }
+.lsl .fi { position: absolute; left: 0; top: 14px; height: 16px; border-radius: 8px 2px 2px 8px; background: var(--md-primary); }
+.lsl .hd2 { position: absolute; top: 0; width: 4px; height: 44px; margin-left: -2px; border-radius: 2px; background: var(--md-primary); }
+.lsl .tk { position: absolute; top: 20px; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--md-on-secondary-container); opacity: .55; }
+.lsl.focus { outline: 3px solid var(--md-on-surface); outline-offset: 4px; border-radius: 12px; }
+
+@media (max-width: 980px) { .twin, .dotsdemo { grid-template-columns: 1fr; } .devices { grid-template-columns: 1fr; max-width: 380px; margin-inline: auto; } .phases { grid-template-columns: 1fr; } }
+@media (max-width: 420px) { .phone { transform: scale(.86); transform-origin: top left; margin-bottom: -112px; } }
+
+/* ── 本稿新增 ── */
+.stagecv { position: absolute; left: 0; top: 0; z-index: 0; pointer-events: none; }
+.dscr .cr, .dscr .cr2 { transition: opacity .45s ease; }
+body.idle .dscr .cr { opacity: 0; }
+.frames { display: flex; flex-wrap: wrap; gap: 18px 22px; align-items: flex-start; }
+.devpane { flex-direction: column; }
+.devpane > figcaption { max-width: 860px; }
+.devpane figcaption b.sub2 { display: inline; margin: 0 6px 0 0; font-size: 12.5px; color: var(--ink); }
+.dev.tvs { margin-bottom: 18px; }
+.dev.tvs::after { content: ""; position: absolute; left: 50%; top: 100%; width: 22%; height: 12px; transform: translateX(-50%); background: linear-gradient(#1b1f1f, #0b0d0d); clip-path: polygon(14% 0, 86% 0, 100% 100%, 0 100%); }
+.dev.phone { border-radius: 38px; }
+/* 手机外壳（复用 .p-* 但坐标按 360×780） */
+.dscr .status { position: absolute; left: 0; right: 0; top: 0; height: 28px; display: flex; justify-content: space-between; align-items: center; padding: 0 26px; font: 600 12px/1 var(--body); color: rgb(255 255 255 / .9); z-index: 8; }
+/* 电视：时钟、正在播放、细进度 */
+.tvclock { position: absolute; right: 56px; top: 40px; z-index: 6; text-align: right; color: #fff; text-shadow: 0 2px 12px rgb(0 0 0 / .5); }
+.tvclock b { display: block; font: 300 34px/34px var(--body); letter-spacing: .02em; font-variant-numeric: tabular-nums; }
+.tvclock span { display: block; margin-top: 6px; font-size: 15px; opacity: .8; }
+.tvnow { position: absolute; left: 56px; top: 36px; height: 64px; display: flex; align-items: center; gap: 12px; padding: 8px 22px 8px 8px; border-radius: 32px; z-index: 6; max-width: 380px;
+  background: color-mix(in srgb, var(--pl-surface-container-high) 72%, transparent); box-shadow: 0 8px 24px -10px rgb(0 0 0 / .6); }
+.tvnow .cv { width: 48px; height: 48px; border-radius: 50%; background-size: cover; flex: none; }
+.tvnow div { min-width: 0; }
+.tvnow b { display: block; font-size: 18px; font-weight: 800; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--pl-on-surface); }
+.tvnow span { display: block; font-size: 14px; line-height: 1.3; color: var(--pl-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tvthin { position: absolute; z-index: 6; height: 3px; background: rgb(255 255 255 / .18); }
+.tvthin i { display: block; height: 100%; background: var(--pl-primary); }
+.tvthin.flush { left: 0; right: 0; bottom: 0; }
+.tvthin.float { left: 48px; right: 48px; bottom: 24px; border-radius: 2px; } .tvthin.float i { border-radius: 2px; }
+.newmark { outline: 2px dashed #ffd666; outline-offset: 5px; }
+.newmark::after { content: attr(data-new); position: absolute; left: 0; top: calc(100% + 10px); white-space: nowrap; padding: 3px 9px; border-radius: 8px; background: #ffd666; color: #3b2a00; font: 700 13px/1.3 var(--body); }
+/* 书本姿态（新）左页 */
+.bookleft { position: absolute; left: 0; top: 0; width: 404px; height: 701px; display: flex; flex-direction: column; align-items: center; padding-top: 72px; z-index: 5; }
+.bkcover { width: 280px; height: 280px; background-size: cover; flex: none; filter: drop-shadow(0 14px 26px rgb(0 0 0 / .45)); }
+.bkmeta { margin-top: 26px; text-align: center; width: 340px; }
+.bkmeta b { display: block; font-size: 28px; font-weight: 900; line-height: 1.2; color: var(--pl-on-surface); }
+.bkmeta span { display: block; margin-top: 4px; font-size: 17px; color: var(--pl-primary); }
+.bkrow { position: absolute; left: 24px; right: 24px; bottom: 34px; display: flex; justify-content: space-between; align-items: center; }
+.bkrow .toolbar { height: 56px; }
+.bkbtns, .fbtns { position: absolute; display: flex; z-index: 7; }
+.bkbtns { right: 24px; top: 28px; }
+/* 对比图 */
+.cmpgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 26px 26px; margin-top: 18px; }
+.cmpgrid figure { margin: 0; display: grid; gap: 8px; justify-items: start; }
+.cmpgrid figcaption { color: var(--muted); font-size: 12.5px; line-height: 1.7; }
+.cmpgrid figcaption b { display: block; color: var(--ink); font-size: 13.5px; }
+@media (max-width: 1100px) { .cmpgrid { grid-template-columns: 1fr; } }
+.modehead { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; margin: 4px 0 22px; }
+.modehead > div { padding: 14px 16px; background: var(--paper); border: 1px solid var(--line); border-radius: 16px; font-size: 13.5px; line-height: 1.75; color: var(--muted); }
+.modehead > div b.h { display: block; color: var(--ink); font-size: 13px; letter-spacing: .06em; margin-bottom: 4px; }
+.modehead ul { margin: 0; padding-left: 18px; }
+.modehead li b { color: var(--ink); }
+@media (max-width: 860px) { .modehead { grid-template-columns: 1fr; } }
+.setcard { width: 380px; max-width: 100%; padding: 14px; border-radius: 26px; background: var(--md-surface); color: var(--md-on-surface); border: 1px solid var(--line); }
+.setcard .s-label { margin: 6px 6px 8px; }
+.setwrap { display: flex; flex-wrap: wrap; gap: 22px; align-items: flex-start; margin-top: 18px; }
+.setwrap > p { flex: 1 1 300px; color: var(--muted); font-size: 13.5px; line-height: 1.8; }
+.pill2 { display: inline-block; padding: 1px 8px; border-radius: 999px; font: 700 11.5px/1.6 var(--mono); }
+.pill2.up { background: #e6f4ea; color: var(--green); } .pill2.same { background: #f1edf1; color: var(--muted); } .pill2.own { background: #fff4d6; color: #8a5a00; }
+</style>
+</head>
+<body>
+<svg style="display:none" aria-hidden="true">
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.14v13.72a1 1 0 0 0 1.5.86l11-6.86a1 1 0 0 0 0-1.72l-11-6.86A1 1 0 0 0 8 5.14z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6" y="5" width="4" height="14" rx="1.5"/><rect x="14" y="5" width="4" height="14" rx="1.5"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></symbol>
+  <symbol id="i-prev" viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></symbol>
+  <symbol id="i-heart-o" viewBox="0 0 24 24"><path d="M16.5 3c-1.74 0-3.41.81-4.5 2.09C10.91 3.81 9.24 3 7.5 3 4.42 3 2 5.42 2 8.5c0 3.78 3.4 6.86 8.55 11.54L12 21.35l1.45-1.32C18.6 15.36 22 12.28 22 8.5 22 5.42 19.58 3 16.5 3zm-4.4 15.55l-.1.1-.1-.1C7.14 14.24 4 11.39 4 8.5 4 6.5 5.5 5 7.5 5c1.54 0 3.04.99 3.57 2.36h1.87C13.46 5.99 14.96 5 16.5 5c2 0 3.5 1.5 3.5 3.5 0 2.89-3.14 5.74-7.9 10.05z"/></symbol>
+  <symbol id="i-queue" viewBox="0 0 24 24"><path d="M15 6H3v2h12V6zm0 4H3v2h12v-2zM3 16h8v-2H3v2zM17 6v8.18A3 3 0 1 0 19 17V8h3V6h-5z"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><path d="M12 8a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm0 2a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm0 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4z"/></symbol>
+  <symbol id="i-lyrics" viewBox="0 0 24 24"><path d="M4 6h16v2H4zm0 5h12v2H4zm0 5h9v2H4zm14.5-3a2.5 2.5 0 1 0 2.5 2.5V10h2V8h-3v5.05A2.5 2.5 0 0 0 18.5 13z"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M16.59 8.59L12 13.17 7.41 8.59 6 10l6 6 6-6z"/></symbol>
+  <symbol id="i-spark" viewBox="0 0 24 24"><path d="M19 9l1.25-2.75L23 5l-2.75-1.25L19 1l-1.25 2.75L15 5l2.75 1.25L19 9zm-7.5.5L9 4 6.5 9.5 1 12l5.5 2.5L9 20l2.5-5.5L17 12l-5.5-2.5zM19 15l-1.25 2.75L15 19l2.75 1.25L19 23l1.25-2.75L23 19l-2.75-1.25L19 15z"/></symbol>
+  <symbol id="i-shuffle" viewBox="0 0 24 24"><path d="M10.59 9.17L5.41 4 4 5.41l5.17 5.17 1.42-1.41zM14.5 4l2.04 2.04L4 18.59 5.41 20 17.96 7.46 20 9.5V4h-5.5zm.33 9.41l-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13z"/></symbol>
+  <symbol id="i-repeat" viewBox="0 0 24 24"><path d="M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z"/></symbol>
+  <symbol id="i-grid" viewBox="0 0 24 24"><path d="M3 3v8h8V3H3zm6 6H5V5h4v4zm-6 4v8h8v-8H3zm6 6H5v-4h4v4zm4-16v8h8V3h-8zm6 6h-4V5h4v4zm-6 4v8h8v-8h-8zm6 6h-4v-4h4v4z"/></symbol>
+  <symbol id="i-sweep" viewBox="0 0 24 24"><path d="M15 16h4v2h-4zm0-8h7v2h-7zm0 4h6v2h-6zM3 18c0 1.1.9 2 2 2h6c1.1 0 2-.9 2-2V8H3v10zM14 5h-3l-1-1H6L5 5H2v2h12z"/></symbol>
+  <symbol id="i-timer" viewBox="0 0 24 24"><path d="M15 1H9v2h6V1zm-4 13h2V8h-2v6zm8.03-6.61 1.42-1.42c-.43-.51-.9-.99-1.41-1.41l-1.42 1.42C16.07 4.74 14.12 4 12 4c-4.97 0-9 4.03-9 9s4.02 9 9 9 9-4.03 9-9c0-2.12-.74-4.07-1.97-5.61zM12 20c-3.87 0-7-3.13-7-7s3.13-7 7-7 7 3.13 7 7-3.13 7-7 7z"/></symbol>
+  <symbol id="i-swap" viewBox="0 0 24 24"><path d="M6.99 11 3 15l3.99 4v-3H14v-2H6.99v-3zM21 9l-3.99-4v3H10v2h7.01v3L21 9z"/></symbol>
+  <symbol id="i-person" viewBox="0 0 24 24"><path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></symbol>
+  <symbol id="i-volume" viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 7.97v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/></symbol>
+  <symbol id="i-history" viewBox="0 0 24 24"><path d="M13 3a9 9 0 0 0-9 9H1l3.89 3.89.07.14L9 12H6c0-3.87 3.13-7 7-7s7 3.13 7 7-3.13 7-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42A8.954 8.954 0 0 0 13 21a9 9 0 0 0 0-18zm-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8H12z"/></symbol>
+  <symbol id="i-addlist" viewBox="0 0 24 24"><path d="M14 10H3v2h11v-2zm0-4H3v2h11V6zm4 8v-4h-2v4h-4v2h4v4h2v-4h4v-2h-4zM3 16h7v-2H3v2z"/></symbol>
+</svg>
+<header class="page-head">
+  <div class="doc-label">设 计 方 案 · 2 0 2 6 - 1 1 - 2 9</div>
+  <h1>全屏歌词：<em>黑胶回到左半屏正中</em>，进度条贴底，封面回到每一页</h1>
+  <p class="lede">用户在电视上看黑胶唱片模式，提了三件事：唱片再往左、放到正中；底部进度条能不能隐藏或放到最下面；全屏歌词也显示一下封面。这份稿子把 11 种全屏歌词风格逐个和上游比到 <strong>2026-11-29 的最新版</strong>，在五种设备上重画：<strong>手机竖屏、手机横屏、平板、折叠屏（书本 / 桌面）、电视</strong>。经典没有上游，由本稿重新设计。所有界面都按代码里在用的组件画：<code>PhoneLyricsPage</code>、<code>WidePlayer</code> 专注歌词、<code>TabletopPlayer</code>、<code>TvPlayer</code> 环境模式。</p>
+  <div class="chips">
+    <span class="chip2"><span class="dot"></span><b>11</b> 种风格</span>
+    <span class="chip2"><span class="dot"></span>上游 <b>10</b> 个已核对：<b>2</b> 个画面有变化</span>
+    <span class="chip2"><span class="dot"></span><b>5</b> 端设备 · 每种风格各 6 帧</span>
+    <span class="chip2"><span class="dot"></span>电视新增 <b>2</b> 个设置</span>
+  </div>
+  <nav class="toc">
+    <a href="#s1"><b>01</b>反馈与结论</a><a href="#s2"><b>02</b>上游核对</a><a href="#s3"><b>03</b>黑胶位置</a><a href="#s4"><b>04</b>进度条</a><a href="#s5"><b>05</b>封面</a>
+    <a href="#m-classic"><b>06</b>经典</a><a href="#m-rush"><b>07</b>Rush</a><a href="#m-amll"><b>08</b>AMLL</a><a href="#m-aurora"><b>09</b>虹光</a><a href="#m-hz52"><b>10</b>52Hz</a><a href="#m-miside"><b>11</b>MiSide</a>
+    <a href="#m-wave"><b>12</b>动感波光</a><a href="#m-vinyl"><b>13</b>黑胶</a><a href="#m-cinerama"><b>14</b>巨幕</a><a href="#m-stardrift"><b>15</b>星潮</a><a href="#m-jump"><b>16</b>跳一跳</a><a href="#s17"><b>17</b>实现</a>
+  </nav>
+</header>
+
+<main>
+<div class="demo-bar" id="bar">
+  <span class="grp"><b style="color:var(--ink)">演示</b></span>
+  <span class="grp"><button data-act="idle">控件空闲隐藏</button><button data-act="reduce">减少动态效果</button></span>
+  <span class="sep"></span><span>每个设备框按 dp 原尺寸排版再缩放；示例歌词、封面为本稿编写。</span>
+</div>
+
+<!-- 01 -->
+<section class="block" id="s1">
+  <div class="block-head"><span class="kicker">01</span><h2>反馈与结论</h2></div>
+  <p class="sub">照片里是电视、黑胶唱片模式、唱片在左。照片里量到圆心在屏宽约 28.5% 处；按代码算，唱片大小拉满时圆心正好也在 28.5%（第 03 节）。</p>
+  <div class="scroll"><table>
+    <thead><tr><th style="width:18%">反馈</th><th style="width:36%">查到的</th><th>怎么改</th><th style="width:6%">节</th></tr></thead>
+    <tbody>
+      <tr><td><b>黑胶再往左，放正中间</b></td><td>电视上圆心本来瞄左半屏中线（25%），但被「安全区左缘 + 4% 屏宽 + 半径」夹住。唱片大小超过 62%（开时钟时 71%）就被往右推，拉满时圆心在 273dp。上游本来就不按半屏居中：两边各留 15%，唱片贴着留白内侧。</td><td>唱片在自己那半边正中，大小怎么调圆心都不动；只按屏幕安全边夹（电视 48dp）。歌词从屏幕中线右边 24dp 起。平板、手机横屏、桌面姿态用同一条规则；书本姿态唱片放左页。</td><td><a href="#s3">03</a></td></tr>
+      <tr><td><b>底部进度条隐藏或放最下面</b></td><td>电视环境模式底部那条 3dp 细进度离底 24dp、两边各让 48dp，压在电视盒子的网速浮窗上面。Folia 宿主的底部胶囊也有「一直显示 / 自动隐藏 / 一直隐藏」三档。</td><td>设置 › 播放页 › 电视加「环境模式进度条」：<b>贴底</b>（默认，全宽、贴最下沿）/ 悬浮（现在的样子）/ 隐藏。贴底和隐藏时舞台底部多出 24dp 给歌词。</td><td><a href="#s4">04</a></td></tr>
+      <tr><td><b>全屏歌词也显示封面</b></td><td>手机、平板、折叠屏的全屏歌词一直有小圆封面。电视选了经典以外的动画时，封面跟着控制条淡出，整屏没有封面。Folia 换歌后左下角会出一张「歌曲卡片」（圆封面 + 歌名歌手）。</td><td>电视左上加「正在播放」胶囊，和右上时钟对齐，有一直 / 自动 / 不显示三档。经典、Rush、AMLL 在宽屏改成封面一栏；书本姿态左页放封面。自己画封面的模式不再放胶囊。</td><td><a href="#s5">05</a></td></tr>
+      <tr><td><b>风格和上游核对后重画</b></td><td>10 个有上游的风格比到今天的最新版。画面真有变化的只有 Rush 7.5.3（流光背景、横屏三栏、上下渐变模糊）和星潮 1.39.0（间隔号不再算标点），其余没变或只有兼容性改动。</td><td>跟上这两个的变化，版本号同步。每种风格都按新外壳在五端各画一遍：电视正在播放、贴底进度、书本左页封面。</td><td><a href="#s2">02</a> · 06–16</td></tr>
+      <tr><td><b>经典自己设计</b></td><td>经典现在就是宿主的整页歌词列表。手机上有顶栏小圆封面；宽屏的专注歌词只有字；电视封面贴左 72dp，歌名在歌词上面。</td><td>宽屏左边封面一栏（用户选的形状封面、歌名歌手居中在封面下），右边歌词。电视上封面和黑胶在同一条 25% 线上。手机竖屏不变。</td><td><a href="#m-classic">06</a></td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<!-- 02 -->
+<section class="block" id="s2">
+  <div class="block-head"><span class="kicker">02</span><h2>上游核对（截至 2026-11-29）</h2></div>
+  <p class="sub">Folia 模组从模组目录 <code>chthollyphile/folium-compound</code> 的 <code>index.json</code> 取最新签名版本，再到各自源码仓库对比移植时的提交。Rush 和 AMLL 直接看仓库和 npm。下载下来的代码只读，没有运行。</p>
+  <div class="scroll"><table>
+    <thead><tr><th style="width:10%">风格</th><th style="width:15%">上游</th><th style="width:12%">移植时</th><th style="width:13%">今天最新</th><th>画面上的变化</th><th style="width:20%">本稿处理</th></tr></thead>
+    <tbody>
+      <tr><td><b>经典</b></td><td>无（myMusic 自己的）</td><td>—</td><td>—</td><td>—</td><td><span class="pill2 own">自研</span> 第 06 节重新设计</td></tr>
+      <tr><td><b>Rush</b></td><td>shub39/Rush · GPL-3.0</td><td>7.2.1 @ 9fa1391</td><td>7.5.3 @ 546e72f（11-27）</td><td>歌词渲染、逐字、间奏三点、三种律动 diff 为空。<b>流光背景</b>从 AGSL 换成 3×3 网格渐变：双三次插值，内部顶点按画面 0.12 正弦漂移，60 秒一圈，色表 6 → 12 色，按 1/4 分辨率画再放大。<b>横屏（≥640dp）三栏</b>：按钮列、占屏宽 30% 的封面栏（封面占栏宽 80%，大圆角，下面歌名、歌手）、歌词。<b>列表上下各 10%</b> 加 6dp→0 的渐变模糊。竖屏同步歌词不放封面；歌词页没有进度条。</td><td><span class="pill2 up">跟</span> 流光换网格、横屏封面栏、上下渐变模糊；版本号改 7.5.3</td></tr>
+      <tr><td><b>AMLL</b></td><td>amll-dev/applemusic-like-lyrics core · AGPL-3.0</td><td>0.7.2</td><td>0.7.2（npm latest；main 之后无提交）</td><td>无。另有 4 个没合并的 PR 改断行（#654 #639 #638 #637），合并后再看。</td><td><span class="pill2 same">不动</span> 宽屏加封面栏是宿主外壳的事，照 Apple Music 横屏</td></tr>
+      <tr><td><b>虹光</b></td><td>folia-major sample-aurora-visualizer · AGPL-3.0</td><td>1.0.1</td><td>1.0.1</td><td>无（ad3e6f8 → a82d000 目录 diff 为空）</td><td><span class="pill2 same">不动</span></td></tr>
+      <tr><td><b>52Hz</b></td><td>folia-major visualizer52hz · AGPL-3.0</td><td>1.0.1</td><td>1.0.1</td><td>无</td><td><span class="pill2 same">不动</span></td></tr>
+      <tr><td><b>MiSide 掉落</b></td><td>baiyangmuzz/miside-drop · MIT</td><td>2.5.3 @ a9d5b1b</td><td>2.5.3（main 仍是 a9d5b1b）</td><td>无</td><td><span class="pill2 same">不动</span></td></tr>
+      <tr><td><b>动感波光</b></td><td>Zhangyx0824/folia-mod-wave-light · MIT</td><td>1.5.1 @ ad7358b</td><td>1.6.0 @ eb950c3（11-27）</td><td>无：只改了 Folia 版本要求、前奏标题取 <code>song.title</code>、启动日志。设置 5 项和我们一致。</td><td><span class="pill2 same">版本号</span> 改 1.6.0</td></tr>
+      <tr><td><b>黑胶唱片</b></td><td>Zhangyx0824/folia-mod-vinyl-disc · MIT</td><td>1.7.10 @ e4f1e27</td><td>1.8.0 @ 8c8a3ac（11-27）</td><td>1.7.11 的「氛围模式」：宿主把播放页模糊垫在首页墙后面时，藏起盘面、唱臂、光泽，只留光晕和歌词。1.8.0 只改版本要求。几何、设置、配色、唱臂都没变：横屏两边各留 15%，唱片贴着留白内侧，<b>不按半屏居中</b>。</td><td><span class="pill2 same">版本号</span> 改 1.8.0。我们没有把舞台模糊垫在别处的用法，氛围模式不用跟。居中是我们自己的规则（03）</td></tr>
+      <tr><td><b>巨幕</b></td><td>tumuyan cinerama · AGPL-3.0</td><td>1.0.0 @ 2498536</td><td>1.0.0</td><td>无。cnb 分支 <code>mods/20261125</code> 只把时间来源换成 <code>ctx.lyricTime</code>。</td><td><span class="pill2 same">不动</span></td></tr>
+      <tr><td><b>星潮·银河</b></td><td>w0w1w2/stardrift · MIT</td><td>1.38.0 @ fefdc32</td><td>1.39.0 @ c931c6e（11-08）</td><td>「屏蔽标点」名单删掉了间隔号 <code>·</code>（U+00B7）和 <code>・</code>（U+30FB），这两个字现在照常显示、照常亮圈；省略号仍屏蔽。别的没变。</td><td><span class="pill2 up">跟</span> <code>StardriftSky.kt</code> 的 PUNCT 删掉这两个；版本号改 1.39.0</td></tr>
+      <tr><td><b>跳一跳</b></td><td>tumuyan visualizer-jump · AGPL-3.0</td><td>1.2.0 @ f77181c</td><td>1.2.0（cnb 分支有没发布的 1.3.0）</td><td>已发布版无。1.3.0 草稿加了「译文层」设置：压在柱子后面（默认）或浮在柱子上面。</td><td><span class="pill2 same">不动</span> 1.3.0 发布后再跟</td></tr>
+    </tbody>
+  </table></div>
+  <div class="note"><b>Folia 宿主怎么放这些模式</b>（folia-major main a82d000）。播放页本身就是全屏动画。
+    ① <b>歌曲卡片</b>：换歌后左下角出现 44px 圆封面 + 13px 歌名 + 11px 歌手，10 秒后退场（3–60 秒可调），有自动 / 一直 / 从不三档，不跟控制栏一起隐藏；窗口窄于 960px 时并进底部胶囊。
+    ② <b>底部胶囊</b>：距底 32px，收起时只剩一条进度线，有一直显示（默认）/ 自动隐藏（3 秒）/ 一直隐藏三档。
+    ③ <b>默认的「流光」</b>每次只放一句、按开唱时间随机落点，不画封面。
+    本稿电视的「正在播放」和「进度条」两个设置就照 ①② 来。</div>
+</section>
+
+<!-- 03 -->
+<section class="block" id="s3">
+  <div class="block-head"><span class="kicker">03</span><h2>黑胶位置：唱片在自己那半边正中</h2></div>
+  <p class="sub">现在电视上的算法（<code>vinylGeometry</code>，tv=true）：圆心 = clamp(屏宽 × 25%，安全区左缘 72 + 4% 安全区宽 + 半径，……)。下限里带着半径，唱片越大圆心越往右。照片里唱片几乎顶满上下（大小约 100%），直径 338dp，下限 = 72 + 32.6 + 168.9 = <b>273.5dp</b>，就是 28.5%。默认 62% 时直径 236dp，下限 222dp 低于 240，所以单测（960×540 → 240）是绿的。<b>黄色虚线</b>是左半屏中线，<b>白色虚线</b>是屏幕中线。</p>
+  <div class="cmpgrid" id="vinylCmp"></div>
+  <h3>新规则（所有横向排法通用）</h3>
+  <div class="scroll"><table>
+    <thead><tr><th style="width:16%">设备</th><th style="width:30%">半边按什么分</th><th>直径与夹边</th></tr></thead>
+    <tbody>
+      <tr><td>电视</td><td>整块屏幕：圆心 x = 屏宽 × 25%（唱片在右时 75%），y = 屏高 / 2</td><td rowspan="3">直径 = min(文字区高 × 唱片大小，(半边宽 − 2 × 边距) ÷ 1.067，文字区高 ÷ 1.125)。1.067 是唱臂抬起时伸出唱片的部分，1.125 是唱臂支点高出唱片的部分。边距：电视 48dp（屏幕安全边），其它 16dp。<b>不再用「安全区左缘 + 4%」夹圆心</b>。</td></tr>
+      <tr><td>平板 / 手机横屏（专注歌词）</td><td>专注栏右边那一块（从专注栏右缘起到窗口右边）：圆心在这块的 25% / 75%</td></tr>
+      <tr><td>折叠屏桌面姿态</td><td>上半屏文字区，同上</td></tr>
+      <tr><td>折叠屏书本姿态</td><td colspan="2">唱片放左页正中（直径 300dp），歌名歌手在唱片下面；右页整页排歌词，当前句在上面数第 4 行</td></tr>
+      <tr><td>手机竖屏</td><td colspan="2">不变：唱片在上、歌词在下（直径 = min(宽 × 唱片大小，宽 80%，高 46%)）</td></tr>
+    </tbody>
+  </table></div>
+  <div class="note plain">歌词那一栏从屏幕中线（带专注栏的，按那块的中线）右边 24dp 起，到右边安全区为止。唱片在右时反过来，到中线左边 24dp 为止。顶上照旧是歌名歌手。这样大小怎么调，唱片和歌词都各占一半，中间的缝不会被唱片挤掉。</div>
+</section>
+
+<!-- 04 -->
+<section class="block" id="s4">
+  <div class="block-head"><span class="kicker">04</span><h2>进度条：贴底、悬浮、隐藏三档</h2></div>
+  <p class="sub">只管电视环境模式（全屏歌词）的那条细进度。手机、平板、折叠屏的全屏歌词本来就不放进度条，Rush 上游的歌词页也没有，不变。<b>贴底</b>是全宽、贴着屏幕最下沿的 3dp 直线，没有圆角；舞台底部安全区从 56dp 收到 32dp。快退快进的提示条位置不变（离底 47dp）。</p>
+  <div class="cmpgrid" id="progCmp"></div>
+  <div class="setwrap">
+    <div class="setcard lt">
+      <div class="s-label">电视</div>
+      <div class="s-seg"><div class="s-row"><div class="s-t"><b>环境模式显示时钟</b><small>空闲 4 秒进入环境模式后，右上角显示时间</small></div><span class="lsw"></span></div></div>
+      <div class="s-label">环境模式进度条 <span class="pill2 up">新</span></div>
+      <div class="lctg"><span class="on">贴底</span><span>悬浮</span><span>隐藏</span></div>
+      <div class="s-label" style="margin-top:20px">环境模式「正在播放」 <span class="pill2 up">新</span></div>
+      <div class="lctg"><span class="on">一直</span><span>自动</span><span>不显示</span></div>
+      <div style="height:16px"></div>
+      <div class="s-seg"><div class="s-row"><div class="s-t"><b>播放时阻止屏保</b></div><span class="lsw"></span></div><div class="s-row"><div class="s-t"><b>后台播放</b></div><span class="lsw"></span></div></div>
+    </div>
+    <p>放在 设置 › 播放页 › <b>电视</b> 一节里，紧跟「环境模式显示时钟」。两个都用 <code>ConnectedToggleGroup</code>，和「折叠屏桌面姿态」那一节同一种写法，不加小字说明。<br><br>
+      <b>贴底</b>：默认。少数开着过扫描的电视会切掉最下沿几个像素，这时换「悬浮」就是现在的样子。<br>
+      <b>正在播放 · 自动</b>：进环境模式和换歌后各露 10 秒再淡出，照 Folia 歌曲卡片的默认时长。<br>
+      两个值都存在 <code>AppStore</code>，只在本机。</p>
+  </div>
+</section>
+
+<!-- 05 -->
+<section class="block" id="s5">
+  <div class="block-head"><span class="kicker">05</span><h2>封面：每一页都看得见</h2></div>
+  <p class="sub">规则只有一条：<b>模式自己画了封面，宿主就不再放；没画，宿主放。</b><code>LyricVisualizer</code> 加一个 <code>drawsCover(display)</code>：经典、Rush、AMLL 在宽屏画封面栏，黑胶的碟心就是封面，这几种返回 true。</p>
+  <div class="scroll"><table>
+    <thead><tr><th style="width:15%">设备</th><th style="width:30%">现在</th><th>改后</th></tr></thead>
+    <tbody>
+      <tr><td>手机竖屏</td><td>顶栏左上 52dp 小圆封面（点了回到封面）</td><td>不变</td></tr>
+      <tr><td>手机横屏 / 平板</td><td>专注栏顶上 64dp 小圆，空闲时专注栏淡出、小圆留着</td><td>不变；经典、Rush、AMLL 改成封面一栏，小圆让给封面栏（封面舞台飞到封面栏，整页还是只有一个封面节点）</td></tr>
+      <tr><td>折叠屏 · 书本</td><td>左页只有一根竖向专注栏，大片空着</td><td><b>左页放封面</b>（280dp 形状封面 + 歌名歌手，黑胶放唱片），下面一排小号按钮组 + 工具栏；右页整页给舞台</td></tr>
+      <tr><td>折叠屏 · 桌面</td><td>下半屏歌名行有 48dp 封面</td><td>不变；经典、Rush、AMLL 在上半屏左边再放封面栏</td></tr>
+      <tr><td>电视</td><td>经典：封面 300dp 贴左。其它：封面淡出，整屏没有</td><td><b>左上「正在播放」胶囊</b>：48dp 圆封面 + 18sp 歌名 + 14sp 歌手，surfaceContainerHigh 72% 底、32dp 圆角，和右上时钟同一高度（舞台顶部本来就让出 104dp）。Folia 放在左下，我们放左上，因为电视底部有进度条和快退快进提示。</td></tr>
+    </tbody>
+  </table></div>
+  <div class="cmpgrid" id="coverCmp"></div>
+</section>
+
+<!-- 06–16 -->
+<section class="block" id="m-classic">
+  <div class="block-head"><span class="kicker">06</span><h2>经典 · 自己设计</h2></div>
+  <div class="modehead"><div><b class="h">现在</b>宿主的整页歌词列表（<code>LyricsList</code>），左对齐，当前句放大 1.36 倍、逐字填色。宽屏专注歌词只有字；电视环境模式封面贴左 72dp，歌名歌手在歌词上面。</div>
+    <div><b class="h">改成</b><ul><li><b>宽屏封面一栏</b>：用户选的形状封面（设置 › 封面形状，这里画饼干 9），歌名歌手居中在封面下面；歌词在右，当前句停在 42% 处。</li><li><b>电视</b>：封面在左半屏正中（288dp），和黑胶同一条 25% 线；歌词从屏幕中线右边 24dp 起。</li><li><b>手机竖屏</b>不变：顶栏小圆封面 + 歌词，当前句在 36% 处。</li><li>字号、透明度三档、换句弹簧沿用 11-28 已上线的 M3E 版本，不动。</li></ul></div></div>
+  <div data-mode="classic"></div>
+</section>
+<section class="block" id="m-rush">
+  <div class="block-head"><span class="kicker">07</span><h2>Rush · 跟上 7.5.3</h2></div>
+  <div class="modehead"><div><b class="h">上游</b>7.2.1 → 7.5.3：歌词渲染没变；流光背景换成 3×3 网格渐变；横屏三栏（按钮列 + 30% 封面栏 + 歌词）；列表上下各 10% 渐变模糊。</div>
+    <div><b class="h">改成</b><ul><li><b>宽屏照上游三栏</b>：专注栏就是按钮列；封面栏占屏宽 30%，封面占栏宽 80%、16dp 圆角，下面歌名 + 歌手左对齐。</li><li><b>电视</b>：没有按钮列，封面栏从左边 72dp 起。</li><li><b>上下渐变模糊</b>：列表上下各 10% 一段 6dp→0 的模糊，替换现在只有顶部的渐隐。</li><li><b>流光</b>：照 <code>MeshGradientPainter</code>，1/4 分辨率 CPU 插值画进小位图再放大，所有系统版本都能用。上游要 API 34。</li></ul></div></div>
+  <div data-mode="rush"></div>
+</section>
+<section class="block" id="m-amll">
+  <div class="block-head"><span class="kicker">08</span><h2>AMLL</h2></div>
+  <div class="modehead"><div><b class="h">上游</b>core 0.7.2 仍是最新，没有变化（11-28 按 Apple 实测调过的数值都保留）。</div>
+    <div><b class="h">改成</b><ul><li><b>宽屏照 Apple Music 横屏</b>：左边圆角 12dp 封面，歌名歌手左对齐；右边歌词，焦点句在文字区 30% 处，网格背景铺满。</li><li><b>电视</b>：封面在左半屏正中，自己画了封面，所以不放「正在播放」。</li><li>手机竖屏不变：焦点句墨迹上沿在屏高 24.6%。</li></ul></div></div>
+  <div data-mode="amll"></div>
+</section>
+<section class="block" id="m-aurora">
+  <div class="block-head"><span class="kicker">09</span><h2>虹光</h2></div>
+  <div class="modehead"><div><b class="h">上游</b>1.0.1 没变。只显示当前句、居中，每个字按开唱秒数 mod 4 × 70° 换色相，唱的过程中再转 40°，亮度 58% → 72%。</div>
+    <div><b class="h">改成</b><ul><li>模式本身不动。</li><li>电视加「正在播放」、进度贴底；书本姿态左页放封面。</li></ul></div></div>
+  <div data-mode="aurora"></div>
+</section>
+<section class="block" id="m-hz52">
+  <div class="block-head"><span class="kicker">10</span><h2>52Hz</h2></div>
+  <div class="modehead"><div><b class="h">上游</b>1.0.1 没变。每拍从整句字形外轮廓（外扩 0.55 倍字号）发出一圈年轮，响度决定粗细。</div>
+    <div><b class="h">改成</b><ul><li>模式本身不动。年轮到屏幕边已经淡没，左上胶囊压在最外圈上，不挡字。</li><li>电视的年轮数照旧 × 0.6。</li></ul></div></div>
+  <div data-mode="hz52"></div>
+</section>
+<section class="block" id="m-miside">
+  <div class="block-head"><span class="kicker">11</span><h2>MiSide 掉落</h2></div>
+  <div class="modehead"><div><b class="h">上游</b>2.5.3 没变。打字机逐字浮现，白字带 7 层灰阶挤出（168 → 64），唱完整行坠到文字区 82% 的地面。</div>
+    <div><b class="h">改成</b><ul><li>模式本身不动。</li><li>电视进度贴底后，文字区往下多出 24dp，地面线跟着下移，字落得更开。</li></ul></div></div>
+  <div data-mode="miside"></div>
+</section>
+<section class="block" id="m-wave">
+  <div class="block-head"><span class="kicker">12</span><h2>动感波光</h2></div>
+  <div class="modehead"><div><b class="h">上游</b>1.6.0 画面没变，只改版本号。左右屏边各一组 9 圈同心声波，背后是这句分量最重的词做大水印。</div>
+    <div><b class="h">改成</b><ul><li>模式本身不动，版本号改 1.6.0。</li><li>这个模式自己画整页背景，电视的「正在播放」胶囊叠在左边那组声波上方。</li></ul></div></div>
+  <div data-mode="wave"></div>
+</section>
+<section class="block" id="m-vinyl">
+  <div class="block-head"><span class="kicker">13</span><h2>黑胶唱片</h2></div>
+  <div class="modehead"><div><b class="h">上游</b>1.8.0 几何、设置、配色都没变（只多了宿主模糊时的氛围模式）。上游横屏两边各留 15%，不居中。</div>
+    <div><b class="h">改成</b><ul><li><b>按第 03 节的新规则</b>：宽屏唱片在自己那半边正中，下面五端都画的是唱片在左、默认大小 62%。</li><li><b>书本姿态</b>：唱片放左页，右页整页歌词。</li><li>碟心就是封面，电视不放「正在播放」。</li></ul></div></div>
+  <div data-mode="vinyl"></div>
+</section>
+<section class="block" id="m-cinerama">
+  <div class="block-head"><span class="kicker">14</span><h2>巨幕</h2></div>
+  <div class="modehead"><div><b class="h">上游</b>1.0.0 没变。每句按种子抽版式，相邻不重复：大字报（配上下跑马灯带）、小字报、斜切丝带。</div>
+    <div><b class="h">改成</b><ul><li>模式本身不动。</li><li>跑马灯带贴着文字区上下边；电视上「正在播放」在文字区上面那条横带里，不和带子打架。</li></ul></div></div>
+  <div data-mode="cinerama"></div>
+</section>
+<section class="block" id="m-stardrift">
+  <div class="block-head"><span class="kicker">15</span><h2>星潮·银河 · 跟上 1.39.0</h2></div>
+  <div class="modehead"><div><b class="h">上游</b>1.38.0 → 1.39.0：「屏蔽标点」不再屏蔽间隔号 · 和 ・（像「Lady·Gaga」「ア・イ」这种名字里的点会显示出来）。</div>
+    <div><b class="h">改成</b><ul><li><code>StardriftSky.kt</code> 的 PUNCT 删掉这两个字，单测补一条。</li><li>电视加「正在播放」、进度贴底。</li></ul></div></div>
+  <div data-mode="stardrift"></div>
+</section>
+<section class="block" id="m-jump">
+  <div class="block-head"><span class="kicker">16</span><h2>跳一跳</h2></div>
+  <div class="modehead"><div><b class="h">上游</b>已发布的 1.2.0 没变。cnb 分支上的 1.3.0 草稿加了「译文层」（柱子后面 / 上面），还没发布。</div>
+    <div><b class="h">改成</b><ul><li>模式本身不动，1.3.0 发布后再跟。</li><li>译文钉在文字区上沿，电视上在「正在播放」下面。</li></ul></div></div>
+  <div data-mode="jump"></div>
+</section>
+
+<!-- 17 -->
+<section class="block" id="s17">
+  <div class="block-head"><span class="kicker">17</span><h2>实现清单</h2></div>
+  <div class="scroll"><table>
+    <thead><tr><th style="width:26%">文件</th><th>改什么</th><th style="width:8%">期</th></tr></thead>
+    <tbody>
+      <tr><td><code>stage/modes/VinylDiscVisualizer.kt</code></td><td><code>vinylGeometry</code> 改成「半边正中」：宽屏按 <code>StageDisplay</code> 新给的可用区（电视整屏、专注栏右边那块、上半屏）取 25% / 75%，直径加「(半边宽 − 2 × 边距) ÷ 1.067」上限，去掉「安全区左缘 + 4%」夹边；歌词栏从中线 ± 24dp 起。<code>VinylDiscTest</code> 补唱片大小 1.0 → 圆心 240 的用例。</td><td>P1</td></tr>
+      <tr><td><code>player/TvPlayer.kt</code></td><td><code>TvThinProgress</code> 三种画法：贴底全宽、悬浮、不组合；贴底和隐藏时 <code>TvDp.StageBottom</code> 56 → 32。新 <code>TvNowPlaying</code> 胶囊放在 (56, 36)，模式 <code>drawsCover</code> 时不组合；「自动」进环境模式和换歌后显示 10 秒。经典环境模式按 <code>coverColumn</code> 摆：封面在 25% 线，歌名歌手挪到封面下面。</td><td>P1</td></tr>
+      <tr><td><code>data/AppStore.kt</code>、<code>settings/LyricsSettingsScreen.kt</code></td><td><code>TvProgressStyle</code>（Flush / Float / Hidden）、<code>TvNowPlaying</code>（Always / Auto / Never），电视一节加两组 <code>ConnectedToggleGroup</code>。</td><td>P1</td></tr>
+      <tr><td><code>stage/LyricVisualizer.kt</code>、<code>StageLayers.kt</code></td><td>接口加 <code>drawsCover(display)</code>；<code>StageDisplay</code> 加可用区和 <code>coverColumn()</code>（经典、Rush、AMLL 共用：电视 25% 线，其余专注栏右边那块的左 40%，Rush 按 30% / 80%）。</td><td>P2</td></tr>
+      <tr><td><code>player/WidePlayer.kt</code></td><td>专注歌词：模式画封面栏时，封面舞台飞到封面栏，专注栏去掉顶上 64dp，标题行只留加到歌单和收藏。书本姿态（<code>wideFocusFrame</code> 有竖折痕）：左页换成封面 + 歌名 + 小号按钮组 + 工具栏，竖向专注栏不再用；黑胶时左页让给唱片。</td><td>P2</td></tr>
+      <tr><td>经典（宿主 <code>LyricsList</code> 外面）</td><td>宽屏两栏外壳；列表本身不动。<code>TabletopPlayer</code> 上半屏同样两栏。</td><td>P2</td></tr>
+      <tr><td><code>modes/RushBackgrounds.kt</code>、<code>RushLyricList.kt</code></td><td>流光换 3×3 网格渐变（双三次、0.12 漂移、60 秒、12 色，1/4 分辨率）；列表上下各 10% 渐变模糊 6dp → 0（12 以下用透明度渐隐代替）；宽屏三栏。</td><td>P3</td></tr>
+      <tr><td><code>modes/StardriftSky.kt</code></td><td>PUNCT 删掉 <code>·</code> 和 <code>・</code>。</td><td>P3</td></tr>
+      <tr><td><code>ModOrigin</code>、<code>THIRD_PARTY_NOTICES</code></td><td>Rush 7.5.3 @ 546e72f、黑胶 1.8.0 @ 8c8a3ac、动感波光 1.6.0 @ eb950c3、星潮 1.39.0 @ c931c6e。</td><td>P3</td></tr>
+    </tbody>
+  </table></div>
+  <div class="phases">
+    <div class="phase"><header><span class="tag">P1</span><h3>电视三件事</h3></header><ul><li>黑胶半边居中（所有宽屏）</li><li>进度条三档 + 设置</li><li>「正在播放」胶囊 + 设置</li><li>经典电视封面挪到 25% 线</li></ul></div>
+    <div class="phase"><header><span class="tag">P2</span><h3>封面栏与书本左页</h3></header><ul><li><code>drawsCover</code> / <code>coverColumn</code></li><li>经典、AMLL 宽屏两栏</li><li>专注栏让出小圆</li><li>书本姿态左页封面</li></ul></div>
+    <div class="phase"><header><span class="tag">P3</span><h3>跟上游</h3></header><ul><li>Rush 流光网格、三栏、上下模糊</li><li>星潮标点</li><li>四个版本号 + 声明</li></ul></div>
+  </div>
+</section>
+</main>
+<footer><b>myMusic</b> · 全屏歌词重设计稿 · 2026-11-29。上游核对：folium-compound <code>index.json</code>（9d879bd）、folia-major a82d000、shub39/Rush 546e72f、amll-dev core 0.7.2。示例封面、歌名和歌词为本稿编写。</footer>
+<script>
+/* ================= 基础工具（沿用 apple-music-lyrics 稿） ================= */
+const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const ico = (id, cls = '') => `<svg class="ico ${cls}"><use href="#i-${id}"/></svg>`;
+const hsl = (h, s, l) => { s /= 100; l /= 100; const f = n => { const k = (n + h / 30) % 12; return l - s * Math.min(l, 1 - l) * Math.max(-1, Math.min(k - 3, 9 - k, 1)); }; return [f(0) * 255, f(8) * 255, f(4) * 255]; };
+const rgb = (a, al = 1) => `rgba(${a[0] | 0},${a[1] | 0},${a[2] | 0},${al})`;
+const cookiePoly = (lobes = 12, amp = .06) => { const p = []; for (let i = 0; i < 96; i++) { const a = i / 96 * Math.PI * 2, r = 50 * (1 - amp + amp * Math.cos(lobes * a)); p.push(`${(50 + r * Math.cos(a)).toFixed(2)}% ${(50 + r * Math.sin(a)).toFixed(2)}%`); } return `polygon(${p.join(',')})`; };
+const cookieClip = cookiePoly(12, .06), cookie9 = cookiePoly(9, .07);
+const DPR = Math.min(1.5, window.devicePixelRatio || 1);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+const ease = t => 1 - Math.pow(1 - clamp(t, 0, 1), 3);
+const FONT = '"Noto Sans SC", "Microsoft YaHei", "PingFang SC", sans-serif';
+const font = (w, s) => `${w} ${s}px ${FONT}`;
+
+/* ================= 示例封面（为本稿绘制，色相 222 对应用户照片里的蓝） ================= */
+const COVER = { hue: 222, dom: [74, 112, 196], dom2: [190, 150, 220] };
+{
+  const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d');
+  const lg = g.createLinearGradient(0, 0, 0, 256); lg.addColorStop(0, '#1b2a5c'); lg.addColorStop(.55, '#4a70c4'); lg.addColorStop(1, '#f2c7d9');
+  g.fillStyle = lg; g.fillRect(0, 0, 256, 256);
+  g.fillStyle = 'rgba(255,240,214,.92)'; g.beginPath(); g.arc(178, 74, 30, 0, 7); g.fill();
+  g.fillStyle = 'rgba(27,42,92,.9)'; g.beginPath(); g.arc(166, 66, 26, 0, 7); g.fill();
+  for (let i = 0; i < 40; i++) { g.fillStyle = `rgba(255,255,255,${.3 + (i % 5) / 10})`; g.fillRect((i * 97) % 256, (i * 53) % 120, 2, 2); }
+  g.fillStyle = 'rgba(16,24,56,.85)'; g.beginPath(); g.moveTo(0, 256); g.lineTo(0, 190); for (let x = 0; x <= 256; x += 16) g.lineTo(x, 190 - ((x * 7) % 46)); g.lineTo(256, 256); g.fill();
+  g.strokeStyle = 'rgba(255,255,255,.55)'; g.lineWidth = 2; g.strokeRect(54, 150, 72, 46); g.beginPath(); g.moveTo(54, 150); g.lineTo(90, 176); g.lineTo(126, 150); g.stroke();
+  g.fillStyle = '#fff'; g.font = font(900, 26); g.textAlign = 'right'; g.fillText('晚风', 236, 222); g.font = font(500, 15); g.fillText('信 笺', 236, 244);
+  COVER.img = c; COVER.url = c.toDataURL();
+}
+/* 播放页令牌：PlayerTheme 以封面为种子的深色方案，按色相近似 */
+function plTokens(h) {
+  const t = (s, l) => rgb(hsl(h, s, l));
+  return {
+    '--pl-primary': t(90, 84), '--pl-on-primary': t(100, 18), '--pl-primary-container': t(70, 30), '--pl-on-primary-container': t(90, 90),
+    '--pl-secondary-container': t(45, 24), '--pl-on-secondary-container': t(70, 90), '--pl-tertiary': rgb(hsl((h + 70) % 360, 90, 76)),
+    '--pl-surface': t(55, 5), '--pl-surface-container-low': t(42, 8), '--pl-surface-container': t(36, 11), '--pl-surface-container-high': t(32, 14), '--pl-surface-container-highest': t(28, 18),
+    '--pl-on-surface': t(40, 91), '--pl-on-surface-variant': t(16, 72), '--pl-outline': t(14, 52), '--pl-outline-variant': t(18, 28),
+  };
+}
+const applyTokens = (el, h) => Object.entries(plTokens(h)).forEach(([k, v]) => el.style.setProperty(k, v));
+const PRIMARY = rgb(hsl(COVER.hue, 90, 84)), ACCENT = rgb(hsl(COVER.hue, 90, 72));
+
+/* ================= 示例歌曲（为本稿编写） ================= */
+const SONG = {
+  title: '晚风信笺', artist: '林间',
+  lines: [
+    ['把今天的光 折进信封里', "Fold today's light into an envelope"],
+    ['寄给明天路过的你', 'Mail it to you, passing by tomorrow'],
+    ['晚风翻过 屋顶的旧天线', 'The evening wind crosses the old antenna'],
+    ['城市的灯 一盏盏亮起', 'City lights come on one by one'],
+    ['我在站台 数着末班车', 'At the platform I count the last trains'],
+    ['你说慢一点 也没关系', "You say slow down, it's alright"],
+    ['等月亮落进 河的另一边', 'When the moon sets beyond the river'],
+    ['我们就把 心事都放晴', "We'll let our worries clear"],
+  ],
+};
+const LINE_MS = 4200, SING_MS = 3600, LOOP_MS = LINE_MS * SONG.lines.length;
+/** 歌曲时间 → 当前句、句内进度（0..1）、换句后经过的毫秒 */
+function lyricAt(ms) {
+  const pos = ((ms % LOOP_MS) + LOOP_MS) % LOOP_MS, i = Math.floor(pos / LINE_MS), local = pos - i * LINE_MS;
+  return { i, p: clamp(local / SING_MS, 0, 1), since: local, line: SONG.lines[i][0], tr: SONG.lines[i][1] };
+}
+const lineAt = k => SONG.lines[((k % SONG.lines.length) + SONG.lines.length) % SONG.lines.length];
+/** 当前句里第 j 个字（共 n 个，空格不计）唱到多少 */
+const charProg = (p, j, n) => clamp(p * n - j, 0, 1);
+/** 这句里分量最重的词（动感波光水印用）：按空格切，取最长 */
+const keyword = s => s.split(' ').sort((a, b) => b.length - a.length)[0].slice(0, 4);
+
+/* ================= 设备外框 ================= */
+const DEV = {
+  phone: { w: 360, h: 780, k: .62, bz: 9, r: 38, size: '360×780' },
+  land: { w: 800, h: 360, k: .9, bz: 10, r: 40, size: '800×360' },
+  tab: { w: 1280, h: 800, k: .6, bz: 12, r: 28, size: '1280×800' },
+  book: { w: 841, h: 701, k: .56, bz: 11, r: 26, hinge: 'v', size: '841×701' },
+  table: { w: 701, h: 841, k: .47, bz: 11, r: 26, hinge: 'h', size: '701×841' },
+  tv: { w: 960, h: 540, k: .84, bz: 10, r: 6, size: '960×540' },
+};
+function devFrame(kind, inner) {
+  const d = DEV[kind];
+  return `<div class="dev ${kind}" style="width:${Math.round(d.w * d.k + 2 * d.bz)}px;height:${Math.round(d.h * d.k + 2 * d.bz)}px;border-radius:${d.r}px">
+    <div class="dscr pl" style="left:${d.bz}px;top:${d.bz}px;width:${d.w}px;height:${d.h}px;transform:scale(${d.k});border-radius:${((d.r - d.bz) / d.k).toFixed(1)}px">${inner}</div>
+    ${d.hinge ? `<div class="hinge ${d.hinge}" style="${d.hinge === 'v' ? `left:${d.bz + d.w * d.k / 2}px` : `top:${d.bz + d.h * d.k / 2}px`}"></div>` : ''}</div>`;
+}
+
+/* ================= 各设备的全屏歌词外壳（照代码里在用的组件） ================= */
+const statusBar = (t = '22:48') => `<div class="dstat"><span>${t}</span><span>▮▮▮ 76%</span></div>`;
+function fdock(x, h) {
+  const k = Math.min(1, (h - 24) / 471), y = Math.max(12, h * .45 - 471 * k / 2);
+  return `<div class="fdock cr" style="left:${x}px;top:${y}px;transform:scale(${k.toFixed(3)})"><span class="cv0 keep" style="background-image:url(${COVER.url})"></span><span class="b48">${ico('prev')}</span><span class="play" style="clip-path:${cookieClip}">${ico('pause')}</span><span class="b48">${ico('next')}</span><span class="dv"></span><span class="b48 sel">${ico('lyrics')}</span><span class="b48">${ico('spark')}</span><span class="b48">${ico('queue')}</span></div>`;
+}
+const dockW = h => 88 * Math.min(1, (h - 24) / 471);
+const fhead = (x, y) => `<div class="fhead cr" style="left:${x}px;top:${y}px"><span>${SONG.title}</span>&nbsp;·&nbsp;<span>${SONG.artist}</span><span class="ib" style="margin-left:10px">${ico('addlist')}</span><span class="ib">${ico('heart-o')}</span></div>`;
+function waveRow(w = 312) { let d = 'M0 14'; for (let i = 0; i <= w * .64; i += 2) d += ` L${i} ${(14 + 4 * Math.sin(i / 20 * Math.PI)).toFixed(2)}`; return `<div><svg viewBox="0 0 ${w} 28" preserveAspectRatio="none" style="width:100%;height:24px"><path d="${d}" fill="none" stroke="var(--pl-primary)" stroke-width="4" stroke-linecap="round"/><path d="M${w * .66} 14 L${w} 14" stroke="var(--pl-secondary-container)" stroke-width="4" stroke-linecap="round"/></svg><div class="tm2"><span>1:31</span><span>3:54</span></div></div>`; }
+
+/** 手机竖屏歌词页：左上 52dp 小圆封面（回到封面）、歌名歌手、✦ / 加到歌单 / 收藏；底部小号按钮组 + 工具栏 */
+const phoneChrome = () => `<div class="status">22:48<span>▮▮▮ 76%</span></div>
+  <div class="p-cover keep"><i style="background-image:url(${COVER.url})"></i></div>
+  <div class="p-head"><div class="p-titles"><div class="p-title">${SONG.title}</div><div class="p-artist">${SONG.artist}</div></div><span class="ib">${ico('spark')}</span><span class="ib">${ico('addlist')}</span><span class="ib">${ico('heart-o')}</span></div>
+  <div class="p-bottom cr"><div class="p-row"><div class="ptg"><span class="side l">${ico('prev')}</span><span class="cookie"><svg viewBox="0 0 100 100"><polygon points="${cookiePts()}"/></svg><i>${ico('pause')}</i></span><span class="side r">${ico('next')}</span></div>
+  <div class="toolbar"><span class="tb sel">${ico('lyrics')}</span><span class="tb">${ico('queue')}</span></div></div></div><div class="navpill"></div>`;
+function cookiePts() { const p = []; for (let i = 0; i < 96; i++) { const a = i / 96 * Math.PI * 2, r = 50 * (.94 + .06 * Math.cos(12 * a)); p.push(`${(50 + r * Math.cos(a)).toFixed(2)},${(50 + r * Math.sin(a)).toFixed(2)}`); } return p.join(' '); }
+const landChrome = () => fdock(16, 360) + fhead(16 + dockW(360) + 28, 6);
+const tabChrome = () => statusBar() + fdock(24, 800) + fhead(168, 30);
+const bookChrome = () => statusBar() + fdock(158, 701) + fhead(452, 30);
+const tableChrome = () => `<div class="tt-top"><div class="ttbar"><span class="ib">${ico('down')}</span><span class="sp"></span><span class="srcpill" style="align-self:center">${ico('swap', 's16')}网易云音乐 · 无损</span><span class="sp"></span><span class="ib">${ico('more')}</span></div></div>
+  <div class="tt-bot" style="background:color-mix(in srgb,var(--pl-surface) 55%,transparent)"><div class="ttc"><div class="ttmeta"><div class="cv" style="background-image:url(${COVER.url})"></div><div class="tt"><b>${SONG.title}</b><span>${SONG.artist}</span></div><span class="favbtn">${ico('addlist')}</span><span class="favbtn">${ico('heart-o')}</span></div>${waveRow()}
+  <div class="ptgL"><span class="side l">${ico('prev')}</span><span class="pp" style="clip-path:${cookieClip}">${ico('pause')}</span><span class="side r">${ico('next')}</span></div></div></div>`;
+/** 电视环境模式：右上时钟、（新）左上正在播放、底部细进度（三种放法） */
+function tvChrome(o = {}) {
+  const prog = o.progress ?? 'flush', badge = o.badge ?? true;
+  return `<div class="tvclock"><b>22:48</b><span>11月29日 周日</span></div>
+    ${badge ? `<div class="tvnow${o.newBadge === false ? '' : ' newmark'}" data-new="新：正在播放"><span class="cv" style="background-image:url(${COVER.url})"></span><div><b>${SONG.title}</b><span>${SONG.artist}</span></div></div>` : ''}
+    ${prog === 'hidden' ? '' : `<div class="tvthin ${prog}"><i style="width:38%"></i></div>`}`;
+}
+
+/* ================= 舞台几何：每种设备上歌词动画可用的那块（dp） ================= */
+const STAGE = {
+  phone: { box: { x: 16, y: 100, w: 328, h: 584 }, wide: false },
+  land: { box: { x: 16 + dockW(360) + 28, y: 44, w: 800 - (16 + dockW(360) + 28) - 24, h: 308 }, wide: true, dock: true },
+  tab: { box: { x: 168, y: 96, w: 1016, h: 650 }, wide: true, dock: true },
+  book: { box: { x: 452, y: 96, w: 357, h: 587 }, wide: false, page: true },
+  table: { box: { x: 32, y: 56, w: 637, h: 340 }, wide: true, short: true },
+  tv: { box: { x: 72, y: 104, w: 816, h: 404 }, wide: true, tv: true },
+};
+
+/* ================= 宿主流光背景（近似 LyricsBackdrop：封面色相的几团柔光） ================= */
+function hostBg(g, S, t) {
+  const { W, H } = S;
+  g.fillStyle = rgb(hsl(COVER.hue, 45, 9)); g.fillRect(0, 0, W, H);
+  const blobs = [[.22, .3, COVER.dom, .55], [.8, .22, COVER.dom2, .35], [.55, .85, [40, 60, 130], .6]];
+  blobs.forEach(([x, y, c, a], i) => {
+    const cx = W * (x + .04 * Math.sin(t / 3100 + i * 2)), cy = H * (y + .04 * Math.cos(t / 3700 + i)), r = Math.max(W, H) * .55;
+    const rg = g.createRadialGradient(cx, cy, 0, cx, cy, r); rg.addColorStop(0, rgb(c, a * .55)); rg.addColorStop(1, rgb(c, 0));
+    g.fillStyle = rg; g.fillRect(0, 0, W, H);
+  });
+  g.fillStyle = 'rgba(0,0,0,.18)'; g.fillRect(0, 0, W, H);
+}
+/** 画封面（可选形状），中心 cx, cy，边长 s */
+function drawCover(g, cx, cy, s, shape = 'round', r = 14) {
+  g.save(); g.beginPath();
+  if (shape === 'circle') g.arc(cx, cy, s / 2, 0, 7);
+  else if (shape === 'cookie') { for (let i = 0; i <= 96; i++) { const a = i / 96 * Math.PI * 2, rr = s / 2 * (.93 + .07 * Math.cos(9 * a)); const x = cx + rr * Math.cos(a), y = cy + rr * Math.sin(a); i ? g.lineTo(x, y) : g.moveTo(x, y); } }
+  else g.roundRect(cx - s / 2, cy - s / 2, s, s, r);
+  g.closePath(); g.shadowColor = 'rgba(0,0,0,.45)'; g.shadowBlur = s * .12; g.shadowOffsetY = s * .04; g.fillStyle = '#000'; g.fill();
+  g.shadowColor = 'transparent'; g.clip(); g.drawImage(COVER.img, cx - s / 2, cy - s / 2, s, s); g.restore();
+}
+/** 按宽度折行（中文按字，空格处优先） */
+function wrap(g, text, maxW) {
+  const out = []; let cur = '';
+  for (const ch of text) { const nx = cur + ch; if (g.measureText(nx).width > maxW && cur) { out.push(cur.trimEnd()); cur = ch === ' ' ? '' : ch; } else cur = nx; }
+  if (cur) out.push(cur); return out;
+}
+/** 一行字逐字填色：已唱 colA，未唱 colB；p 0..1 */
+function fillLine(g, text, x, y, p, colA, colB, align = 'left') {
+  const w = g.measureText(text).width; const x0 = align === 'center' ? x - w / 2 : align === 'right' ? x - w : x;
+  g.save(); g.textAlign = 'left'; g.fillStyle = colB; g.fillText(text, x0, y);
+  if (p > 0) { g.beginPath(); g.rect(x0 - 2, y - 400, w * p + 2, 800); g.clip(); g.fillStyle = colA; g.fillText(text, x0, y); }
+  g.restore(); return w;
+}
+
+/* ================= 舞台：一块画布 + 外壳，可见时逐帧画 ================= */
+const STAGES = [];
+let IDLE = false, REDUCE = false;
+class Stage {
+  constructor(scr, kind, mode, opts = {}) {
+    this.kind = kind; this.mode = mode; this.opts = opts; const d = DEV[kind]; this.d = d;
+    this.cv = document.createElement('canvas'); this.cv.className = 'stagecv';
+    this.cv.width = Math.round(d.w * d.k * DPR); this.cv.height = Math.round(d.h * d.k * DPR);
+    this.cv.style.width = d.w + 'px'; this.cv.style.height = d.h + 'px';
+    scr.prepend(this.cv); this.g = this.cv.getContext('2d'); this.scr = scr;
+    this.S = { W: d.w, H: d.h, kind, ...STAGE[kind], ...(opts.S || {}) };
+    this.t0 = (opts.at ?? 9.4) * 1000; this.visible = false; this.drawn = false;
+    STAGES.push(this);
+  }
+  frame(now) {
+    const g = this.g, S = this.S; g.setTransform(this.d.k * DPR, 0, 0, this.d.k * DPR, 0, 0);
+    const t = REDUCE ? this.t0 : this.t0 + now;
+    const m = MODES[this.mode]; if (!m.ownBg) hostBg(g, S, t);
+    g.save(); m.draw(g, S, t, this.opts); g.restore(); this.drawn = true;
+  }
+}
+const io = new IntersectionObserver(es => es.forEach(e => { const st = e.target.__stage; if (st) st.visible = e.isIntersecting; }), { rootMargin: '120px' });
+let last = 0, clockMs = 0;
+function loop(ts) {
+  const dt = Math.min(80, ts - (last || ts)); last = ts;
+  if (!REDUCE) clockMs += dt;
+  if (ts - (loop.prev || 0) > 33) { loop.prev = ts; STAGES.forEach(s => { if (s.visible && s.cv.offsetParent !== null) s.frame(clockMs); else if (!s.drawn && s.cv.offsetParent !== null) s.frame(clockMs); }); }
+  requestAnimationFrame(loop);
+}
+</script>
+<script>
+/* ================= 十一种全屏歌词动画的示意渲染（dp 坐标，按各模式的关键数值简画） ================= */
+const TEXT = 'rgba(244,246,255,1)';
+const textA = a => `rgba(244,246,255,${a})`;
+const SUNG = rgb(hsl(COVER.hue, 85, 78));
+
+/** 宽屏两栏：左边一栏放封面（电视按左半屏正中，其余按舞台去掉专注栏后的左 38%），右边给歌词 */
+function coverColumn(S, o = {}) {
+  const b = S.box;
+  if (S.tv) { const size = o.tvSize ?? 288, cx = S.W * .25, cy = S.H * .5 - (o.titleBelow ? 34 : 0); return { cx, cy, size, text: { x: S.W * .5 + 24, y: b.y, w: S.W - 72 - (S.W * .5 + 24), h: b.h } }; }
+  if (S.short) { const colW = b.w * .36, size = Math.min(b.h - (o.titleBelow ? 74 : 20), colW - 24); return { cx: b.x + colW / 2, cy: b.y + (b.h - (o.titleBelow ? 54 : 0)) / 2, size, text: { x: b.x + colW + 16, y: b.y, w: b.w - colW - 16, h: b.h } }; }
+  if (S.wide && S.dock) { const colW = b.w * .4, size = Math.min(colW - 48, b.h * .6, 340); return { cx: b.x + colW / 2, cy: b.y + b.h * .46 - (o.titleBelow ? 30 : 0), size, text: { x: b.x + colW + 24, y: b.y, w: b.w - colW - 24, h: b.h } }; }
+  return null;
+}
+function titleBlock(g, x, y, align, fs, maxW) {
+  g.textAlign = align; g.textBaseline = 'alphabetic';
+  g.font = font(800, fs); g.fillStyle = TEXT; g.fillText(SONG.title, x, y, maxW);
+  g.font = font(500, fs * .66); g.fillStyle = PRIMARY; g.fillText(SONG.artist, x, y + fs * 1.05, maxW);
+}
+const devFs = (S, m) => (S.tv ? 30 : S.kind === 'tab' ? 34 : S.kind === 'land' ? 24 : S.short ? 24 : S.kind === 'book' ? 24 : 22) * (m || 1);
+
+/** Rush 7.5.3 横屏：中间一栏占屏宽 30%，封面占栏宽 80%（约屏宽 24%），歌名歌手在封面下、左对齐 */
+function rushColumn(S) {
+  if (!S.wide) return null; const b = S.box, colW = S.W * .3, x0 = S.tv ? 72 : S.dock ? b.x : b.x, size = Math.min(colW * .8, b.h - 80);
+  return { cx: x0 + colW / 2, cy: b.y + (b.h - 56) / 2, size, text: { x: x0 + colW + 24, y: b.y, w: b.x + b.w - (x0 + colW + 24), h: b.h } };
+}
+/** 通用滚动歌词列（经典 / Rush / AMLL 共用骨架），opts 决定各自的样子 */
+function lyricColumn(g, S, t, tb, o) {
+  const L = lyricAt(t), fs = o.fs, lh = fs * (o.lh || 1.55), anchor = tb.y + tb.h * o.anchor, align = o.align || 'left';
+  const shift = (1 - ease(L.since / (o.moveMs || 520))) * lh;
+  g.save(); g.beginPath(); g.rect(tb.x - 40, tb.y, tb.w + 80, tb.h); g.clip(); g.textBaseline = 'alphabetic';
+  for (let k = -5; k <= 7; k++) {
+    const [text, tr] = lineAt(L.i + k), cur = k === 0, dist = Math.abs(k);
+    const y = anchor + k * lh + shift + (k > 0 ? lh * (o.curGrow || 0) : 0);
+    if (y < tb.y - lh || y > tb.y + tb.h + lh) continue;
+    let size = fs * (cur ? (o.curScale || 1) : (o.otherScale || 1));
+    g.font = font(cur ? (o.curWeight || 800) : (o.weight || 600), size);
+    while (g.measureText(text).width > tb.w && size > 8) { size *= .94; g.font = font(cur ? (o.curWeight || 800) : (o.weight || 600), size); }
+    const blur = o.blur && !cur ? Math.min(dist * o.blur, 10) : 0; if (blur) g.filter = `blur(${blur}px)`;
+    const a = cur ? 1 : (k < 0 ? (o.pastA ?? .35) : (o.nextA ?? .5));
+    const x = align === 'center' ? tb.x + tb.w / 2 : tb.x;
+    if (cur) fillLine(g, text, x, y, L.p, o.sung || TEXT, textA(o.unsungA ?? .45), align);
+    else { g.globalAlpha = a; g.fillStyle = TEXT; g.textAlign = align; g.fillText(text, x, y); g.globalAlpha = 1; }
+    if (o.trans && tr) { g.globalAlpha = cur ? .55 : a * .6; g.font = font(500, fs * .5); g.fillStyle = TEXT; g.textAlign = align; g.fillText(tr, x, y + fs * .82); g.globalAlpha = 1; }
+    g.filter = 'none';
+  }
+  g.restore();
+}
+
+const MODES = {
+  /* ---------- 经典（本稿自己设计）：宽屏封面一栏 + 歌词一栏；手机保持顶栏小圆封面 ---------- */
+  classic: {
+    label: '经典', drawsCover: s => !!coverColumn(s, { titleBelow: true }),
+    draw(g, S, t) {
+      const col = coverColumn(S, { titleBelow: true }); let tb = S.box;
+      if (col) {
+        drawCover(g, col.cx, col.cy, col.size, 'cookie');
+        const fs = S.tv ? 26 : S.short ? 18 : S.kind === 'land' ? 18 : 26;
+        titleBlock(g, col.cx, col.cy + col.size / 2 + fs * 1.6, 'center', fs, col.size + 40);
+        tb = col.text;
+      }
+      lyricColumn(g, S, t, tb, { fs: devFs(S, col ? .9 : 1), anchor: S.kind === 'phone' ? .36 : .42, curScale: 1.28, pastA: .32, nextA: .52, weight: 600, curWeight: 800, sung: TEXT, unsungA: .5, lh: 1.7 });
+    },
+  },
+  /* ---------- Rush：封面取色铺满、左对齐粗体、当前句停在上三分之一、别的句子缩 80% 按距离模糊 ---------- */
+  rush: {
+    label: 'Rush', ownBg: true, drawsCover: s => !!s.wide,
+    draw(g, S, t) {
+      const bg = g.createLinearGradient(0, 0, S.W * .3, S.H); bg.addColorStop(0, rgb(hsl(COVER.hue, 52, 34))); bg.addColorStop(1, rgb(hsl(COVER.hue + 12, 58, 22)));
+      g.fillStyle = bg; g.fillRect(0, 0, S.W, S.H);
+      let tb = S.box; const col = rushColumn(S);
+      if (col) {
+        drawCover(g, col.cx, col.cy, col.size, 'round', 16);
+        const fs = S.tv ? 24 : S.short ? 17 : S.kind === 'land' ? 17 : 24;
+        g.textAlign = 'left'; g.font = font(800, fs); g.fillStyle = TEXT; g.fillText(SONG.title, col.cx - col.size / 2, col.cy + col.size / 2 + fs * 1.6);
+        g.font = font(500, fs * .7); g.fillStyle = textA(.75); g.fillText(SONG.artist, col.cx - col.size / 2, col.cy + col.size / 2 + fs * 2.7);
+        tb = col.text;
+      }
+      lyricColumn(g, S, t, tb, { fs: devFs(S, 1.15), anchor: .33, curScale: 1, otherScale: .8, weight: 800, curWeight: 800, pastA: .45, nextA: .55, blur: 3, lh: 1.5, sung: '#fff', unsungA: .4, moveMs: 600 });
+      // 7.5.3 新增：列表上下各 10% 一段 6dp→0 的渐变模糊（这里用两档近似）
+      [[tb.y, 1], [tb.y + tb.h * .9, -1]].forEach(([y0, dir]) => [[.05, 6], [.1, 3]].forEach(([f, bl]) => {
+        g.save(); g.beginPath(); g.rect(tb.x - 30, dir > 0 ? y0 : y0 + tb.h * (.1 - f), tb.w + 60, tb.h * f); g.clip(); g.filter = `blur(${bl}px)`; g.drawImage(g.canvas, 0, 0, S.W, S.H); g.restore();
+      }));
+    },
+  },
+  /* ---------- AMLL：封面网格背景、焦点句墨迹上沿 24.6% 屏高、别的句子同暗按距离虚、宽屏照 Apple Music 左封面 ---------- */
+  amll: {
+    label: 'AMLL', ownBg: true, drawsCover: s => !!s.wide,
+    draw(g, S, t) {
+      g.save(); g.filter = 'blur(46px) saturate(1.4)'; g.translate(S.W / 2, S.H / 2); g.rotate(t / 24000); const s = Math.max(S.W, S.H) * 1.5; g.drawImage(COVER.img, -s / 2, -s / 2, s, s); g.restore();
+      g.fillStyle = 'rgba(8,10,24,.42)'; g.fillRect(0, 0, S.W, S.H);
+      let tb = S.box; const col = S.wide ? coverColumn(S, { titleBelow: true }) : null;
+      if (col) {
+        drawCover(g, col.cx, col.cy, col.size, 'round', 12);
+        const fs = S.tv ? 22 : S.short ? 16 : S.kind === 'land' ? 16 : 22;
+        g.textAlign = 'left'; g.font = font(700, fs); g.fillStyle = TEXT; g.fillText(SONG.title, col.cx - col.size / 2, col.cy + col.size / 2 + fs * 1.7);
+        g.font = font(500, fs * .8); g.fillStyle = textA(.6); g.fillText(SONG.artist, col.cx - col.size / 2, col.cy + col.size / 2 + fs * 2.8);
+        tb = col.text;
+      }
+      const anchorFrac = S.kind === 'phone' ? (780 * .246 - tb.y) / tb.h + .05 : .3;
+      lyricColumn(g, S, t, tb, { fs: devFs(S, 1.05), anchor: clamp(anchorFrac, .12, .4), curScale: 1.02, weight: 700, curWeight: 700, pastA: .2, nextA: .2, blur: 1.6, lh: 1.6, sung: '#fff', unsungA: .35, trans: true, moveMs: 430 });
+    },
+  },
+  /* ---------- 虹光：只显示当前句、居中，逐字按起点换色相，正在唱的字带同色光晕 ---------- */
+  aurora: {
+    label: '虹光',
+    draw(g, S, t) {
+      const L = lyricAt(t), b = S.box, fs = devFs(S, 1.6); g.font = font(800, fs);
+      const rows = wrap(g, L.line, b.w * .84), chars = [...L.line.replace(/ /g, '')]; let j = 0;
+      rows.forEach((row, ri) => {
+        const w = g.measureText(row).width; let x = b.x + b.w / 2 - w / 2; const y = b.y + b.h / 2 + (ri - (rows.length - 1) / 2) * fs * 1.25 + fs * .35;
+        for (const ch of row) {
+          const cw = g.measureText(ch).width; if (ch === ' ') { x += cw; continue; }
+          const pr = charProg(L.p, j, chars.length), startSec = (L.i * LINE_MS + j / chars.length * SING_MS) / 1000;
+          const hue = ((Math.floor(startSec) % 4) * 70 + 40 * pr + 190) % 360;
+          if (pr > 0) { const col = rgb(hsl(hue, 90, 58 + 14 * pr)); g.fillStyle = col; if (pr < 1) { g.shadowColor = col; g.shadowBlur = fs * .45; } }
+          else g.fillStyle = textA(.28);
+          g.textAlign = 'left'; g.fillText(ch, x, y - (pr > 0 && pr < 1 ? 2 * fs / 64 : 0)); g.shadowBlur = 0; x += cw; j++;
+        }
+      });
+      subLine(g, S, L.tr);
+    },
+  },
+  /* ---------- 52Hz：当前句字字错位，唱到点亮；每拍从字形外轮廓发一圈年轮往外走 ---------- */
+  hz52: {
+    label: '52Hz',
+    draw(g, S, t) {
+      const L = lyricAt(t), b = S.box, fs = devFs(S, 1.45); g.font = font(800, fs);
+      const w = g.measureText(L.line).width, cx = b.x + b.w / 2, cy = b.y + b.h / 2, hw = Math.min(w, b.w * .9) / 2 + fs * .55, hh = fs * .5 + fs * .55;
+      const beat = 720, n = 14;
+      for (let k = 0; k < n; k++) {
+        const age = ((t / beat) % 1) + k, r = age * fs * .55, a = .8 * Math.max(0, 1 - age / n) * (.5 + .5 * Math.abs(Math.sin(k * 1.7)));
+        g.strokeStyle = `rgba(214,226,255,${a * .55})`; g.lineWidth = 1 + 2.2 * Math.abs(Math.sin(k * 2.3));
+        g.beginPath(); g.roundRect(cx - hw - r, cy - hh - r, 2 * (hw + r), 2 * (hh + r), fs * .5 + r); g.stroke();
+      }
+      const chars = [...L.line]; let x = cx - Math.min(w, b.w * .9) / 2, j = 0; const sc = Math.min(1, b.w * .9 / w); g.font = font(800, fs * sc);
+      chars.forEach((ch, i) => {
+        const cw = g.measureText(ch).width; if (ch === ' ') { x += cw; return; }
+        const sd = Math.sin(i * 12.9898 + L.i * 78.233) * 43758.5453, r1 = sd - Math.floor(sd), pr = charProg(L.p, j++, chars.length - (L.line.split(' ').length - 1));
+        g.save(); g.translate(x + cw / 2, cy + (r1 - .5) * fs * .18 + fs * .35); g.rotate((r1 - .5) * .22); const bump = 1 + .12 * Math.sin(Math.PI * clamp(pr, 0, 1)) * (pr < 1 ? 1 : 0); g.scale(bump, bump);
+        g.textAlign = 'center'; if (pr > 0) { g.shadowColor = ACCENT; g.shadowBlur = fs * .5 * pr; g.fillStyle = TEXT; } else g.fillStyle = textA(.3);
+        g.fillText(ch, 0, 0); g.restore(); x += cw;
+      });
+      subLine(g, S, L.tr);
+    },
+  },
+  /* ---------- MiSide 掉落：打字机逐字浮现、7 层灰阶挤出；唱完整行坠到 82% 的地面 ---------- */
+  miside: {
+    label: 'MiSide 掉落',
+    draw(g, S, t) {
+      const L = lyricAt(t), b = S.box, fs = devFs(S, 1.35), ground = b.y + b.h * .82; g.font = font(900, fs);
+      g.strokeStyle = 'rgba(255,255,255,.07)'; g.beginPath(); g.moveTo(b.x, ground + fs * .2); g.lineTo(b.x + b.w, ground + fs * .2); g.stroke();
+      const prev = [...lineAt(L.i - 1)[0].replace(/ /g, '')], pw = g.measureText(prev.join('')).width, sc = Math.min(1, b.w * .9 / pw);
+      let x = b.x + b.w / 2 - pw * sc / 2; const fade = clamp(1 - (L.since - 2500) / 1500, 0, 1);
+      prev.forEach((ch, i) => { const sd = Math.sin(i * 91.7 + L.i * 3.1) * 999, r = sd - Math.floor(sd); g.save(); g.globalAlpha = fade; g.translate(x + (r - .5) * fs * .6, ground); g.rotate((r - .5) * 1.1); g.scale(sc, sc * .62); extruded(g, ch, 0, 0, fs); g.restore(); x += g.measureText(ch).width * sc; });
+      const chars = [...L.line], shown = Math.ceil(L.p * chars.length + .001), w = g.measureText(L.line).width, s2 = Math.min(1, b.w * .9 / w);
+      g.save(); g.translate(b.x + b.w / 2 - w * s2 / 2, b.y + b.h * .45); g.scale(s2, s2); extruded(g, chars.slice(0, shown).join(''), 0, 0, fs); g.restore();
+      subLine(g, S, L.tr);
+    },
+  },
+  /* ---------- 动感波光：主色压暗的底、左右屏边各一组同心声波、当前句居中、背后最重的词做大水印 ---------- */
+  wave: {
+    label: '动感波光', ownBg: true,
+    draw(g, S, t) {
+      const { W, H } = S, L = lyricAt(t);
+      const rg = g.createRadialGradient(W / 2, H * .44, 0, W / 2, H * .44, Math.max(W, H) * .8); rg.addColorStop(0, rgb(hsl(COVER.hue, 48, 20))); rg.addColorStop(1, rgb(hsl(COVER.hue, 55, 5)));
+      g.fillStyle = rg; g.fillRect(0, 0, W, H);
+      g.globalCompositeOperation = 'lighter';
+      [0, W].forEach((ex, side) => {
+        const cy = H * .5, R = Math.min(H, W) * .5;
+        const core = g.createRadialGradient(ex, cy, 0, ex, cy, R * .45); core.addColorStop(0, rgb(COVER.dom, .5)); core.addColorStop(1, rgb(COVER.dom, 0)); g.fillStyle = core; g.fillRect(0, 0, W, H);
+        for (let i = 0; i < 9; i++) {
+          const r = R * (.22 + i * .1) * (1 + .035 * Math.sin(t / 520 + i * .9)), lg = g.createLinearGradient(0, cy - r, 0, cy + r);
+          const a = .16 + .12 * Math.sin(t / 700 + i); lg.addColorStop(0, rgb(COVER.dom, 0)); lg.addColorStop(.5, rgb([150, 185, 255], a)); lg.addColorStop(1, rgb(COVER.dom, 0));
+          g.strokeStyle = lg; g.lineWidth = 1.4; g.beginPath(); g.arc(ex, cy, r, 0, 7); g.stroke();
+        }
+        for (let k = 0; k < 3; k++) { const f = ((t / 2600) + k / 3 + side * .17) % 1, r = R * (.2 + f * 1.1); g.strokeStyle = rgb([170, 200, 255], .22 * (1 - f)); g.lineWidth = 2; g.beginPath(); g.arc(ex, cy, r, 0, 7); g.stroke(); }
+      });
+      g.globalCompositeOperation = 'source-over';
+      const b = S.box, kw = keyword(L.line), ks = Math.min(b.h * .5, b.w / kw.length * .95);
+      g.save(); g.filter = 'blur(5px)'; g.font = font(900, ks); g.textAlign = 'center'; g.fillStyle = rgb(hsl(COVER.hue, 45, 34), .55); g.fillText(kw, b.x + b.w / 2, b.y + b.h * .5 + ks * .35); g.restore();
+      const fs = devFs(S, 1.5); g.font = font(800, fs); g.textAlign = 'center'; g.fillStyle = TEXT;
+      const rows = wrap(g, L.line, b.w * .86); rows.forEach((r, i) => g.fillText(r, b.x + b.w / 2, b.y + b.h * .5 + (i - (rows.length - 1) / 2) * fs * 1.2 + fs * .35));
+      g.font = font(500, fs * .42); g.fillStyle = textA(.7); g.fillText(L.tr, b.x + b.w / 2, b.y + b.h * .5 + rows.length * fs * .6 + fs * .9);
+    },
+  },
+  /* ---------- 黑胶唱片：见 vinylLayout（本稿第 03 节的新位置） ---------- */
+  vinyl: {
+    label: '黑胶唱片', drawsCover: () => true,
+    draw(g, S, t, o) { drawVinyl(g, S, t, o); },
+  },
+  /* ---------- 巨幕：LED 大屏（扫描线 + 暗角），按句轮换大字报 / 斜切丝带，大字报配上下跑马灯带 ---------- */
+  cinerama: {
+    label: '巨幕',
+    draw(g, S, t) {
+      const L = lyricAt(t), b = S.box, accent = rgb(hsl(COVER.hue, 95, 64));
+      g.fillStyle = 'rgba(0,0,0,.28)'; g.fillRect(0, 0, S.W, S.H);
+      if (L.i % 2 === 0) {
+        const band = Math.min(Math.min(b.w, b.h) * .12, devFs(S) * 1.6);
+        [b.y, b.y + b.h - band].forEach((y, k) => {
+          g.fillStyle = 'rgba(10,14,30,.72)'; g.fillRect(b.x, y, b.w, band);
+          const lg = g.createLinearGradient(0, k ? y : y + band, 0, k ? y - 8 : y + band + 8); lg.addColorStop(0, rgb(hsl(COVER.hue, 95, 64), .8)); lg.addColorStop(1, rgb(hsl(COVER.hue, 95, 64), 0)); g.fillStyle = lg; g.fillRect(b.x, k ? y - 8 : y + band, b.w, 8);
+          g.save(); g.beginPath(); g.rect(b.x, y, b.w, band); g.clip(); g.font = font(700, band * .5); g.fillStyle = accent; g.textAlign = 'left';
+          const txt = (k ? L.tr + '   ·   ' : SONG.title + '  ·  ' + SONG.artist + '   ·   ').repeat(8), off = ((t / 30) * (k ? 1 : -1)) % 400;
+          g.fillText(txt, b.x - 400 + off, y + band * .68); g.restore();
+        });
+        const kw = keyword(L.line), ks = Math.min(b.h * .42, b.w / kw.length * .9);
+        g.save(); g.translate(b.x + b.w / 2, b.y + b.h / 2 + ks * .33); g.transform(1, 0, -.18, 1, 0, 0); g.font = font(900, ks); g.textAlign = 'center';
+        g.shadowColor = accent; g.shadowBlur = ks * .25; g.fillStyle = accent; g.fillText(kw, 0, 0); g.restore();
+      } else {
+        const fs = devFs(S, 1.1);
+        for (let k = 0; k < 6; k++) {
+          const ang = (k % 2 ? 1 : -1) * (.32 + .05 * k), cy = b.y + b.h * (.12 + k * .16) + 8 * Math.sin(t / 900 + k), th = fs * 1.6;
+          g.save(); g.beginPath(); g.rect(0, b.y - 20, S.W, b.h + 40); g.clip(); g.translate(S.W / 2, cy); g.rotate(ang);
+          const lg = g.createLinearGradient(0, -th / 2, 0, th / 2); lg.addColorStop(0, rgb(hsl(COVER.hue, 95, 72))); lg.addColorStop(.5, rgb(hsl(COVER.hue, 95, 60))); lg.addColorStop(1, rgb(hsl(COVER.hue, 95, 50)));
+          g.shadowColor = rgb(hsl(COVER.hue, 95, 60), .6); g.shadowBlur = 18; g.fillStyle = lg; g.fillRect(-S.W, -th / 2, S.W * 2, th); g.shadowBlur = 0;
+          g.font = font(900, fs); g.fillStyle = rgb(hsl(COVER.hue, 60, 12)); g.textAlign = 'left'; const off = (t / 18 + k * 120) % 600;
+          g.fillText((L.line + '   ').repeat(6), -S.W - off, fs * .36); g.restore();
+        }
+      }
+      g.fillStyle = 'rgba(0,0,0,.18)'; for (let y = 0; y < S.H; y += 3) g.fillRect(0, y, S.W, 1);
+      const vg = g.createRadialGradient(S.W / 2, S.H / 2, Math.min(S.W, S.H) * .35, S.W / 2, S.H / 2, Math.max(S.W, S.H) * .75); vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,.55)'); g.fillStyle = vg; g.fillRect(0, 0, S.W, S.H);
+    },
+  },
+  /* ---------- 星潮·银河：星海与流星，当前句的字散落在随机位置，正在唱的字罩柔光 ---------- */
+  stardrift: {
+    label: '星潮·银河',
+    draw(g, S, t) {
+      g.fillStyle = 'rgba(2,4,14,.55)'; g.fillRect(0, 0, S.W, S.H);
+      const neb = g.createRadialGradient(S.W * .55, S.H * .45, 0, S.W * .55, S.H * .45, Math.max(S.W, S.H) * .5); neb.addColorStop(0, rgb(COVER.dom2, .12)); neb.addColorStop(1, rgb(COVER.dom2, 0)); g.fillStyle = neb; g.fillRect(0, 0, S.W, S.H);
+      const n = Math.round(S.W * S.H / 2600);
+      for (let i = 0; i < n; i++) {
+        const r1 = (Math.sin(i * 12.99) * 43758.5) % 1, r2 = (Math.sin(i * 78.23) * 24634.6) % 1, x = Math.abs(r1) * S.W, inBand = i % 5 < 2;
+        const y = inBand ? (x * .45 + Math.abs(r2) * S.H * .25 + S.H * .05) : Math.abs(r2) * S.H, tw = .35 + .65 * Math.abs(Math.sin(t / (900 + i % 7 * 300) + i)), s = .7 + (i % 3) * .5;
+        g.fillStyle = `rgba(220,230,255,${tw * .8})`; g.beginPath(); g.moveTo(x, y - s * 2); g.quadraticCurveTo(x, y, x + s * 2, y); g.quadraticCurveTo(x, y, x, y + s * 2); g.quadraticCurveTo(x, y, x - s * 2, y); g.quadraticCurveTo(x, y, x, y - s * 2); g.fill();
+      }
+      const mf = (t / 2800) % 1, mx = S.W * (1.1 - mf * 1.3), my = S.H * (-.1 + mf * .7), tail = g.createLinearGradient(mx, my, mx + 90, my - 48); tail.addColorStop(0, 'rgba(255,255,255,.9)'); tail.addColorStop(1, 'rgba(255,255,255,0)');
+      g.strokeStyle = tail; g.lineWidth = 1.6; g.beginPath(); g.moveTo(mx, my); g.lineTo(mx + 90, my - 48); g.stroke();
+      const L = lyricAt(t), b = S.box, fs = devFs(S, 1.5), chars = [...L.line.replace(/ /g, '')];
+      const placed = [];
+      chars.forEach((ch, j) => {
+        /* 落点：按句种子取随机位置，和已放的字隔开至少 1.6 个字宽（原版「尽量不重叠」） */
+        let x = 0, y = 0;
+        for (let tr = 0; tr < 12; tr++) {
+          const a = Math.sin((j + 1) * 7.13 + L.i * 1.7 + tr * 13.1) * 9999, b2 = Math.sin((j + 1) * 3.71 + L.i * 2.9 + tr * 5.3) * 9999;
+          x = b.x + fs + (a - Math.floor(a)) * (b.w - 2 * fs); y = b.y + fs + (b2 - Math.floor(b2)) * (b.h - 2 * fs);
+          if (placed.every(([px, py]) => Math.hypot(px - x, py - y) > fs * 1.6)) break;
+        }
+        placed.push([x, y]);
+        const pr = charProg(L.p, j, chars.length); if (pr <= 0) return;
+        const sc = .3 + .7 * ease(pr * 3);
+        if (pr < 1) { const rg = g.createRadialGradient(x, y, 0, x, y, fs * .9); rg.addColorStop(0, 'rgba(200,220,255,.35)'); rg.addColorStop(1, 'rgba(200,220,255,0)'); g.fillStyle = rg; g.beginPath(); g.arc(x, y, fs * .9, 0, 7); g.fill(); }
+        g.save(); g.translate(x, y); g.scale(sc, sc); g.font = font(700, fs); g.textAlign = 'center'; g.textBaseline = 'middle'; g.shadowColor = ACCENT; g.shadowBlur = pr < 1 ? 16 : 6; g.fillStyle = pr < .3 ? ACCENT : TEXT; g.fillText(ch, 0, 0); g.restore();
+      });
+      g.textBaseline = 'alphabetic'; subLine(g, S, L.tr);
+    },
+  },
+  /* ---------- 跳一跳：一句切成几根等轴测方柱，字贴顶面，小人踩着开唱的那一块 ---------- */
+  jump: {
+    label: '跳一跳',
+    draw(g, S, t) {
+      const L = lyricAt(t), b = S.box, chunks = L.line.replace(/ /g, '').match(/.{1,2}/g), n = chunks.length;
+      const u = Math.min(b.w / (n * 1.6 * .87 * 1.7 + 2), b.h / (n * 1.6 * .5 * 1.7 + 4)) * 1.15, c = .866 * u, s = .5 * u, step = 1.7, hgt = 1.9;
+      const cur = Math.min(n - 1, Math.floor(L.p * n)), camX = b.x + b.w / 2 - (cur * step) * c, camY = b.y + b.h * .62 + (cur * step) * s;
+      const P = (gx, gy, z) => [camX + (gx - gy) * c - 0 * gx, camY + (gx + gy) * s - z * u];
+      for (let k = n - 1; k >= 0; k--) {
+        const gy = -k * step, a = .75, rise = k > cur + 1 ? .55 : 1, z = hgt * rise, poly = pts => { g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(...p) : g.moveTo(...p)); g.closePath(); g.fill(); };
+        const tc = [[-a, -a + gy], [a, -a + gy], [a, a + gy], [-a, a + gy]];
+        g.fillStyle = rgb(hsl(COVER.hue, 25, 30)); poly([P(a, -a + gy, z), P(a, a + gy, z), P(a, a + gy, 0), P(a, -a + gy, 0)]);
+        g.fillStyle = rgb(hsl(COVER.hue, 22, 22)); poly([P(-a, a + gy, z), P(a, a + gy, z), P(a, a + gy, 0), P(-a, a + gy, 0)]);
+        g.fillStyle = rgb(hsl(COVER.hue, 30, k <= cur ? 62 : 44)); poly(tc.map(([x, y]) => P(x, y, z)));
+        const [ox, oy] = P(0, gy, z);
+        g.save(); g.translate(ox, oy); g.transform(c / u, -s / u, c / u, s / u, 0, 0); g.font = font(800, u * .62); g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = k <= cur ? rgb(hsl(COVER.hue, 60, 14)) : textA(.9); g.fillText(chunks[k], 0, 0); g.restore();
+        if (k === cur) { const hop = Math.sin(Math.PI * clamp((L.p * n - cur) / .3, 0, 1)) * u * 1.2; const [px, py] = P(0, gy, z); g.fillStyle = '#6aa6ff'; g.beginPath(); g.ellipse(px, py - u * .55 - hop, u * .28, u * .55, 0, 0, 7); g.fill(); g.fillStyle = '#9cc4ff'; g.beginPath(); g.arc(px, py - u * 1.3 - hop, u * .26, 0, 7); g.fill(); }
+      }
+      g.textBaseline = 'alphabetic'; g.font = font(600, devFs(S, .7)); g.textAlign = 'center'; g.fillStyle = textA(.75); g.fillText(L.tr, b.x + b.w / 2, b.y + devFs(S, .7) * 1.4);
+    },
+  },
+};
+/** 宿主副行（翻译）：安全区底部居中 */
+function subLine(g, S, tr) { const b = S.box, fs = devFs(S, .62); g.font = font(500, fs); g.textAlign = 'center'; g.fillStyle = textA(.62); g.fillText(tr, b.x + b.w / 2, b.y + b.h - fs * .6); }
+/** MiSide 立体字：7 层灰阶挤出（168→64）+ 白字面 */
+function extruded(g, text, x, y, fs) {
+  g.textAlign = 'left'; const k = fs / 56;
+  g.shadowColor = 'rgba(0,0,0,.55)'; g.shadowBlur = 10 * k; g.shadowOffsetY = 6 * k;
+  for (let i = 7; i >= 1; i--) { const v = Math.round(64 + (168 - 64) * (7 - i) / 6); g.fillStyle = `rgb(${v},${v},${v + 8})`; g.fillText(text, x + i * k, y + i * k); if (i === 7) { g.shadowColor = 'transparent'; } }
+  g.fillStyle = '#fff'; g.fillText(text, x, y);
+}
+
+/* ================= 黑胶：唱片几何（现在 / 改后）与绘制 ================= */
+const ARM_REACH = .125, ARM_OVERHANG = .12;
+/** 现在的电视几何（VinylDiscVisualizer.kt vinylGeometry，tv=true）：圆心按 25% 但被「安全区左缘 + 4% 宽 + 半径」夹住 */
+function vinylNow(S, size, left = true) {
+  const b = S.box, w = b.w, h = b.h, d = Math.min(Math.min(h * size, w * .42), h / (1 + ARM_REACH));
+  const minC = b.x + w * .04 + d / 2, maxC = b.x + b.w - w * .04 - d / 2, half = S.W * (left ? .25 : .75);
+  const cx = clamp(half, minC, maxC), cy = S.H / 2;
+  return { cx, cy, d, text: left ? { x: cx + d / 2 + w * .03 + d * ARM_OVERHANG, y: b.y, w: b.x + b.w - (cx + d / 2 + w * .03 + d * ARM_OVERHANG), h } : { x: b.x, y: b.y, w: cx - d / 2 - w * .03 - b.x, h } };
+}
+/** 改后：唱片（连同唱臂）在自己那半边居中——电视按整屏的半边，带专注栏的按专注栏右边那块的半边；只按屏幕安全边（电视 48dp）夹 */
+function vinylNew(S, size, left = true) {
+  const b = S.box;
+  if (S.bookDisc) { const d = 300; return { cx: 202, cy: 84 + 36 + ARM_REACH * d + d / 2, d, page: true, portrait: true, text: b }; }
+  if (!S.wide) { // 竖向：唱片在上、歌词在下
+    const d = Math.min(b.w * Math.min(size, .8), b.h * .46), top = b.y + ARM_REACH * d + b.h * .02;
+    return { cx: b.x + b.w / 2, cy: top + d / 2, d, portrait: true, text: { x: b.x + b.w * .06, y: top + d + Math.max(b.h * .04, d * .08), w: b.w * .88, h: b.y + b.h - (top + d + Math.max(b.h * .04, d * .08)) } };
+  }
+  const regionL = S.tv ? 0 : S.dock ? b.x - 28 : b.x, regionR = S.tv ? S.W : b.x + b.w, rw = regionR - regionL, edge = S.tv ? 48 : 16;
+  const halfW = rw / 2, d = Math.min(b.h * size, (halfW - 2 * edge) / (1 + .067), b.h / (1 + ARM_REACH));
+  const cx = regionL + (left ? rw * .25 : rw * .75), cy = S.tv ? S.H / 2 : b.y + b.h / 2 + ARM_REACH * d / 2;
+  const mid = regionL + rw / 2, textX = left ? Math.max(mid + 24, cx + d / 2 + d * .1 + 16) : b.x;
+  return { cx, cy, d, text: left ? { x: textX, y: b.y, w: b.x + b.w - textX, h: b.h } : { x: b.x, y: b.y, w: Math.min(mid - 24, cx - d / 2 - 24) - b.x, h: b.h } };
+}
+function drawVinyl(g, S, t, o = {}) {
+  const size = o.size ?? .62, left = o.left ?? true, G = (o.geom === 'now' ? vinylNow : vinylNew)(S, size, left);
+  const { cx, cy, d } = G, r = d / 2;
+  const halo = g.createRadialGradient(cx, cy, 0, cx, cy, r * 1.55); halo.addColorStop(0, rgb(COVER.dom, .48)); halo.addColorStop(.5, rgb(COVER.dom, .2)); halo.addColorStop(1, rgb(COVER.dom, 0)); g.fillStyle = halo; g.fillRect(cx - r * 1.6, cy - r * 1.6, r * 3.2, r * 3.2);
+  const sh = g.createRadialGradient(cx, cy + r * .08, 0, cx, cy + r * .08, r * 1.45); sh.addColorStop(0, 'rgba(0,0,0,.45)'); sh.addColorStop(.6, 'rgba(0,0,0,.33)'); sh.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = sh; g.beginPath(); g.arc(cx, cy + r * .08, r * 1.45, 0, 7); g.fill();
+  const body = g.createRadialGradient(cx, cy, 0, cx, cy, r * 1.414); body.addColorStop(0, '#262626'); body.addColorStop(.3, '#1b1b1b'); body.addColorStop(.7, '#121212'); body.addColorStop(1, '#0d0d0d');
+  g.fillStyle = body; g.beginPath(); g.arc(cx, cy, r, 0, 7); g.fill();
+  g.strokeStyle = 'rgba(255,255,255,.05)'; g.lineWidth = 1; for (let rr = r * .62; rr < r; rr += 4) { g.beginPath(); g.arc(cx, cy, rr, 0, 7); g.stroke(); }
+  if (g.createConicGradient) { const cg = g.createConicGradient(205 * Math.PI / 180, cx, cy); cg.addColorStop(0, 'rgba(255,255,255,0)'); cg.addColorStop(.13, 'rgba(255,255,255,.09)'); cg.addColorStop(.26, 'rgba(255,255,255,0)'); cg.addColorStop(.63, 'rgba(255,255,255,0)'); cg.addColorStop(.76, 'rgba(255,255,255,.07)'); cg.addColorStop(.9, 'rgba(255,255,255,0)'); g.fillStyle = cg; g.beginPath(); g.arc(cx, cy, r, 0, 7); g.fill(); }
+  g.save(); g.translate(cx, cy); g.rotate(REDUCE ? 0 : t / 20000 * Math.PI * 2); g.beginPath(); g.arc(0, 0, r * .6, 0, 7); g.clip(); g.drawImage(COVER.img, -r * .6, -r * .6, r * 1.2, r * 1.2); g.restore();
+  g.strokeStyle = 'rgba(0,0,0,.65)'; g.lineWidth = 1; g.beginPath(); g.arc(cx, cy, r * .6 + .5, 0, 7); g.stroke();
+  // 唱臂：支点 (0.90d, −0.08d)，播放时唱头落在 (0.77d, 0.212d)
+  const x0 = cx - r, y0 = cy - r, px = x0 + .9 * d, py = y0 - .08 * d;
+  g.save(); g.shadowColor = 'rgba(0,0,0,.4)'; g.shadowBlur = d * .03; g.shadowOffsetY = d * .015;
+  g.strokeStyle = '#eef0f4'; g.lineCap = 'round'; g.lineJoin = 'round'; g.lineWidth = d * .022;
+  g.beginPath(); g.moveTo(px, py); g.lineTo(px + .015 * d, py + .17 * d); g.quadraticCurveTo(px + .02 * d, py + .23 * d, x0 + .79 * d, y0 + .19 * d); g.stroke();
+  g.fillStyle = '#f4f6fa'; g.beginPath(); g.arc(px, py, .043 * d, 0, 7); g.fill(); g.fillStyle = '#bfc5cf'; g.beginPath(); g.arc(px, py, .018 * d, 0, 7); g.fill();
+  g.translate(x0 + .77 * d, y0 + .212 * d); g.rotate(-.75); g.fillStyle = 'rgba(235,240,248,.92)'; g.beginPath(); g.roundRect(-.035 * d, -.02 * d, .07 * d, .04 * d, .012 * d); g.fill(); g.restore();
+  // 歌词：前 2 句、当前句、后 4 句；宽屏顶上歌名歌手
+  const L = lyricAt(t), tb = G.text, fs = devFs(S, S.tv ? .95 : .9), rows = [];
+  for (let k = -2; k <= 4; k++) rows.push(k);
+  let y = tb.y + (G.portrait ? fs * .4 : 0);
+  if (!G.portrait) { g.textAlign = 'left'; g.font = font(800, fs * 1.1); g.fillStyle = TEXT; g.fillText(SONG.title, tb.x, tb.y + fs * 1.1); g.font = font(500, fs * .72); g.fillStyle = textA(.6); g.fillText(SONG.artist, tb.x, tb.y + fs * 2.1); y = Math.max(y, tb.y + fs * 3.4); }
+  if (G.page) y = tb.y + 20;
+  const avail = tb.y + tb.h - y, maxRows = Math.max(1, Math.floor(avail / (fs * 2.25)));
+  const startK = G.page ? -Math.min(3, Math.floor((maxRows - 1) / 2)) : G.portrait ? -Math.min(1, maxRows - 2) : -Math.min(2, Math.floor((maxRows - 1) / 2));
+  if (!G.portrait && !G.page) y += (avail - maxRows * fs * 2.25) / 2;
+  for (let k = startK; k < startK + maxRows; k++) {
+    const [text, tr] = lineAt(L.i + k), cur = k === 0, a = cur ? 1 : Math.max(.2, .6 - Math.abs(k) * .1);
+    g.textAlign = G.portrait ? 'center' : 'left'; const x = G.portrait ? tb.x + tb.w / 2 : tb.x;
+    g.font = font(cur ? 800 : 600, fs);
+    let line = text; while (g.measureText(line).width > tb.w && line.length > 2) line = line.slice(0, -1);
+    if (cur) fillLine(g, line, x, y + fs, L.p, SUNG, TEXT, G.portrait ? 'center' : 'left');
+    else { g.globalAlpha = a; g.fillStyle = TEXT; g.fillText(line, x, y + fs); }
+    g.globalAlpha = (cur ? .7 : a * .7); g.font = font(500, fs * .55); g.fillStyle = TEXT; g.fillText(tr, x, y + fs * 1.72); g.globalAlpha = 1;
+    y += fs * 2.25;
+  }
+  if (o.mark) markVinyl(g, S, G);
+}
+/** 第 03 节的标注：半屏中线、圆心位置 */
+function markVinyl(g, S, G) {
+  g.save(); g.setLineDash([6, 6]); g.strokeStyle = 'rgba(255,214,102,.85)'; g.lineWidth = 1.5;
+  const half = S.W * .25; g.beginPath(); g.moveTo(half, 30); g.lineTo(half, S.H - 30); g.stroke();
+  g.strokeStyle = 'rgba(255,255,255,.35)'; g.beginPath(); g.moveTo(S.W / 2, 30); g.lineTo(S.W / 2, S.H - 30); g.stroke();
+  g.setLineDash([]); g.fillStyle = '#ffd666'; g.beginPath(); g.arc(G.cx, G.cy, 5, 0, 7); g.fill();
+  g.font = font(700, 15); g.textAlign = 'center'; g.fillStyle = '#ffd666'; g.fillText(`圆心 ${Math.round(G.cx)}dp（${(G.cx / S.W * 100).toFixed(1)}%）`, G.cx, G.cy + G.d / 2 + 30);
+  g.fillStyle = 'rgba(255,255,255,.7)'; g.font = font(600, 13); g.fillText('左半屏中线 240', half, 24); g.fillText('屏幕中线', S.W / 2, 24);
+  g.restore();
+}
+</script>
+<script>
+/* ================= 页面：每个模式一组设备页签 ================= */
+DEV.tvs = { w: 960, h: 540, k: .56, bz: 8, r: 5, size: '960×540' };
+STAGE.tvs = { box: { x: 72, y: 104, w: 816, h: 380 }, wide: true, tv: true };
+const TV_NEW_BOX = { box: { x: 72, y: 104, w: 816, h: 404 } };
+const KINDS = [['phone', '手机竖屏', '360×780'], ['land', '手机横屏', '800×360'], ['tab', '平板', '1280×800'], ['fold', '折叠屏', '书本 841×701 · 桌面 701×841'], ['tv', '电视', '960×540']];
+
+/** 书本姿态（新）：左页放封面（黑胶放唱片）、歌名和一排小号控件，右页整页给舞台 */
+function bookChromeNew(mode) {
+  const vinyl = mode === 'vinyl';
+  return statusBar() + `<div class="bookleft cr2">${vinyl ? '' : `<div class="bkcover keep" style="background-image:url(${COVER.url});clip-path:${cookie9}"></div>`}
+    <div class="bkmeta keep" style="${vinyl ? 'margin-top:470px' : ''}"><b>${SONG.title}</b><span>${SONG.artist}</span></div>
+    <div class="bkrow cr"><div class="ptg"><span class="side l">${ico('prev')}</span><span class="cookie"><svg viewBox="0 0 100 100"><polygon points="${cookiePts()}"/></svg><i>${ico('pause')}</i></span><span class="side r">${ico('next')}</span></div><div class="toolbar"><span class="tb sel">${ico('lyrics')}</span><span class="tb">${ico('spark')}</span><span class="tb">${ico('queue')}</span></div></div></div>
+    <div class="bkbtns cr"><span class="ib">${ico('addlist')}</span><span class="ib">${ico('heart-o')}</span></div>`;
+}
+/** 专注栏（平板 / 横屏）：封面一栏的模式把顶上 64dp 小圆让给封面栏（整页只有一个封面） */
+function dockChrome(kind, mode) {
+  const own = ['classic', 'rush', 'amll'].includes(mode), h = kind === 'tab' ? 800 : 360, x = kind === 'tab' ? 24 : 16;
+  let html = (kind === 'tab' ? statusBar() : '') + fdock(x, h);
+  if (own) html = html.replace(/<span class="cv0 keep"[^>]*><\/span>/, '');
+  html += own ? `<div class="fbtns cr" style="right:${kind === 'tab' ? 40 : 18}px;top:${kind === 'tab' ? 30 : 6}px"><span class="ib">${ico('addlist')}</span><span class="ib">${ico('heart-o')}</span></div>`
+    : fhead(kind === 'tab' ? 168 : 16 + dockW(360) + 28, kind === 'tab' ? 30 : 6);
+  return html;
+}
+function chromeFor(kind, mode, o = {}) {
+  if (kind === 'phone') return phoneChrome();
+  if (kind === 'land' || kind === 'tab') return dockChrome(kind, mode);
+  if (kind === 'book') return bookChromeNew(mode);
+  if (kind === 'table') return tableChrome();
+  if (kind === 'tv') { const m = MODES[mode]; return tvChrome({ progress: o.progress, badge: !(m.drawsCover && m.drawsCover({ ...STAGE.tv })) }); }
+  return '';
+}
+/** 书本姿态新布局下舞台改成右页整页；黑胶的唱片画在左页 */
+STAGE.book = { box: { x: 452, y: 84, w: 357, h: 593 }, wide: false, page: true };
+
+function makeFrame(kind, mode, o = {}) {
+  const wrapEl = document.createElement('div'); wrapEl.innerHTML = devFrame(kind, chromeFor(kind, mode, o)); const dev = wrapEl.firstElementChild;
+  const scr = $('.dscr', dev); applyTokens(scr, COVER.hue);
+  const S = kind === 'book' && mode === 'vinyl' ? { S: { bookDisc: true } } : {};
+  const st = new Stage(scr, kind, mode, { ...o, ...S }); st.cv.__stage = st; io.observe(st.cv);
+  return dev;
+}
+function modeBlock(host, mode, caps = {}, o = {}) {
+  const tabs = document.createElement('div'); tabs.className = 'devtabs';
+  tabs.innerHTML = KINDS.map(([k, n, sz], i) => `<button data-k="${k}" class="${i ? '' : 'on'}">${n}<small>${sz}</small></button>`).join('');
+  host.append(tabs);
+  KINDS.forEach(([k, n], i) => {
+    const pane = document.createElement('div'); pane.className = 'devpane' + (i ? '' : ' on'); pane.dataset.k = k;
+    const frames = document.createElement('div'); frames.className = 'frames';
+    if (k === 'fold') { frames.append(makeFrame('book', mode, o), makeFrame('table', mode, o)); }
+    else frames.append(makeFrame(k, mode, o));
+    const cap = document.createElement('figcaption'); cap.innerHTML = `<b>${MODES[mode].label} · ${n}</b>${caps[k] ? caps[k] + ' ' : ''}${caps['x' + k] ? '' : DEFAULT_CAPS[k](mode)}`;
+    pane.append(frames, cap); host.append(pane);
+  });
+  tabs.onclick = e => { const b = e.target.closest('button'); if (!b) return; $$('button', tabs).forEach(x => x.classList.toggle('on', x === b)); $$('.devpane', host).forEach(p => p.classList.toggle('on', p.dataset.k === b.dataset.k)); };
+}
+const DEFAULT_CAPS = {
+  phone: m => '顶栏 52dp 小圆封面和歌名不变（它就是「回到封面」键），舞台排在顶栏和底部按钮之间；空闲时底部按钮淡出。',
+  land: m => (['classic', 'rush', 'amll'].includes(m) ? '专注栏缩到 0.71，顶上的小圆封面让给左边的封面栏；加到歌单、收藏挪到右上角。' : '专注栏缩到 0.71，顶上小圆封面不变；标题行在舞台上方。') + '文字区约 300dp 高，放不下时照旧退回经典。',
+  tab: m => (['classic', 'rush', 'amll'].includes(m) ? '封面栏占舞台左 40%（封面最大 340dp），歌词在右边；专注栏不再放小圆封面。' : '左边专注栏（88dp，顶上小圆封面），舞台占右边 1016dp。'),
+  fold: m => '<b class="sub2">书本（新）</b>左页不再只有一根竖条：' + (m === 'vinyl' ? '唱片整张放左页正中' : '形状封面 + 歌名') + '，下面一排小号按钮组和工具栏；右页整页给舞台，文字不跨折痕。<b class="sub2">桌面</b>上半屏舞台、下半屏控件，下半屏歌名行本来就有 48dp 封面。',
+  tv: m => (MODES[m].drawsCover && MODES[m].drawsCover(STAGE.tv) ? '这个模式自己画封面，左上不放「正在播放」。' : '左上新加「正在播放」胶囊：48dp 圆封面 + 歌名歌手，和右上时钟同一高度。') + '底部细进度默认贴底、全宽（第 04 节）。',
+};
+
+/* ---------- 03 黑胶位置：现在 / 改后 ---------- */
+function vinylCompare() {
+  const host = $('#vinylCmp');
+  [['now', '现在 · 唱片大小 100%', '圆心被夹到 273.5dp（28.5%），比左半屏中线偏右 33dp，和照片里一样。'], ['new', '改后 · 唱片大小 100%', '唱片按左半屏居中，圆心 240dp；歌词从屏幕中线右边 24dp 起。'], ['now62', '现在 · 默认 62%', '默认大小时圆心正好 240dp，所以单测没测出来。'], ['new62', '改后 · 默认 62%', '和现在一样；大小怎么调圆心都不动。']].forEach(([id, title, cap]) => {
+    const fig = document.createElement('figure'); fig.className = 'cmp';
+    const wrapEl = document.createElement('div'); wrapEl.innerHTML = devFrame('tvs', tvChrome({ badge: false, progress: id.startsWith('now') ? 'float' : 'flush' })); const dev = wrapEl.firstElementChild;
+    const scr = $('.dscr', dev); applyTokens(scr, COVER.hue);
+    const st = new Stage(scr, 'tvs', 'vinyl', { geom: id.startsWith('now') ? 'now' : 'new', size: id.endsWith('62') ? .62 : 1, left: true, mark: true, at: 9.4 }); st.cv.__stage = st; io.observe(st.cv);
+    fig.append(dev); const fc = document.createElement('figcaption'); fc.innerHTML = `<b>${title}</b>${cap}`; fig.append(fc); host.append(fig);
+  });
+}
+/* ---------- 04 进度条三种放法 ---------- */
+function progressCompare() {
+  const host = $('#progCmp');
+  [['float', '现在 · 悬浮', '离底 24dp、两边各让 48dp 的 3dp 圆角线，正好压在电视盒子的网速浮窗上面。'], ['flush', '改后默认 · 贴底', '全宽、贴着屏幕最下沿的 3dp 直线，不再占一条横带；舞台底部安全区从 56dp 收到 32dp。'], ['hidden', '可选 · 隐藏', '什么都不画；按左右键快退快进时提示条照样出来，带着当前时间。']].forEach(([id, title, cap]) => {
+    const fig = document.createElement('figure'); fig.className = 'cmp';
+    const wrapEl = document.createElement('div'); wrapEl.innerHTML = devFrame('tvs', tvChrome({ progress: id, newBadge: false, badge: id !== 'float' })); const dev = wrapEl.firstElementChild;
+    const scr = $('.dscr', dev); applyTokens(scr, COVER.hue);
+    const st = new Stage(scr, 'tvs', 'aurora', { at: 5, S: id === 'float' ? {} : TV_NEW_BOX }); st.cv.__stage = st; io.observe(st.cv);
+    fig.append(dev); const fc = document.createElement('figcaption'); fc.innerHTML = `<b>${title}</b>${cap}`; fig.append(fc); host.append(fig);
+  });
+}
+
+/* ---------- 05 封面：电视、书本姿态的现在 / 改后 ---------- */
+function coverCompare() {
+  const host = $('#coverCmp');
+  const add = (kind, chrome, mode, S, title, cap) => {
+    const fig = document.createElement('figure'); const wrapEl = document.createElement('div'); wrapEl.innerHTML = devFrame(kind, chrome); const dev = wrapEl.firstElementChild;
+    const scr = $('.dscr', dev); applyTokens(scr, COVER.hue); const st = new Stage(scr, kind, mode, { at: 13.5, S }); st.cv.__stage = st; io.observe(st.cv);
+    fig.append(dev); const fc = document.createElement('figcaption'); fc.innerHTML = `<b>${title}</b>${cap}`; fig.append(fc); host.append(fig);
+  };
+  add('tvs', tvChrome({ badge: false, progress: 'float' }), 'hz52', {}, '电视 · 现在（52Hz）', '选了经典以外的动画，封面、歌名跟着控制条一起淡出，整屏只剩字和年轮。');
+  add('tvs', tvChrome({}), 'hz52', TV_NEW_BOX, '电视 · 改后', '左上「正在播放」胶囊和右上时钟在同一条线上；进度贴底；文字区往下多 24dp。');
+  add('book', bookChrome(), 'aurora', { box: { x: 452, y: 96, w: 357, h: 587 } }, '书本姿态 · 现在（虹光）', '左页只有一根竖向专注栏（88dp 宽），其余空着；歌名在右页顶上一行。');
+  add('book', bookChromeNew('aurora'), 'aurora', {}, '书本姿态 · 改后', '左页：280dp 形状封面、歌名歌手、小号按钮组 + 工具栏；右页整页给舞台，加到歌单和收藏在右上角。');
+}
+const MODE_CAPS = {
+  classic: {
+    phone: '当前句停在文字区 36% 处，放大 1.28 倍、逐字填色；前面的句子 32%、后面 52%。',
+    tab: '封面栏占舞台左 40%，封面 340dp，歌名歌手居中在下面；当前句在歌词栏 42% 处。', xtab: 1,
+    land: '封面栏占 40%（封面约 180dp），歌名歌手 18sp。', xland: 1,
+    tv: '环境模式：封面 288dp 在左半屏正中（25% 线，和黑胶一致），歌名歌手在封面下面；歌词从屏幕中线右边 24dp 起。现在是封面贴左 72dp、歌名在歌词上面。',
+  },
+  rush: {
+    phone: '照 Rush 竖屏：同步歌词不另放封面（顶栏的小圆是我们宿主的）。当前句停在上三分之一，别的句子缩到 80%、每远一句多模糊 3dp（最多 10dp）；列表上下各 10% 渐变模糊（7.5.3 新增）。',
+    tab: '照 Rush 横屏三栏：专注栏当按钮列；封面栏占屏宽 30%，封面占栏宽 80%、16dp 圆角；歌词在右。', xtab: 1,
+    land: '三栏在横屏手机上：封面栏 240dp 宽、封面约 190dp。', xland: 1,
+    tv: '没有按钮列，封面栏从左边 72dp 起，占屏宽 30%。自己画了封面，不放「正在播放」。',
+  },
+  amll: {
+    phone: '焦点句墨迹上沿在屏高 24.6%；别的句子一样暗、越远越虚；封面网格背景。',
+    tab: '照 Apple Music 横屏：圆角 12dp 封面，歌名歌手左对齐；焦点句在歌词栏 30% 处。', xtab: 1,
+    tv: '封面在左半屏正中，歌词从屏幕中线起；不放「正在播放」。',
+  },
+  aurora: { phone: '当前句居中、逐字换色相，翻译在文字区底部。' },
+  hz52: { phone: '年轮按整句外轮廓往外走，到文字区边上淡没。' },
+  miside: { phone: '地面线在文字区 82%，上一句平躺在地上，2.5 秒后淡出。' },
+  wave: { phone: '声波组的圆心在屏幕左右边缘、屏高一半处，竖屏时大半在屏外。' },
+  vinyl: {
+    phone: '竖屏不变：唱片在上（宽的 62%），歌词在下、居中。',
+    tab: '唱片在专注栏右边那块的左半边正中（圆心 425dp），歌词从那块的中线右边 24dp 起。', xtab: 1,
+    land: '同一规则：圆心在约 259dp，唱片直径 191dp。', xland: 1,
+    tv: '圆心 240dp（25%），歌词从 504dp 起；碟心就是封面，不放「正在播放」。',
+  },
+  cinerama: { phone: '这一帧是大字报 / 丝带之一，按句轮换；扫描线和暗角铺满整屏。' },
+  stardrift: { phone: '字散落在文字区里的随机位置，正在唱的字罩一圈柔光。' },
+  jump: { phone: '镜头跟着小人，当前这块在文字区正中；译文钉在文字区上沿。' },
+};
+
+document.addEventListener('DOMContentLoaded', () => {
+  vinylCompare(); progressCompare(); coverCompare();
+  $$('[data-mode]').forEach(el => modeBlock(el, el.dataset.mode, MODE_CAPS[el.dataset.mode] || {}));
+  $$('#bar [data-act]').forEach(b => b.onclick = () => {
+    if (b.dataset.act === 'idle') { IDLE = !IDLE; document.body.classList.toggle('idle', IDLE); b.classList.toggle('on', IDLE); }
+    if (b.dataset.act === 'reduce') { REDUCE = !REDUCE; b.classList.toggle('on', REDUCE); STAGES.forEach(s => s.frame(clockMs)); }
+  });
+  requestAnimationFrame(loop);
+});
+</script>
+</body>
+</html>
