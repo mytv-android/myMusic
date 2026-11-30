@@ -5,13 +5,16 @@ import com.mytv.mymusic.data.native.MHubTls
 import com.mytv.mymusic.data.subsonic.SubsonicRoutingDataSourceFactory
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.TeeAudioProcessor
@@ -51,6 +54,8 @@ import kotlinx.coroutines.launch
 class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
     private var equalizer: EqualizerController? = null
+    // 播放线程上的格式回调要判断「这一路是不是当前会话播放器」，跨线程读写必须可见
+    @Volatile
     private var player: ExoPlayer? = null
     private var crossfade: CrossfadeController? = null
     /** 两路播放器各自的过渡效果参数（低通 / 高通 / 回声），和音频线程共享。 */
@@ -218,6 +223,21 @@ class PlaybackService : MediaSessionService() {
                     created.setShuffleOrder(QueueShuffleOrder().cloneAndSet(created.mediaItemCount, created.currentMediaItemIndex))
                 }
             }
+
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                // 换歌后解码器还没报上新的格式，先撤掉上一首的实际音质，界面退回元数据
+                if (created === player) AudioFormatStatus.publish(null)
+            }
+        })
+        // 真正在解的音频格式：只认当前出声的那一路（交叉淡化的另一路等换主时再补上）
+        created.addAnalyticsListener(object : AnalyticsListener {
+            override fun onAudioInputFormatChanged(
+                eventTime: AnalyticsListener.EventTime,
+                format: Format,
+                decoderReuseEvaluation: DecoderReuseEvaluation?,
+            ) {
+                if (created === player) publishActualAudio(created, format)
+            }
         })
         app?.rhythmAnalyzer?.let { analyzer ->
             created.addListener(object : Player.Listener {
@@ -248,6 +268,15 @@ class PlaybackService : MediaSessionService() {
         (application as? MyMusicApp)?.rhythmAnalyzer?.useSource(slot)
         equalizer?.let { controller -> attachEqualizer(next, controller) }
         (application as? MyMusicApp)?.sleepTimer?.attach(next)
+        // 这一路的格式事件发生在它还不是会话播放器的时候，换主时补报一次
+        publishActualAudio(next, next.audioFormat)
+    }
+
+    private fun publishActualAudio(exo: ExoPlayer, format: Format?) {
+        val mediaId = exo.currentMediaItem?.mediaId?.takeIf { it.isNotBlank() }
+        AudioFormatStatus.publish(
+            if (mediaId == null || format == null) null else actualAudioFormat(mediaId, format),
+        )
     }
 
     private fun attachEqualizer(player: ExoPlayer, controller: EqualizerController) {
@@ -311,6 +340,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        AudioFormatStatus.publish(null)
         handler.removeCallbacks(foregroundGuard)
         crossfade?.release()
         crossfade = null

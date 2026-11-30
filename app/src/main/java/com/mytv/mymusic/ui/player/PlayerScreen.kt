@@ -337,7 +337,7 @@ fun PlayerScreen(
 
     val source = state.currentSource
     val sourceProvider = source?.actualProviderName
-    val sourceDetail = source?.qualityLabel?.takeUnless { it == "音质未知" }.orEmpty()
+    val sourceDetail = state.playbackQualityLabel
     val playbackMode = modeLabel(state.aggregation.playbackMode)
     val onSkip: (Int) -> Unit = { direction -> actions.transport(if (direction > 0) "next" else "previous") }
     // 电视全屏歌词页的快退快进：直播没有进度可拖，按了也不提示

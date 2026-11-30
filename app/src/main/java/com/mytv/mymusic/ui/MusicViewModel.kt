@@ -155,7 +155,9 @@ import com.mytv.mymusic.data.update.updatePromptFor
 import com.mytv.mymusic.lyricon.LyriconController
 import com.mytv.mymusic.lyricon.LyriconMapper
 import com.mytv.mymusic.lyricon.LyriconTrackInput
+import com.mytv.mymusic.playback.ActualAudioFormat
 import com.mytv.mymusic.playback.AppleWidevineDrmCallback
+import com.mytv.mymusic.playback.AudioFormatStatus
 import com.mytv.mymusic.playback.CrossfadeHandoff
 import com.mytv.mymusic.playback.CrossfadeLyrics
 import com.mytv.mymusic.playback.MEDIA_EXTRA_ALBUM_KEY
@@ -362,6 +364,8 @@ data class MusicUiState(
     val current: Song? = null,
     val currentTrack: CanonicalTrack? = null,
     val currentSource: TrackSource? = null,
+    /** 播放器实际解出的音频格式；开始播放后才有，和 [current] 对不上时界面不采用。 */
+    val actualAudio: ActualAudioFormat? = null,
     val playing: Boolean = false,
     val duration: Long = 0,
     val shuffle: Boolean = false,
@@ -402,6 +406,14 @@ data class MusicUiState(
     val playbackNotice: String = "",
     val deepLink: String = "",
 ) {
+    /**
+     * 播放页、均衡器页和桌面组件写的音质：开始播放后按播放器实际解出的格式，
+     * 还没开始（或刚换歌、格式没到时）先用来源元数据里的标称值。
+     */
+    val playbackQualityLabel: String
+        get() = actualAudio?.takeIf { it.mediaId == current?.key }?.label
+            ?: currentSource?.qualityLabel?.takeUnless { it == "音质未知" }.orEmpty()
+
     /**
      * 来源胶囊用的平台：先按 [filter] 筛能力，再按设置里的音乐源顺序排（见 [AggregationSettings.priorityFor]）。
      * 没启用的平台排在后面而不是消失——换源、组件配置仍可能用到它们。
@@ -924,6 +936,11 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             combine(base, anchor, connected) { ui, at, player -> widgetSnapshot(ui, at, player) }
                 .distinctUntilChanged()
                 .collect { WidgetHub.playback.value = it }
+        }
+        viewModelScope.launch {
+            AudioFormatStatus.current.collect { format ->
+                base.update { if (it.actualAudio == format) it else it.copy(actualAudio = format) }
+            }
         }
         viewModelScope.launch(Dispatchers.IO) {
             val cutoff = System.currentTimeMillis() - 90L * 24 * 60 * 60 * 1000
@@ -6766,7 +6783,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             lyricsReady = ui.lyricsKey == song.key,
             seed = ui.coverSeed,
             sourceName = ui.currentSource?.actualProviderName ?: providerName(song.source),
-            quality = ui.currentSource?.qualityLabel?.takeUnless { it == "音质未知" }.orEmpty(),
+            quality = ui.playbackQualityLabel,
             feedModeId = ui.listeningFeed?.modeId.orEmpty(),
             hasPrevious = ui.queue.size > 1,
             hasNext = index < ui.queue.lastIndex || looping || ui.listeningFeed != null,

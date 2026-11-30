@@ -404,7 +404,7 @@ fun NowPlayingPane(
                     SourceChip(
                         providerName = source.providerName,
                         providerId = source.providerId,
-                        detail = source.qualityLabel.takeUnless { it == "音质未知" }.orEmpty(),
+                        detail = state.playbackQualityLabel,
                         mode = modeLabel(state.aggregation.playbackMode),
                         onClick = {
                             state.currentTrack?.let { track -> actions.openSource(track, state.canonicalQueue.ifEmpty { listOf(track) }) }

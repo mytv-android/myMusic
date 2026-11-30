@@ -170,7 +170,7 @@ fun EqualizerScreen(
                 Box(Modifier.padding(top = 8.dp)) {
                     InfoNote(
                         "正在播放：${song.title} · ${state.currentSource?.providerName ?: song.source}" +
-                            (state.currentSource?.qualityLabel?.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""),
+                            (state.playbackQualityLabel.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""),
                         "green",
                     )
                 }
