@@ -29,13 +29,18 @@ fun filterCollectionSongs(songs: List<Song>, query: String): List<Song> {
 }
 
 @Composable
-fun CollectionSearchField(query: String, onQueryChange: (String) -> Unit, modifier: Modifier = Modifier) {
+fun CollectionSearchField(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    placeholder: String = "搜索本页歌名、歌手或专辑",
+) {
     OutlinedTextField(
         value = query,
         onValueChange = onQueryChange,
         modifier = modifier.fillMaxWidth().tvFocusRing(RoundedCornerShape(4.dp)),
         textStyle = MaterialTheme.typography.bodyMedium,
-        placeholder = { Text("搜索本页歌名、歌手或专辑", maxLines = 1) },
+        placeholder = { Text(placeholder, maxLines = 1) },
         leadingIcon = { Icon(Icons.Filled.Search, null) },
         trailingIcon = if (query.isEmpty()) null else ({
             IconButton(onClick = { onQueryChange("") }) { Icon(Icons.Filled.Close, "清空检索") }

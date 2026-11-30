@@ -52,6 +52,7 @@ import com.mytv.mymusic.ui.PlatformImportUi
 import com.mytv.mymusic.ui.components.AdaptiveSheet
 import com.mytv.mymusic.ui.adaptive.DialogAvoidsFold
 import com.mytv.mymusic.ui.components.AppLoading
+import com.mytv.mymusic.ui.components.CollectionSearchField
 import com.mytv.mymusic.ui.components.LocalAppWindow
 import com.mytv.mymusic.ui.components.ProviderIcon
 import com.mytv.mymusic.ui.components.SectionLabel
@@ -64,6 +65,9 @@ import com.mytv.mymusic.ui.components.tvFocusRing
  *
  * 外壳挂在 [com.mytv.mymusic.ui.AppNavigation]，从哪一页登录都盖在上面。导入的每一条都走
  * [MusicActions] 的绑定流程，所以之后平台增删歌会跟着更新，和从链接导入一致。
+ *
+ * 歌单超过 [IMPORT_LIST_SEARCH_THRESHOLD] 个时才给搜索框：有人一个账号存了上百个歌单，
+ * 逐个翻不现实；「全选 / 全不选」只作用于当前筛出来的这些，被筛掉的勾选不动。
  */
 @Composable
 fun PlatformImportSheet(state: PlatformImportUi, actions: MusicActions) {
@@ -143,8 +147,18 @@ private fun ColumnScope.PlatformImportBody(state: PlatformImportUi, actions: Mus
     var selected by remember(state.playlists, state.boundIds) {
         mutableStateOf(selectable.map { it.id }.toSet())
     }
+    // 账号下歌单多的时候（有人存了上百个）按名字筛一下；「全选」只作用于当前筛出来的这些
+    var filter by remember(state.playlists) { mutableStateOf("") }
+    val shown = remember(state.playlists, filter) {
+        if (filter.isBlank()) state.playlists
+        else state.playlists.filter { it.name.contains(filter.trim(), ignoreCase = true) }
+    }
+    val shownSelectable = remember(shown, state.boundIds) { shown.filter { it.id !in state.boundIds } }
+    val allShownSelected = shownSelectable.isNotEmpty() && shownSelectable.all { it.id in selected }
     val chosen = state.playlists.filter { it.id in selected }
     val applying = state.applying
+    // 第一行能勾的给默认焦点
+    val firstEnabled = shown.indexOfFirst { it.id !in state.boundIds }.coerceAtLeast(0)
     Column(
         Modifier
             .fillMaxWidth()
@@ -171,20 +185,42 @@ private fun ColumnScope.PlatformImportBody(state: PlatformImportUi, actions: Mus
             }
         }
         Spacer(Modifier.size(12.dp))
+        if (state.playlists.size > IMPORT_LIST_SEARCH_THRESHOLD) {
+            CollectionSearchField(
+                query = filter,
+                onQueryChange = { filter = it },
+                placeholder = "搜索歌单名",
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+            Spacer(Modifier.size(8.dp))
+        }
         SectionLabel(
-            "${state.providerName.ifBlank { "平台" }} · ${state.playlists.size} 个歌单",
+            when {
+                filter.isBlank() -> "${state.providerName.ifBlank { "平台" }} · ${state.playlists.size} 个歌单"
+                shown.isEmpty() -> "没有名字带「${filter.trim()}」的歌单"
+                else -> "${state.providerName.ifBlank { "平台" }} · 筛出 ${shown.size} / ${state.playlists.size} 个歌单"
+            },
             trailing = {
                 TextButton(
                     onClick = {
-                        selected = if (selected.size == selectable.size) emptySet() else selectable.map { it.id }.toSet()
+                        val ids = shownSelectable.map { it.id }.toSet()
+                        selected = if (allShownSelected) selected - ids else selected + ids
                     },
-                    enabled = applying == null && selectable.isNotEmpty(),
+                    enabled = applying == null && shownSelectable.isNotEmpty(),
                     modifier = Modifier.tvFocusRing(RoundedCornerShape(20.dp)),
-                ) { Text(if (selected.size == selectable.size && selectable.isNotEmpty()) "全不选" else "全选") }
+                ) { Text(if (allShownSelected) "全不选" else "全选") }
             },
         )
+        if (shown.isEmpty()) {
+            Text(
+                "换个名字试试，或者清空搜索框看全部 ${state.playlists.size} 个歌单。",
+                Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            state.playlists.forEachIndexed { index, playlist ->
+            shown.forEachIndexed { index, playlist ->
                 val bound = playlist.id in state.boundIds
                 val checked = playlist.id in selected
                 PlatformImportRow(
@@ -195,9 +231,9 @@ private fun ColumnScope.PlatformImportBody(state: PlatformImportUi, actions: Mus
                     merges = playlist.id in state.mergeableNames,
                     provider = state.provider,
                     index = index,
-                    count = state.playlists.size,
+                    count = shown.size,
                     enabled = applying == null && !bound,
-                    modifier = if (index == 0 && !bound) Modifier.sheetDefaultFocus(tv) else Modifier,
+                    modifier = if (index == firstEnabled && !bound) Modifier.sheetDefaultFocus(tv) else Modifier,
                     onToggle = {
                         selected = if (checked) selected - playlist.id else selected + playlist.id
                     },
@@ -239,8 +275,7 @@ private fun ColumnScope.PlatformImportBody(state: PlatformImportUi, actions: Mus
     }
 }
 
-/** 一行歌单：勾选框 + 名字 + 首数；已绑定的灰掉并标「已绑定」。整行点一下切换勾选。 */
-@Composable
+/** 一行歌单：勾选框 + 名字 + 首数；已绑定的灰掉并标「已绑定」。整行点一下切换勾选。 */@Composable
 private fun PlatformImportRow(
     playlist: Playlist,
     checked: Boolean,
@@ -346,3 +381,9 @@ private fun PlatformImportRow(
         }
     }
 }
+
+/**
+ * 歌单多到多少个才值得给搜索框：少于这个数一屏就看完了，多一个输入框只是挡路。
+ * 从文件导入的面板用同一条线（见 TransferSheets）。
+ */
+internal const val IMPORT_LIST_SEARCH_THRESHOLD = 8

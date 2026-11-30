@@ -113,6 +113,7 @@ import com.mytv.mymusic.ui.MusicActions
 import com.mytv.mymusic.ui.TransferUi
 import com.mytv.mymusic.ui.components.AdaptiveSheet
 import com.mytv.mymusic.ui.components.AppLoading
+import com.mytv.mymusic.ui.components.CollectionSearchField
 import com.mytv.mymusic.ui.components.ConnectedToggleGroup
 import com.mytv.mymusic.ui.components.ListRow
 import com.mytv.mymusic.ui.components.LocalAppWindow
@@ -468,8 +469,12 @@ private fun ColumnScope.ImportPreviewBody(plan: ImportPlan, applying: Boolean, a
     var overridden by remember(plan) { mutableStateOf(emptySet<String>()) }
     var choices by remember(plan) { mutableStateOf(defaultChoices(plan, mergeSameName = true)) }
     val (listCount, songCount) = selectedCount(plan, choices)
-    // 第一行能勾的给默认焦点
-    val firstEnabled = plan.lists.indexOfFirst { it.importable > 0 }.coerceAtLeast(0)
+    // 别人分享的整库文件常有上百个歌单：给个按名字筛的搜索框，全选只作用于筛出来的这些
+    var filter by remember(plan) { mutableStateOf("") }
+    val shown = remember(plan, filter) {
+        if (filter.isBlank()) plan.lists
+        else plan.lists.filter { it.name.contains(filter.trim(), ignoreCase = true) }
+    }
     Column(
         Modifier
             .fillMaxWidth()
@@ -490,17 +495,55 @@ private fun ColumnScope.ImportPreviewBody(plan: ImportPlan, applying: Boolean, a
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.size(12.dp))
+        if (plan.lists.size > IMPORT_LIST_SEARCH_THRESHOLD) {
+            CollectionSearchField(
+                query = filter,
+                onQueryChange = { filter = it },
+                placeholder = "搜索歌单名",
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+            Spacer(Modifier.size(8.dp))
+        }
+        val allShownSelected = shown.isNotEmpty() && shown.all { choices[it.sourceId]?.include == true }
+        SectionLabel(
+            when {
+                filter.isBlank() -> "文件里的 ${plan.lists.size} 个歌单"
+                shown.isEmpty() -> "没有名字带「${filter.trim()}」的歌单"
+                else -> "筛出 ${shown.size} / ${plan.lists.size} 个歌单"
+            },
+            trailing = {
+                TextButton(
+                    onClick = {
+                        choices = shown.fold(choices) { acc, list ->
+                            val choice = acc[list.sourceId] ?: ImportChoice(false, ImportTarget.New)
+                            acc + (list.sourceId to choice.copy(include = !allShownSelected))
+                        }
+                    },
+                    enabled = !applying && shown.isNotEmpty(),
+                    modifier = Modifier.tvFocusRing(RoundedCornerShape(20.dp)),
+                ) { Text(if (allShownSelected) "全不选" else "全选") }
+            },
+        )
+        if (shown.isEmpty()) {
+            Text(
+                "换个名字试试，或者清空搜索框看全部 ${plan.lists.size} 个歌单。",
+                Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        val firstShown = shown.indexOfFirst { it.importable > 0 }.coerceAtLeast(0)
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            plan.lists.forEachIndexed { index, list ->
+            shown.forEachIndexed { index, list ->
                 val choice = choices[list.sourceId] ?: ImportChoice(false, ImportTarget.New)
                 ImportListRow(
                     plan = plan,
                     list = list,
                     choice = choice,
                     index = index,
-                    count = plan.lists.size,
+                    count = shown.size,
                     enabled = !applying,
-                    modifier = if (index == firstEnabled) Modifier.sheetDefaultFocus(tv) else Modifier,
+                    modifier = if (index == firstShown) Modifier.sheetDefaultFocus(tv) else Modifier,
                     onToggle = { choices = choices + (list.sourceId to choice.copy(include = !choice.include)) },
                     onTarget = { target ->
                         choices = choices + (list.sourceId to choice.copy(target = target))
