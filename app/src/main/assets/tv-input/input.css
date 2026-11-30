@@ -12,7 +12,8 @@
 *{box-sizing:border-box}[hidden]{display:none!important}html{min-width:320px;background:var(--background)}
 body{min-width:320px;min-height:100vh;margin:0;background:var(--background);color:var(--on-surface);font-size:15px;line-height:1.6;font-family:inherit;-webkit-font-smoothing:antialiased}
 h1,h2,h3,p{margin:0}button,input,textarea{font:inherit}button{cursor:pointer}button:disabled{cursor:default}svg{display:block}
-.svg-defs{position:absolute}.icon{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.svg-defs{position:absolute}/* Material 图标是实心路径：填充 currentColor，不描边 */
+.icon{width:24px;height:24px;fill:currentColor;stroke:none;flex:none}.p-logo{width:22px;height:22px;flex:none;display:block}
 .panel{container-type:inline-size;width:min(100%,1180px);min-height:100vh;margin:auto;background:var(--background);color:var(--on-surface);text-align:left}
 .panel *{scrollbar-width:none}.panel *::-webkit-scrollbar{display:none}.panel button{color:inherit}
 .p-top{height:68px;padding:0 20px;display:flex;align-items:center;gap:9px;max-width:1080px;margin:auto}.p-brand{display:flex;align-items:center;gap:8px;font-size:18px;font-weight:760;letter-spacing:-.02em}.p-brand-mark{width:34px;height:34px;border-radius:12px;background:var(--primary);color:var(--on-primary);display:grid;place-items:center}.p-brand-mark .icon{width:21px;height:21px}.p-live{margin-left:auto;display:inline-flex;align-items:center;gap:6px;color:var(--on-surface-variant);font-size:12px;white-space:nowrap}.p-live:before{content:"";width:7px;height:7px;border-radius:50%;background:var(--primary)}.p-back{width:44px;height:44px;margin-left:-7px;border:0;border-radius:22px;background:transparent;display:grid;place-items:center}.p-back:hover{background:var(--surface-container-high)}
