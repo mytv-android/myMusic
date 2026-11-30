@@ -50,9 +50,15 @@ class LxTvStorageDeviceTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         // 授一下再测：Android 10 及以前给了读存储就能列共享目录，这样「有权限」那半段
         // 每次都能跑到；授不上（Android 11 以上要的是「所有文件管理」）就自动走授权卡分支。
-        runCatching {
-            InstrumentationRegistry.getInstrumentation().uiAutomation
-                .grantRuntimePermission(context.packageName, android.Manifest.permission.READ_EXTERNAL_STORAGE)
+        // 授权是异步落到 PackageManager 的，授完要等一下才生效，否则第一次跑常常还是没权限
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        var tries = 0
+        while (LxTvStorage(context).needsPermission() && tries < 20) {
+            runCatching {
+                automation.grantRuntimePermission(context.packageName, android.Manifest.permission.READ_EXTERNAL_STORAGE)
+            }
+            Thread.sleep(250)
+            tries++
         }
         val storage = LxTvStorage(context)
         val roots = storage.roots()
@@ -90,7 +96,8 @@ class LxTvStorageDeviceTest {
         } else {
             post(base, "api/source/folders", """{"path":"${roots.first().path}"}""").use { response ->
                 assertEquals(200, response.code)
-                assertTrue(response.body.string(), response.body.string().contains("needsPermission\":true"))
+                val body = response.body.string()
+                assertTrue(body, body.contains("needsPermission\":true"))
             }
         }
     }

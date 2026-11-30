@@ -7,6 +7,7 @@ import com.mytv.mymusic.data.lx.LxSourceRecord
 import com.mytv.mymusic.data.lx.MAX_SCRIPT_BYTES
 import com.mytv.mymusic.data.lx.TvFolderResult
 import com.mytv.mymusic.data.lx.TvStorageProvider
+import com.mytv.mymusic.data.lx.unreadableVolumeReason
 import com.mytv.mymusic.data.webdav.WebDavAccount
 import com.mytv.mymusic.data.webdav.WebDavPaths
 import fi.iki.elonen.NanoHTTPD
@@ -492,6 +493,8 @@ internal class TvInputPanelServer private constructor(
                                     put("path", root.path)
                                     // 读不了的卷（Android 10 及以前的 U 盘、没给「所有文件管理」）要点出来
                                     put("readable", root.readable)
+                                    // 并且要说清该干什么：去授权，还是这条路根本走不通
+                                    put("readableHint", if (root.readable) "" else unreadableVolumeReason())
                                 },
                             )
                         }

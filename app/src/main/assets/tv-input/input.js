@@ -240,8 +240,10 @@
     const name = document.createElement("b");
     name.textContent = entry.name;
     const hint = document.createElement("small");
+    // 读不了的原因由电视侧给：Android 11 以上是去开「所有文件管理」，更早的系统是
+    // 第三方应用根本看不了可移动卷的根——两种补救动作相反，不能写死一句
     hint.textContent = !readable
-      ? "电视读不了这个存储，需要在电视上给它存储权限"
+      ? (entry.readableHint || "电视读不了这个存储")
       : (entry.isDirectory ? "文件夹" : "脚本 · 点这里导入");
     text.append(name, hint);
     const value = document.createElement("span");
@@ -292,7 +294,8 @@
       const data = await tvRequest("api/source/roots", {});
       tvNeedsPermission = data.needsPermission === true;
       tvEntries = tvNeedsPermission ? [] : (data.roots || []).map((root) => ({
-        name: root.label, path: root.path, isDirectory: true, size: 0, readable: root.readable !== false,
+        name: root.label, path: root.path, isDirectory: true, size: 0,
+        readable: root.readable !== false, readableHint: root.readableHint || "",
       }));
     } catch (error) {
       tvEntries = [];

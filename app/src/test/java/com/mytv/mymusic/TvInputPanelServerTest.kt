@@ -11,6 +11,7 @@ import com.mytv.mymusic.data.lx.EmptyTvStorage
 import com.mytv.mymusic.data.lx.TvFolderResult
 import com.mytv.mymusic.data.lx.TvStorageProvider
 import com.mytv.mymusic.data.lx.confineToRoots
+import com.mytv.mymusic.data.lx.unreadableVolumeReason
 import com.mytv.mymusic.data.sync.SyncSetupPhase
 import com.mytv.mymusic.data.sync.SyncSetupSubmission
 import com.mytv.mymusic.data.sync.SyncStatus
@@ -388,6 +389,8 @@ class TvInputPanelServerTest {
             val body = response.body.string()
             assertTrue(body.contains("\"readable\":false"))
             assertFalse(body.contains("needsPermission\":true"))
+            // 还得带上该干什么：去授权，还是这个系统根本看不了可移动卷的根
+            assertTrue(body, body.contains(unreadableVolumeReason()))
         }
         post(base, "api/source/folders", Json.encodeToString(PathPayload("/storage/1234-5678"))).use { response ->
             assertEquals(403, response.code)

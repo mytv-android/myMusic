@@ -185,6 +185,18 @@ internal class LxTvStorage(private val context: Context) : TvStorageProvider {
 }
 
 /**
+ * 卷读不了时给面板的一句话。**这两种原因的补救动作完全相反**，说错了比不说更糟：
+ * Android 11 以上是去电视上开「所有文件管理」；Android 10 及以前给了读存储也没用
+ * （第三方应用只能看可移动卷里自己的目录），只能改用内部存储或让手机上传。
+ */
+internal fun unreadableVolumeReason(): String =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        "需要在电视上给 myMusic 打开「所有文件管理」"
+    } else {
+        "这个系统的第三方应用只能看可移动存储里自己的目录，请改用内部存储，或用手机上传脚本"
+    }
+
+/**
  * [path] 规范化后必须是 [roots] 里某个根的自身或子孙，否则返回 null。
  * 单独抽出来是为了能在单测里用临时目录验穿越（`..`、符号链接、根以外的绝对路径）。
  */
