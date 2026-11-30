@@ -14,8 +14,43 @@ import com.mytv.mymusic.data.SearchKind
 import com.mytv.mymusic.data.Song
 import com.mytv.mymusic.data.TopList
 import com.mytv.mymusic.data.playlist.PlaylistSongHit
+import com.mytv.mymusic.ui.playlists.AggregateCategory
+import com.mytv.mymusic.ui.playlists.CategoryBranch
 
 enum class PlaylistMode { Recommend, Category, Listening }
+
+/**
+ * 聚合分类页里一个来源的加载状态。每个来源单独请求、单独报错和重试，
+ * 一个平台失败时不抹掉其他平台已经取回的歌单。
+ */
+data class AggregateCategorySourceUi(
+    val branch: CategoryBranch,
+    val playlists: List<Playlist> = emptyList(),
+    /** 已成功加载到的页码；0 表示还没加载。 */
+    val page: Int = 0,
+    val loading: Boolean = false,
+    val error: String = "",
+    /** 上一次返回满一页才认为可能还有；平台没给总数时不按总数推算。 */
+    val hasMore: Boolean = true,
+)
+
+/** 选中的聚合分类：按来源分组展示原生歌单，不把不同平台的歌单合成一个来源。 */
+data class AggregateCategoryUi(
+    val category: AggregateCategory,
+    val sources: List<AggregateCategorySourceUi> = emptyList(),
+) {
+    val loading: Boolean get() = sources.any { it.loading }
+    val anyHasMore: Boolean get() = sources.any { it.hasMore }
+}
+
+/** 全音源听歌模式里的一个平台；同名模式也各自留在这里，不按名称合并。 */
+data class ListenSourceUi(
+    val providerId: String,
+    val providerName: String,
+    val modes: List<ListeningMode> = emptyList(),
+    val loading: Boolean = false,
+    val error: String = "",
+)
 
 data class ChartsUiState(
     val providerId: String = "",
@@ -35,6 +70,8 @@ data class PlaylistsUiState(
     val mode: PlaylistMode = PlaylistMode.Recommend,
     val canRecommend: Boolean = true,
     val canCategorize: Boolean = true,
+    /** 当前筛选是「全部音源」；此时 [providerId] 是虚拟 id，绝不能拿去请求平台。 */
+    val allSources: Boolean = false,
     val recommendations: List<Playlist> = emptyList(),
     val recommendationsLoading: Boolean = false,
     val recommendationsError: String = "",
@@ -49,6 +86,19 @@ data class PlaylistsUiState(
     val categoryLoading: Boolean = false,
     val categoryError: String = "",
     val categoryOpen: Boolean = false,
+    /** 全音源分类汇总；每项保留各平台原生分类，进入后分别按来源取数。 */
+    val aggregateCategories: List<AggregateCategory> = emptyList(),
+    val aggregateCategoriesLoading: Boolean = false,
+    val aggregateCategoriesError: String = "",
+    /** 分类列表拉取失败的具体来源：其余来源仍可浏览，可按来源单独重试。 */
+    val aggregateSourceErrors: Map<String, String> = emptyMap(),
+    val aggregateGroup: String = "全部",
+    val aggregateSelectedKey: String = "",
+    /** 选中的聚合分类；null 表示还在分类总览。 */
+    val aggregateCategory: AggregateCategoryUi? = null,
+    /** 全音源听歌模式：按平台分组，各组独立加载与报错。 */
+    val listenSources: List<ListenSourceUi> = emptyList(),
+    val listenSourcesLoading: Boolean = false,
     val canListen: Boolean = false,
     val listenModes: List<ListeningMode> = emptyList(),
     val listenLoading: Boolean = false,

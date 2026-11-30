@@ -1025,10 +1025,20 @@ internal fun ProviderChips(
     selectedId: String,
     onSelect: (String) -> Unit,
     modifier: Modifier = Modifier,
+    /** 歌单页在平台前面加一个「全部音源」；榜单页不传，行为保持不变。 */
+    allLabel: String? = null,
+    allSelected: Boolean = false,
+    onSelectAll: (() -> Unit)? = null,
 ) {
-    if (sources.isEmpty()) return
+    if (sources.isEmpty() && allLabel == null) return
     val gutter = LocalAppWindow.current.gutter
-    val selectedIndex = sources.indexOfFirst { it.id == selectedId }.coerceAtLeast(0)
+    val allCount = if (allLabel != null) 1 else 0
+    val selectedIndex = if (allSelected) {
+        0
+    } else {
+        val index = sources.indexOfFirst { it.id == selectedId }
+        if (index < 0) 0 else index + allCount
+    }
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = (selectedIndex - 1).coerceAtLeast(0))
     LazyRow(
         modifier.fillMaxWidth(),
@@ -1036,8 +1046,13 @@ internal fun ProviderChips(
         contentPadding = PaddingValues(horizontal = gutter, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        if (allLabel != null) {
+            item(key = "allSources", contentType = "provider") {
+                MusicChip(allLabel, allSelected) { onSelectAll?.invoke() }
+            }
+        }
         items(sources, key = { it.id }, contentType = { "provider" }) { provider ->
-            MusicChip(provider.name, provider.id == selectedId) { onSelect(provider.id) }
+            MusicChip(provider.name, !allSelected && provider.id == selectedId) { onSelect(provider.id) }
         }
     }
 }

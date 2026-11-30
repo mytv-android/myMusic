@@ -102,6 +102,12 @@ import com.mytv.mymusic.ui.artist.parseCollectionKey
 import com.mytv.mymusic.ui.artist.pickAlbum
 import com.mytv.mymusic.ui.artist.pickArtist
 import com.mytv.mymusic.ui.artist.splitArtistNames
+import com.mytv.mymusic.ui.playlists.ALL_PLAYLIST_SOURCES
+import com.mytv.mymusic.ui.playlists.AggregateCategory
+import com.mytv.mymusic.ui.playlists.ProviderCategories
+import com.mytv.mymusic.ui.playlists.aggregateCategories
+import com.mytv.mymusic.ui.playlists.aggregateCategoryGroups
+import com.mytv.mymusic.ui.playlists.listeningModesForSource
 import com.mytv.mymusic.data.PlaylistCategory
 import com.mytv.mymusic.data.PlaylistEntity
 import com.mytv.mymusic.data.PlaylistEntryEntity
@@ -540,6 +546,13 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private var playlistsGeneration = 0
     private var categoryGeneration = 0
     private var listenGeneration = 0
+
+    /** 全音源分类列表：按来源缓存成功结果，单个来源重试后只重算汇总，已成功的来源不重复请求。 */
+    private val crossCategorySources = mutableMapOf<String, ProviderCategories>()
+    /** 全音源聚合分类的分页/刷新代次；换分类或重拉分类列表时加一，旧来源请求回来直接丢弃。 */
+    private var aggregateCategoryGeneration = 0
+    /** 全音源听歌模式的加载代次。 */
+    private var crossListenGeneration = 0
 
     /** 正在播放的听歌模式；非空时播放器在队列尾部自动续一批。换了就同步给界面（海报墙的带状排法）。 */
     private var activeFeed: ActiveFeed? = null
@@ -1068,13 +1081,25 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     // ---------- playlists ----------
 
     fun selectPlaylistSource(providerId: String) {
+        // 虚拟的「全部音源」只切筛选，绝不能拿它去请求某个平台
+        if (providerId == ALL_PLAYLIST_SOURCES) {
+            if (_playlists.value.allSources) return
+            viewModelScope.launch { app.settings.playlistsSource(ALL_PLAYLIST_SOURCES) }
+            loadAllSourcePlaylists(force = false)
+            return
+        }
         if (_playlists.value.providerId == providerId) return
         viewModelScope.launch { app.settings.playlistsSource(providerId) }
         loadPlaylists(providerId, force = false)
     }
 
     fun refreshPlaylists() {
-        loadPlaylists(_playlists.value.providerId.ifBlank { null }, force = true)
+        val current = _playlists.value
+        if (current.allSources) {
+            loadAllSourcePlaylists(force = true)
+            return
+        }
+        loadPlaylists(current.providerId.ifBlank { null }, force = true)
     }
 
     fun setPlaylistMode(mode: PlaylistMode) {
@@ -1084,6 +1109,22 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         _playlists.value = current.copy(mode = mode)
         // 记住上次选的浏览方式：下次打开歌单页还停在这儿，不用每次重新切
         viewModelScope.launch { app.settings.playlistsMode(mode.name) }
+        if (current.allSources) {
+            // 全音源：分类和听歌模式都按平台分别加载，不能落到任何单平台的请求上
+            if (mode == PlaylistMode.Category &&
+                current.aggregateCategories.isEmpty() &&
+                !current.aggregateCategoriesLoading
+            ) {
+                loadCrossCategories()
+            }
+            if (mode == PlaylistMode.Listening &&
+                current.listenSources.isEmpty() &&
+                !current.listenSourcesLoading
+            ) {
+                loadAllListeningModes()
+            }
+            return
+        }
         if (mode == PlaylistMode.Category && current.categoryPlaylists.isEmpty() && !current.categoryLoading) {
             loadCategory(current.selectedCategoryId, page = 1)
         }
@@ -1098,10 +1139,18 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { app.settings.listenGroup(group) }
     }
 
-    fun refreshListeningModes() = loadListeningModes()
+    fun refreshListeningModes() {
+        if (_playlists.value.allSources) {
+            loadAllListeningModes()
+            return
+        }
+        loadListeningModes()
+    }
 
     private fun loadListeningModes() {
         val current = _playlists.value
+        // 全音源的模式由 loadAllListeningModes 按平台分别加载，这里不能把虚拟 id 交给 Repository
+        if (current.allSources) return
         val providerId = current.providerId.ifBlank { settingsState.value.provider }
         if (!current.canListen) return
         val generation = ++listenGeneration
@@ -1139,7 +1188,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     /** 点一个听歌模式：取一批歌直接开播，队列末尾由播放器自动续取。 */
     fun playListeningMode(mode: ListeningMode) {
-        val providerId = mode.source.ifBlank { _playlists.value.providerId.ifBlank { settingsState.value.provider } }
+        // 模式自带真实来源；全音源只是筛选，起播仍落到具体平台
+        val providerId = mode.source.takeIf { it.isNotBlank() && it != ALL_PLAYLIST_SOURCES }
+            ?: _playlists.value.providerId.takeIf { it.isNotBlank() && it != ALL_PLAYLIST_SOURCES }
+            ?: settingsState.value.provider
         // 会取消掉正在跑的「随便听听」，把它的转圈一起收掉
         _playlists.update { it.copy(listenStarting = mode.id, quickListenStarting = false) }
         directPlayJob?.cancel()
@@ -1155,7 +1207,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     fun quickListen() {
         val current = _playlists.value
         if (!current.canListen) return
-        val providerId = current.providerId.ifBlank { settingsState.value.provider }
+        // 全音源下推荐页不展示快捷入口；万一被组件等入口走到，也回退到具体平台，避免把 "all" 传给 Repository
+        val providerId = current.providerId.takeIf { it.isNotBlank() && it != ALL_PLAYLIST_SOURCES }
+            ?: settingsState.value.provider
         _playlists.update { it.copy(quickListenStarting = true) }
         directPlayJob?.cancel()
         directPlayJob = viewModelScope.launch {
@@ -1286,6 +1340,11 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun loadPlaylists(providerId: String?, force: Boolean) {
+        // 冷启动时从设置恢复「全部音源」也会走到这里
+        if (providerId == ALL_PLAYLIST_SOURCES) {
+            loadAllSourcePlaylists(force)
+            return
+        }
         val providers = base.value.providers
         if (providers.isEmpty()) return
         val candidates = providers.filter { it.recommendedPlaylists || it.playlistCategories }.bySourceOrder()
@@ -1373,8 +1432,408 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // ---------- 全音源歌单 ----------
+
+    /**
+     * 切到「全部音源」或刷新：按能力挑出可分类 / 可听歌模式的平台，
+     * 再把虚拟筛选和真实平台拆开——虚拟 id 不会出现在任何 Repository 调用里。
+     */
+    private fun loadAllSourcePlaylists(force: Boolean) {
+        val providers = base.value.providers
+        if (providers.isEmpty()) return
+        val categoryProviders = providers.filter { it.playlistCategories }.bySourceOrder()
+        val listenProviders = providers.filter { it.listeningModes }.bySourceOrder()
+        val generation = ++playlistsGeneration
+        val current = _playlists.value
+        // 冷启动直接恢复「全部音源」时，浏览方式用设置里记住的那个；之后换筛选沿用当前状态
+        val resumed = current.allSources || current.providerId.isNotBlank()
+        val preferredMode = if (resumed) current.mode else settingsState.value.playlistsMode.toPlaylistMode()
+        // 当前浏览方式在这个筛选下还要有内容，否则回退到推荐（全音源推荐页会提示先选平台）
+        val mode = preferredMode
+            .takeIf { it != PlaylistMode.Category || categoryProviders.isNotEmpty() }
+            ?.takeIf { it != PlaylistMode.Listening || listenProviders.isNotEmpty() }
+            ?: PlaylistMode.Recommend
+        val loadListeningNow = listenProviders.isNotEmpty() &&
+            (force || (current.listenSources.isEmpty() && mode == PlaylistMode.Listening))
+        val hasCategories = categoryProviders.isNotEmpty()
+        _playlists.value = PlaylistsUiState(
+            providerId = ALL_PLAYLIST_SOURCES,
+            providerName = "全部音源",
+            allSources = true,
+            canRecommend = true,
+            canCategorize = hasCategories,
+            canListen = listenProviders.isNotEmpty(),
+            mode = mode,
+            aggregateGroup = current.aggregateGroup,
+            // 没有平台支持分类时，之前选中的聚合分类不能继续挂在界面上
+            aggregateSelectedKey = current.aggregateSelectedKey.takeIf { hasCategories }.orEmpty(),
+            aggregateCategory = current.aggregateCategory.takeIf { hasCategories },
+            aggregateCategoriesLoading = hasCategories,
+            aggregateSourceErrors = emptyMap(),
+            listenSources = current.listenSources,
+            listenSourcesLoading = loadListeningNow,
+            listenActive = current.listenActive,
+            listenStarting = current.listenStarting,
+        )
+        viewModelScope.launch {
+            if (categoryProviders.isNotEmpty()) loadCrossCategories(categoryProviders, force, generation)
+            // 听歌模式等切到这个页签时再拉；刷新时一起更新
+            if (loadListeningNow) loadAllListeningModes()
+        }
+    }
+
+    /** 只重拉分类列表（从推荐切到分类时用），不打扰已经加载好的听歌模式。 */
+    private fun loadCrossCategories() {
+        val providers = base.value.providers.filter { it.playlistCategories }.bySourceOrder()
+        if (providers.isEmpty()) return
+        val generation = ++playlistsGeneration
+        viewModelScope.launch { loadCrossCategories(providers, force = false, generation) }
+    }
+
+    /**
+     * 各平台分类各自请求：失败只记在来源级错误里，成功来源照常汇总展示。
+     * [force] 为 true 时重算当前选中聚合分类的第一页。
+     */
+    private suspend fun loadCrossCategories(
+        providers: List<ProviderInfo>,
+        force: Boolean,
+        generation: Int,
+    ) {
+        val results = providers.map { provider ->
+            provider to runCatching { app.repository.categories(provider.id, cookieFor(provider.id)) }
+        }
+        if (generation != playlistsGeneration || !_playlists.value.allSources) return
+        val ok = linkedMapOf<String, ProviderCategories>()
+        val errors = linkedMapOf<String, String>()
+        results.forEach { (provider, result) ->
+            result.onSuccess { categories ->
+                ok[provider.id] = ProviderCategories(provider.id, provider.name, categories)
+            }.onFailure { error ->
+                errors[provider.id] = error.message ?: "分类加载失败"
+            }
+        }
+        crossCategorySources.clear()
+        crossCategorySources.putAll(ok)
+        val aggregated = aggregateCategories(ok.values.toList())
+        val groups = aggregateCategoryGroups(aggregated)
+        _playlists.update { state ->
+            if (!state.allSources) state
+            else state.copy(
+                aggregateCategories = aggregated,
+                aggregateCategoriesLoading = false,
+                // 之前记下的分组在新分类里不存在时回到「全部」，避免分类 chip 区空白
+                aggregateGroup = state.aggregateGroup.takeIf { it in groups } ?: "全部",
+                // 整体错误只在所有来源都失败时给；部分失败由来源级错误块逐项展示
+                aggregateCategoriesError = if (aggregated.isEmpty() && errors.isNotEmpty()) "分类列表没有加载出来" else "",
+                aggregateSourceErrors = errors,
+            )
+        }
+        val selected = _playlists.value.aggregateCategory
+        if (selected != null) {
+            val fresh = aggregated.find { it.key == selected.category.key }
+            if (fresh == null) {
+                _playlists.update { it.copy(aggregateCategory = null, aggregateSelectedKey = "") }
+            } else if (force) {
+                // 刷新时保留当前分类，但按最新分支重新从第一页取数
+                openAggregateCategory(fresh, force = true)
+            }
+        }
+    }
+
+    /** 单独重试一个平台的分类列表；其他平台已经成功的分类继续保留。 */
+    fun retryAggregateCategoriesSource(providerId: String) {
+        if (!_playlists.value.allSources) return
+        val provider = base.value.providers.find { it.id == providerId } ?: return
+        _playlists.update { state ->
+            if (!state.allSources) state
+            else state.copy(
+                aggregateCategoriesLoading = true,
+                aggregateSourceErrors = state.aggregateSourceErrors - providerId,
+            )
+        }
+        viewModelScope.launch {
+            val result = runCatching { app.repository.categories(providerId, cookieFor(providerId)) }
+            if (!_playlists.value.allSources) return@launch
+            result.onSuccess { categories ->
+                crossCategorySources[providerId] = ProviderCategories(providerId, provider.name, categories)
+                val aggregated = aggregateCategories(crossCategorySources.values.toList())
+                val groups = aggregateCategoryGroups(aggregated)
+                _playlists.update { state ->
+                    if (!state.allSources) state
+                    else state.copy(
+                        aggregateCategories = aggregated,
+                        aggregateCategoriesLoading = false,
+                        aggregateGroup = state.aggregateGroup.takeIf { it in groups } ?: "全部",
+                        aggregateSourceErrors = state.aggregateSourceErrors - providerId,
+                    )
+                }
+            }.onFailure { error ->
+                _playlists.update { state ->
+                    if (!state.allSources) state
+                    else state.copy(
+                        aggregateCategoriesLoading = false,
+                        aggregateSourceErrors = state.aggregateSourceErrors +
+                            (providerId to (error.message ?: "分类加载失败")),
+                    )
+                }
+            }
+        }
+    }
+
+    fun setAggregateGroup(group: String) {
+        _playlists.update { it.copy(aggregateGroup = group) }
+    }
+
+    fun selectAggregateCategory(category: AggregateCategory) {
+        openAggregateCategory(category, force = false)
+    }
+
+    /** 回到聚合分类总览；在途的来源请求靠代次丢弃。 */
+    fun clearAggregateCategory() {
+        ++aggregateCategoryGeneration
+        _playlists.update { it.copy(aggregateSelectedKey = "", aggregateCategory = null) }
+    }
+
+    /** 选中一个聚合分类：按它的每个平台分支分别重新加载第一页。 */
+    private fun openAggregateCategory(category: AggregateCategory, force: Boolean) {
+        val current = _playlists.value
+        if (!current.allSources) return
+        if (!force && current.aggregateCategory?.category?.key == category.key) return
+        // 新选分类作废上一个分类的在途请求；之后同一分类的翻页/重试共享这个代次
+        ++aggregateCategoryGeneration
+        val ui = AggregateCategoryUi(
+            category = category,
+            sources = category.branches.map { AggregateCategorySourceUi(branch = it) },
+        )
+        _playlists.update {
+            it.copy(
+                aggregateSelectedKey = category.key,
+                aggregateGroup = category.group,
+                aggregateCategory = ui,
+            )
+        }
+        loadAggregateCategorySources(
+            categoryKey = category.key,
+            targets = category.branches.associate { it.providerId to 1 },
+            force = force,
+        )
+    }
+
+    /** 只给一个来源翻下一页；点某个平台分组下的「加载更多」时不影响其他平台。 */
+    fun loadMoreAggregateSource(providerId: String) {
+        val ui = _playlists.value.aggregateCategory ?: return
+        val source = ui.sources.find { it.branch.providerId == providerId } ?: return
+        if (!source.hasMore || source.loading || source.error.isNotBlank()) return
+        loadAggregateCategorySources(
+            categoryKey = ui.category.key,
+            targets = mapOf(providerId to source.page + 1),
+            force = false,
+        )
+    }
+
+    /** 重试聚合分类里失败的一个来源：按它自己的页码重试，其他来源不动。 */
+    fun retryAggregateCategorySource(providerId: String) {
+        val ui = _playlists.value.aggregateCategory ?: return
+        val source = ui.sources.find { it.branch.providerId == providerId } ?: return
+        loadAggregateCategorySources(
+            categoryKey = ui.category.key,
+            targets = mapOf(providerId to source.page.coerceAtLeast(1)),
+            force = true,
+        )
+    }
+
+    /**
+     * 每个来源单独请求各自的原生分类页。页码、缓存 key 和重试都带 providerId + categoryId，
+     * 这样分页和刷新不会把 A 平台的第 N 页接到 B 平台后面。
+     */
+    private fun loadAggregateCategorySources(
+        categoryKey: String,
+        targets: Map<String, Int>,
+        force: Boolean,
+    ) {
+        if (targets.isEmpty()) return
+        val generation = aggregateCategoryGeneration
+        _playlists.update { state ->
+            if (!state.allSources || state.aggregateSelectedKey != categoryKey) return@update state
+            val ui = state.aggregateCategory ?: return@update state
+            state.copy(
+                aggregateCategory = ui.copy(
+                    sources = ui.sources.map { source ->
+                        if (source.branch.providerId in targets) source.copy(loading = true, error = "")
+                        else source
+                    },
+                ),
+            )
+        }
+        viewModelScope.launch {
+            targets.forEach { (providerId, page) ->
+                launch {
+                    val branch = _playlists.value.aggregateCategory
+                        ?.sources?.find { it.branch.providerId == providerId }?.branch ?: return@launch
+                    val cacheKey = "$providerId|${branch.categoryId}|$page"
+                    val cached = categoryCache[cacheKey]
+                        ?.takeIf { !force && System.currentTimeMillis() - it.at < BROWSE_CACHE_MS }
+                    val result = if (cached != null) {
+                        Result.success(cached.items)
+                    } else {
+                        runCatching {
+                            // 只带真实 providerId 和原生 categoryId；「全部音源」不会走到这里
+                            app.repository.categoryPlaylists(
+                                providerId,
+                                cookieFor(providerId),
+                                branch.categoryId,
+                                page,
+                                AGGREGATE_CATEGORY_PAGE_SIZE,
+                            )
+                        }
+                    }
+                    if (generation != aggregateCategoryGeneration) return@launch
+                    if (cached == null) {
+                        result.getOrNull()?.let {
+                            categoryCache[cacheKey] = CachedCategory(System.currentTimeMillis(), it)
+                        }
+                    }
+                    result.onSuccess { items ->
+                        // 平台没填 source 时用所属来源兜底；只补平台自己的身份，不改平台与歌单 id
+                        val safeItems = items.map { item ->
+                            if (item.source.isBlank()) item.copy(source = providerId) else item
+                        }
+                        _playlists.update { state ->
+                            if (!state.allSources || state.aggregateSelectedKey != categoryKey) return@update state
+                            val ui = state.aggregateCategory ?: return@update state
+                            state.copy(
+                                aggregateCategory = ui.copy(
+                                    sources = ui.sources.map { source ->
+                                        if (source.branch.providerId != providerId) source
+                                        else source.copy(
+                                            playlists = (if (page <= 1) safeItems else source.playlists + safeItems)
+                                                .distinctBy { "${it.source}:${it.id}" },
+                                            page = page,
+                                            loading = false,
+                                            error = "",
+                                            hasMore = safeItems.size >= AGGREGATE_CATEGORY_PAGE_SIZE,
+                                        )
+                                    },
+                                ),
+                            )
+                        }
+                    }.onFailure { error ->
+                        _playlists.update { state ->
+                            if (!state.allSources || state.aggregateSelectedKey != categoryKey) return@update state
+                            val ui = state.aggregateCategory ?: return@update state
+                            state.copy(
+                                aggregateCategory = ui.copy(
+                                    sources = ui.sources.map { source ->
+                                        if (source.branch.providerId != providerId) source
+                                        else source.copy(loading = false, error = error.message ?: "分类加载失败")
+                                    },
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------- 全音源听歌模式 ----------
+
+    /** 各平台真实模式按平台展示；同名模式不合并，启动时仍用模式自己的 source。 */
+    private fun loadAllListeningModes() {
+        val providers = base.value.providers.filter { it.listeningModes }.bySourceOrder()
+        if (!_playlists.value.allSources) return
+        if (providers.isEmpty()) {
+            _playlists.update { it.copy(listenSources = emptyList(), listenSourcesLoading = false) }
+            return
+        }
+        val generation = ++crossListenGeneration
+        val existing = _playlists.value.listenSources.associateBy { it.providerId }
+        _playlists.update { state ->
+            if (!state.allSources) state
+            else state.copy(
+                // 刷新时保留旧模式先显示，加载中的平台单独转圈
+                listenSources = providers.map { provider ->
+                    val old = existing[provider.id]
+                    ListenSourceUi(
+                        providerId = provider.id,
+                        providerName = provider.name,
+                        modes = old?.modes.orEmpty(),
+                        loading = true,
+                    )
+                },
+                listenSourcesLoading = true,
+            )
+        }
+        viewModelScope.launch {
+            providers.forEach { provider ->
+                launch {
+                    val result = runCatching { app.repository.listeningModes(provider.id, cookieFor(provider.id)) }
+                    if (generation != crossListenGeneration) return@launch
+                    _playlists.update { state ->
+                        if (!state.allSources) return@update state
+                        val next = state.listenSources.map { source ->
+                            if (source.providerId != provider.id) source
+                            else result.fold(
+                                onSuccess = { modes ->
+                                    source.copy(
+                                        modes = listeningModesForSource(provider.id, provider.name, modes).modes,
+                                        loading = false,
+                                        error = "",
+                                    )
+                                },
+                                onFailure = { error ->
+                                    source.copy(loading = false, error = error.message ?: "听歌模式加载失败")
+                                },
+                            )
+                        }
+                        state.copy(listenSources = next, listenSourcesLoading = next.any { it.loading })
+                    }
+                }
+            }
+        }
+    }
+
+    /** 单独重试一个平台的听歌模式；其他平台的成功结果不受影响。 */
+    fun retryListenSource(providerId: String) {
+        if (!_playlists.value.allSources) return
+        val provider = base.value.providers.find { it.id == providerId } ?: return
+        _playlists.update { state ->
+            if (!state.allSources) state
+            else state.copy(
+                listenSources = state.listenSources.map {
+                    if (it.providerId == providerId) it.copy(loading = true, error = "") else it
+                },
+                listenSourcesLoading = true,
+            )
+        }
+        viewModelScope.launch {
+            val result = runCatching { app.repository.listeningModes(providerId, cookieFor(providerId)) }
+            _playlists.update { state ->
+                if (!state.allSources) return@update state
+                val next = state.listenSources.map { source ->
+                    if (source.providerId != providerId) source
+                    else result.fold(
+                        onSuccess = { modes ->
+                            source.copy(
+                                modes = listeningModesForSource(providerId, provider.name, modes).modes,
+                                loading = false,
+                                error = "",
+                            )
+                        },
+                        onFailure = { error ->
+                            source.copy(loading = false, error = error.message ?: "听歌模式加载失败")
+                        },
+                    )
+                }
+                state.copy(listenSources = next, listenSourcesLoading = next.any { it.loading })
+            }
+        }
+    }
+
     private fun loadCategory(categoryId: String, page: Int) {
         val current = _playlists.value
+        // 全音源没有单平台 categoryId；分类页走聚合分类，各自按真实来源取数
+        if (current.allSources || current.providerId == ALL_PLAYLIST_SOURCES) return
         val providerId = current.providerId.ifBlank { settingsState.value.provider }
         val safePage = page.coerceAtLeast(1)
         val generation = ++categoryGeneration
@@ -1851,6 +2310,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     /** 手机和平板滚到底时把下一页接在后面；电视仍用 categoryPage() 整页翻。失败时页码不前进，再调一次就是重试。 */
     fun loadMoreCategory() {
         val current = _playlists.value
+        if (current.allSources) return
         if (current.categoryLoading) return
         if (current.categoryPlaylists.isEmpty()) {
             loadCategory(current.selectedCategoryId, page = 1)
@@ -1898,6 +2358,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     /** 重新读取当前页（电视翻页失败后的重试；categoryPage() 遇到同一页会直接返回）。 */
     fun retryCategory() {
         val current = _playlists.value
+        if (current.allSources) return
         loadCategory(current.selectedCategoryId, current.categoryPage)
     }
 
@@ -8251,6 +8712,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     private companion object {
         const val BROWSE_CACHE_MS = 10L * 60 * 1000
+
+        /** 聚合分类按来源分页时每页条数，与单源分类页保持一致。 */
+        const val AGGREGATE_CATEGORY_PAGE_SIZE = 30
 
         /**
          * 云听电台。直播和当天回听只存在于云听自己，别的平台没有对应录音：

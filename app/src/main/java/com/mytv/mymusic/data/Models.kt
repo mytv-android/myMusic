@@ -117,7 +117,8 @@ data class PlaylistCategory(
     val name: String = "",
     val group: String = "",
     val source: String = "",
-    val count: Int = 0,
+    /** 平台给的真实歌单数；null 表示平台没有提供，界面不能当成 0 或自行推算。 */
+    val count: Int? = null,
     val hot: Boolean = false,
 )
 
