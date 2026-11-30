@@ -22,6 +22,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import com.mytv.mymusic.MyMusicApp
+import com.mytv.mymusic.data.FloatingLyricsStyle
 import com.mytv.mymusic.ui.player.LyricFontRuntime
 import com.mytv.mymusic.ui.player.LyricFonts
 import com.mytv.mymusic.ui.player.styledLyricTypeface
@@ -63,6 +64,8 @@ class FloatingLyricsService : Service() {
     private var observersStarted = false
     /** 设置里导入的歌词字体；换字体时跟着刷新。 */
     private var lyricFont: LyricFontRuntime? = null
+    /** 设置里选的颜色和字号；改完立刻套到已经显示出来的文字上。 */
+    private var style: FloatingLyricsStyle = FloatingLyricsStyle()
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -113,6 +116,26 @@ class FloatingLyricsService : Service() {
                 applyLyricFont()
             }
         }
+        scope.launch {
+            app.settings.state.map { it.floatingLyricsStyle }.distinctUntilChanged().collect { prefs ->
+                style = prefs
+                applyStyle()
+            }
+        }
+    }
+
+    /** 颜色和字号：第一次加上悬浮窗时和设置改动时都走这里，读到的值已经夹过范围。 */
+    private fun applyStyle() {
+        primaryText?.apply {
+            textSize = floatingLyricsPrimaryTextSize(style.fontScale)
+            setTextColor(style.textColor)
+        }
+        secondaryText?.apply {
+            textSize = floatingLyricsSecondaryTextSize(style.fontScale)
+            setTextColor(style.secondaryColor)
+        }
+        // 字号变了整条的高度跟着变，重新夹一次，别让歌词被拖出屏幕外
+        root?.post { clampIntoScreen(save = true) }
     }
 
     private fun applyLyricFont() {
@@ -136,8 +159,8 @@ class FloatingLyricsService : Service() {
         }
 
         val primary = TextView(this).apply {
-            textSize = 20f
-            setTextColor(Color.WHITE)
+            textSize = floatingLyricsPrimaryTextSize(style.fontScale)
+            setTextColor(style.textColor)
             setTypeface(styledLyricTypeface(lyricFont, 700))
             setShadowLayer(dp(3).toFloat(), 0f, dp(1).toFloat(), TEXT_SHADOW)
             gravity = Gravity.CENTER_HORIZONTAL
@@ -146,8 +169,8 @@ class FloatingLyricsService : Service() {
             ellipsize = TextUtils.TruncateAt.END
         }
         val secondary = TextView(this).apply {
-            textSize = 13f
-            setTextColor(SECONDARY)
+            textSize = floatingLyricsSecondaryTextSize(style.fontScale)
+            setTextColor(style.secondaryColor)
             setTypeface(styledLyricTypeface(lyricFont, 400))
             setShadowLayer(dp(2).toFloat(), 0f, dp(1).toFloat(), TEXT_SHADOW)
             gravity = Gravity.CENTER_HORIZONTAL
@@ -386,7 +409,6 @@ class FloatingLyricsService : Service() {
         private const val CONTROLS_VISIBLE_MS = 3_000L
         private const val CONTROL_ALPHA = 0.72f
         private val TEXT_SHADOW = 0xE6000000.toInt()
-        private const val SECONDARY = 0xF2FFFFFF.toInt()
 
         fun hasPermission(context: Context): Boolean = Settings.canDrawOverlays(context)
 

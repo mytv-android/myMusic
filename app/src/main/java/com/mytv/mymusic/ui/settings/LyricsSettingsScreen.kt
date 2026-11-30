@@ -3,6 +3,7 @@ package com.mytv.mymusic.ui.settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.FilledTonalIconButton
@@ -42,7 +44,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -69,6 +73,7 @@ import com.mytv.mymusic.data.TvNowPlaying
 import com.mytv.mymusic.data.TvProgressStyle
 import com.mytv.mymusic.lyricon.LyriconSubscriptionState
 import com.mytv.mymusic.overlay.FloatingLyricsService
+import com.mytv.mymusic.overlay.clampFloatingLyricsFontScale
 import com.mytv.mymusic.ui.MusicActions
 import com.mytv.mymusic.ui.MusicUiState
 import com.mytv.mymusic.ui.components.ConnectedToggleGroup
@@ -86,11 +91,13 @@ import com.mytv.mymusic.ui.player.label
 import com.mytv.mymusic.ui.player.polygon
 import com.mytv.mymusic.ui.player.rhythmDebugAvailable
 import com.mytv.mymusic.ui.player.stage.AnimationSheet
+import com.mytv.mymusic.ui.player.stage.ColorPickerSheet
 import com.mytv.mymusic.ui.player.stage.label
 import com.mytv.mymusic.ui.player.stage.modeOf
 import com.mytv.mymusic.ui.player.stage.rememberAnimationDraft
 import com.mytv.mymusic.ui.theme.PlayerTheme
 import com.mytv.mymusic.ui.theme.isTelevision
+import kotlin.math.roundToInt
 
 internal val LyricsBackgroundMode.label: String
     get() = when (this) {
@@ -167,6 +174,8 @@ internal fun LyricsSettingsScreen(
         overlayGranted = FloatingLyricsService.hasPermission(context)
         actions.setFloatingLyricsEnabled(true)
     }
+    /** 桌面歌词取色面板在改哪一行：当前句 / 副行；null 表示面板没开。 */
+    var floatingColorTarget by remember { mutableStateOf<FloatingLyricsColorTarget?>(null) }
     val primaryFontPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) actions.importLyricFont(LYRIC_FONT_PRIMARY, uri)
     }
@@ -190,6 +199,31 @@ internal fun LyricsSettingsScreen(
     }
     val stage = state.lyricStage
     val text = state.lyricText
+    // 桌面歌词取色：复用全屏歌词动画面板那个取色器（HCT 三条轨道 + 十六进制），这里没有舞台、也没有封面可取色
+    floatingColorTarget?.let { target ->
+        val primary = target == FloatingLyricsColorTarget.Text
+        val current = if (primary) state.floatingLyricsStyle.textColor else state.floatingLyricsStyle.secondaryColor
+        ColorPickerSheet(
+            title = if (primary) "当前句颜色" else "副行颜色",
+            subtitle = "桌面歌词 · 改完悬浮窗立刻跟着变",
+            initial = Color(current),
+            background = Color.Transparent,
+            text = Color(current),
+            editingText = true,
+            pairs = false,
+            coverSwatches = emptyList(),
+            recent = emptyList(),
+            stageBeside = false,
+            chromeHint = false,
+            onChange = { picked ->
+                if (primary) actions.setFloatingLyricsColor(textColor = picked.toArgb())
+                else actions.setFloatingLyricsColor(secondaryColor = picked.toArgb())
+            },
+            onAutoText = {},
+            onDone = { floatingColorTarget = null },
+            onCancel = { floatingColorTarget = null },
+        )
+    }
     SettingsPage(SettingsSection.Lyrics, embedded, onBack) {
         item(key = "shapeHead", contentType = "sectionHeader") { SectionLabel("封面形状") }
         item(key = "shapes", contentType = "coverShapes") {
@@ -363,6 +397,35 @@ internal fun LyricsSettingsScreen(
             }
             item(key = "floatingNote", contentType = "note") {
                 SettingsNote("点一下歌词显示按钮，再点歌词返回 myMusic；按钮几秒后自动隐藏。拖动调整位置并自动记住，撤掉系统权限后歌词会隐藏。")
+            }
+            // 颜色和字号只对手机、平板的悬浮窗有意义；电视上这一组整段不显示（上面 !television 里）
+            item(key = "floatingStyle", contentType = "settingRow") {
+                SegmentedGroup {
+                    ListRow(
+                        title = "当前句颜色",
+                        index = 0,
+                        count = 2,
+                        onClick = { floatingColorTarget = FloatingLyricsColorTarget.Text },
+                        icon = Icons.Filled.Palette,
+                        summary = "大字那一行的文字颜色",
+                        trailing = { FloatingColorSwatch(state.floatingLyricsStyle.textColor) },
+                    )
+                    ListRow(
+                        title = "副行颜色",
+                        index = 1,
+                        count = 2,
+                        onClick = { floatingColorTarget = FloatingLyricsColorTarget.Secondary },
+                        icon = Icons.Filled.Palette,
+                        summary = "翻译、下一句或歌手名的文字颜色",
+                        trailing = { FloatingColorSwatch(state.floatingLyricsStyle.secondaryColor) },
+                    )
+                }
+            }
+            item(key = "floatingFont", contentType = "rhythmOffset") {
+                FloatingLyricsFontRow(state.floatingLyricsStyle.fontScale, actions::setFloatingLyricsFontScale)
+            }
+            item(key = "floatingStyleNote", contentType = "note") {
+                SettingsNote("颜色和字号改完悬浮窗立刻跟着变，不用重新打开；字号同时放大两行，比例不变。")
             }
         }
         item(key = "lyriconHead", contentType = "sectionHeader") { SectionLabel("词幕（Lyricon）") }
@@ -597,6 +660,63 @@ internal fun rhythmOffsetLabel(ms: Int): String = when {
     ms > 0 -> "画面晚 $ms 毫秒"
     ms < 0 -> "画面早 ${-ms} 毫秒"
     else -> "不调整"
+}
+
+/** 桌面歌词取色面板在改哪一行。 */
+private enum class FloatingLyricsColorTarget { Text, Secondary }
+
+/** 设置行右边的色块：描一圈边，白色这类浅色在浅色底上也看得见。 */
+@Composable
+private fun FloatingColorSwatch(argb: Int) {
+    Box(
+        Modifier
+            .size(28.dp)
+            .clip(CircleShape)
+            .background(Color(argb))
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
+    )
+}
+
+/**
+ * 桌面歌词字号：0.7–1.8 倍，一次 0.1。和跟拍校准一样用按钮而不是滑块：电视遥控器上一下一格，
+ * 手机上也能点到整档；「默认」回到 1 倍。具体 sp 由悬浮窗自己算，这里只显示百分比。
+ */
+@Composable
+private fun FloatingLyricsFontRow(value: Float, onChange: (Float) -> Unit) {
+    Row(
+        Modifier
+            .widthIn(max = 480.dp)
+            .fillMaxWidth()
+            .clip(segmentShape(0, 1))
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        FilledTonalIconButton(
+            onClick = { onChange(value - FLOATING_LYRICS_FONT_STEP) },
+            modifier = Modifier.tvFocusRing(CircleShape),
+        ) { Icon(Icons.Filled.Remove, contentDescription = "字号小一点") }
+        Text(
+            floatingLyricsFontScaleLabel(value),
+            Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+            style = MaterialTheme.typography.titleMedium,
+            textAlign = TextAlign.Center,
+        )
+        FilledTonalIconButton(
+            onClick = { onChange(value + FLOATING_LYRICS_FONT_STEP) },
+            modifier = Modifier.tvFocusRing(CircleShape),
+        ) { Icon(Icons.Filled.Add, contentDescription = "字号大一点") }
+        TextButton(onClick = { onChange(1f) }, modifier = Modifier.tvFocusRing(RoundedCornerShape(20.dp))) { Text("默认") }
+    }
+}
+
+private const val FLOATING_LYRICS_FONT_STEP = 0.1f
+
+/** 0.7–1.8 倍显示成 70%–180%；正好 1 倍写「默认大小」。夹紧范围和悬浮窗读数用同一个。 */
+internal fun floatingLyricsFontScaleLabel(value: Float): String {
+    val percent = (clampFloatingLyricsFontScale(value) * 100).roundToInt()
+    return if (percent == 100) "默认大小" else "$percent%"
 }
 
 private const val RHYTHM_OFFSET_STEP_MS = 10

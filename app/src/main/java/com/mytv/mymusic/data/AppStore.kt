@@ -113,6 +113,20 @@ data class LyricFontPrefs(
 )
 
 /**
+ * 桌面歌词（悬浮窗）的颜色和字号，设置 › 播放页 › 桌面歌词里改，改完悬浮窗立刻跟着变。
+ *
+ * 颜色存 ARGB（[textColor] 是当前句，[secondaryColor] 是下面的翻译 / 下一句 / 歌手）；字号是倍率，
+ * 乘在悬浮窗原本的 20sp / 13sp 上，夹紧范围见 overlay 包的 FloatingLyricsRules。悬浮窗是原生 View，
+ * 不跟着应用界面的字号设置走，只受这个倍率和系统字体缩放影响。
+ */
+@Serializable
+data class FloatingLyricsStyle(
+    val textColor: Int = 0xFFFFFFFF.toInt(),
+    val secondaryColor: Int = 0xF2FFFFFF.toInt(),
+    val fontScale: Float = 1f,
+)
+
+/**
  * 全屏歌词动画（设置 › 播放页 › 歌词动画，和全屏歌词页右上角 ✦ 打开的面板是同一份）。
  * [pluginSettings] 是“模式 id → { 设置键: 值 }”，只存改过的项，读的时候按模式的设置表合并默认值、夹紧。
  * [pins] 是“歌曲 key → 固定用的模式”。每首歌随机抽到的模式和测到的速度记在另一处（见 SettingsStore.lyricMemory），
@@ -328,6 +342,7 @@ class SettingsStore(private val context: Context) {
     private val lyricsBackgroundKey = stringPreferencesKey("lyrics_background")
     private val notificationLyricsKey = booleanPreferencesKey("notification_lyrics")
     private val floatingLyricsEnabledKey = booleanPreferencesKey("floating_lyrics_enabled")
+    private val floatingLyricsStyleKey = stringPreferencesKey("floating_lyrics_style")
     private val lyriconProviderEnabledKey = booleanPreferencesKey("lyricon_provider_enabled")
     private val lyriconSubscriberEnabledKey = booleanPreferencesKey("lyricon_subscriber_enabled")
     /** Apple Music 匿名歌词走第三方中转（zarz / paxsenix / AMLL）的总开关。 */
@@ -433,6 +448,7 @@ class SettingsStore(private val context: Context) {
             lyricsBackground = values[lyricsBackgroundKey].toLyricsBackgroundMode(),
             notificationLyrics = values[notificationLyricsKey] ?: false,
             floatingLyricsEnabled = values[floatingLyricsEnabledKey] ?: false,
+            floatingLyricsStyle = floatingLyricsStylePrefs(values),
             lyriconProviderEnabled = values[lyriconProviderEnabledKey] ?: true,
             lyriconSubscriberEnabled = values[lyriconSubscriberEnabledKey] ?: false,
             rhythmIntensity = values[rhythmIntensityKey].toRhythmIntensity(),
@@ -529,6 +545,15 @@ class SettingsStore(private val context: Context) {
     suspend fun lyricsBackground(value: LyricsBackgroundMode) = context.dataStore.edit { it[lyricsBackgroundKey] = value.name }
     suspend fun notificationLyrics(value: Boolean) = context.dataStore.edit { it[notificationLyricsKey] = value }
     suspend fun floatingLyricsEnabled(value: Boolean) = context.dataStore.edit { it[floatingLyricsEnabledKey] = value }
+
+    private fun floatingLyricsStylePrefs(values: Preferences) = runCatching {
+        json.decodeFromString<FloatingLyricsStyle>(values[floatingLyricsStyleKey] ?: "")
+    }.getOrDefault(FloatingLyricsStyle())
+
+    /** 桌面歌词的颜色和字号：同一次 edit 里读出当前值再写回，连着改颜色和字号不会互相覆盖。 */
+    suspend fun floatingLyricsStyle(transform: (FloatingLyricsStyle) -> FloatingLyricsStyle) = context.dataStore.edit {
+        it[floatingLyricsStyleKey] = json.encodeToString(transform(floatingLyricsStylePrefs(it)))
+    }
     suspend fun lyriconProviderEnabled(value: Boolean) = context.dataStore.edit { it[lyriconProviderEnabledKey] = value }
     suspend fun lyriconSubscriberEnabled(value: Boolean) = context.dataStore.edit { it[lyriconSubscriberEnabledKey] = value }
     suspend fun rhythmIntensity(value: RhythmIntensity) = context.dataStore.edit { it[rhythmIntensityKey] = value.name }
@@ -1177,6 +1202,7 @@ data class AppSettings(
     val notificationLyrics: Boolean = false,
     /** 系统悬浮窗歌词；默认关，开启前还要取得系统悬浮窗权限。 */
     val floatingLyricsEnabled: Boolean = false,
+    val floatingLyricsStyle: FloatingLyricsStyle = FloatingLyricsStyle(),
     /** 词幕 Provider 默认开；Subscriber 只在用户主动打开后连接。两项都只存在本机。 */
     val lyriconProviderEnabled: Boolean = true,
     val lyriconSubscriberEnabled: Boolean = false,

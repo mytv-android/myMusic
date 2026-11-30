@@ -44,3 +44,18 @@ internal fun clampFloatingLyricsPosition(
     val maxY = (screenHeight - viewHeight).coerceAtLeast(0)
     return FloatingLyricsPosition(x.coerceIn(0, maxX), y.coerceIn(0, maxY))
 }
+
+/**
+ * 桌面歌词字号倍率的取值范围：设置里的滑块、写进设置时的夹紧、悬浮窗读数时都用它，
+ * 所以设置页显示的字号和悬浮窗实际画出来的字号永远一致。
+ */
+val FLOATING_LYRICS_FONT_SCALE_RANGE = 0.7f..1.8f
+
+fun clampFloatingLyricsFontScale(value: Float): Float =
+    value.coerceIn(FLOATING_LYRICS_FONT_SCALE_RANGE.start, FLOATING_LYRICS_FONT_SCALE_RANGE.endInclusive)
+
+/** 当前句的字号（sp）：基准 20sp 乘倍率。 */
+fun floatingLyricsPrimaryTextSize(fontScale: Float): Float = 20f * clampFloatingLyricsFontScale(fontScale)
+
+/** 下面那行（翻译 / 下一句 / 歌手）的字号（sp）：基准 13sp 乘同一个倍率，比例不变。 */
+fun floatingLyricsSecondaryTextSize(fontScale: Float): Float = 13f * clampFloatingLyricsFontScale(fontScale)

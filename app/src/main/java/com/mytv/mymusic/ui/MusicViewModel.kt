@@ -122,6 +122,8 @@ import com.mytv.mymusic.data.metadata.CommunityMetadata
 import com.mytv.mymusic.ui.player.LyricFonts
 import com.mytv.mymusic.ui.player.LYRIC_FONT_PRIMARY
 import com.mytv.mymusic.overlay.FloatingLyricsService
+import com.mytv.mymusic.overlay.clampFloatingLyricsFontScale
+import com.mytv.mymusic.data.FloatingLyricsStyle
 import com.mytv.mymusic.ExternalOpen
 import com.mytv.mymusic.data.local.LocalPlayable
 import com.mytv.mymusic.data.local.forStorage
@@ -289,6 +291,7 @@ data class MusicUiState(
     val lyricsBackground: LyricsBackgroundMode = LyricsBackgroundMode.Ambient,
     val notificationLyrics: Boolean = false,
     val floatingLyricsEnabled: Boolean = false,
+    val floatingLyricsStyle: FloatingLyricsStyle = FloatingLyricsStyle(),
     val lyriconProviderEnabled: Boolean = true,
     val lyriconSubscriberEnabled: Boolean = false,
     /** Apple Music 匿名歌词是否走第三方中转；见 [setThirdPartyLyrics]。 */
@@ -689,6 +692,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             lyricsBackground = settings.lyricsBackground,
             notificationLyrics = settings.notificationLyrics,
             floatingLyricsEnabled = settings.floatingLyricsEnabled,
+            floatingLyricsStyle = settings.floatingLyricsStyle,
             lyriconProviderEnabled = settings.lyriconProviderEnabled,
             lyriconSubscriberEnabled = settings.lyriconSubscriberEnabled,
             thirdPartyLyrics = settings.thirdPartyLyrics,
@@ -6879,6 +6883,24 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             },
         )
     }
+    /**
+     * 桌面歌词的颜色和字号。只写设置：悬浮窗自己盯着设置变（FloatingLyricsService.startObservers），
+     * 开着的时候立刻生效，不用重启服务；关着的时候下次打开就是新样子。
+     */
+    fun setFloatingLyricsColor(textColor: Int? = null, secondaryColor: Int? = null) = viewModelScope.launch {
+        app.settings.floatingLyricsStyle { style ->
+            style.copy(
+                textColor = textColor ?: style.textColor,
+                secondaryColor = secondaryColor ?: style.secondaryColor,
+            )
+        }
+    }
+
+    /** 字号倍率，夹在 [FLOATING_LYRICS_FONT_SCALE_RANGE]：设置页的滑块和服务读数用它，两边永远一致。 */
+    fun setFloatingLyricsFontScale(value: Float) = viewModelScope.launch {
+        app.settings.floatingLyricsStyle { style -> style.copy(fontScale = clampFloatingLyricsFontScale(value)) }
+    }
+
     fun setLyriconProviderEnabled(value: Boolean) = viewModelScope.launch { app.settings.lyriconProviderEnabled(value) }
     fun setLyriconSubscriberEnabled(value: Boolean) = viewModelScope.launch { app.settings.lyriconSubscriberEnabled(value) }
     fun setRhythmIntensity(value: RhythmIntensity) = viewModelScope.launch { app.settings.rhythmIntensity(value) }
