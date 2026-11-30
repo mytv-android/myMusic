@@ -157,6 +157,7 @@ import com.mytv.mymusic.data.ProviderInfo
 import com.mytv.mymusic.data.SavedSong
 import com.mytv.mymusic.data.SearchKind
 import com.mytv.mymusic.data.Song
+import com.mytv.mymusic.data.playlist.FAVORITES_LIST_NAME
 import com.mytv.mymusic.data.playlist.PlaylistSongHit
 import com.mytv.mymusic.recognize.RecognitionPhase
 import com.mytv.mymusic.recognize.RecognitionUiState
@@ -1074,7 +1075,10 @@ private fun LazyListScope.myPlaylistItems(ctx: SearchCtx, rowWidth: Dp, firstFoc
 @Composable
 private fun MyPlaylistSummary(ctx: SearchCtx, modifier: Modifier = Modifier) {
     val hits = ctx.myHits.value
-    val lists = remember(hits) { hits.flatMap { it.lists }.distinct().size }
+    // 「我的收藏」不算歌单：数的是自建和绑定的那些
+    val lists = remember(hits) {
+        hits.flatMap { it.lists }.filter { it != FAVORITES_LIST_NAME }.distinct().size
+    }
     Column(modifier) {
         Text(
             if (ctx.loading.value && hits.isEmpty()) {
@@ -1140,10 +1144,12 @@ private fun MyPlaylistSongRow(
     val window = LocalAppWindow.current
     val playing = ctx.currentKey.value == song.key
     val queue = ctx.myHits.value.map { it.song }
-    val subtitle = listOf(
-        listOf(song.artist, formatDuration(song.duration)).filter { it.isNotBlank() }.joinToString(" · "),
-        hit.lists.joinToString("、"),
-    ).filter { it.isNotBlank() }.joinToString(" · ")
+    // 窄行（手机）不放时长，位置留给歌单名
+    val subtitle = listOfNotNull(
+        song.artist.takeIf { it.isNotBlank() },
+        formatDuration(song.duration).takeIf { it.isNotBlank() && rowWidth >= 420.dp },
+        hit.lists.joinToString("、").takeIf { it.isNotBlank() },
+    ).joinToString(" · ")
     SongRow(
         title = song.name.ifBlank { "未命名歌曲" },
         subtitle = subtitle,

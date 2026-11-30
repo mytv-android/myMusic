@@ -2148,6 +2148,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         playlistSearchJob = viewModelScope.launch {
             val hits = try {
                 withContext(Dispatchers.IO) {
+                    // 一次把全部条目读出来按歌单分组：几百个歌单逐个查会把一次本地搜索拆成几百次查询
+                    val entriesByList = libraryDao.allEntriesOnce().groupBy { it.playlistId }
                     val playlists = libraryDao.playlistsOnce()
                         .filter { it.deletedAt == null }
                         .sortedBy { it.createdAt }
@@ -2155,7 +2157,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                             OwnPlaylist(
                                 id = playlist.id,
                                 name = playlist.name,
-                                songs = libraryDao.entriesOnce(playlist.id)
+                                songs = entriesByList[playlist.id].orEmpty()
                                     .sortedBy { it.position }
                                     .mapNotNull { entry ->
                                         runCatching { json.decodeFromString<Song>(entry.payload) }.getOrNull()

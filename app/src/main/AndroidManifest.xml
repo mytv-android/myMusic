@@ -155,12 +155,13 @@
                 <data android:pathPattern=".*\\.json" />
                 <data android:pathPattern=".*\\.js" />
             </intent-filter>
+            <!-- 分享进来的音频直接起播；歌单文件和 .js 脚本只走上面的「打开方式」——
+                 分享面板里不抢所有文件（带 */* 会让任何分享都列出 myMusic，打开却什么都不做）。 -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="audio/*" />
                 <data android:mimeType="application/ogg" />
-                <data android:mimeType="*/*" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.SEND_MULTIPLE" />

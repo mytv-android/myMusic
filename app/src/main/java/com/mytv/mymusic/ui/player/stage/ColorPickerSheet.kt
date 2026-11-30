@@ -169,8 +169,11 @@ internal fun ColorPickerSheet(
                 Text("等雨里传来一个信号", color = fg.copy(alpha = 0.75f), fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
             }
 
-            PickerLabel("从封面取")
-            SwatchRow(coverSwatches, current) { pick(it) }
+            // 没有封面可取色时（设置页里的桌面歌词颜色）整块藏起来，不留一个空标题
+            if (coverSwatches.isNotEmpty()) {
+                PickerLabel("从封面取")
+                SwatchRow(coverSwatches, current) { pick(it) }
+            }
             if (recent.isNotEmpty()) {
                 PickerLabel("最近用过")
                 SwatchRow(recent, current) { pick(it) }
