@@ -8,6 +8,7 @@ import com.mytv.mymusic.data.lx.LxSourceRecord
 import com.mytv.mymusic.data.lx.LxStorageRoot
 import com.mytv.mymusic.data.lx.MAX_SCRIPT_BYTES
 import com.mytv.mymusic.data.lx.EmptyTvStorage
+import com.mytv.mymusic.data.lx.TvFolderResult
 import com.mytv.mymusic.data.lx.TvStorageProvider
 import com.mytv.mymusic.data.lx.confineToRoots
 import com.mytv.mymusic.data.sync.SyncSetupPhase
@@ -364,6 +365,54 @@ class TvInputPanelServerTest {
             .use { assertEquals(400, it.code) }
     }
 
+    /**
+     * 「读不了」必须分成三种说。以前三种情况都返回 null，面板只能讲一句「电视读不了这个路径」，
+     * 用户不知道该去授权还是该插 U 盘。现在：读不了 → 403 + storage-denied（面板弹授权卡），
+     * 电视上没有 → 400 + storage-missing，路径不被接受 → 400 + storage-outside。
+     */
+    @Test
+    fun tvFolderChannelTellsThePhoneWhichKindOfFailureItWas() {
+        val (base, _) = start(
+            TvInputPanelSnapshot(),
+            TvInputPanelHandlers(),
+            storage = object : TvStorageProvider {
+                override fun needsPermission() = false
+                override fun roots() = listOf(LxStorageRoot("0", "U 盘", "/storage/1234-5678", readable = false))
+                override fun list(path: String) = TvFolderResult.Unreadable
+                override fun resolveScript(path: String): File? = null
+            },
+        )
+        // 读不了的卷要在根列表里点出来，面板才好在行上说原因而不是让用户点进去撞墙
+        post(base, "api/source/roots", "{}").use { response ->
+            assertEquals(200, response.code)
+            val body = response.body.string()
+            assertTrue(body.contains("\"readable\":false"))
+            assertFalse(body.contains("needsPermission\":true"))
+        }
+        post(base, "api/source/folders", Json.encodeToString(PathPayload("/storage/1234-5678"))).use { response ->
+            assertEquals(403, response.code)
+            val body = response.body.string()
+            assertTrue(body.contains("storage-denied"))
+            assertTrue(body.contains("所有文件管理"))
+        }
+
+        val missing = start(
+            TvInputPanelSnapshot(),
+            TvInputPanelHandlers(),
+            storage = object : TvStorageProvider {
+                override fun needsPermission() = false
+                override fun roots() = listOf(LxStorageRoot("0", "内部存储", "/storage/emulated/0"))
+                override fun list(path: String) = TvFolderResult.Missing
+                override fun resolveScript(path: String): File? = null
+            },
+        ).first
+        post(missing, "api/source/folders", Json.encodeToString(PathPayload("/storage/emulated/0/ gone")))
+            .use { response ->
+                assertEquals(400, response.code)
+                assertTrue(response.body.string().contains("storage-missing"))
+            }
+    }
+
     @Test
     fun savedWebDavPasswordCanBeReusedButNeverRead() {        val saved = WebDavAccountInfo(
             "https://nas.local/", "admin", "myMusic/", false, hasPassword = true,
@@ -553,9 +602,13 @@ private class FakeTvStorage(private val root: File) : TvStorageProvider {
 
     override fun roots(): List<LxStorageRoot> = roots
 
-    override fun list(path: String): LxFolderPage? {
-        val dir = if (path.isBlank()) root else confineToRoots(path, roots)?.takeIf { it.isDirectory } ?: return null
-        val children = dir.listFiles() ?: return null
+    override fun list(path: String): TvFolderResult {
+        val dir = if (path.isBlank()) {
+            root
+        } else {
+            confineToRoots(path, roots)?.takeIf { it.isDirectory } ?: return TvFolderResult.Outside
+        }
+        val children = dir.listFiles() ?: return TvFolderResult.Unreadable
         val folders = children.filter { it.isDirectory }
             .map { LxFolderEntry(it.name, it.path, true, 0L) }
             .sortedBy { it.name.lowercase() }
@@ -563,7 +616,9 @@ private class FakeTvStorage(private val root: File) : TvStorageProvider {
             .map { LxFolderEntry(it.name, it.path, false, it.length()) }
             .sortedBy { it.name.lowercase() }
         val atRoot = dir.canonicalPath == root.canonicalPath
-        return LxFolderPage(dir.path, if (atRoot) "" else dir.parent.orEmpty(), folders + scripts)
+        return TvFolderResult.Page(
+            LxFolderPage(dir.path, if (atRoot) "" else dir.parent.orEmpty(), folders + scripts),
+        )
     }
 
     override fun resolveScript(path: String): File? =
@@ -573,6 +628,6 @@ private class FakeTvStorage(private val root: File) : TvStorageProvider {
 private object LockedTvStorage : TvStorageProvider {
     override fun needsPermission(): Boolean = true
     override fun roots(): List<LxStorageRoot> = emptyList()
-    override fun list(path: String): LxFolderPage? = null
+    override fun list(path: String): TvFolderResult = TvFolderResult.Unreadable
     override fun resolveScript(path: String): File? = null
 }

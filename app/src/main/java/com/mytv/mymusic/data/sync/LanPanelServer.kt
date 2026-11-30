@@ -117,13 +117,21 @@ internal abstract class LanPanelServer(
         return textResponse(Response.Status.OK, "text/html; charset=UTF-8", body, html = true, nonce = nonce)
     }
 
-    protected fun errorResponse(status: Response.Status, message: String): Response = jsonResponse(
-        status,
-        buildJsonObject { put("error", message) },
-    ).apply {
-        // 早期拒绝可能尚未读取 POST 请求体，不能让它残留在持久连接里污染下一次请求。
-        addHeader("Connection", "close")
-    }
+    /**
+     * [code] 是给面板看的机器可读原因：同一句人能懂的话，面板要知道该弹授权卡还是该提示
+     * 路径不存在，靠消息文本去猜太脆。
+     */
+    protected fun errorResponse(status: Response.Status, message: String, code: String? = null): Response =
+        jsonResponse(
+            status,
+            buildJsonObject {
+                put("error", message)
+                code?.let { put("code", it) }
+            },
+        ).apply {
+            // 早期拒绝可能尚未读取 POST 请求体，不能让它残留在持久连接里污染下一次请求。
+            addHeader("Connection", "close")
+        }
 
     protected fun jsonResponse(status: Response.Status, body: JsonObject): Response = textResponse(
         status,

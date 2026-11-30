@@ -15,7 +15,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /** 面板上「读电视上的文件夹」：电视侧枚举存储根、列目录、按路径导入脚本。 */
-internal data class LxStorageRoot(val id: String, val label: String, val path: String)
+internal data class LxStorageRoot(
+    val id: String,
+    val label: String,
+    val path: String,
+    /** 电视自己读不读得了这个卷：读不了的卷点进去只会撞墙，面板据此把行置灰并说原因。 */
+    val readable: Boolean = true,
+)
 
 internal data class LxFolderEntry(val name: String, val path: String, val isDirectory: Boolean, val size: Long)
 
@@ -27,6 +33,24 @@ internal data class LxFolderPage(
 )
 
 /**
+ * 列电视目录的结果。失败必须说清是哪种失败——面板只有拿到原因才能告诉用户
+ * 「去电视上授权」还是「这个文件夹电视上没有」。以前三种情况一律返回 null，
+ * 面板只能讲一句「电视读不了这个路径」，用户完全不知道该干什么。
+ */
+internal sealed interface TvFolderResult {
+    data class Page(val value: LxFolderPage) : TvFolderResult
+
+    /** 目录在，但这个进程读不了：多半是电视没给存储权限。 */
+    data object Unreadable : TvFolderResult
+
+    /** 电视上没有这个目录：U 盘拔了、文件夹删了、名字对不上。 */
+    data object Missing : TvFolderResult
+
+    /** 路径被收敛规则挡住：不在任何存储根自身或子孙里。 */
+    data object Outside : TvFolderResult
+}
+
+/**
  * 电视存储的只读视图。网页面板（手机）用它翻电视的文件夹，所以**只列目录、只认 .js**，
  * 不提供读任意文件内容的入口；路径一律先收敛到下面的存储根里，拒绝穿越。
  */
@@ -36,8 +60,8 @@ internal interface TvStorageProvider {
 
     fun roots(): List<LxStorageRoot>
 
-    /** [path] 为空返回存储根列表；返回 null 表示不在存储根下面或读不了。 */
-    fun list(path: String): LxFolderPage?
+    /** [path] 为空返回存储根列表；失败时返回带原因的结果，见 [TvFolderResult]。 */
+    fun list(path: String): TvFolderResult
 
     /** 只接受存储根下面的 .js 文件，否则 null（导入时的最终校验）。 */
     fun resolveScript(path: String): File?
@@ -76,20 +100,34 @@ internal class LxTvStorage(private val context: Context) : TvStorageProvider {
         }
         // 同名卷（两块 U 盘）用目录名区分，否则用户在面板里分不清
         val used = HashSet<String>()
-        return found.entries.mapIndexed { index, (path, _) ->
+        return found.entries.mapIndexed { index, (path, file) ->
             val base = labels[path].orEmpty()
             val label = if (used.add(base)) base else "$base（${File(path).name}）"
-            LxStorageRoot(index.toString(), label, path)
+            LxStorageRoot(index.toString(), label, path, canList(file))
         }
     }
 
-    override fun list(path: String): LxFolderPage? {
+    /**
+     * 这个卷现在列得出来吗。**Android 10 及以前，第三方应用即使有读存储权限，也只能看
+     * 可移动卷里自己的 `Android/data/<包>` 目录**，卷根本身 `listFiles()` 直接返回 null；
+     * Android 11 起则要看有没有「所有文件管理」。两种情况下卷都会出现在枚举里，
+     * 不探一下就会给用户一个点进去必然失败的行。
+     */
+    private fun canList(dir: File): Boolean =
+        dir.canRead() && runCatching { dir.listFiles() }.getOrNull() != null
+
+    override fun list(path: String): TvFolderResult {
         if (path.isBlank()) {
-            return LxFolderPage("", "", roots().map { LxFolderEntry(it.label, it.path, true, 0L) })
+            return TvFolderResult.Page(
+                LxFolderPage("", "", roots().map { LxFolderEntry(it.label, it.path, true, 0L) }),
+            )
         }
-        val dir = confine(path) ?: return null
-        if (!dir.isDirectory) return null
-        val children = runCatching { dir.listFiles() }.getOrNull() ?: return null
+        val dir = confine(path) ?: run {
+            AppLog.w("LxTvStorage", "面板要了存储根以外的路径：$path")
+            return TvFolderResult.Outside
+        }
+        if (!dir.isDirectory) return TvFolderResult.Missing
+        val children = runCatching { dir.listFiles() }.getOrNull() ?: return TvFolderResult.Unreadable
         val folders = ArrayList<LxFolderEntry>()
         val scripts = ArrayList<LxFolderEntry>()
         for (child in children) {
@@ -104,7 +142,9 @@ internal class LxTvStorage(private val context: Context) : TvStorageProvider {
         // 已经在某个存储根上：再上一级就是根列表
         val atRoot = roots().any { it.path == dir.path }
         val parent = if (atRoot) "" else dir.parent.orEmpty()
-        return LxFolderPage(dir.path, parent, folders.take(MAX_DIRS) + scripts.take(MAX_SCRIPTS))
+        return TvFolderResult.Page(
+            LxFolderPage(dir.path, parent, folders.take(MAX_DIRS) + scripts.take(MAX_SCRIPTS)),
+        )
     }
 
     override fun resolveScript(path: String): File? {
@@ -164,7 +204,7 @@ internal fun confineToRoots(path: String, roots: List<LxStorageRoot>): File? {
 internal object EmptyTvStorage : TvStorageProvider {
     override fun needsPermission(): Boolean = false
     override fun roots(): List<LxStorageRoot> = emptyList()
-    override fun list(path: String): LxFolderPage? = null
+    override fun list(path: String): TvFolderResult = TvFolderResult.Outside
     override fun resolveScript(path: String): File? = null
 }
 

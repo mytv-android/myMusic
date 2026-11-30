@@ -96,6 +96,7 @@
       if (!response.ok) {
         const error = new Error(data.error || "电视没有返回有效响应，请重试。");
         error.status = response.status;
+        error.code = data.code || "";
         throw error;
       }
       return data;
@@ -225,6 +226,12 @@
     row.className = "tv-row";
     row.dataset.path = entry.path;
     row.dataset.dir = String(entry.isDirectory === true);
+    // 卷读不了（Android 10 及以前的 U 盘、电视没给「所有文件管理」）：行留在这里说原因，
+    // 但点不动——点进去也只会撞同一堵墙。
+    const readable = entry.readable !== false;
+    row.disabled = !readable;
+    // 读不了的行在 updateButtons 里也要保持点不动，否则忙状态一过又能点了
+    row.dataset.unreadable = readable ? "0" : "1";
     const icon = document.createElement("span");
     icon.className = "tv-row-icon";
     icon.innerHTML = '<svg class="icon"><use href="' + (entry.isDirectory ? "#i-folder" : "#i-code") + '"/></svg>';
@@ -233,17 +240,21 @@
     const name = document.createElement("b");
     name.textContent = entry.name;
     const hint = document.createElement("small");
-    hint.textContent = entry.isDirectory ? "文件夹" : "脚本 · 点这里导入";
+    hint.textContent = !readable
+      ? "电视读不了这个存储，需要在电视上给它存储权限"
+      : (entry.isDirectory ? "文件夹" : "脚本 · 点这里导入");
     text.append(name, hint);
     const value = document.createElement("span");
     value.className = "tv-row-value";
-    value.textContent = entry.isDirectory ? "" : formatSize(entry.size || 0);
+    value.textContent = entry.isDirectory ? (readable ? "" : "读不了") : formatSize(entry.size || 0);
     row.append(icon, text, value);
-    row.addEventListener("click", () => {
-      if (busy || finished || !connected) return;
-      if (entry.isDirectory) loadTvFolders(entry.path);
-      else post("api/source/path", { path: entry.path }, "source", "import", null, 30000);
-    });
+    if (readable) {
+      row.addEventListener("click", () => {
+        if (busy || finished || !connected) return;
+        if (entry.isDirectory) loadTvFolders(entry.path);
+        else post("api/source/path", { path: entry.path }, "source", "import", null, 30000);
+      });
+    }
     return row;
   }
 
@@ -281,7 +292,7 @@
       const data = await tvRequest("api/source/roots", {});
       tvNeedsPermission = data.needsPermission === true;
       tvEntries = tvNeedsPermission ? [] : (data.roots || []).map((root) => ({
-        name: root.label, path: root.path, isDirectory: true, size: 0,
+        name: root.label, path: root.path, isDirectory: true, size: 0, readable: root.readable !== false,
       }));
     } catch (error) {
       tvEntries = [];
@@ -305,6 +316,14 @@
     } catch (error) {
       tvEntries = [];
       if (error.status === 410) { handleError(error, "source"); return; }
+      // 权限问题复用顶上那张授权卡：手机这边做什么都没用，得回电视上给权限
+      if (error.code === "storage-denied") {
+        tvNeedsPermission = true;
+        tvLoading = false;
+        renderTvFolders();
+        updateButtons();
+        return;
+      }
       showResult("source", "error", "读不了这个文件夹", error.message);
     }
     tvLoading = false;
@@ -408,8 +427,8 @@
     $$("input, textarea", panel).forEach((element) => { element.disabled = locked; });
     $$('[data-target], [data-provider], [data-preset], [data-reveal], [data-signer-mode], [data-source-mode], #clear-text, #write-mode, #paste-source, #tv-up, #tv-refresh, #tv-permission-retry', panel)
       .forEach((element) => { element.disabled = locked; });
-    // 电视文件夹的列表项也是按钮：忙的时候别让人再点
-    $$(".tv-row", panel).forEach((row) => { row.disabled = locked; });
+    // 电视文件夹的列表项也是按钮：忙的时候别让人再点；读不了的行本来就点不动
+    $$(".tv-row", panel).forEach((row) => { row.disabled = locked || row.dataset.unreadable === "1"; });
     const fieldBlocked = target === "field" && (!targetAvailable || !targetId);
     $("#send-text").disabled = locked || fieldBlocked || !inputText.value.trim();
     $("#send-enter").disabled = locked || fieldBlocked || !inputText.value.trim() || !supportsEnter;
@@ -593,8 +612,10 @@
 
   $$("[data-provider]", panel).forEach((button) => button.addEventListener("click", () => setProvider(button.dataset.provider)));
   $$("[data-source-mode]", panel).forEach((button) => button.addEventListener("click", () => setSourceMode(button.dataset.sourceMode)));
-  $("#tv-up").addEventListener("click", () => loadTvFolders(tvParent));
-  $("#tv-refresh").addEventListener("click", () => loadTvFolders(tvPath));
+  // 上一级翻到根列表时走 roots：只有这个接口带 readable，走 folders("") 会把
+  // 「这个卷读不读得了」弄丢，U 盘行又会变成能点的
+  $("#tv-up").addEventListener("click", () => (tvParent ? loadTvFolders(tvParent) : loadTvRoots()));
+  $("#tv-refresh").addEventListener("click", () => (tvPath ? loadTvFolders(tvPath) : loadTvRoots()));
   $("#tv-permission-retry").addEventListener("click", () => loadTvRoots());
   $("#source-file").addEventListener("change", onSourceFileChange);
   $$("[data-reveal]", panel).forEach((button) => button.addEventListener("click", () => {
