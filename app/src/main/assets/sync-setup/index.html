@@ -7,9 +7,9 @@
   <meta name="theme-color" content="#0f1513">
   <meta name="referrer" content="no-referrer">
   <title>连接云端同步 · myMusic TV</title>
-  <link rel="stylesheet" href="setup.css">
-  <link rel="stylesheet" href="theme.css">
-  <script src="setup.js" defer></script>
+  <!-- 样式整页内联（setup.css + 电视当前配色由服务端拼进来）：手机侧只有一个请求，
+       之前三个子资源里任何一个连不上，整页就停在只有标题的黑屏，用户既看不到面板也看不到错误 -->
+  <style nonce="__PANEL_NONCE__">__PANEL_CSS__</style>
 </head>
 <body>
   <header class="app-bar">
@@ -148,5 +148,6 @@
   </main>
 
   <footer>此页面由电视临时提供，不经过第三方服务器。离开电视配置页后自动关闭。</footer>
+  <script nonce="__PANEL_NONCE__">__PANEL_JS__</script>
 </body>
 </html>

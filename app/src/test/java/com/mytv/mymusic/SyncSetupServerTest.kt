@@ -66,13 +66,14 @@ class SyncSetupServerTest {
             assertEquals("no-store", response.header("Cache-Control"))
             assertTrue(response.header("Content-Security-Policy").orEmpty().contains("default-src 'self'"))
             val body = response.body.string()
-            assertTrue(body.contains("setup.css"))
-            assertTrue(body.contains("theme.css"))
+            // 页面是单个自包含文档：样式与脚本都内联，配色由服务端拼进来
+            assertTrue(body.contains("body { color: white; }"))
+            assertTrue(body.contains("console.log('setup');"))
+            assertTrue(body.contains("--primary: #123456;"))
+            assertFalse(body.contains("rel=\"stylesheet\""))
+            assertFalse(body.contains("script src="))
+            assertFalse(body.contains("__PANEL_"))
             assertFalse(body.contains("private-account"))
-        }
-        get(base, "theme.css").use { response ->
-            assertEquals(200, response.code)
-            assertTrue(response.body.string().contains("--primary: #123456;"))
         }
         get(base, "api/session").use { response ->
             val body = response.body.string()
@@ -359,7 +360,8 @@ class SyncSetupServerTest {
         sessionMillis: Long = 60_000,
     ): HttpUrl {
         val assets = mapOf(
-            "index.html" to "<html><link href=\"setup.css\"><link href=\"theme.css\"><script src=\"setup.js\"></script></html>",
+            "index.html" to "<html><style nonce=\"__PANEL_NONCE__\">__PANEL_CSS__</style>" +
+                "<body><script nonce=\"__PANEL_NONCE__\">__PANEL_JS__</script></body></html>",
             "setup.css" to "body { color: white; }",
             "setup.js" to "console.log('setup');",
         )

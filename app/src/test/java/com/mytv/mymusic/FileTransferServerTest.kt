@@ -19,6 +19,7 @@ import okhttp3.Response
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
@@ -211,12 +212,14 @@ class FileTransferServerTest {
             val csp = response.header("Content-Security-Policy").orEmpty()
             assertTrue(csp, csp.contains("script-src 'self'"))
             assertTrue(csp, csp.contains("frame-ancestors 'none'"))
-            assertTrue(response.body.string().contains("transfer.js"))
-        }
-        get(base, "theme.css").use { assertTrue(it.body.string().contains("--primary: #123456;")) }
-        get(base, "transfer.js").use { response ->
-            assertEquals(200, response.code)
-            assertTrue(response.header("Content-Type").orEmpty().startsWith("application/javascript"))
+            // 页面是单个自包含文档：样式与脚本都内联，配色由服务端拼进来
+            val body = response.body.string()
+            assertTrue(body, body.contains("console.log('transfer');"))
+            assertTrue(body, body.contains("body { color: white; }"))
+            assertTrue(body, body.contains("--primary: #123456;"))
+            assertFalse(body, body.contains("rel=\"stylesheet\""))
+            assertFalse(body, body.contains("script src="))
+            assertFalse(body, body.contains("__PANEL_"))
         }
         get(base, "api/session").use { response ->
             val session = Json.parseToJsonElement(response.body.string()).jsonObject
@@ -247,7 +250,8 @@ class FileTransferServerTest {
         },
     ): HttpUrl {
         val assets = mapOf(
-            "index.html" to "<html><link href=\"transfer.css\"><link href=\"theme.css\"><script src=\"transfer.js\"></script></html>",
+            "index.html" to "<html><style nonce=\"__PANEL_NONCE__\">__PANEL_CSS__</style>" +
+                "<body><script nonce=\"__PANEL_NONCE__\">__PANEL_JS__</script></body></html>",
             "transfer.css" to "body { color: white; }",
             "transfer.js" to "console.log('transfer');",
         )

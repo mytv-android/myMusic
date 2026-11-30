@@ -353,10 +353,9 @@ internal class SyncSetupServer private constructor(
     }
 
     private fun get(route: String): Response = when (route) {
-        "", "index.html" -> asset("index.html", "text/html; charset=UTF-8", html = true)
-        "setup.css" -> asset("setup.css", "text/css; charset=UTF-8")
-        "setup.js" -> asset("setup.js", "application/javascript; charset=UTF-8")
-        "theme.css" -> textResponse(Response.Status.OK, "text/css; charset=UTF-8", themeCss(snapshot().theme))
+        // 和手机辅助输入面板一样做成单个自包含文档：样式与脚本内联、配色服务端拼进去，
+        // 手机上只有一个请求，某个子资源连不上不会再停在只有标题的黑屏
+        "", "index.html" -> page("index.html", "setup.css", "setup.js", themeCss(snapshot().theme))
         "api/session" -> jsonResponse(
             Response.Status.OK,
             buildJsonObject {

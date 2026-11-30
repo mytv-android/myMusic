@@ -66,10 +66,9 @@ internal class FileTransferServer(
 
     override fun route(http: IHTTPSession, route: String): Response = when (http.method) {
         Method.GET -> when (route) {
-            "", "index.html" -> asset("index.html", "text/html; charset=UTF-8", html = true)
-            "transfer.css" -> asset("transfer.css", "text/css; charset=UTF-8")
-            "transfer.js" -> asset("transfer.js", "application/javascript; charset=UTF-8")
-            "theme.css" -> textResponse(Response.Status.OK, "text/css; charset=UTF-8", themeCss(theme()))
+            // 和另两个局域网面板一样做成单个自包含文档：样式与脚本内联、配色服务端拼进去，
+            // 手机上只有一个请求，某个子资源连不上不会再停在只有标题的黑屏
+            "", "index.html" -> page("index.html", "transfer.css", "transfer.js", themeCss(theme()))
             "api/session" -> jsonResponse(Response.Status.OK, sessionJson())
             "api/status" -> jsonResponse(Response.Status.OK, statusJson())
             "api/download" -> if (mode is TransferMode.Download) download(mode.file) else notFound()
