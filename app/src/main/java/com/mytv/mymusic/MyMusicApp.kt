@@ -67,7 +67,7 @@ class MyMusicApp : Application(), ViewModelStoreOwner, Configuration.Provider {
             com.mytv.mymusic.playback.BilibiliCdnFactory(
                 SubsonicRoutingDataSourceFactory(
                     clients = { subsonic.routingClients() },
-                    fallback = cloud.routing(androidx.media3.datasource.DefaultDataSource.Factory(this)),
+                    fallback = cloud.routing(com.mytv.mymusic.playback.playbackDefaultDataSourceFactory(this)),
                 )
             )
         }

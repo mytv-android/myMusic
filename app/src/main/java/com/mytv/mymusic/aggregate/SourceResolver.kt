@@ -245,7 +245,10 @@ class SourceResolver(
         val qualityId = quality().id
         if (cached != null && cached.quality == qualityId && cached.generation == customGeneration && now - cached.at < URL_TTL_MS) {
             // 汽水这类取流后才知道是试听的源，缓存里带着试听标记：同样受「允许试听」约束
-            if (cached.preview && !policy.allowPreview && !explicit) return Probe.Skipped("仅提供试听")
+            if (cached.preview && !policy.allowPreview && !explicit) {
+                AppLog.d("SourceResolver", "跳过试听《${track.title}》：${source.providerName}（缓存）")
+                return Probe.Skipped("仅提供试听")
+            }
             val cachedSong = if (custom) cached.song ?: source.song else source.song
             val cachedSource = source.copy(song = cachedSong).withQuality(cached.ext, cached.bitrate, cached.extra)
             return Probe.Ready(cachedSource, cached.url, cached.preview, cached.at)
@@ -328,7 +331,10 @@ class SourceResolver(
         }
         // 地址拿到了但只是片段，而设置里不允许试听：当没有可用地址，继续试下一个平台；
         // 缓存里留着这份试听地址，用户打开「允许试听」后可以直接复用
-        if (preview && !policy.allowPreview && !explicit) return Probe.Skipped("仅提供试听")
+        if (preview && !policy.allowPreview && !explicit) {
+            AppLog.d("SourceResolver", "跳过试听《${track.title}》：${source.providerName}")
+            return Probe.Skipped("仅提供试听")
+        }
         if (custom) {
             AppLog.d("SourceResolver", "洛雪取流成功《${track.title}》：${stream?.extra?.get("lx_source").orEmpty()}")
         }

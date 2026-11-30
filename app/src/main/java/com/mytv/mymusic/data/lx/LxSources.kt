@@ -8,7 +8,10 @@ import com.mytv.mymusic.data.sync.LxSyncStore
 import com.mytv.mymusic.data.sync.SyncLxSource
 import com.mytv.mymusic.data.sync.SyncTime
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -27,6 +30,8 @@ import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 object LxSources : LxPlayback {
@@ -110,36 +115,26 @@ object LxSources : LxPlayback {
     override suspend fun resolve(songs: List<Song>, quality: String): LxPlaybackResult? {
         val sourceStore = store ?: return null
         val failures = synchronized(failedLock) { failedScripts.mapValues { it.value.toSet() } }
+        pruneResolveFailures()
         val attempts = orderedLxAttempts(sourceStore.records.value, songs) { songKey, recordId ->
-            failures[songKey]?.contains(recordId) == true
-        }
-        var lastError: Throwable? = null
-        var completed = false
-        // 整轮尝试加总时限：脚本可能一个接一个卡在网络请求上，不能让换源一直等
-        val result = withTimeoutOrNull(RESOLVE_TIMEOUT_MS) {
-            for ((record, song) in attempts) {
-                try {
-                    return@withTimeoutOrNull LxPlaybackResult(song, resolveFrom(record, song, quality).stream)
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (error: Throwable) {
-                    // 当前脚本无法处理这首歌时，先让它尝试其余匹配歌曲，再进入下一个脚本。
-                    lastError = error
-                }
-            }
-            completed = true
-            null
-        }
-        if (result != null) return result
-        if (!completed) {
-            lastFailure = "脚本取流超时"
-            return null
+            failures[songKey]?.contains(recordId) == true || recentlyFailed(songKey, recordId)
         }
         if (attempts.isEmpty()) {
             lastFailure = "没有可尝试的脚本：已启用的脚本都不声明支持这个平台，或这首之前已失败过"
-        } else {
-            lastFailure = "${attempts.first().first.name}：${lastError?.readableMessage().orEmpty().ifBlank { "脚本没有返回播放地址" }}"
+            return null
         }
+        val finished = AtomicBoolean(false)
+        // 整轮尝试加总时限：脚本可能一个接一个卡在网络请求上，不能让换源一直等
+        val result = withTimeoutOrNull(RESOLVE_TIMEOUT_MS) {
+            resolveScripts(attempts, quality).also { finished.set(true) }
+        }
+        if (result != null) return result
+        if (!finished.get()) {
+            lastFailure = "脚本取流超时"
+            return null
+        }
+        val reason = lastResolveError?.readableMessage().orEmpty().ifBlank { "脚本没有返回播放地址" }
+        lastFailure = "${attempts.first().first.name}：$reason"
         return null
     }
 
@@ -147,8 +142,97 @@ object LxSources : LxPlayback {
     @Volatile
     var lastFailure: String = ""
 
+    /** 最近一次单个脚本尝试失败的原因（并发抢跑时只用来拼提示）。 */
+    @Volatile
+    private var lastResolveError: Throwable? = null
+
+    /** (歌曲, 脚本) → 失败时刻：刚超时/失败的组合短时间内不再试，避免预解析每 4 秒重来一遍。 */
+    private val resolveFailures = ConcurrentHashMap<String, Long>()
+
+    private fun failureKey(songKey: String, recordId: String) = "$recordId|$songKey"
+
+    private fun recentlyFailed(songKey: String, recordId: String): Boolean {
+        val at = resolveFailures[failureKey(songKey, recordId)] ?: return false
+        return System.currentTimeMillis() - at < RESOLVE_FAILURE_TTL_MS
+    }
+
+    private fun rememberResolveFailure(songKey: String, recordId: String) {
+        if (resolveFailures.size > 128) pruneResolveFailures()
+        resolveFailures[failureKey(songKey, recordId)] = System.currentTimeMillis()
+    }
+
+    private fun pruneResolveFailures() {
+        val cutoff = System.currentTimeMillis() - RESOLVE_FAILURE_TTL_MS
+        for ((key, at) in resolveFailures) if (at < cutoff) resolveFailures.remove(key, at)
+    }
+
+    /**
+     * 脚本之间并发抢跑：第一个脚本先起跑，超过 [HEDGE_DELAY_MS] 还没结果就把下一个也放出去，
+     * 谁先给出地址用谁。之前的串行写法是一个脚本失败/超时之后才轮到下一个，几个卡住的脚本
+     * 就能把一首歌拖到 30 秒。脚本顺序只作优先级：正常情况下第一个脚本快，行为不变。
+     * 同一个脚本内的多首平台变体仍按顺序试——一个脚本只有一份 JS 运行时。
+     */
+    private suspend fun resolveScripts(
+        attempts: List<Pair<LxSourceRecord, Song>>,
+        quality: String,
+    ): LxPlaybackResult? = coroutineScope {
+        val groups = attempts.groupBy { it.first.id }.values.toList()
+        val winner = CompletableDeferred<LxPlaybackResult?>()
+        val remaining = AtomicInteger(groups.size)
+        val jobs = groups.mapIndexed { index, pairs ->
+            async {
+                try {
+                    if (index > 0) {
+                        withTimeoutOrNull(index.toLong() * HEDGE_DELAY_MS) { winner.await() }
+                        if (winner.isCompleted) return@async
+                    }
+                    firstPlayable(pairs, quality)?.let { winner.complete(it) }
+                } finally {
+                    if (remaining.decrementAndGet() == 0) winner.complete(null)
+                }
+            }
+        }
+        val result = winner.await()
+        if (result != null) jobs.forEach { it.cancel() }
+        result
+    }
+
+    /** 同一个脚本的几首平台变体按顺序试，单次给 [SCRIPT_ATTEMPT_TIMEOUT_MS]，失败就换下一首。 */
+    private suspend fun firstPlayable(
+        pairs: List<Pair<LxSourceRecord, Song>>,
+        quality: String,
+    ): LxPlaybackResult? {
+        for ((record, song) in pairs) {
+            var failure: Throwable? = null
+            val resolved = try {
+                withTimeoutOrNull(SCRIPT_ATTEMPT_TIMEOUT_MS) { resolveFrom(record, song, quality) }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (error: Throwable) {
+                failure = error
+                null
+            }
+            if (resolved != null) return LxPlaybackResult(song, resolved.stream)
+            lastResolveError = failure ?: IllegalStateException("${record.name}：脚本取流超时")
+            rememberResolveFailure(song.key, record.id)
+        }
+        return null
+    }
+
     /** 整轮脚本尝试的总时限：超时让 SourceResolver 继续下一个候选，而不是整首卡住。 */
     private const val RESOLVE_TIMEOUT_MS = 30_000L
+
+    /**
+     * 单个脚本尝试的时限：卡住的脚本不能一直占着这一轮，换下一个并发起跑的。
+     * 脚本自己发网络请求，正常一首要几秒；给到 15 秒再判超时，太短会把本来能成功的脚本也掐掉。
+     */
+    private const val SCRIPT_ATTEMPT_TIMEOUT_MS = 15_000L
+
+    /** 前一个脚本超过这么久还没结果，就并发起跑下一个。 */
+    private const val HEDGE_DELAY_MS = 1_500L
+
+    /** 刚失败的（歌曲, 脚本）组合在这段时间内跳过，预解析重试不用每次重新等超时。 */
+    private const val RESOLVE_FAILURE_TTL_MS = 60_000L
 
     suspend fun importOnline(url: String): LxSourceRecord {
         val normalized = normalizeUrl(url)
