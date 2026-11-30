@@ -403,10 +403,9 @@ internal class TvInputPanelServer private constructor(
     }
 
     private fun get(route: String): Response = when (route) {
-        "", "index.html" -> asset("index.html", "text/html; charset=UTF-8", html = true)
-        "input.css" -> asset("input.css", "text/css; charset=UTF-8")
-        "input.js" -> asset("input.js", "application/javascript; charset=UTF-8")
-        "theme.css" -> textResponse(Response.Status.OK, "text/css; charset=UTF-8", themeCss(snapshot().theme))
+        // 样式和脚本都内联在 index.html 里，电视当前配色由服务端拼进去；不再单独发 input.css /
+        // input.js / theme.css，手机侧少三个可能连不上的请求（issue #61 的黑屏）
+        "", "index.html" -> page("index.html", "input.css", "input.js", themeCss(snapshot().theme))
         "api/session" -> jsonResponse(Response.Status.OK, sessionJson(snapshot()))
         "api/status" -> jsonResponse(Response.Status.OK, statusJson(session.status(), snapshot().target))
         else -> errorResponse(Response.Status.NOT_FOUND, "资源不存在")

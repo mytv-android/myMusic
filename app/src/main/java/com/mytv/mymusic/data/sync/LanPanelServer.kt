@@ -96,6 +96,27 @@ internal abstract class LanPanelServer(
         return textResponse(Response.Status.OK, mime, String(bytes, Charsets.UTF_8), html)
     }
 
+    /**
+     * 把面板页装配成单个自包含文档：CSS、JS 全部内联，主题色由服务端拼在样式末尾（同一
+     * `:root`，后者覆盖默认值），每次请求换一个 nonce 供 CSP 放行这两个内联块。
+     *
+     * 之前 input.css / theme.css / input.js 是三个独立请求：手机浏览器只要有一个连不上
+     * （弱网、电视进了后台把服务关了、扫码器的内置 WebView 只放行第一个请求），整页就停在
+     * 「只有标题的一片黑」——HTML 头已经解析出标题，渲染却挂在没回来的样式上，用户既看不到
+     * 面板也看不到任何错误（issue #61）。合成一个文档后只剩一个请求，首屏不再依赖任何子资源。
+     */
+    protected fun page(htmlName: String, cssName: String, jsName: String, theme: String): Response {
+        val html = assets(htmlName) ?: return errorResponse(Response.Status.NOT_FOUND, "面板资源未打包")
+        val css = assets(cssName)?.let { String(it, Charsets.UTF_8) }.orEmpty()
+        val js = assets(jsName)?.let { String(it, Charsets.UTF_8) }.orEmpty()
+        val nonce = newPanelToken()
+        val body = String(html, Charsets.UTF_8)
+            .replace(CSS_TOKEN, css.trimEnd() + "\n" + theme.trimEnd() + "\n")
+            .replace(JS_TOKEN, js.trim())
+            .replace(NONCE_TOKEN, nonce)
+        return textResponse(Response.Status.OK, "text/html; charset=UTF-8", body, html = true, nonce = nonce)
+    }
+
     protected fun errorResponse(status: Response.Status, message: String): Response = jsonResponse(
         status,
         buildJsonObject { put("error", message) },
@@ -115,10 +136,11 @@ internal abstract class LanPanelServer(
         mime: String,
         body: String,
         html: Boolean = false,
-    ): Response = newFixedLengthResponse(status, mime, body).apply { secure(html) }
+        nonce: String? = null,
+    ): Response = newFixedLengthResponse(status, mime, body).apply { secure(html, nonce) }
 
     /** 统一的安全头；字节响应（下载文件）也要加。 */
-    protected fun Response.secure(html: Boolean = false): Response = apply {
+    protected fun Response.secure(html: Boolean = false, nonce: String? = null): Response = apply {
         addHeader("Cache-Control", "no-store")
         addHeader("Pragma", "no-cache")
         addHeader("Referrer-Policy", "no-referrer")
@@ -126,10 +148,13 @@ internal abstract class LanPanelServer(
         addHeader("Cross-Origin-Resource-Policy", "same-origin")
         addHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
         if (html) {
+            // 面板页的样式和脚本是内联的，靠 nonce 放行；没有 nonce 的老形状（仍是外部文件）走 'self'
+            val inline = nonce?.let { " 'nonce-$it'" }.orEmpty()
             addHeader(
                 "Content-Security-Policy",
-                "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; " +
-                    "connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+                "default-src 'self'; script-src 'self'$inline; style-src 'self'$inline; " +
+                    "img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; " +
+                    "form-action 'self'; frame-ancestors 'none'",
             )
         }
     }
@@ -175,6 +200,11 @@ internal abstract class LanPanelServer(
 
     companion object {
         private val COLOR = Regex("^#[0-9a-fA-F]{6}$")
+
+        /** 面板页里的占位符，服务端装配自包含文档时替换。 */
+        private const val CSS_TOKEN = "__PANEL_CSS__"
+        private const val JS_TOKEN = "__PANEL_JS__"
+        private const val NONCE_TOKEN = "__PANEL_NONCE__"
 
         /** 电视当前配色写成 CSS 变量，网页的颜色全来自它；只有颜色，不带账号或令牌。 */
         fun themeCss(theme: SyncSetupTheme): String {

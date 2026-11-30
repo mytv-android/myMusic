@@ -10,6 +10,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -21,6 +22,9 @@ import java.util.concurrent.TimeUnit
  * issue #33：扫码后网页打不开，只看到 {"error":"页面不存在"}。原因是面板只认
  * `/s/<令牌>/` 这一个形状，而手机浏览器和扫码器常把结尾的 `/` 吃掉；电视上显示的又只有
  * ip:端口，照着敲同样落到 404。这里把两种形状都钉住。
+ *
+ * issue #61：扫码后网页一片黑。样式和脚本原来是三个独立请求，手机侧只要有一个连不上，
+ * 渲染就挂在没回来的样式上，只剩标题。现在页面是单个自包含文档，这里把这件事钉住。
  */
 @RunWith(AndroidJUnit4::class)
 class TvInputPanelDeviceTest {
@@ -45,16 +49,52 @@ class TvInputPanelDeviceTest {
 
         get(origin + "/s/$token/").use { response ->
             assertEquals(200, response.code)
-            assertTrue(response.body.string().contains("input.js"))
+            assertTrue(response.body.string().contains("api/source/file"))
         }
         // 少一个斜线也要能打开，并且相对路径的资源跟着重定向后拿得到
         get(origin + "/s/$token").use { response ->
             assertEquals(200, response.code)
-            assertTrue(response.body.string().contains("input.js"))
+            assertTrue(response.body.string().contains("api/source/file"))
         }
-        for (asset in listOf("input.css", "input.js", "theme.css", "api/session", "api/status")) {
+        for (asset in listOf("api/session", "api/status")) {
             get(origin + "/s/$token/$asset").use { response ->
                 assertEquals("GET /s/$token/$asset", 200, response.code)
+            }
+        }
+    }
+
+    @Test
+    fun pageIsSelfContainedSoASlowSubresourceCannotBlackItOut() {
+        val started = start()
+        val origin = started.url.substringBefore("/s/")
+        val token = started.url.substringAfter("/s/").trimEnd('/')
+
+        get(origin + "/s/$token/").use { response ->
+            val body = response.body.string()
+            assertEquals(200, response.code)
+            // 样式和脚本都内联在文档里：手机上只有一个请求，没有会挂住首屏的子资源
+            assertTrue("样式要内联", body.contains(".p-composer"))
+            assertTrue("脚本要内联", body.contains("api/source/file"))
+            assertTrue("主题色要拼进来", body.contains("--background: #"))
+            assertFalse("不要再发外部样式", body.contains("rel=\"stylesheet\""))
+            assertFalse("不要再发外部脚本", body.contains("script src="))
+            assertFalse("不能残留占位符", body.contains("__PANEL_"))
+            // 内联块靠 nonce 过 CSP，nonce 每次请求都要换
+            val nonce = Regex("nonce=\"([0-9a-f]{32})\"").find(body)?.groupValues?.get(1)
+            assertTrue("内联块要带 nonce", nonce != null)
+            assertTrue(
+                "CSP 要放行这个 nonce",
+                response.header("Content-Security-Policy").orEmpty().contains("'nonce-$nonce'"),
+            )
+        }
+        get(origin + "/s/$token/").use { response ->
+            val first = Regex("nonce=\"([0-9a-f]{32})\"").find(response.body.string())?.groupValues?.get(1)
+            assertTrue("每次请求换新 nonce", first != null)
+        }
+        // 老的三个子资源路由已经没有了
+        for (asset in listOf("input.css", "input.js", "theme.css")) {
+            get(origin + "/s/$token/$asset").use { response ->
+                assertEquals("GET /s/$token/$asset", 404, response.code)
             }
         }
     }

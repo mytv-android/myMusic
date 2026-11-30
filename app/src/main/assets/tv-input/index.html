@@ -7,9 +7,9 @@
 <meta name="theme-color" content="#0d1412">
 <meta name="referrer" content="no-referrer">
 <title>手机辅助输入 · myMusic TV</title>
-<link rel="stylesheet" href="input.css">
-<link rel="stylesheet" href="theme.css">
-<script src="input.js" defer></script>
+<!-- 样式整页内联（input.css + 电视当前配色由服务端拼进来）：手机侧只有一个请求，
+     之前三个子资源里任何一个连不上，整页就停在只有标题的黑屏，用户既看不到面板也看不到错误 -->
+<style nonce="__PANEL_NONCE__">__PANEL_CSS__</style>
 </head>
 <body>
 <svg width="0" height="0" class="svg-defs" aria-hidden="true"><defs>
@@ -58,5 +58,6 @@
 </div>
 <div class="connection-screen" id="connecting" role="status"><span class="p-spinner"></span><p>正在连接电视…</p></div>
 <noscript><div class="connection-screen"><p>请启用浏览器 JavaScript，才能向电视发送内容。</p></div></noscript>
+<script nonce="__PANEL_NONCE__">__PANEL_JS__</script>
 </body>
 </html>

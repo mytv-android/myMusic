@@ -1,5 +1,6 @@
 package com.mytv.mymusic.ui.settings
 
+import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
@@ -71,6 +72,7 @@ import com.mytv.mymusic.ui.components.LocalAppWindow
 import com.mytv.mymusic.ui.components.SectionLabel
 import com.mytv.mymusic.ui.components.SegmentedGroup
 import com.mytv.mymusic.ui.components.tvFocusRing
+import com.mytv.mymusic.ui.library.hasRealActivity
 
 /** 音乐源页只留一个入口，不把整套管理器塞进内置平台列表。 */
 @Composable
@@ -473,30 +475,40 @@ private fun LxImportSheet(
                     Text(if (busy) "下载并验证中…" else "下载并导入", Modifier.padding(start = 8.dp))
                 }
             } else {
+                // 电视上常常没有文件管理器：占位应用也能解析 OPEN_DOCUMENT，launch 不抛异常、只弹一句
+                // 「没有可以执行此操作的应用」（issue #61），所以先查一遍，查不到就把这条收起来，
+                // 只留扫码面板和授权浏览电视存储这两条
+                val canPickFile = remember(context) {
+                    !tv || hasRealActivity(context, Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*"))
+                }
                 // 电视上常常没有文件管理器，本地选择会直接失败；扫码面板是能用的那条路。
                 val phoneChannel = onSendFromPhone != null && tv
                 // 面板翻电视存储要「所有文件管理」；用户可能正在电视设置里开，回前台重新查
                 var storageGranted by remember { mutableStateOf(canBrowseStorage(context)) }
                 LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { storageGranted = canBrowseStorage(context) }
                 val grantRow = tv && !storageGranted
-                val rows = 1 + (if (phoneChannel) 1 else 0) + (if (grantRow) 1 else 0)
+                val rows = (if (canPickFile) 1 else 0) + (if (phoneChannel) 1 else 0) + (if (grantRow) 1 else 0)
+                val phoneIndex = if (canPickFile) 1 else 0
+                val grantIndex = phoneIndex + (if (phoneChannel) 1 else 0)
                 SegmentedGroup {
-                    ListRow(
-                        title = if (busy) "正在读取并验证…" else "选择 .js 脚本",
-                        index = 0,
-                        count = rows,
-                        onClick = if (busy) null else onFile,
-                        icon = Icons.Filled.FileOpen,
-                        summary = "UTF-8 编码 · 最大 2 MB",
-                        showChevron = !busy,
-                        trailing = if (busy) {
-                            { LoadingIndicator(Modifier.size(24.dp)) }
-                        } else null,
-                    )
+                    if (canPickFile) {
+                        ListRow(
+                            title = if (busy) "正在读取并验证…" else "选择 .js 脚本",
+                            index = 0,
+                            count = rows,
+                            onClick = if (busy) null else onFile,
+                            icon = Icons.Filled.FileOpen,
+                            summary = "UTF-8 编码 · 最大 2 MB",
+                            showChevron = !busy,
+                            trailing = if (busy) {
+                                { LoadingIndicator(Modifier.size(24.dp)) }
+                            } else null,
+                        )
+                    }
                     if (phoneChannel) {
                         ListRow(
                             title = "用手机选择脚本文件",
-                            index = 1,
+                            index = phoneIndex,
                             count = rows,
                             onClick = onSendFromPhone,
                             icon = Icons.Filled.PhoneAndroid,
@@ -506,7 +518,7 @@ private fun LxImportSheet(
                     if (grantRow) {
                         ListRow(
                             title = "授权浏览电视存储",
-                            index = if (phoneChannel) 2 else 1,
+                            index = grantIndex,
                             count = rows,
                             onClick = { requestStorageAccess(context) },
                             icon = Icons.Filled.Lock,

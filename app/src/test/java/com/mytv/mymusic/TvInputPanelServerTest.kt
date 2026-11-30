@@ -83,7 +83,8 @@ class TvInputPanelServerTest {
         get(base, "").use { response ->
             assertEquals(200, response.code)
             assertTrue(response.header("Content-Security-Policy").orEmpty().contains("default-src 'self'"))
-            assertTrue(response.body.string().contains("input.js"))
+            // 脚本是内联的，占位符被替换掉
+            assertTrue(response.body.string().contains("console.log('input')"))
         }
         get(base, "api/session").use { response ->
             val body = response.body.string()
@@ -94,6 +95,41 @@ class TvInputPanelServerTest {
         }
         client.newCall(Request.Builder().url(base.resolve("/s/not-this-session/")!!).get().build())
             .execute().use { assertEquals(404, it.code) }
+    }
+
+    /**
+     * issue #61：扫码后网页一片黑。样式和脚本原来是三个独立请求，手机侧只要有一个连不上，
+     * 渲染就挂在没回来的样式上，只剩标题。现在页面必须是单个自包含文档。
+     */
+    @Test
+    fun pageIsSelfContainedWithInlineAssetsAndRotatingNonce() {
+        val (base, _) = start(TvInputPanelSnapshot())
+
+        get(base, "").use { response ->
+            val body = response.body.string()
+            assertEquals(200, response.code)
+            assertTrue("样式要内联", body.contains(".panel{"))
+            assertTrue("脚本要内联", body.contains("console.log('input')"))
+            assertTrue("主题色要拼在样式末尾", body.contains("--background: #0F1513"))
+            assertFalse("不能再引外部样式", body.contains("rel=\"stylesheet\""))
+            assertFalse("不能再引外部脚本", body.contains("script src="))
+            assertFalse("不能残留占位符", body.contains("__PANEL_"))
+            val nonce = Regex("nonce=\"([0-9a-f]{32})\"").find(body)?.groupValues?.get(1)
+            assertTrue("内联块要带 nonce", nonce != null)
+            val csp = response.header("Content-Security-Policy").orEmpty()
+            assertTrue("CSP 要放行这个 nonce", csp.contains("'nonce-$nonce'"))
+            assertTrue("CSP 仍要锁默认源", csp.contains("default-src 'self'"))
+        }
+        // nonce 每次请求都换，且旧三个子资源路由已经没有了
+        get(base, "").use { response ->
+            assertTrue(
+                "每次请求换新 nonce",
+                Regex("nonce=\"([0-9a-f]{32})\"").find(response.body.string()) != null,
+            )
+        }
+        for (asset in listOf("input.css", "input.js", "theme.css")) {
+            get(base, asset).use { assertEquals("GET $asset", 404, it.code) }
+        }
     }
 
     @Test
@@ -415,12 +451,7 @@ class TvInputPanelServerTest {
         val withoutSlash = base.newBuilder().query(null).build().toString().trimEnd('/')
         client.newCall(Request.Builder().url(withoutSlash).get().build()).execute().use { response ->
             assertEquals(200, response.code)
-            assertTrue(response.body.string().contains("input.js"))
-        }
-        // 相对路径的资源跟着重定向后也要拿得到
-        get(base, "input.css").use { response ->
-            assertEquals(200, response.code)
-            assertEquals("body{color:white}", response.body.string())
+            assertTrue(response.body.string().contains("console.log('input')"))
         }
     }
 
@@ -456,8 +487,10 @@ class TvInputPanelServerTest {
         sessionMillis: Long = 60_000,
     ): Pair<HttpUrl, TvInputPanelServer> {
         val assets = mapOf(
-            "index.html" to "<html><link href=\"input.css\"><script src=\"input.js\"></script></html>",
-            "input.css" to "body{color:white}",
+            // 和真实 index.html 同形：样式与脚本是带 nonce 的内联块，占位符由服务端替换
+            "index.html" to "<html><style nonce=\"__PANEL_NONCE__\">__PANEL_CSS__</style>" +
+                "<body><script nonce=\"__PANEL_NONCE__\">__PANEL_JS__</script></body></html>",
+            "input.css" to ".panel{color:white}",
             "input.js" to "console.log('input')",
         )
         val server = TvInputPanelServer(
