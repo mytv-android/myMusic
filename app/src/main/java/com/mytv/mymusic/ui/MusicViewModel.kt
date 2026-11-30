@@ -35,6 +35,9 @@ import com.mytv.mymusic.aggregate.CanonicalTrack
 import com.mytv.mymusic.aggregate.CollectionMatcher
 import com.mytv.mymusic.aggregate.MatchJob
 import com.mytv.mymusic.aggregate.MatchStrictness
+import com.mytv.mymusic.data.playlist.OwnPlaylist
+import com.mytv.mymusic.data.playlist.searchOwnPlaylists
+import com.mytv.mymusic.data.transfer.PlaylistTransfer
 import com.mytv.mymusic.aggregate.PlaybackMode
 import com.mytv.mymusic.aggregate.ProviderSearchState
 import com.mytv.mymusic.aggregate.ProviderStatus
@@ -508,6 +511,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private var aggregateSearchGeneration = 0
     private var collectionSearchJob: Job? = null
     private var collectionSearchGeneration = 0
+    private var playlistSearchJob: Job? = null
+    private var playlistSearchGeneration = 0
     private var chartsGeneration = 0
     private var playlistsGeneration = 0
     private var categoryGeneration = 0
@@ -1968,6 +1973,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 collectionStatus = SearchStatus.Idle,
                 error = "",
                 hasMore = false,
+                myPlaylistHits = emptyList(),
             )
         }
         viewModelScope.launch { app.settings.addSearchHistory(text) }
@@ -1989,6 +1995,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     fun clearSearch() {
         aggregateSearchJob?.cancel()
         collectionSearchJob?.cancel()
+        playlistSearchJob?.cancel()
         _search.value = SearchUiState()
     }
 
@@ -2123,7 +2130,55 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         when (current.kind) {
             SearchKind.Song -> searchAggregated(query, force, page)
             SearchKind.Album, SearchKind.Playlist, SearchKind.Artist -> searchCollections(current.kind, query)
+            SearchKind.MyPlaylists -> searchMyPlaylists(query)
             SearchKind.Link -> openLink(query)
+        }
+    }
+
+    /**
+     * 全歌单找歌：本地自建歌单、绑定的平台歌单（内容已缓存在本机）和我的收藏的并集，纯本地、不联网。
+     * 歌单多的时候（几百个、上万首）读库和反序列化都在 IO 上做，期间界面显示加载。
+     */
+    private fun searchMyPlaylists(query: String) {
+        playlistSearchJob?.cancel()
+        val generation = ++playlistSearchGeneration
+        _search.update {
+            it.copy(loading = true, error = "", myPlaylistHits = emptyList(), page = 1)
+        }
+        playlistSearchJob = viewModelScope.launch {
+            val hits = try {
+                withContext(Dispatchers.IO) {
+                    val playlists = libraryDao.playlistsOnce()
+                        .filter { it.deletedAt == null }
+                        .sortedBy { it.createdAt }
+                        .map { playlist ->
+                            OwnPlaylist(
+                                id = playlist.id,
+                                name = playlist.name,
+                                songs = libraryDao.entriesOnce(playlist.id)
+                                    .sortedBy { it.position }
+                                    .mapNotNull { entry ->
+                                        runCatching { json.decodeFromString<Song>(entry.payload) }.getOrNull()
+                                    },
+                            )
+                        }
+                    val favorites = app.database.dao().songsOnce(PlaylistTransfer.FAVORITE_BUCKET)
+                        .mapNotNull { saved ->
+                            runCatching { json.decodeFromString<Song>(saved.payload) }.getOrNull()
+                        }
+                    searchOwnPlaylists(playlists, favorites, query)
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                AppLog.w("Search", "全歌单找歌失败：${error.message}")
+                if (generation == playlistSearchGeneration) {
+                    _search.update { it.copy(loading = false, error = "读取本机歌单失败：${error.message.orEmpty()}") }
+                }
+                return@launch
+            }
+            if (generation != playlistSearchGeneration) return@launch
+            _search.update { it.copy(loading = false, myPlaylistHits = hits) }
         }
     }
 

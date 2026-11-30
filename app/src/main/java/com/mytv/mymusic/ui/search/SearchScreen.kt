@@ -157,6 +157,7 @@ import com.mytv.mymusic.data.ProviderInfo
 import com.mytv.mymusic.data.SavedSong
 import com.mytv.mymusic.data.SearchKind
 import com.mytv.mymusic.data.Song
+import com.mytv.mymusic.data.playlist.PlaylistSongHit
 import com.mytv.mymusic.recognize.RecognitionPhase
 import com.mytv.mymusic.recognize.RecognitionUiState
 import com.mytv.mymusic.ui.Cover
@@ -185,6 +186,7 @@ import com.mytv.mymusic.ui.components.PlayPauseButton
 import com.mytv.mymusic.ui.components.SectionLabel
 import com.mytv.mymusic.ui.components.ProviderIcon
 import com.mytv.mymusic.ui.components.SegmentGap
+import com.mytv.mymusic.ui.formatDuration
 import com.mytv.mymusic.ui.components.SelectionBar
 import com.mytv.mymusic.ui.components.SelectionPredictiveBack
 import com.mytv.mymusic.ui.components.SelectionState
@@ -204,7 +206,7 @@ import kotlinx.coroutines.launch
 import kotlin.coroutines.cancellation.CancellationException
 
 private val FailedStatuses = setOf(ProviderStatus.Timeout, ProviderStatus.Error, ProviderStatus.Skipped)
-private val SearchKinds = listOf(SearchKind.Song, SearchKind.Playlist, SearchKind.Album, SearchKind.Artist)
+private val SearchKinds = listOf(SearchKind.Song, SearchKind.Playlist, SearchKind.Album, SearchKind.Artist, SearchKind.MyPlaylists)
 private val UrlPattern = Regex("""https?://\S+""", RegexOption.IGNORE_CASE)
 private val TwoPaneLeft = 320.dp
 private val TvLeft = 300.dp
@@ -227,6 +229,7 @@ private class SearchCtx(
     val appLoading: State<Boolean>,
     val hasMore: State<Boolean>,
     val error: State<String>,
+    val myHits: State<List<PlaylistSongHit>>,
     val history: State<List<String>>,
     val providers: State<List<ProviderInfo>>,
     val aggregation: State<AggregationSettings>,
@@ -234,6 +237,7 @@ private class SearchCtx(
     val playing: State<Boolean>,
     val currentTrackId: State<String?>,
     val favoriteKeys: State<Set<String>>,
+    val currentKey: State<String?>,
     val playlists: State<List<LocalPlaylistSummary>>,
     val actions: MusicActions,
     val openSettings: () -> Unit,
@@ -281,6 +285,7 @@ private fun buildSearchCtx(
     appLoading = derivedStateOf { appState.value.loading },
     hasMore = derivedStateOf { searchState.value.hasMore },
     error = derivedStateOf { searchState.value.error },
+    myHits = derivedStateOf { searchState.value.myPlaylistHits },
     history = derivedStateOf { appState.value.searchHistory },
     providers = derivedStateOf { appState.value.providers },
     aggregation = derivedStateOf { appState.value.aggregation },
@@ -288,6 +293,7 @@ private fun buildSearchCtx(
     playing = derivedStateOf { appState.value.playing },
     currentTrackId = derivedStateOf { appState.value.currentTrack?.id },
     favoriteKeys = derivedStateOf { favoritesState.value.mapTo(HashSet()) { it.key } },
+    currentKey = derivedStateOf { appState.value.current?.key },
     playlists = derivedStateOf { playlistsState.value },
     actions = actions,
     openSettings = openSettings,
@@ -576,6 +582,7 @@ private fun TouchSearch(
             when {
                 showHome && !docked -> HomePage(ctx, narrow)
                 ctx.kind.value == SearchKind.Song && twoPane -> SongResultsTwoPane(ctx, listWidth - TwoPaneLeft - 24.dp)
+                ctx.kind.value == SearchKind.MyPlaylists -> MyPlaylistResults(ctx, listWidth)
                 else -> ResultsList(ctx, listWidth)
             }
             if (docked) {
@@ -1010,6 +1017,189 @@ private fun ResultsList(ctx: SearchCtx, rowWidth: Dp) {
             }
         } else {
             collectionItems(ctx)
+        }
+    }
+}
+
+/**
+ * 全歌单找歌的结果：本地自建歌单、绑定的平台歌单和收藏的并集，一首歌一行，副行写它在哪几个歌单里。
+ * 不联网，所以没有分页、也没有平台状态；整份结果就是队列，点哪首从哪首放起。
+ */
+@Composable
+private fun MyPlaylistResults(ctx: SearchCtx, rowWidth: Dp) {
+    val window = LocalAppWindow.current
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = window.gutter,
+            end = window.gutter,
+            top = 4.dp,
+            bottom = LocalOverlayPadding.current.calculateBottomPadding() + 24.dp,
+        ),
+    ) {
+        item("summary", contentType = "summary") { MyPlaylistSummary(ctx, Modifier.padding(bottom = 8.dp)) }
+        myPlaylistItems(ctx, rowWidth)
+    }
+}
+
+private fun LazyListScope.myPlaylistItems(ctx: SearchCtx, rowWidth: Dp, firstFocus: FocusRequester? = null) {
+    val hits = ctx.myHits.value
+    if (ctx.loading.value && hits.isEmpty()) {
+        item("skeleton", contentType = "skeleton") { LoadingSkeleton(withBest = false) }
+        return
+    }
+    if (hits.isEmpty()) {
+        item("empty", contentType = "empty") { MyPlaylistEmptyState(ctx) }
+        return
+    }
+    itemsIndexed(
+        hits,
+        key = { _, hit -> hit.song.key },
+        contentType = { _, _ -> "song" },
+    ) { index, hit ->
+        MyPlaylistSongRow(
+            ctx,
+            hit,
+            index,
+            hits.size,
+            rowWidth,
+            Modifier
+                .padding(top = if (index == 0) 0.dp else SegmentGap)
+                .then(if (index == 0 && firstFocus != null) Modifier.focusRequester(firstFocus) else Modifier),
+        )
+    }
+}
+
+/** 「在自己的歌单里找到 N 首」加一句说明；没有结果时这句也留着，空状态块接在后面。 */
+@Composable
+private fun MyPlaylistSummary(ctx: SearchCtx, modifier: Modifier = Modifier) {
+    val hits = ctx.myHits.value
+    val lists = remember(hits) { hits.flatMap { it.lists }.distinct().size }
+    Column(modifier) {
+        Text(
+            if (ctx.loading.value && hits.isEmpty()) {
+                "正在本机歌单里找“${ctx.submittedQuery.value}”…"
+            } else {
+                "在自己的歌单里找到 ${hits.size} 首"
+            },
+            style = MaterialTheme.typography.titleMedium,
+        )
+        Text(
+            "只在本地歌单、绑定歌单和收藏里找，不联网；点哪首就从哪首放起。",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (lists > 0) {
+            Text(
+                "覆盖 $lists 个歌单",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/** 空 / 读失败。和全网搜索的空状态区分开：给的操作是「换回全网搜索」。 */
+@Composable
+private fun MyPlaylistEmptyState(ctx: SearchCtx) {
+    val error = ctx.error.value
+    if (error.isNotBlank()) {
+        StateBlock(
+            icon = Icons.Filled.CloudOff,
+            title = "没能读取本机歌单",
+            message = error,
+            error = true,
+            primary = "重试" to { ctx.actions.submitSearch(ctx.submittedQuery.value) },
+            secondary = null,
+            focus = null,
+        )
+        return
+    }
+    StateBlock(
+        icon = Icons.Filled.SearchOff,
+        title = "歌单里没有这首歌",
+        message = "在自己的歌单和收藏里没找到匹配的歌曲。试试歌名加歌手，或者换成全网搜索。",
+        error = false,
+        primary = "换回全网搜索" to { ctx.actions.setSearchKind(SearchKind.Song) },
+        secondary = null,
+        focus = null,
+    )
+}
+
+/** 一行结果：歌名 + 歌手 + 时长，副行是它所在的歌单；左右滑照常用收藏、下载、加歌单、下一首。 */
+@Composable
+private fun MyPlaylistSongRow(
+    ctx: SearchCtx,
+    hit: PlaylistSongHit,
+    index: Int,
+    count: Int,
+    rowWidth: Dp,
+    modifier: Modifier = Modifier,
+) {
+    val song = hit.song
+    val window = LocalAppWindow.current
+    val playing = ctx.currentKey.value == song.key
+    val queue = ctx.myHits.value.map { it.song }
+    val subtitle = listOf(
+        listOf(song.artist, formatDuration(song.duration)).filter { it.isNotBlank() }.joinToString(" · "),
+        hit.lists.joinToString("、"),
+    ).filter { it.isNotBlank() }.joinToString(" · ")
+    SongRow(
+        title = song.name.ifBlank { "未命名歌曲" },
+        subtitle = subtitle,
+        cover = song.cover,
+        index = index,
+        count = count,
+        onClick = { ctx.actions.play(song, queue) },
+        playing = playing,
+        onMore = null,
+        modifier = modifier,
+        swipe = rememberRowSwipe(
+            song = song,
+            queue = queue,
+            favoriteKeys = listOf(song.key),
+        ),
+        hoverReplacesTrailing = !window.isTablet,
+    )
+}
+
+/** 电视全歌单找歌：左栏搜索词和统计，右栏结果；默认焦点在第一条结果。 */
+@Composable
+private fun TvMyPlaylistResults(ctx: SearchCtx, onEdit: (Boolean) -> Unit, rowWidth: Dp) {
+    val hits = ctx.myHits.value
+    val submittedQuery = ctx.submittedQuery.value
+    val target = remember { FocusRequester() }
+    var focusedQuery by rememberSaveable { mutableStateOf("") }
+    val ready = hits.isNotEmpty() || !ctx.loading.value
+    LaunchedEffect(submittedQuery, ready) {
+        // 重新搜索会先清空结果，焦点跟着没了，加载完要重新给
+        if (!ready) focusedQuery = ""
+        if (ready && focusedQuery != submittedQuery) {
+            withFrameNanos { }
+            runCatching { target.requestFocus() }
+            focusedQuery = submittedQuery
+        }
+    }
+    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(32.dp)) {
+        Column(
+            Modifier
+                .width(TvLeft)
+                .fillMaxHeight()
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 48.dp),
+        ) {
+            TvQueryBar(submittedQuery, onClick = { onEdit(true) }, modifier = Modifier.fillMaxWidth())
+            Spacer(Modifier.height(16.dp))
+            MyPlaylistSummary(ctx)
+        }
+        LazyColumn(
+            Modifier.weight(1f).fillMaxHeight(),
+            contentPadding = PaddingValues(top = 4.dp, bottom = 48.dp, start = 4.dp, end = 4.dp),
+        ) {
+            item("kinds", contentType = "kinds") {
+                KindToggle(ctx, Modifier.widthIn(max = 420.dp).fillMaxWidth().padding(bottom = 12.dp))
+            }
+            myPlaylistItems(ctx, rowWidth, firstFocus = target)
         }
     }
 }
@@ -2042,6 +2232,7 @@ private fun TvSearch(ctx: SearchCtx, showHome: Boolean, onEdit: (Boolean) -> Uni
         when {
             showHome -> TvSearchHome(ctx)
             ctx.kind.value == SearchKind.Song -> TvSongResults(ctx, onEdit, rowWidth = maxWidth - TvLeft - 32.dp)
+            ctx.kind.value == SearchKind.MyPlaylists -> TvMyPlaylistResults(ctx, onEdit, rowWidth = maxWidth - TvLeft - 32.dp)
             else -> TvCollectionResults(ctx, onEdit)
         }
     }

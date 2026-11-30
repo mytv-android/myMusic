@@ -140,4 +140,12 @@ data class QRCheckResult(
 )
 
 enum class RepeatMode { Off, All, One }
-enum class SearchKind(val label: String) { Song("单曲"), Playlist("歌单"), Album("专辑"), Artist("歌手"), Link("链接") }
+enum class SearchKind(val label: String) {
+    Song("单曲"),
+    Playlist("歌单"),
+    Album("专辑"),
+    Artist("歌手"),
+    /** 全歌单找歌：只在自己歌单（自建 + 绑定 + 收藏）的并集里找，不联网。 */
+    MyPlaylists("我的歌单"),
+    Link("链接"),
+}

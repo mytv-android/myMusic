@@ -99,4 +99,21 @@ class FloatingLyricsRulesTest {
             clampFloatingLyricsPosition(500, 500, 1200, 2000, 1080, 1920),
         )
     }
+
+    @Test
+    fun fontScaleIsClampedToTheRangeTheSettingsSliderUses() {
+        assertEquals(0.7f, clampFloatingLyricsFontScale(0.1f), 0.001f)
+        assertEquals(1f, clampFloatingLyricsFontScale(1f), 0.001f)
+        assertEquals(1.8f, clampFloatingLyricsFontScale(9f), 0.001f)
+        // 夹紧后的值落在滑块范围里：设置页显示的字号和悬浮窗画出来的字号永远一致
+        assertTrue(clampFloatingLyricsFontScale(1.35f) in FLOATING_LYRICS_FONT_SCALE_RANGE)
+    }
+
+    @Test
+    fun bothLinesScaleTogetherAndKeepTheirRatio() {
+        assertEquals(20f, floatingLyricsPrimaryTextSize(1f), 0.001f)
+        assertEquals(13f, floatingLyricsSecondaryTextSize(1f), 0.001f)
+        assertEquals(28f, floatingLyricsPrimaryTextSize(1.4f), 0.001f)
+        assertEquals(18.2f, floatingLyricsSecondaryTextSize(1.4f), 0.001f)
+    }
 }
