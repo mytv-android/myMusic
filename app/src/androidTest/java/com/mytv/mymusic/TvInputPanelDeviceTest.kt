@@ -1,5 +1,11 @@
 package com.mytv.mymusic
 
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.webkit.WebChromeClient
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.mytv.mymusic.data.sync.LanPanelStarted
@@ -14,7 +20,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * 在设备上跑「手机扫码后打开面板」的 HTTP 契约，用真实 NanoHTTPD 和真实打包资产。
@@ -96,6 +104,62 @@ class TvInputPanelDeviceTest {
             get(origin + "/s/$token/$asset").use { response ->
                 assertEquals("GET /s/$token/$asset", 404, response.code)
             }
+        }
+    }
+
+    @Test
+    fun globalPanelStaysVisibleAfterSessionLoads() {
+        // 回归：全局选择器会先命中带 data-target="field" 的面板根节点，把整页 hidden。
+        val started = start()
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val handler = Handler(Looper.getMainLooper())
+        val done = CountDownLatch(1)
+        val result = AtomicReference<String>()
+        lateinit var webView: WebView
+
+        instrumentation.runOnMainSync {
+            webView = WebView(context).apply {
+                settings.javaScriptEnabled = true
+                webChromeClient = WebChromeClient()
+                webViewClient = object : WebViewClient() {
+                    override fun onPageFinished(view: WebView, url: String) {
+                        val deadline = SystemClock.elapsedRealtime() + 10_000
+                        val checkConnected = object : Runnable {
+                            override fun run() {
+                                view.evaluateJavascript("document.getElementById('connecting').hidden") { hidden ->
+                                    if (hidden == "true") {
+                                        view.evaluateJavascript(
+                                            "({hidden:document.getElementById('panel').hidden," +
+                                                "display:getComputedStyle(document.getElementById('panel')).display})",
+                                        ) { value ->
+                                            result.set(value)
+                                            done.countDown()
+                                        }
+                                    } else if (SystemClock.elapsedRealtime() < deadline) {
+                                        handler.postDelayed(this, 100)
+                                    } else {
+                                        result.set("timeout")
+                                        done.countDown()
+                                    }
+                                }
+                            }
+                        }
+                        handler.post(checkConnected)
+                    }
+                }
+                loadUrl(started.url)
+            }
+        }
+
+        try {
+            assertTrue("面板初始化超时", done.await(15, TimeUnit.SECONDS))
+            val state = result.get().orEmpty()
+            assertTrue("全局面板不能被 target 选择器隐藏：$state", state.contains("\"hidden\":false"))
+            assertTrue("全局面板应恢复为 block：$state", state.contains("\"display\":\"block\""))
+        } finally {
+            handler.removeCallbacksAndMessages(null)
+            instrumentation.runOnMainSync { webView.destroy() }
         }
     }
 

@@ -706,8 +706,8 @@
       expiresAt = session.expiresAt || 0;
       allowSearch = session.allowSearch !== false;
       allowSettings = session.allowSettings !== false;
-      $("[data-target=search]").hidden = !allowSearch;
-      $(".p-settings").hidden = !allowSettings;
+      $(".p-chip[data-target=search]", panel).hidden = !allowSearch;
+      $(".p-settings", panel).hidden = !allowSettings;
       setProvider(session.provider || "gist");
       setSourceMode("online");
       if (session.webdav) {
@@ -727,7 +727,8 @@
         targetLabel = session.target.label || "电视输入框";
         supportsEnter = session.target.supportsEnter !== false;
       }
-      $("[data-target=field]").hidden = !targetId;
+      // 面板根节点也带 data-target="field"，这里必须限定到按钮，否则会把整页隐藏。
+      $(".p-chip[data-target=field]", panel).hidden = !targetId;
       selectTarget(targetId ? "field" : "search");
       connected = true;
       connecting.hidden = true;
