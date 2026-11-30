@@ -1,5 +1,7 @@
 package com.mytv.mymusic.ui.settings
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -45,6 +47,8 @@ import com.mytv.mymusic.MyMusicApp
 import com.mytv.mymusic.data.cloud.CloudProvider
 import com.mytv.mymusic.data.lx.LxSources
 import com.mytv.mymusic.data.lx.LxTvStorage
+import com.mytv.mymusic.data.lx.openAppDetailsForStorage
+import com.mytv.mymusic.data.lx.requestStorageAccess
 import com.mytv.mymusic.data.lx.storageErrorMessage
 import com.mytv.mymusic.data.sync.SyncSetupPhase
 import com.mytv.mymusic.data.sync.SyncSetupSubmission
@@ -161,6 +165,27 @@ internal fun TvInputPanelScreen(app: AppNav, onBack: () -> Unit, embedded: Boole
     }
     val session = rememberTvInputPanelSession(generation, snapshot, handlers, serverRef)
     val status = rememberTvInputStatus(session)
+    // 手机面板的「电视文件夹」渠道要读电视存储。**主动把权限要过来**，别等用户在手机上
+    // 翻到 U 盘撞了墙、再把一句「去电视上授权」推给他：Android 10 及以前弹系统对话框，
+    // Android 11 以上 requestStorageAccess 直接送到本应用的「所有文件管理」开关页。
+    // 只在这一屏进现场问一次，拒绝不反复弹（LaunchedEffect 的 key 不变就不会再跑）。
+    val uiContext = LocalContext.current
+    var storageDialogSeen by rememberSaveable { mutableStateOf(false) }
+    val runtimeStorage = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        // 对话框回来过一次以后再拒绝，系统就不会再弹了（勾了「不再询问」）：
+        // 这时候才送他去本应用的详情页，别让面板上只剩一句「去电视上授权」
+        if (!granted && storageDialogSeen) openAppDetailsForStorage(uiContext)
+        storageDialogSeen = true
+    }
+    LaunchedEffect(Unit) {
+        if (storage.needsPermission()) {
+            if (!requestStorageAccess(uiContext)) {
+                runtimeStorage.launch(android.Manifest.permission.READ_EXTERNAL_STORAGE)
+            }
+        }
+    }
+    // 用户从权限设置页回来时不用在这里刷新：服务端每次请求都现场问一次
+    // storage.needsPermission()，面板上的提示自然就对了
     SettingsPage(SettingsSection.InputPanel, embedded, onBack) {
         item(key = "inputPanel", contentType = "inputPanel") {
             TvInputPanelBody(

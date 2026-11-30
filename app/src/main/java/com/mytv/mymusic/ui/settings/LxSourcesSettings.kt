@@ -40,6 +40,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -62,6 +63,7 @@ import com.mytv.mymusic.data.lx.LxSourceRecord
 import com.mytv.mymusic.data.lx.LxSources
 import com.mytv.mymusic.data.lx.MAX_LX_SOURCES
 import com.mytv.mymusic.data.lx.canBrowseStorage
+import com.mytv.mymusic.data.lx.openAppDetailsForStorage
 import com.mytv.mymusic.data.lx.requestStorageAccess
 import com.mytv.mymusic.ui.MusicUiState
 import com.mytv.mymusic.ui.components.AdaptiveSheet
@@ -486,6 +488,24 @@ private fun LxImportSheet(
                 // 面板翻电视存储要「所有文件管理」；用户可能正在电视设置里开，回前台重新查
                 var storageGranted by remember { mutableStateOf(canBrowseStorage(context)) }
                 LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { storageGranted = canBrowseStorage(context) }
+                // 主动要权限，别摆一行让用户自己找、自己点：Android 10 及以前弹系统对话框，
+                // Android 11 以上 requestStorageAccess 直接把他送到本应用的「所有文件管理」开关页
+                var storageDialogSeen by rememberSaveable { mutableStateOf(false) }
+                val runtimeStorage = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+                    // 对话框回来过一次以后再拒绝，系统就不会再弹了（勾了「不再询问」）：
+                    // 这时候才送他去本应用的详情页自己开，别让那一行变成点了没反应
+                    if (!granted && storageDialogSeen) openAppDetailsForStorage(context)
+                    storageDialogSeen = true
+                }
+                val askStorage = {
+                    if (!requestStorageAccess(context)) {
+                        runtimeStorage.launch(android.Manifest.permission.READ_EXTERNAL_STORAGE)
+                    }
+                }
+                // 切到「本地文件」就是要用这几条渠道，这时候把权限要过来最自然
+                LaunchedEffect(mode, tv, storageGranted) {
+                    if (mode == "local" && tv && !storageGranted) askStorage()
+                }
                 val grantRow = tv && !storageGranted
                 val rows = (if (canPickFile) 1 else 0) + (if (phoneChannel) 1 else 0) + (if (grantRow) 1 else 0)
                 val phoneIndex = if (canPickFile) 1 else 0
@@ -517,12 +537,12 @@ private fun LxImportSheet(
                     }
                     if (grantRow) {
                         ListRow(
-                            title = "授权浏览电视存储",
+                            title = "再要一次浏览电视存储的权限",
                             index = grantIndex,
                             count = rows,
-                            onClick = { requestStorageAccess(context) },
+                            onClick = askStorage,
                             icon = Icons.Filled.Lock,
-                            summary = "翻电视文件夹需要系统设置里的「所有文件管理」权限",
+                            summary = "刚才没授的话点这里：10 及以前弹系统对话框，11 以上打开本应用的「所有文件管理」开关",
                         )
                     }
                 }

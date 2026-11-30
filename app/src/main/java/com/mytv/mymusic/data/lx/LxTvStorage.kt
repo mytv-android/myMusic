@@ -229,28 +229,49 @@ internal fun canBrowseStorage(context: Context): Boolean =
             PackageManager.PERMISSION_GRANTED
     }
 
-/** 电视上要点的那个权限开关；返回 false 表示这台设备连设置页都没有，只能靠手机上传。 */
+/**
+ * 主动要「浏览电视存储」的权限，**别让用户自己去系统设置里一层层翻**。
+ *
+ * Android 11 以上：「所有文件管理」是特殊权限，系统**不给你运行时对话框**，只能开设置页——
+ * 但可以直接跳到**本应用**那一页并带着开关，用户点一下就完。返回 true 表示已经送到那一页。
+ *
+ * Android 10 及以前：读存储是普通运行时权限，**有系统对话框，根本不用离开应用**。
+ * 这种情况返回 false，调用方改用 `ActivityResultContracts.RequestPermission` 弹对话框。
+ * （以前这里一律跳应用详情页，让用户自己找「权限 → 存储」，正是要避免的。）
+ */
 internal fun requestStorageAccess(context: Context): Boolean {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        val packageUri = Uri.fromParts("package", context.packageName, null)
-        val attempts = listOf(
-            Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, packageUri),
-            Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION),
-            Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION),
-        )
-        for (intent in attempts) {
-            if (runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess) {
-                return true
-            }
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
+    val packageUri = Uri.fromParts("package", context.packageName, null)
+    val attempts = listOf(
+        Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, packageUri),
+        Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION, packageUri),
+    )
+    for (intent in attempts) {
+        if (runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess) {
+            return true
         }
     }
+    // 这两页都没有的老系统：至少落在本应用的详情页上，而不是设置首页
     return runCatching {
         context.startActivity(
-            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         )
     }.isSuccess
 }
+
+/**
+ * 运行时对话框要不出来的时候（用户勾了「不再询问」，或者第二次还是拒绝）：系统不会再弹了，
+ * 这时候才把用户送到**本应用**的详情页自己去开。这是最后一步，不是第一步。
+ */
+internal fun openAppDetailsForStorage(context: Context): Boolean = runCatching {
+    context.startActivity(
+        Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.fromParts("package", context.packageName, null),
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+    )
+}.isSuccess
 
 /** 读写失败时给一句人能懂的话，别把 IOException 的类名抛到面板上。 */
 internal fun storageErrorMessage(error: Throwable): String = when (error) {
