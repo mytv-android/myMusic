@@ -59,6 +59,7 @@ class MainActivity : ComponentActivity() {
         model.onUiLaunched(fresh = savedInstanceState == null)
         if (savedInstanceState == null) {
             openWidgetTarget(intent)
+            openExternalFile(intent)
             // 桌面上有榜单组件时顺带刷一次榜（上次刷新超过半小时才刷）
             ChartWidgetWorker.refreshOnOpen(this)
         }
@@ -140,6 +141,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         openWidgetTarget(intent)
+        openExternalFile(intent)
     }
 
     /** 桌面小组件点开 App 时带着目标页（播放页、搜索、某个榜单……），交给界面去跳。 */
@@ -147,6 +149,16 @@ class MainActivity : ComponentActivity() {
         val target = WidgetLinks.parse(intent) ?: return
         WidgetLinks.consume(intent)
         model.openFromWidget(target)
+    }
+
+    /**
+     * 文件管理器「用 myMusic 打开」、别的应用「分享到 myMusic」进来的音频、歌单文件、音源脚本。
+     * 认不出的类型直接忽略：那时我们本就不该出现在「打开方式」列表里，弹错误只会打扰用户。
+     * 旋转、折叠开合不重建 activity（configChanges 里声明过），同一个 Intent 不会被处理两遍。
+     */
+    private fun openExternalFile(intent: Intent?) {
+        val open = ExternalFiles.read(intent) ?: return
+        model.openExternalFile(open)
     }
 
     /**

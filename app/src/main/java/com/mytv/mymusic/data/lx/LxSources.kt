@@ -159,6 +159,15 @@ object LxSources : LxPlayback {
     suspend fun importLocal(script: String, replaceId: String? = null): LxSourceRecord =
         importScript(script, "", replaceId)
 
+    /**
+     * 从外面「用 myMusic 打开」/「分享到 myMusic」进来的脚本文件：读完直接导入，和设置页里选 .js 同一套校验。
+     * [LxScriptFiles] 管读，[importLocal] 管校验和落库。
+     */
+    suspend fun importLocalFile(uri: android.net.Uri): LxSourceRecord {
+        val context = appContext ?: error("音源功能还没初始化")
+        return importLocal(LxScriptFiles.read(context, uri), null)
+    }
+
     suspend fun update(record: LxSourceRecord): LxSourceRecord {
         require(record.sourceUrl.isNotBlank()) { "本地导入的音源请用“替换”选择新脚本" }
         val script = download(record.sourceUrl)

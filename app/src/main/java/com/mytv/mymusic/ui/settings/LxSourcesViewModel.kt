@@ -7,18 +7,15 @@ import androidx.lifecycle.viewModelScope
 import com.mytv.mymusic.MyMusicApp
 import com.mytv.mymusic.data.Song
 import com.mytv.mymusic.data.lx.LxPlatform
+import com.mytv.mymusic.data.lx.LxScriptFiles
 import com.mytv.mymusic.data.lx.LxSourceRecord
 import com.mytv.mymusic.data.lx.LxSources
 import com.mytv.mymusic.data.lx.LxUpdateNotice
-import com.mytv.mymusic.data.lx.MAX_SCRIPT_BYTES
-import com.mytv.mymusic.data.lx.decodeUtf8
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 internal data class LxOperationsUi(
@@ -109,22 +106,7 @@ internal class LxSourcesViewModel(application: Application) : AndroidViewModel(a
         )
     }
 
-    private suspend fun readScript(uri: Uri): String = withContext(Dispatchers.IO) {
-        val bytes = app.contentResolver.openInputStream(uri)?.use { input ->
-            val output = java.io.ByteArrayOutputStream()
-            val buffer = ByteArray(16 * 1024)
-            var total = 0
-            while (true) {
-                val count = input.read(buffer)
-                if (count < 0) break
-                total += count
-                if (total > MAX_SCRIPT_BYTES) throw IllegalArgumentException("脚本超过 2 MB，无法导入")
-                output.write(buffer, 0, count)
-            }
-            output.toByteArray()
-        } ?: throw IllegalArgumentException("无法读取所选文件")
-        decodeUtf8(bytes)
-    }
+    private suspend fun readScript(uri: Uri): String = LxScriptFiles.read(app, uri)
 
     private fun operate(key: String, successMessage: String, onSuccess: (() -> Unit)? = null, block: suspend () -> Any?) {
         if (key in mutableOperations.value.busy) return

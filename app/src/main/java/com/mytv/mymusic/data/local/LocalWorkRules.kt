@@ -11,10 +11,11 @@ internal object LocalSourceAccess {
         audioPermissionGranted: Boolean,
         configuredFolders: Set<String>,
         folderGranted: (String) -> Boolean,
-    ): Boolean = if (origin == LOCAL_ORIGIN_MEDIA) {
-        mediaStoreEnabled && audioPermissionGranted
-    } else {
-        origin in configuredFolders && folderGranted(origin)
+    ): Boolean = when (origin) {
+        // 从外部打开的文件在应用私有目录里，不需要任何授权
+        LOCAL_ORIGIN_OPENED -> true
+        LOCAL_ORIGIN_MEDIA -> mediaStoreEnabled && audioPermissionGranted
+        else -> origin in configuredFolders && folderGranted(origin)
     }
 }
 

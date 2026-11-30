@@ -122,6 +122,7 @@ import com.mytv.mymusic.data.metadata.CommunityMetadata
 import com.mytv.mymusic.ui.player.LyricFonts
 import com.mytv.mymusic.ui.player.LYRIC_FONT_PRIMARY
 import com.mytv.mymusic.overlay.FloatingLyricsService
+import com.mytv.mymusic.ExternalOpen
 import com.mytv.mymusic.data.local.LocalPlayable
 import com.mytv.mymusic.data.local.forStorage
 import com.mytv.mymusic.data.lx.LxPlatform
@@ -7420,6 +7421,64 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         val fileName: String,
         val fromPhone: Boolean,
     )
+
+    /**
+     * 「用 myMusic 打开」/「分享到 myMusic」进来的文件（[ExternalFiles.read] 认出来的那三种）。
+     * 音频和音源直接处理，歌单文件交给 [openImport] 那条既有的导入路。
+     */
+    fun openExternalFile(open: ExternalOpen) {
+        when (open) {
+            is ExternalOpen.Audio -> openAudioFiles(open.uris)
+            is ExternalOpen.Playlist -> openImport(open.uri)
+            is ExternalOpen.Source -> importSourceFile(open.uri)
+        }
+    }
+
+    /**
+     * 从外部打开的音频文件：逐个复制进应用私有目录、登记成本地歌（同一个文件只留一份），第一个起播、
+     * 其余排进队列。哪个读不了就跳过，最后按结果给一句提示。
+     */
+    private fun openAudioFiles(uris: List<Uri>) {
+        viewModelScope.launch {
+            val songs = mutableListOf<com.mytv.mymusic.data.Song>()
+            var failed = 0
+            for (uri in uris) {
+                val opened = try {
+                    app.localLibrary.addOpenedFile(uri)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    AppLog.w("LocalMusic", "打开外部音频失败：${error.message}")
+                    failed++
+                    null
+                }
+                if (opened != null) songs += opened.song
+            }
+            when {
+                songs.isEmpty() -> message(if (failed > 0) "打不开这些音频文件" else "没有可播放的音频文件", error = true)
+                else -> {
+                    play(songs.first(), songs)
+                    val extra = if (failed > 0) "，$failed 个读不了" else ""
+                    message("已加入播放队列：${songs.size} 首$extra")
+                }
+            }
+        }
+    }
+
+    /** 从外部打开的 .js 音源脚本：直接导入，提示里带上脚本自己的名字。 */
+    private fun importSourceFile(uri: Uri) {
+        viewModelScope.launch {
+            val record = try {
+                com.mytv.mymusic.data.lx.LxSources.importLocalFile(uri)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                message("导入音源失败：${error.message.orEmpty()}", error = true)
+                null
+            } ?: return@launch
+            message("已添加音源「${record.name}」")
+        }
+    }
 
     /** 从文件导入（系统文件选择器选的）：最多读 32MB，再按内容分流。 */
     fun openImport(uri: Uri) {

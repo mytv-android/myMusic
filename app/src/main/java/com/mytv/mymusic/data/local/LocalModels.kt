@@ -7,6 +7,7 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Upsert
+import com.mytv.mymusic.data.Song
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.Serializable
 
@@ -24,6 +25,16 @@ object LocalMatchMethod {
 
 /** 扫描来源：系统媒体库，或者某个 SAF 文件夹（存 tree uri）。 */
 const val LOCAL_ORIGIN_MEDIA = "media"
+
+/**
+ * 「用 myMusic 打开」从外部（文件管理器、别的应用分享）放进来的单个音频文件。
+ * 文件已复制到应用私有目录，不依赖任何系统授权，也不随扫描消失（见 [LocalScanDiff.vanished]：
+ * 只有出现在本次扫描来源里的行才算消失）。
+ */
+const val LOCAL_ORIGIN_OPENED = "opened"
+
+/** 本地音乐页里「用 myMusic 打开」这一组的位置说明。 */
+const val LOCAL_ORIGIN_OPENED_LABEL = "用 myMusic 打开"
 
 /**
  * 一首本机音频。主键是首尾各 64KB + 文件大小的 SHA-256（见 [LocalIdentity]），换路径、换设备都不变；
@@ -116,6 +127,12 @@ enum class LocalTitlePolicy { File, FillGaps, Match }
 
 @Serializable
 data class LocalFolder(val uri: String, val name: String)
+
+/**
+ * 「用 myMusic 打开」放进来的文件登记完的结果。[existed] 为 true 表示这个文件本来就在库里
+ * （同一个内容从两个地方打开），这次只是把来源改成「打开的文件」。
+ */
+data class OpenedTrack(val localId: String, val song: Song, val existed: Boolean)
 
 /** 设置 › 本地音乐。整份存成一个 JSON 键，和 AggregationSettings 一样。 */
 @Serializable

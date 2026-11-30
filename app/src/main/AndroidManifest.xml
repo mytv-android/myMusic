@@ -134,6 +134,39 @@
             <meta-data
                 android:name="beidouui_icon"
                 android:value="tcl_launcher_card.png" />
+
+            <!-- 文件管理器「用 myMusic 打开」、别的应用「分享到 myMusic」：音频直接起播，
+                 歌单文件（本应用歌单 / 整库备份 / 洛雪 .lxmc、.json）走文件导入，.js 音源脚本直接导入。
+                 歌单和脚本没有登记过的 MIME（.json 常被报成 octet-stream），只能按扩展名认，
+                 见 ExternalFiles；认不出的类型直接忽略，不弹错误。 -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="audio/*" />
+                <data android:mimeType="application/ogg" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:mimeType="*/*" />
+                <data android:pathPattern=".*\\.lxmc" />
+                <data android:pathPattern=".*\\.json" />
+                <data android:pathPattern=".*\\.js" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="audio/*" />
+                <data android:mimeType="application/ogg" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="audio/*" />
+            </intent-filter>
         </activity>
         <!-- 桌面小组件的配置页（背景、榜单、歌单、听歌模式、歌词翻译）：添加时可跳过，长按组件重新进来 -->
         <activity

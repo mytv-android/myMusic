@@ -330,6 +330,67 @@ class LocalLibrary(
         }
     }
 
+    /**
+     * 「用 myMusic 打开」从外部进来的单个音频文件：复制到应用私有目录、登记成一首本地歌，返回能直接起播的
+     * [Song]。同一个文件（内容指纹相同）再次打开不重复复制，只是把来源改成「打开的文件」。
+     *
+     * 和扫描出来的歌走同一套索引，所以本地音乐页、歌单、收藏、匹配、云端上传都认它；关掉媒体库、
+     * 移除文件夹都不影响它。
+     */
+    suspend fun addOpenedFile(uri: Uri): OpenedTrack = withContext(Dispatchers.IO) {
+        val name = LocalOpenedFiles.displayName(context, uri)
+        val size = LocalOpenedFiles.size(context, uri)
+        if (size <= 0L) throw IllegalStateException("读不到这个文件")
+        val localId = LocalIdentity.hash(context, uri, size)
+        val tags = LocalMetadata.read(context, uri)
+        val extension = LocalOpenedFiles.extensionOf(name, tags.mimeType)
+        val existing = dao.get(localId)
+        val path = existing?.takeIf { LocalOpenedFiles.usable(it.dataPath, size) }?.dataPath
+            ?: LocalOpenedFiles.copy(context, uri, localId, extension)
+        val now = System.currentTimeMillis()
+        val row = LocalTrackEntity(
+            localId = localId,
+            uri = Uri.fromFile(File(path)).toString(),
+            origin = LOCAL_ORIGIN_OPENED,
+            displayName = name.ifBlank { "未知文件" },
+            relativePath = LOCAL_ORIGIN_OPENED_LABEL,
+            dataPath = path,
+            title = tags.title,
+            artist = tags.artist,
+            album = tags.album,
+            durationSec = (tags.durationMs / 1000).toInt(),
+            size = size,
+            mimeType = tags.mimeType.ifBlank { LocalOpenedFiles.mimeOf(extension) },
+            modifiedAt = now,
+            addedAt = existing?.addedAt ?: now,
+            bitrate = tags.bitrate,
+            sampleRate = tags.sampleRate,
+            bitsPerSample = tags.bitsPerSample,
+            tagsRead = true,
+            // 封面跟着内容身份走：同一个文件重开覆盖同一个缓存文件，图片缓存不会串
+            coverPath = existing?.coverPath?.takeIf { it.isNotBlank() }
+                ?: tags.picture?.let { LocalMetadata.saveCover(context, localId, it) }.orEmpty(),
+            lrcUri = "",
+            missing = false,
+            matchProvider = "",
+            matchId = "",
+            matchConfidence = 0f,
+            matchMethod = "",
+            matchedAt = 0L,
+            matchPayload = "",
+            remoteProvider = "",
+            remoteId = "",
+            remotePlayableId = "",
+            remoteStatus = "",
+            remoteUpdatedAt = 0L,
+            updatedAt = now,
+        )
+        writeLock.withLock { dao.upsert(listOf(row)) }
+        // 和扫描一样：有匹配就能拿平台歌词和封面，失败也不挡播放
+        if (prefs.value.autoMatch) startMatching()
+        OpenedTrack(localId, songOf(row, null, prefs.value.titlePolicy), existing != null)
+    }
+
     suspend fun setMediaStore(enabled: Boolean) {
         if (!enabled) cancelSourceWork()
         settings.localMusic { it.copy(mediaStore = enabled) }
@@ -1051,8 +1112,10 @@ class LocalLibrary(
         val folders = prefs.folders.map { it.uri }.toHashSet()
         val items = rows.map { row ->
             val match = decodeMatch(row)
-            val originOn = if (row.origin == LOCAL_ORIGIN_MEDIA) prefs.mediaStore else row.origin in folders
-            val readable = if (row.origin == LOCAL_ORIGIN_MEDIA) mediaReadable else originOn
+            // 「用 myMusic 打开」的文件在应用私有目录里，和媒体库、文件夹的开关都无关
+            val opened = row.origin == LOCAL_ORIGIN_OPENED
+            val originOn = opened || if (row.origin == LOCAL_ORIGIN_MEDIA) prefs.mediaStore else row.origin in folders
+            val readable = opened || if (row.origin == LOCAL_ORIGIN_MEDIA) mediaReadable else originOn
             val short = prefs.skipShort && row.durationSec in 1 until SHORT_SECONDS
             val onDevice = readable && !row.missing
             LocalItem(
