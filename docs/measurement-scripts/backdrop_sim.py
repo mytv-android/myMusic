@@ -420,6 +420,50 @@ def render(pil, fmt, mode, device="tv", angle=24.0):
     return Image.alpha_composite(out, text).convert("RGB")
 
 
+def representative_colors(pil, count=6):
+    """Folia extractRepresentativeColorsFromPixels：缩到 50×50，按 4 位量化成桶（桶内取真实 RGB 的平均），
+    再做按权重的中位切分（每次切“最宽通道跨度 × √权重”最大的桶），按权重从大到小输出。Latent 背景用前 6 个。"""
+    px = np.asarray(pil.convert("RGB").resize((50, 50), Image.BOX), dtype=np.int64).reshape(-1, 3)
+    hist = {}
+    for r, g, b in px:
+        key = ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4)
+        e = hist.setdefault(key, [0, 0, 0, 0])
+        e[0] += r; e[1] += g; e[2] += b; e[3] += 1
+    colors = [(round(e[0] / e[3]), round(e[1] / e[3]), round(e[2] / e[3]), e[3]) for e in hist.values()]
+    buckets = [colors]
+
+    def rng(cs, c):
+        return max(x[c] for x in cs) - min(x[c] for x in cs)
+
+    while len(buckets) < min(count, len(colors)):
+        best, idx = -1, -1
+        for i, bk in enumerate(buckets):
+            if len(bk) < 2:
+                continue
+            score = max(rng(bk, 0), rng(bk, 1), rng(bk, 2)) * math.sqrt(sum(x[3] for x in bk))
+            if score > best:
+                best, idx = score, i
+        if idx < 0:
+            break
+        bk = buckets[idx]
+        ranges = [rng(bk, c) for c in range(3)]
+        ch = max(range(3), key=lambda c: (ranges[c], -c))
+        srt = sorted(bk, key=lambda x: x[ch])
+        half = sum(x[3] for x in bk) / 2
+        acc, split = 0, 1
+        for i in range(len(srt) - 1):
+            acc += srt[i][3]
+            split = i + 1
+            if acc >= half:
+                break
+        buckets[idx:idx + 1] = [srt[:split], srt[split:]]
+    out = []
+    for bk in buckets:
+        w = sum(x[3] for x in bk)
+        out.append((w, "#%02x%02x%02x" % tuple(round(sum(x[c] * x[3] for x in bk) / w) for c in range(3))))
+    return [c for _, c in sorted(out, key=lambda t: -t[0])]
+
+
 def enlarge(arr, size=240):
     return Image.fromarray((np.clip(arr, 0, 1) * 255).astype(np.uint8)).resize((size, size), Image.NEAREST)
 
@@ -435,6 +479,7 @@ def main(out_dir, only=None):
         pil.resize((240, 240), Image.LANCZOS).save(out / f"{name}-cover.webp", quality=90)
         enlarge(coil_decode(pil, fmt, 24)).save(out / f"{name}-24px.webp", quality=92)
         enlarge(backdrop_texture(pil, fmt)).save(out / f"{name}-64px.webp", quality=92)
+        print(name, "latent colors", representative_colors(pil), flush=True)
         for mode in ("now30", "now31", "new"):
             full = render(pil, fmt, mode, "tv")
             full.resize((1280, 720), Image.LANCZOS).save(out / f"tv-{name}-{mode}.webp", quality=80)

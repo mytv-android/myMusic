@@ -89,6 +89,37 @@ ul.clean b { color: var(--ink); }
 
 footer { padding: 34px 0 70px; border-top: 1px solid var(--line); color: #8f8b95; font-size: 12.5px; line-height: 1.8; }
 
+/* 第 08 节：Latent 实时演示 */
+.latent { position: relative; overflow: hidden; background: #09090b; }
+.latent > .layer { position: absolute; inset: 0; transform-origin: center; }
+.latent .lyric { position: absolute; inset: 0; display: grid; place-items: center; padding: 8%; text-align: center; color: #f4f4f5; font-weight: 600; letter-spacing: .04em; text-shadow: 0 0 18px rgb(255 255 255 / .18); z-index: 2; pointer-events: none; }
+.latent .lyric small { display: block; margin-top: .5em; font-size: .45em; font-weight: 500; color: rgb(244 244 245 / .55); letter-spacing: .02em; }
+.compare { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; }
+.compare .frame { aspect-ratio: 16 / 9; }
+.compare .frame img { width: 100%; height: 100%; object-fit: cover; }
+.compare .latent .lyric { font-size: clamp(16px, 2.6vw, 30px); }
+.ctrl { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 14px; }
+.ctrl button { height: 34px; padding: 0 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--paper); color: var(--ink); font: 600 13px/1 var(--body); cursor: pointer; }
+.ctrl button[aria-pressed="true"] { border-color: var(--red); background: var(--soft-red); }
+.ctrl button:focus-visible { outline: 2px solid var(--red); outline-offset: 2px; }
+.ctrl .swatches { display: flex; gap: 4px; margin-left: auto; }
+.ctrl .swatches i { width: 18px; height: 18px; border-radius: 6px; border: 1px solid rgb(0 0 0 / .12); }
+.devgrid { display: grid; grid-template-columns: 2.2fr 0.62fr 1.7fr 1.12fr; gap: 14px; align-items: end; margin-top: 14px; }
+.dev { margin: 0; }
+.dev .shell { border-radius: 18px; padding: 6px; background: #1b1a1f; box-shadow: 0 14px 30px -22px rgb(0 0 0 / .6); }
+.dev .latent { border-radius: 13px; }
+.dev.tv .latent { aspect-ratio: 16 / 9; } .dev.phone .latent { aspect-ratio: 9 / 19.5; border-radius: 16px; }
+.dev.tablet .latent { aspect-ratio: 16 / 10; } .dev.fold .latent { aspect-ratio: 10 / 9; }
+.dev.fold .latent::after { content: ""; position: absolute; top: 0; bottom: 0; left: 50%; width: 1px; background: rgb(255 255 255 / .08); z-index: 3; }
+.dev .latent .lyric { font-size: clamp(11px, 1.3vw, 17px); }
+.dev.phone .latent .lyric { font-size: clamp(9px, 0.8vw, 12px); padding: 4%; white-space: nowrap; }
+.dev figcaption { margin-top: 8px; font-size: 12.5px; color: var(--muted); text-align: center; }
+@media (max-width: 860px) {
+  .compare { grid-template-columns: 1fr; }
+  .devgrid { grid-template-columns: 1fr 1fr; align-items: start; }
+  .dev.phone { grid-row: span 2; }
+}
+
 @media (max-width: 860px) {
   .trio, .duo, .outs, .devices { grid-template-columns: 1fr; }
   .arrow { display: none; }
@@ -111,12 +142,13 @@ footer { padding: 34px 0 70px; border-top: 1px solid var(--line); color: #8f8b95
     1080p 电视上一格放大到约 136 像素宽，Android 12 以下根本不模糊，Android 12 起的模糊半径也只有半格。
     封面后面那圈光晕、背景里的四团色光在电视上各自也会叠出一团。
     方案是<strong>每首歌只在后台做一次 128px 取样</strong>：先面积平均、再软件高斯、再压高光，底图、光晕、光团三处都用这一份结果。所有 Android 版本走同一条路径，不再依赖 RenderEffect。
+    这只改<strong>经典</strong>主题（myMusic 自己设计的背景）。其他九个主题的背景改成各自上游的样子：7 个 Folia 模组改画 Folia 的默认背景 Latent，AMLL 和 Rush 补齐和上游的差异，详见第 08 节。
   </p>
   <div class="chips">
     <span class="chip2"><span class="dot"></span><b>改三处</b> 流光底图 · 封面光晕 · 光团补色</span>
-    <span class="chip2"><b>顺带受益</b> Rush 封面背景</span>
     <span class="chip2"><b>解码</b> 每首 3 次 → 1 次（与取色共用）</span>
-    <span class="chip2"><b>状态</b> 方案稿，代码未动</span>
+    <span class="chip2"><b>经典</b> 已实现 78776c2</span>
+    <span class="chip2"><span class="dot"></span><b>其他九个主题</b> 背景跟各自上游，见第 08 节（待确认）</span>
   </div>
   <nav class="toc">
     <a href="#s1"><b>01</b>成因</a>
@@ -126,6 +158,7 @@ footer { padding: 34px 0 70px; border-top: 1px solid var(--line); color: #8f8b95
     <a href="#s5"><b>05</b>改动范围</a>
     <a href="#s6"><b>06</b>代价与不做的</a>
     <a href="#s7"><b>07</b>验证</a>
+    <a href="#s8"><b>08</b>其他主题跟上游</a>
   </nav>
 </header>
 
@@ -206,7 +239,7 @@ footer { padding: 34px 0 70px; border-top: 1px solid var(--line); color: #8f8b95
     <div class="step"><div class="n">4</div><h4>压高光</h4><p>线性亮度超过 0.30（约 tone 62）的部分软压，封顶 0.50（约 tone 76），色度不动。</p></div>
   </div>
   <div class="outs">
-    <div class="out"><b>底图 64px</b>替换 24px 小图。<code>CoverSheet</code> 的 RenderEffect 模糊删掉，Android 9–11 和 12+ 画出来一样。Rush 的封面背景也换成这张。</div>
+    <div class="out"><b>底图 64px</b>替换 24px 小图。<code>CoverSheet</code> 的 RenderEffect 模糊删掉，Android 9–11 和 12+ 画出来一样。只给经典背景用，其他主题的背景照各自上游（第 08 节）。</div>
     <div class="out"><b>光晕 96px（带透明）</b>同一份平均结果裁圆、饱和度 ×1.4、按原型的 σ（封面边长 30/280）在软件里模糊好。<code>CoverHalo</code> 两条版本分支和 <code>AsyncImage</code> 都去掉，只画这张图。</div>
     <div class="out"><b>光团颜色</b>先照旧用 Score 取；取不满时，不再用配色补，而是取底图上对应区域（左上、右中、左下、右上）的平均色，明度上限 tone 56。</div>
   </div>
@@ -256,8 +289,8 @@ footer { padding: 34px 0 70px; border-top: 1px solid var(--line); color: #8f8b95
       <tr><td><code>ui/player/BackdropSample.kt</code>（新）</td><td>取样、面积平均、分离高斯、高光软压、光晕裁圆模糊、区域平均色；纯 <code>IntArray</code> 运算，方便单测。按地址做 LRU 缓存（16 条，每条约 52KB）。</td></tr>
       <tr><td><code>ui/player/LyricsBackdrop.kt</code></td><td><code>CoverSheet</code> 画 64px 底图、删 <code>coverBlur</code>；<code>loadBackdropCover</code> 和 <code>coverBlobColors</code> 改成从 <code>BackdropSample</code> 取；<code>blobColors</code> 的补位改成区域平均色。</td></tr>
       <tr><td><code>ui/player/CoverStage.kt</code></td><td><code>CoverHalo</code> 画 96px 预模糊图；删掉 SDK 分支、<code>AsyncImage</code>、径向渐隐、<code>HALO_BLUR_PX</code> / <code>HALO_TINY_PX</code>。图层的缩放、透明度、律动加亮都不变。</td></tr>
-      <tr><td><code>ui/player/stage/modes/RushBackgrounds.kt</code></td><td>封面背景改用 64px 底图（Android 12+ 的 80dp 模糊保留）。</td></tr>
-      <tr><td><code>ui/player/stage/StagePreview.kt</code></td><td>预览取光团颜色的调用跟着换名。</td></tr>
+      <tr><td><code>ui/player/stage/modes/RushBackgrounds.kt</code></td><td>原来共用的 24px 取图挪进来，行为不变；Rush 的背景按第 08 节跟上游改。</td></tr>
+      <tr><td><code>ui/player/stage/StagePreview.kt</code></td><td>不动：各主题的配色仍用原来的封面量化色（<code>coverBlobColors</code>），不受这次改动影响。</td></tr>
       <tr><td><code>test/…/BackdropSampleTest.kt</code>（新）</td><td>见第 07 节。</td></tr>
     </tbody>
   </table>
@@ -280,8 +313,112 @@ footer { padding: 34px 0 70px; border-top: 1px solid var(--line); color: #8f8b95
   <ul class="clean">
     <li><b>单测：</b>纯色图经过平均、高斯后不变；单个亮点模糊后总量守恒、峰值低于原值的 1/20；压高光单调，knee 以下逐像素不变，输出不超过封顶值；光晕四角全透明、圆心不透明；区域色取对四块；取不满时补位不再用配色。</li>
     <li><b>构建：</b><code>./gradlew :app:assembleDebug</code>、<code>./gradlew test</code>。</li>
+    <li><b>结果（78776c2）：</b>上面 9 项单测全过，全量 <code>./gradlew test</code> 和 <code>assembleDebug</code> 通过。</li>
     <li><b>真机：</b>电视上找原来会出光团的那几首歌对照（我这边没有电视，需要你看一眼）。</li>
   </ul>
+</section>
+
+<section class="block" id="s8">
+  <div class="block-head"><span class="kicker">08</span><h2>其他主题：背景跟各自的上游</h2></div>
+  <p class="sub">01–07 改的是<strong>经典</strong>，那是 myMusic 自己设计的背景。其余九个主题逐个对照了上游源码：7 个 Folia 模组在上游自己不画底，靠 Folia 宿主背景，而我们一直给它们垫的是经典流光，这是最大的差异。动感波光已经一致。AMLL 和 Rush 各有几处我们自己加的东西。</p>
+
+  <div class="scroll">
+  <table>
+    <thead><tr><th style="width:15%">主题</th><th style="width:22%">现在的背景</th><th style="width:31%">上游的背景</th><th>改成</th></tr></thead>
+    <tbody>
+      <tr>
+        <td><b>虹光 · 52Hz · MiSide 掉落 · 巨幕 · 跳一跳 · 星潮·银河 · 黑胶唱片</b></td>
+        <td class="no">经典流光（宿主画，<code>hostBackground = true</code>）</td>
+        <td>Folia 宿主画用户选的背景，默认是 <b>Latent</b>。<code>visualizerModes.ts</code> 从 2026-09-02 建文件起默认就是它，这 7 个模组发布时也是。模组本身不画底：没写 <code>hostLayers</code> 就默认用宿主背景，MiSide 和黑胶还显式写了 <code>background: true</code>。</td>
+        <td><span class="adj">新增 Latent 宿主背景</span>，这 7 个主题在歌词页改画它。模组自己的层照旧叠在上面：巨幕的扫描线和暗角、星潮的星云、黑胶的封面光晕和落地阴影。</td>
+      </tr>
+      <tr>
+        <td><b>动感波光</b></td>
+        <td>自己画：两组同心声波、水印</td>
+        <td>同样自己画（<code>hostLayers.background: false</code>）</td>
+        <td class="yes">不动</td>
+      </tr>
+      <tr>
+        <td><b>AMLL</b></td>
+        <td>网格（移植的上游 MeshGradientRenderer）上面<b>再盖一层播放页遮罩</b>；另有「流光」（借用经典背景）和「纯色」两个选项</td>
+        <td>core 只有 <code>MeshGradientRenderer</code> 和 <code>PixiRenderer</code> 两种渲染器。官方文档：「AMLL 本身不会定义背景组件与歌词组件的定位与层级样式」，不带遮罩。</td>
+        <td><span class="adj">网格去掉遮罩</span>；「流光」<span class="adj">换成移植的 PixiRenderer</span>；「纯色」<span class="adj">去掉</span>（上游没有），存了纯色的设置回到网格。</td>
+      </tr>
+      <tr>
+        <td><b>Rush</b></td>
+        <td>纯色（默认）、封面、流光、三种律动；封面是 24px 小图，Android 12+ 模糊 80dp，<b>12 以下不模糊</b></td>
+        <td>7.5.3 一样是这六种，默认也是纯色。封面按显示尺寸取整张图，<code>blur(80dp)</code>，上面盖 50% 底色；Android 12 以下不提供封面（因为没有 RenderEffect），14 以下不提供流光。</td>
+        <td><span class="adj">封面按显示尺寸取图，模糊量按 80dp 折算后在软件里做</span>。这样所有版本都是上游那一张画面，Android 12 以下不再是没模糊的 24px 色块。流光已经是所有版本同一画面，不动。</td>
+      </tr>
+    </tbody>
+  </table>
+  </div>
+  <p class="note plain">Rush 的封面和流光，上游在低版本上是直接不提供的，原因是 API 不够（12 以下没有 RenderEffect，14 以下不跑它的着色器），不是设计上不想要。这里的取舍是保留选项、把画面做成和上游一样；如果你要严格照上游，在低版本上隐藏这两项即可。</p>
+
+  <h3>Latent 长什么样（浏览器里用上游着色器实时画）</h3>
+  <p class="sub">下面直接加载上游用的 Paper Shaders 0.0.80（Apache-2.0），按 Folia 当前 main（2026-11-28）的 Latent 默认参数实时渲染：底色、MeshGradient、soft-light 叠一层 Dithering 点阵，最上面盖 35% 底色。颜色取封面的 6 个代表色，算法和 Folia 的 <code>extractRepresentativeColors</code> 一致，底色、强调色用 Folia 的默认主题 Midnight。「模拟音乐」按上游的响应公式，用一段 120 BPM 的合成节拍去驱动流速和形变。</p>
+  <div class="ctrl" role="group" aria-label="Latent 演示控制">
+    <button type="button" data-lcover="night" aria-pressed="true">夜景</button>
+    <button type="button" data-lcover="confetti" aria-pressed="false">细碎图案</button>
+    <button type="button" data-lcover="bright" aria-pressed="false">亮色</button>
+    <button type="button" data-lcover="gray" aria-pressed="false">黑白翻拍</button>
+    <button type="button" id="latent-play" aria-pressed="true">播放中</button>
+    <button type="button" id="latent-audio" aria-pressed="true">模拟音乐</button>
+    <span class="swatches" id="latent-swatches" aria-label="封面代表色"></span>
+  </div>
+  <div class="compare">
+    <figure class="shot bad"><div class="frame"><img id="latent-now" src="images/tv-backdrop/tv-night-new.webp" alt="现在：经典流光"></div><figcaption><b>电视 · Folia 主题</b>垫的是经典流光（上游没有这层）</figcaption></figure>
+    <figure class="shot good"><div class="frame latent" data-latent><div class="lyric"><span>把今天唱成一首歌<small>示意：虹光 / 52Hz 这类居中一句的主题</small></span></div></div><figcaption><b>电视 · Folia 主题</b>Folia 默认的 Latent 背景</figcaption></figure>
+  </div>
+  <div class="devgrid">
+    <figure class="dev tv"><div class="shell"><div class="latent" data-latent><div class="lyric">把今天唱成一首歌</div></div></div><figcaption>电视</figcaption></figure>
+    <figure class="dev phone"><div class="shell"><div class="latent" data-latent><div class="lyric">把今天唱成一首歌</div></div></div><figcaption>手机竖屏</figcaption></figure>
+    <figure class="dev tablet"><div class="shell"><div class="latent" data-latent><div class="lyric">把今天唱成一首歌</div></div></div><figcaption>平板 / 手机横屏</figcaption></figure>
+    <figure class="dev fold"><div class="shell"><div class="latent" data-latent><div class="lyric">把今天唱成一首歌</div></div></div><figcaption>折叠屏展开</figcaption></figure>
+  </div>
+
+  <h3>Latent 的参数（照 Folia main @a82d000d）</h3>
+  <div class="scroll">
+  <table>
+    <thead><tr><th style="width:18%">层（下到上）</th><th>做法</th><th style="width:30%">跟音乐</th></tr></thead>
+    <tbody>
+      <tr><td>底色</td><td>主题底色。Folia 默认主题 Midnight：底 <code>#09090b</code>、主色和强调色 <code>#f4f4f5</code>、次色 <code>#71717a</code></td><td>—</td></tr>
+      <tr><td>MeshGradient</td><td>6 色 <code>[c0, c1, c2, c3, 底色, 强调色]</code>；缺色时 c0→次色、c1→主色、c2→c0、c3→c1。distortion 0.8、swirl 0.1、grainOverlay 0.01，图层放大 1.025。最多渲染 1280×720 像素</td><td>流速 0.3，有音乐时往 2 靠；distortion + 0.62×响度，swirl + 0.38×中频；saturate(1.04 + 0.34×中频)、brightness(0.94 + 0.16×响度)</td></tr>
+      <tr><td>Dithering</td><td>warp 图案、4×4 Bayer、点大小 2.5、前景 c0、背景底色、scale 0.6；<b>soft-light 叠加，不透明度 0.55</b>，图层放大 1.015</td><td>流速 0.1，往 1.2 靠；点大小 − 0.85×低频；不透明度 + 0.25×低频</td></tr>
+      <tr><td>遮罩</td><td>底色，35%</td><td>—</td></tr>
+      <tr><td>流速</td><td colspan="2">能量 = (0.22 低频 + 0.18 中低 + 0.22 中频 + 0.28 人声 + 0.10 高频)<sup>0.55</sup>；起音 = max(上一帧×0.84, 能量增量×7)；目标 = 0.42 能量 + 0.85 起音，起 0.42、落 0.14 平滑。<b>暂停</b>时流速乘 0.12，300ms 缓过去；减少动画时停住。换歌时颜色淡变过去。</td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <h3>在 Android 上怎么画</h3>
+  <ul class="clean">
+    <li><b>一套 CPU 实现，所有版本一样</b>（和 Rush 流光的 <code>RushMesh</code> 同一个思路）：MeshGradient 很平滑，算进长边约 160px 的小图再双线性放大；Dithering 本来就是点阵，按点（电视 2.5×2 = 5px 一格，1080p 约 384×216 格）逐格算 warp 图案和 Bayer 阈值，和 mesh 在同一张格子图里做 soft-light 混合、盖遮罩，再用最近邻放大，点阵边缘保持锐利。Android 10 以下没有 soft-light 混合模式，在 CPU 上自己混正好绕开。</li>
+    <li><b>帧率：</b>电视和背景一样走 30 帧节拍（<code>TvFrameGate</code>）；暂停、减少动画时停算。每帧大约 1.4 万次 mesh 求值加 8 万格点阵，都在后台线程。</li>
+    <li><b>音频：</b>舞台只有低、中、高三段，映射成上游的五段：中低取低和中的平均，人声取中频。</li>
+    <li><b>取色：</b>移植 <code>extractRepresentativeColorsFromPixels</code>（50×50、4 位量化、按权重中位切分，取 6 个），不用 myMusic 的 Score 取色。</li>
+    <li><b>正确性：</b>两段着色器移植成 Kotlin 后，在浏览器里用上游 WebGL 按固定参数和时间读回像素做「金标准」，逐格比对。</li>
+    <li><b>许可：</b>Paper Shaders 0.0.80 是 Apache-2.0，Folia 是 AGPL-3.0，都记进 <code>THIRD_PARTY_NOTICES.md</code>。</li>
+  </ul>
+
+  <h3>AMLL 的 Pixi 背景（替换「流光」）</h3>
+  <p class="sub">上游 <code>pixi-renderer.ts</code>：同一张封面做成 4 个精灵，边长分别是长边的 √2、0.8、0.5、0.25 倍，转速 1、2、1、1.33 弧度/秒 × 流速（第二、四个反着转），第三个还沿横向来回摆。整层叠 5–7 级模糊（5、10、20、40、80px，短边超过 768 再加 160，超过 1536 再加 320），然后饱和度 1.2、亮度 0.6、对比度 0.3，再轻模糊 5px，最后在对角两处加凸起变形（随机二选一）。Android 上按经典背景的办法做：模糊在后台预先做好的小图上完成，旋转和摆动只改图层属性，所有版本一样。</p>
+
+  <h3>改动范围</h3>
+  <div class="scroll">
+  <table>
+    <thead><tr><th style="width:34%">文件</th><th>改什么</th></tr></thead>
+    <tbody>
+      <tr><td><code>ui/player/stage/LatentBackground.kt</code>（新）</td><td>Latent 宿主背景：取色、mesh 小图、点阵格子图、soft-light 混合、遮罩、流速与音频响应；纯函数部分单测、对金标准。</td></tr>
+      <tr><td><code>ui/player/stage/LyricVisualizer.kt</code></td><td>宿主背景从「画 / 不画」改成三档：经典、Latent、不画（模式自己画）。7 个 Folia 模组选 Latent。</td></tr>
+      <tr><td><code>ui/player/PlayerScreen.kt</code>、<code>TvPlayer.kt</code>、<code>stage/LyricStage.kt</code></td><td>歌词页按模式选的宿主背景画；电视上歌词和封面同一屏，选了 Folia 主题时整页是 Latent。封面页（非歌词）仍是经典。</td></tr>
+      <tr><td><code>stage/StagePreview.kt</code></td><td>面板缩略图：Folia 主题用 Latent 的静帧代替现在的渐变替身。</td></tr>
+      <tr><td><code>stage/modes/AmllVisualizer.kt</code>、<code>AmllPixi.kt</code>（新）</td><td>网格去遮罩；「流光」换成 Pixi；「纯色」去掉，旧设置回落到网格。</td></tr>
+      <tr><td><code>stage/modes/RushBackgrounds.kt</code></td><td>封面按显示尺寸取图，模糊在软件里做好，所有版本一样。</td></tr>
+      <tr><td><code>THIRD_PARTY_NOTICES.md</code></td><td>补 Paper Shaders（Apache-2.0）和 Folia Latent、AMLL Pixi 的来源。</td></tr>
+    </tbody>
+  </table>
+  </div>
 </section>
 
 </main>
@@ -311,6 +448,149 @@ footer { padding: 34px 0 70px; border-top: 1px solid var(--line); color: #8f8b95
   bind('src', '{c}', 'cover');
   bind('dsrc', '{d}', 'dev');
 })();
+</script>
+<script type="module">
+// 第 08 节：按 Folia main 的 LatentBackground.tsx 默认参数，用上游同版本的 Paper Shaders 实时画 Latent。
+import {
+  ShaderMount, meshGradientFragmentShader, ditheringFragmentShader, getShaderColorFromString,
+  ShaderFitOptions, DitheringShapes, DitheringTypes, defaultObjectSizing, defaultPatternSizing,
+} from 'https://cdn.jsdelivr.net/npm/@paper-design/shaders@0.0.80/+esm';
+
+// Folia 默认主题 Midnight（src/services/baseThemes.ts）
+const THEME = { bg: '#09090b', primary: '#f4f4f5', accent: '#f4f4f5', secondary: '#71717a' };
+// DEFAULT_LATENT_BACKGROUND_TUNING（src/types.ts）
+const T = { ditheringSpeed: 0.1, ditheringAudioSpeed: 1.2, ditheringSize: 2.5, ditheringOpacity: 0.55,
+  meshSpeed: 0.3, meshAudioSpeed: 2, meshDistortion: 0.8, meshSwirl: 0.1, overlayOpacity: 0.35 };
+const MAX_PIXELS = 1280 * 720;
+// 四张测试封面按 extractRepresentativeColorsFromPixels 取的 6 个代表色（backdrop_sim.py 的 representative_colors）
+const COVER_COLORS = {
+  night: ['#16133b', '#2d1c60', '#1b1b5c', '#332466', '#473f69', '#ab89ac'],
+  bright: ['#ece4d8', '#776982', '#e14134', '#e56d63', '#f0e1d6', '#dcebd7'],
+  confetti: ['#1f212c', '#2e4949', '#4b4746', '#714f54', '#5a8668', '#93906a'],
+  gray: ['#252525', '#363636', '#4b4b4b', '#747474', '#a7a7a7', '#cecece'],
+};
+
+const sizing = s => ({
+  u_fit: ShaderFitOptions[s.fit], u_scale: s.scale, u_rotation: s.rotation, u_offsetX: s.offsetX, u_offsetY: s.offsetY,
+  u_originX: s.originX, u_originY: s.originY, u_worldWidth: s.worldWidth, u_worldHeight: s.worldHeight,
+});
+
+// resolveLatentShaderColors，colorSource = 'cover-theme'
+const resolveColors = cover => {
+  const c0 = cover[0] ?? THEME.secondary;
+  const c1 = cover[1] ?? THEME.primary;
+  const c2 = cover[2] ?? c0;
+  const c3 = cover[3] ?? c1;
+  return { back: THEME.bg, front: c0, mesh: [c0, c1, c2, c3, THEME.bg, THEME.accent] };
+};
+
+class Latent {
+  constructor(el) {
+    this.el = el;
+    el.style.backgroundColor = THEME.bg;
+    this.meshLayer = this.layer('scale(1.025)');
+    this.ditherLayer = this.layer('scale(1.015)');
+    this.ditherLayer.style.mixBlendMode = 'soft-light';
+    this.ditherLayer.style.opacity = T.ditheringOpacity;
+    const overlay = this.layer('none');
+    overlay.style.background = THEME.bg;
+    overlay.style.opacity = T.overlayOpacity;
+    const colors = resolveColors(COVER_COLORS.night);
+    this.mesh = new ShaderMount(this.meshLayer, meshGradientFragmentShader, {
+      u_colors: colors.mesh.map(getShaderColorFromString), u_colorsCount: 6,
+      u_distortion: T.meshDistortion, u_swirl: T.meshSwirl, u_grainMixer: 0, u_grainOverlay: 0.01,
+      ...sizing(defaultObjectSizing),
+    }, undefined, T.meshSpeed, 0, 1, MAX_PIXELS);
+    this.dither = new ShaderMount(this.ditherLayer, ditheringFragmentShader, {
+      u_colorBack: getShaderColorFromString(colors.back), u_colorFront: getShaderColorFromString(colors.front),
+      u_shape: DitheringShapes.warp, u_type: DitheringTypes['4x4'], u_pxSize: T.ditheringSize,
+      ...sizing({ ...defaultPatternSizing, scale: 0.6 }),
+    }, undefined, T.ditheringSpeed, 0, 1, MAX_PIXELS);
+  }
+  layer(transform) {
+    const div = document.createElement('div');
+    div.className = 'layer';
+    div.style.transform = transform;
+    this.el.insertBefore(div, this.el.querySelector('.lyric'));
+    return div;
+  }
+  setCover(cover) {
+    const colors = resolveColors(cover);
+    this.mesh.setUniforms({ u_colors: colors.mesh.map(getShaderColorFromString), u_colorsCount: 6 });
+    this.dither.setUniforms({ u_colorBack: getShaderColorFromString(colors.back), u_colorFront: getShaderColorFromString(colors.front) });
+  }
+  apply(s) {
+    this.mesh.setSpeed(s.meshSpeed);
+    this.dither.setSpeed(s.ditherSpeed);
+    this.mesh.setUniforms({ u_distortion: T.meshDistortion + s.power * 0.62, u_swirl: T.meshSwirl + s.mid * 0.38 });
+    this.dither.setUniforms({ u_pxSize: Math.max(0.5, T.ditheringSize - s.bass * T.ditheringSize * 0.34) });
+    this.ditherLayer.style.opacity = Math.min(1, T.ditheringOpacity + s.bass * 0.25);
+    this.ditherLayer.style.transform = `scale(${1.015 + s.bass * 0.025})`;
+    this.meshLayer.style.filter = `saturate(${1.04 + s.mid * 0.34}) brightness(${0.94 + s.power * 0.16})`;
+    this.meshLayer.style.transform = `scale(${1.025 + s.power * 0.018})`;
+  }
+}
+
+const views = [...document.querySelectorAll('[data-latent]')].map(el => new Latent(el));
+let playing = true;
+let audio = true;
+
+// 合成 120 BPM 的节拍和慢起伏，按 LatentBackground.tsx 的响应公式推流速和形变
+const clamp01 = v => Math.min(1, Math.max(0, v));
+const state = { power: 0, bass: 0, mid: 0, energy: 0, onset: 0, drive: 0, play: 1, last: performance.now() };
+const tick = now => {
+  const dt = Math.min(100, now - state.last);
+  state.last = now;
+  const t = now / 1000;
+  const beat = Math.exp(-((t % 0.5) / 0.09));
+  const bars = 0.5 + 0.5 * Math.sin(t * 0.35);
+  const bass = audio && playing ? clamp01(0.25 + 0.65 * beat * (0.6 + 0.4 * bars)) : 0;
+  const mid = audio && playing ? clamp01(0.35 + 0.25 * bars + 0.1 * Math.sin(t * 2.1)) : 0;
+  const power = audio && playing ? clamp01(0.3 + 0.35 * bars + 0.25 * beat) : 0;
+  state.power += (power - state.power) * 0.12;
+  state.bass += (bass - state.bass) * 0.16;
+  state.mid += (mid - state.mid) * 0.13;
+  const lowMid = (bass + mid) / 2;
+  const energy = Math.pow(0.22 * bass + 0.18 * lowMid + 0.22 * mid + 0.28 * mid + 0.10 * 0.3 * (audio && playing ? 1 : 0), 0.55);
+  state.onset = Math.max(state.onset * 0.84, clamp01((energy - state.energy) * 7));
+  state.energy = energy;
+  const target = clamp01(energy * 0.42 + state.onset * 0.85);
+  state.drive += (target - state.drive) * (target > state.drive ? 0.42 : 0.14);
+  // 暂停：流速乘 0.12，按 300ms 时间常数缓过去
+  state.play += ((playing ? 1 : 0) - state.play) * (1 - Math.exp(-dt / 300));
+  const speed = (base, audioSpeed) => {
+    const live = Math.min(2, Math.max(0, base + (audioSpeed - base) * state.drive));
+    return live * state.play + base * 0.12 * (1 - state.play);
+  };
+  const s = {
+    meshSpeed: speed(T.meshSpeed, T.meshAudioSpeed), ditherSpeed: speed(T.ditheringSpeed, T.ditheringAudioSpeed),
+    power: state.power, bass: state.bass, mid: state.mid,
+  };
+  views.forEach(v => v.apply(s));
+  requestAnimationFrame(tick);
+};
+requestAnimationFrame(tick);
+
+const swatches = document.getElementById('latent-swatches');
+const pickCover = name => {
+  document.querySelectorAll('[data-lcover]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.lcover === name)));
+  views.forEach(v => v.setCover(COVER_COLORS[name]));
+  document.getElementById('latent-now').src = `images/tv-backdrop/tv-${name}-new.webp`;
+  swatches.innerHTML = COVER_COLORS[name].map(c => `<i style="background:${c}" title="${c}"></i>`).join('');
+};
+document.querySelectorAll('[data-lcover]').forEach(b => b.addEventListener('click', () => pickCover(b.dataset.lcover)));
+const toggle = (id, on, off, set) => {
+  const button = document.getElementById(id);
+  button.addEventListener('click', () => {
+    const value = button.getAttribute('aria-pressed') !== 'true';
+    button.setAttribute('aria-pressed', String(value));
+    button.textContent = value ? on : off;
+    set(value);
+  });
+};
+toggle('latent-play', '播放中', '已暂停', v => { playing = v; });
+toggle('latent-audio', '模拟音乐', '无音乐', v => { audio = v; });
+pickCover('night');
 </script>
 </body>
 </html>
