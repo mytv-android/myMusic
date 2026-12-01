@@ -24,6 +24,7 @@
 // 暂停时不算，减少动画时停在相位 0.17；分享卡的静止帧同一套。上面“两个 AGSL 着色器”现在只剩条纹那个。
 package com.mytv.mymusic.ui.player.stage.modes
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.RuntimeShader
 import android.os.Build
@@ -54,7 +55,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import com.mytv.mymusic.ui.player.loadBackdropCover
+import coil3.SingletonImageLoader
+import coil3.request.ImageRequest
+import coil3.request.SuccessResult
+import coil3.toBitmap
 import com.mytv.mymusic.ui.player.stage.LyricStageContext
 import com.mytv.mymusic.ui.player.stage.StageAudio
 import com.mytv.mymusic.ui.player.stage.StageClock
@@ -87,13 +91,12 @@ internal fun RushBackground(ctx: LyricStageContext, look: RushLook, colors: Rush
 }
 
 /**
- * 封面：和流光背景同一张 24px 小图（同一个缓存键，通常已经在内存里），铺满后模糊 80dp（Android 12 起；
- * 更早的版本只靠小图放大的柔化），上面盖一层 50% 的底色，歌词才看得清。
+ * 封面：24px 小图铺满后模糊 80dp（Android 12 起；更早的版本只靠小图放大的柔化），上面盖一层 50% 的底色，歌词才看得清。
  */
 @Composable
 private fun RushCoverBackground(url: String, background: State<Color>, modifier: Modifier) {
     val context = LocalContext.current
-    val image by produceState<ImageBitmap?>(null, url) { value = loadBackdropCover(context, url) }
+    val image by produceState<ImageBitmap?>(null, url) { value = loadRushCover(context, url) }
     Box(modifier.drawBehind { drawRect(background.value) }) {
         image?.let { art ->
             Spacer(
@@ -125,6 +128,16 @@ private fun RushCoverBackground(url: String, background: State<Color>, modifier:
     }
 }
 
+
+private suspend fun loadRushCover(context: Context, url: String): ImageBitmap? {
+    if (url.isBlank()) return null
+    // 单独的缓存键：和大封面共用地址做键时，24px 的小图会顶掉内存里的大封面，每次切歌大封面都得重新解码
+    val request = ImageRequest.Builder(context).data(url).size(RUSH_COVER_PX).memoryCacheKey("$url#backdrop").build()
+    val result = SingletonImageLoader.get(context).execute(request) as? SuccessResult ?: return null
+    return result.image.toBitmap().asImageBitmap()
+}
+
+private const val RUSH_COVER_PX = 24
 /**
  * 流光：Rush 7.5.3 的网格渐变（顶点漂移、颜色沿 12 色串流动，见 RushMesh.kt），所有 Android 版本都一样。
  * 舞台时钟按 1/30 秒分档，跨档才重画这一层、重算网格；暂停时时钟不走，什么都不算；减少动画时停在相位 0.17。

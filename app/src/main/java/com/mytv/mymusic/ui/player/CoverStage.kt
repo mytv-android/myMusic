@@ -3,6 +3,7 @@ package com.mytv.mymusic.ui.player
 import android.os.Build
 import android.os.SystemClock
 import androidx.collection.FloatFloatPair
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.animate
@@ -27,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -34,16 +36,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.BlurEffect
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
@@ -64,14 +63,13 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.graphics.shapes.Cubic
 import androidx.graphics.shapes.Morph
 import androidx.graphics.shapes.MutableCubic
 import androidx.graphics.shapes.RoundedPolygon
 import coil3.compose.AsyncImage
-import coil3.request.ImageRequest
-import coil3.size.Precision
 import com.mytv.mymusic.data.CoverShapeChoice
 import com.mytv.mymusic.data.CrossfadeAnimation
 import com.mytv.mymusic.playback.CrossfadeStatus
@@ -556,10 +554,10 @@ private fun CoverRipples(
 }
 
 /**
- * 封面后的光晕：同一张图放大到 1.03 倍（原型的内缩 4% 再放大 1.12），饱和度 1.4，透明度 0.62，律动时随低频慢包络变亮，
- * 跟拍再亮一下、放大一点（[BackdropPulse.haloBoost]、[BackdropPulse.haloScale]）。
- * 节点按 1/[HALO_DOWNSCALE] 布局再用图层放大：Android 12+ 用 RenderEffect 模糊，模糊只在小图层上做；
- * 更低版本没有模糊，改用 24px 的小图放大，再用径向渐变把边缘渐隐成圆形，本身就足够柔和。
+ * 封面后的光晕：封面边长 1.7 倍的圆形柔光（原型的内缩 4% 再放大 1.12、饱和度 1.4、模糊 30/280），透明度 0.62，
+ * 律动时随低频慢包络变亮，跟拍再亮一下、放大一点（[BackdropPulse.haloBoost]、[BackdropPulse.haloScale]）。
+ * 光晕图由 [BackdropSample] 在后台裁圆、提饱和度、模糊好，所有 Android 版本一样；这里按 1/[HALO_DOWNSCALE] 布局，
+ * 用图层放大画出来，换歌时新旧两张交叉淡入。
  */
 @Composable
 private fun CoverHalo(
@@ -571,85 +569,35 @@ private fun CoverHalo(
 ) {
     if (cover.isBlank()) return
     val context = LocalContext.current
-    val blur = Build.VERSION.SDK_INT >= 31
-    val request = remember(context, cover, blur) {
-        // AsyncImage 默认按 INEXACT 取图，会直接复用内存里同地址的大封面，低版本上光晕就成了一张清楚的放大封面；
-        // 固定成 EXACT 并单独占一个缓存键，既拿到真正的小图，也不把大封面从缓存里挤掉
-        ImageRequest.Builder(context)
-            .data(cover)
-            .size(if (blur) HALO_BLUR_PX else HALO_TINY_PX)
-            .precision(Precision.EXACT)
-            .memoryCacheKey("$cover#halo")
-            .build()
-    }
-    val saturate = remember { ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(HALO_SATURATION) }) }
+    val sample by produceState(cachedBackdropSample(cover), cover) { value = backdropSample(context, cover) }
     Box(
-        Modifier
-            .layout { measurable, constraints ->
-                val width = constraints.maxWidth
-                val height = constraints.maxHeight
-                val small = ceil(width * HALO_SIDE / HALO_DOWNSCALE).toInt().coerceAtLeast(1)
-                val placeable = measurable.measure(Constraints.fixed(small, small))
-                layout(width, height) {
-                    placeable.placeWithLayer((width - small) / 2, (height - small) / 2) {
-                        val grow = pulse?.haloScale ?: 1f
-                        scaleX = HALO_DOWNSCALE * grow
-                        scaleY = HALO_DOWNSCALE * grow
-                        translationX = offset()
-                        val bright = pulse?.haloBoost ?: 0f
-                        val dragFade = 1f - (abs(offset()) / fadeDistance()).coerceIn(0f, 0.5f)
-                        alpha = ((HALO_ALPHA + bright) * visible.value * dragFade).coerceIn(0f, 1f)
-                    }
+        Modifier.layout { measurable, constraints ->
+            val width = constraints.maxWidth
+            val height = constraints.maxHeight
+            val small = ceil(width * HALO_SIDE / HALO_DOWNSCALE).toInt().coerceAtLeast(1)
+            val placeable = measurable.measure(Constraints.fixed(small, small))
+            layout(width, height) {
+                placeable.placeWithLayer((width - small) / 2, (height - small) / 2) {
+                    val grow = pulse?.haloScale ?: 1f
+                    scaleX = HALO_DOWNSCALE * grow
+                    scaleY = HALO_DOWNSCALE * grow
+                    translationX = offset()
+                    val bright = pulse?.haloBoost ?: 0f
+                    val dragFade = 1f - (abs(offset()) / fadeDistance()).coerceIn(0f, 0.5f)
+                    alpha = ((HALO_ALPHA + bright) * visible.value * dragFade).coerceIn(0f, 1f)
                 }
             }
-            .then(
-                if (blur) {
-                    Modifier.graphicsLayer {
-                        // 原型是 CSS blur(30px)（标准差）对 280px 封面；按封面边长折算到这个缩小的图层，再换成 Android 的半径
-                        val sigma = size.width / HALO_SIDE * HALO_SIGMA
-                        val radius = ((sigma - 0.5f) / 0.57735f).coerceAtLeast(1f)
-                        renderEffect = BlurEffect(radius, radius, TileMode.Decal)
-                    }
-                } else {
-                    Modifier
-                        .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-                        .drawWithCache {
-                            val falloff = Brush.radialGradient(
-                                0f to Color.Black,
-                                0.5f to Color.Black.copy(alpha = 0.8f),
-                                0.72f to Color.Black.copy(alpha = 0.3f),
-                                1f to Color.Transparent,
-                                center = Offset(size.width / 2f, size.height / 2f),
-                                radius = size.minDimension / 2f,
-                            )
-                            onDrawWithContent {
-                                drawContent()
-                                drawRect(falloff, blendMode = BlendMode.DstIn)
-                            }
-                        }
-                },
-            ),
+        },
     ) {
-        AsyncImage(
-            model = request,
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            colorFilter = saturate,
-            modifier = if (blur) {
-                // 模糊前先裁成圆，模糊会把边缘晕开到四周的留白里
-                Modifier
-                    .fillMaxSize()
-                    .layout { measurable, constraints ->
-                        val side = constraints.maxWidth
-                        val circle = (side * HALO_IMAGE / HALO_SIDE).roundToInt()
-                        val placeable = measurable.measure(Constraints.fixed(circle, circle))
-                        layout(side, side) { placeable.place((side - circle) / 2, (side - circle) / 2) }
-                    }
-                    .clip(CircleShape)
-            } else {
-                Modifier.fillMaxSize()
-            },
-        )
+        Crossfade(sample?.halo, animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(), label = "haloImage") { image ->
+            if (image != null) {
+                Spacer(
+                    Modifier
+                        .fillMaxSize()
+                        .drawBehind { drawImage(image, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt())) },
+                )
+            }
+        }
     }
 }
 
@@ -806,14 +754,8 @@ private const val SPIN_PERIOD_S = 40f
 private const val SETTLED = 0.001f
 private const val MORPH_OVERSHOOT = 0.08f
 private const val CURVE_SAMPLES = 8
-private const val HALO_SIDE = 1.7f
-private const val HALO_IMAGE = 0.92f * 1.12f
-private const val HALO_SIGMA = 30f / 280f
 private const val HALO_ALPHA = 0.62f
-private const val HALO_SATURATION = 1.4f
 private const val HALO_DOWNSCALE = 4f
-private const val HALO_BLUR_PX = 96
-private const val HALO_TINY_PX = 24
 private const val RIPPLE_SIDE = 2.4f
 private const val RIPPLE_DOWNSCALE = 4f
 private const val RIPPLE_START = 1.02f

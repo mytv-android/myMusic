@@ -1,7 +1,6 @@
 package com.mytv.mymusic.ui.player
 
 import android.content.Context
-import android.os.Build
 import android.util.LruCache
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationSpec
@@ -35,13 +34,10 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.RenderEffect
-import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.withTransform
@@ -60,10 +56,7 @@ import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import coil3.toBitmap
 import com.materialkolor.dynamiccolor.ColorSpec
-import com.materialkolor.hct.Hct
 import com.materialkolor.ktx.themeColors
-import com.materialkolor.ktx.toColor
-import com.materialkolor.ktx.toHct
 import com.materialkolor.material3.rememberDynamicColorScheme
 import com.mytv.mymusic.MyMusicApp
 import com.mytv.mymusic.data.LyricsBackgroundMode
@@ -191,7 +184,8 @@ fun rememberBackdropPulse(): BackdropPulse = remember { BackdropPulse() }
  * 推一把流光，并通过 [pulse] 让封面弹跳、光晕跟拍、封面轮廓散开光环。
  * 减少动画（应用设置或系统“移除动画”）时定格成静止的流光场，不跑帧循环也不做分析。
  * 封面和光团画在 1/2（电视 1/4）分辨率的离屏图层里再放大，只有 [scrim] 遮罩按全分辨率画在最上面；
- * 换遮罩样式（如进入歌词页）时淡变过去。
+ * 换遮罩样式（如进入歌词页）时淡变过去。封面底图和光团颜色来自 [BackdropSample]：后台预先平均、模糊好的小图，
+ * 所有 Android 版本画出来一样。
  */
 @Composable
 fun LyricsBackdrop(
@@ -230,19 +224,20 @@ fun LyricsBackdrop(
     if (reactive && analyzer != null) RhythmFeed(analyzer, playing)
     val offsetUs = rhythmOffsetMs * 1_000L
 
+    // 底图和光团颜色都取自同一份封面取样；换歌时先留着上一首的，新的算好再换
+    val sample by produceState(cachedBackdropSample(cover), cover) { value = backdropSample(context, cover) }
     val covers = remember { CoverSwap() }
-    LaunchedEffect(cover) {
-        val image = loadBackdropCover(context, cover)
-        if (image == null && covers.current == null) return@LaunchedEffect
+    LaunchedEffect(sample) {
+        val image = sample?.sheet
+        if (image === covers.current) return@LaunchedEffect
         covers.show(image)
         motion.startCoverFade()
     }
 
-    // 补位颜色取配色的目标值：过渡中的 MaterialTheme.colorScheme 每帧都不同，会让换色过渡和帧循环每帧重来
+    // 没有封面（或取不到图）时光团用配色。取配色的目标值：过渡中的 MaterialTheme.colorScheme 每帧都不同，会让换色过渡和帧循环每帧重来
     val target = playerTargetScheme()
     val fallback = listOf(target.primary, target.tertiary, target.secondary, target.primaryContainer)
-    val extracted by produceState<List<Color>?>(blobColorCache.get(cover), cover) { value = coverBlobColors(context, cover) }
-    val targetColors = remember(extracted, fallback) { blobColors(extracted, fallback) }
+    val targetColors = remember(sample, fallback) { sample?.blobColors ?: fallback.map { clampTone(it) } }
     val palette = remember { BlobPalette(targetColors) }
     SideEffect(targetColors) { palette.retarget(targetColors, motion) }
 
@@ -463,8 +458,8 @@ internal class RhythmFeedReader(private val analyzer: RhythmAnalyzer) {
 }
 
 /**
- * 底层封面：画在长边 1.7 倍的正方形里，慢慢旋转并沿相位漂移。
- * 节点按 1/[downscale] 的尺寸布局、再用图层放大：模糊只在小图层上做，旋转和漂移只改图层属性，不重录绘制。
+ * 底层封面：画在长边 1.7 倍的正方形里，慢慢旋转并沿相位漂移。[image] 是 [BackdropSample.sheet]，已经模糊好，
+ * 这里不再加 RenderEffect。节点按 1/[downscale] 的尺寸布局、再用图层放大：旋转和漂移只改图层属性，不重录绘制。
  */
 @Composable
 private fun CoverSheet(
@@ -496,19 +491,8 @@ private fun CoverSheet(
                     }
                 }
             }
-            .then(if (Build.VERSION.SDK_INT >= 31) Modifier.graphicsLayer { renderEffect = coverBlur(size.width) } else Modifier)
             .drawBehind { drawImage(image, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt())) },
     )
-}
-
-/**
- * 原型的模糊是长边的 3.5%（CSS 标准差）。Android 的模糊半径按 σ ≈ 0.577r + 0.5 换算成 σ，
- * 而这个图层到屏幕上总共要放大 [COVER_DOWNSCALE] 倍，所以按图层边长折算。低于 Android 12 时只靠 24px 封面放大后的柔和。
- */
-private fun coverBlur(side: Float): RenderEffect {
-    val sigma = side * 0.035f / COVER_SCALE
-    val radius = ((sigma - 0.5f) / 0.57735f).coerceAtLeast(1f)
-    return BlurEffect(radius, radius, TileMode.Decal)
 }
 
 /** 正在显示和正在淡出的两张封面。 */
@@ -546,14 +530,6 @@ private class BlobPalette(initial: List<Color>) {
     }
 }
 
-internal suspend fun loadBackdropCover(context: Context, url: String): ImageBitmap? {
-    if (url.isBlank()) return null
-    // 单独的缓存键：和大封面共用地址做键时，24px 的小图会顶掉内存里的大封面，每次切歌大封面都得重新解码
-    val request = ImageRequest.Builder(context).data(url).size(BACKDROP_COVER_PX).memoryCacheKey("$url#backdrop").build()
-    val result = SingletonImageLoader.get(context).execute(request) as? SuccessResult ?: return null
-    return result.image.toBitmap().asImageBitmap()
-}
-
 internal val blobColorCache = LruCache<String, List<Color>>(32)
 
 /** 封面量化后得分最高的几个颜色，在后台线程算，按封面地址缓存；取不到时返回空表，由配色补上。 */
@@ -578,17 +554,6 @@ internal suspend fun coverBlobColors(context: Context, url: String): List<Color>
     } ?: return emptyList()
     blobColorCache.put(url, colors)
     return colors
-}
-
-/** 缺的位置用播放页配色补（第二团对应 tertiary，与原型一致），再统一夹明度。 */
-private fun blobColors(extracted: List<Color>?, fallback: List<Color>): List<Color> =
-    List(FlowBlobs.size) { i -> clampTone(extracted?.getOrNull(i) ?: fallback[i]) }
-
-/** 太暗的颜色在 Screen 下看不出，太亮会把歌词底色冲淡；明度夹到原型调过的区间，色相和彩度不动。 */
-private fun clampTone(color: Color): Color {
-    val hct = color.toHct()
-    val tone = hct.tone.coerceIn(MIN_BLOB_TONE, MAX_BLOB_TONE)
-    return if (tone == hct.tone) color else Hct.from(hct.hue, hct.chroma, tone).toColor()
 }
 
 /** 以原点为心、半径 [UNIT] 的光团渐变；画的时候平移缩放，渐变本身可以一直复用。 */
@@ -700,15 +665,11 @@ private class ScrimBlend(initial: BackdropScrim) {
     }
 }
 
-private const val BACKDROP_COVER_PX = 24
-private const val COLOR_SAMPLE_PX = 128
 private const val COVER_SCALE = 1.7f
 private const val COVER_DOWNSCALE = 8f
 private const val FIELD_DOWNSCALE = 2
 private const val TV_FIELD_DOWNSCALE = 4
 private const val UNIT = 256f
-private const val MIN_BLOB_TONE = 30.0
-private const val MAX_BLOB_TONE = 72.0
 private const val SCRIM_MIDDLE_AT = 0.46f
 private const val SCRIM_FOOTER_SPAN = 0.4f
 private const val MIN_SCRIM_ALPHA = 0.002f
