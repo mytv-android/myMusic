@@ -64,7 +64,13 @@ private val YTM_INFO = ProviderInfo(
 class YouTubeMusicProvider : BaseNativeProvider(YTM_INFO) {
     private val json = NativeHttp.json
 
-    private data class StreamInfo(val url: String, val ext: String, val bitrate: Int, val at: Long)
+    private data class StreamInfo(
+        val url: String,
+        val ext: String,
+        val bitrate: Int,
+        val quality: AudioQuality,
+        val at: Long,
+    )
 
     /** 直链有效期 6 小时，本机只缓存 20 分钟，避免切回旧队列时拿到过期地址。 */
     private val streamCache = mutableMapOf<String, StreamInfo>()
@@ -104,14 +110,15 @@ class YouTubeMusicProvider : BaseNativeProvider(YTM_INFO) {
     }
 
     override suspend fun downloadUrl(cookie: String, song: Song, quality: AudioQuality): String =
-        resolveStream(cookie, song.id).url
+        resolveStream(cookie, song.id, quality).url
 
     override suspend fun playableStream(cookie: String, song: Song, workDir: File, quality: AudioQuality): PlayableStream {
-        val stream = resolveStream(cookie, song.id)
+        val stream = resolveStream(cookie, song.id, quality)
         return PlayableStream(
             url = stream.url,
             ext = stream.ext,
             bitrate = stream.bitrate,
+            level = stream.quality.id,
         )
     }
 
@@ -212,10 +219,15 @@ class YouTubeMusicProvider : BaseNativeProvider(YTM_INFO) {
 
     // ---------------- 直连取流 ----------------
 
-    private suspend fun resolveStream(cookie: String, videoId: String): StreamInfo {
+    private suspend fun resolveStream(cookie: String, videoId: String, quality: AudioQuality): StreamInfo {
         if (videoId.isBlank()) throw IllegalArgumentException("YouTube Music 曲目 ID 为空")
-        synchronized(streamLock) { streamCache[videoId] }?.takeIf {
-            System.currentTimeMillis() - it.at < STREAM_TTL_MS
+        if (quality != AudioQuality.Auto && !YOUTUBE_MUSIC_QUALITY_LADDER.supports(quality)) {
+            throw IllegalArgumentException("unsupported YouTube Music audio quality: $quality")
+        }
+        val cacheKey = NativeCrypto.md5Hex("$cookie|$videoId")
+        synchronized(streamLock) { streamCache[cacheKey] }?.takeIf {
+            System.currentTimeMillis() - it.at < STREAM_TTL_MS &&
+                (quality == AudioQuality.Auto || YOUTUBE_MUSIC_QUALITY_LADDER.atLeast(it.quality, quality))
         }?.let { return it }
 
         val first = visionPlayer(videoId, refreshVisitor = false)
@@ -230,22 +242,19 @@ class YouTubeMusicProvider : BaseNativeProvider(YTM_INFO) {
             }
             retry.second
         }
-        val format = pickAudioFormat(usable)
+        val format = youtubeAudioFormat(usable)
             ?: throw IllegalStateException("这条视频没有可播放的音频流")
-        val url = format.str("url")
-        if (url.isBlank()) throw IllegalStateException("YouTube 没有返回音频直链")
-        val mime = format.str("mimeType")
+        if (quality != AudioQuality.Auto && !YOUTUBE_MUSIC_QUALITY_LADDER.atLeast(format.quality, quality)) {
+            throw IllegalStateException("YouTube Music returned ${format.quality.id} instead of ${quality.id}")
+        }
         val info = StreamInfo(
-            url = url,
-            ext = when {
-                "mp4" in mime || "m4a" in mime -> "m4a"
-                "webm" in mime -> "webm"
-                else -> "m4a"
-            },
-            bitrate = (format["bitrate"]?.jsonPrimitive?.intOrNull ?: 0) / 1000,
+            url = format.url,
+            ext = format.ext,
+            bitrate = format.bitrate,
+            quality = format.quality,
             at = System.currentTimeMillis(),
         )
-        synchronized(streamLock) { streamCache[videoId] = info }
+        synchronized(streamLock) { streamCache[cacheKey] = info }
         return info
     }
 
@@ -302,19 +311,6 @@ class YouTubeMusicProvider : BaseNativeProvider(YTM_INFO) {
         return status to root
     }
 
-    /** 优先 m4a（itag 140）：目标设备都支持，WebM/Opus 只作兜底。 */
-    private fun pickAudioFormat(player: JsonObject): JsonObject? {
-        val formats = (player.path("streamingData") as? JsonObject)
-            ?.get("adaptiveFormats") as? JsonArray ?: return null
-        val audio = formats.mapNotNull { it as? JsonObject }.filter {
-            it.str("mimeType").startsWith("audio/") && it.str("url").isNotBlank()
-        }
-        val order = listOf(140, 251, 139, 249, 250)
-        return audio.firstOrNull { it["itag"]?.jsonPrimitive?.intOrNull == 140 }
-            ?: audio.firstOrNull { it["itag"]?.jsonPrimitive?.intOrNull == 251 }
-            ?: audio.firstOrNull { it["itag"]?.jsonPrimitive?.intOrNull in order }
-            ?: audio.firstOrNull()
-    }
 
     private suspend fun visitorData(refresh: Boolean): String {
         if (!refresh) {
@@ -634,3 +630,77 @@ class YouTubeMusicProvider : BaseNativeProvider(YTM_INFO) {
         const val INNERTUBE_KEY = "AIzaSyC9XL3ZjWddXya6X74dJoCTL-WEYFDNX30"
     }
 }
+
+/** VISIONOS 直链实际暴露的低/标准/高三档；无损与会员档不在这个客户端里。 */
+internal val YOUTUBE_MUSIC_QUALITY_LADDER: AudioQualityLadder = AudioQualityLadder.of(
+    listOf(
+        AudioQualityOption(AudioQuality.High, "高品质", "m4a", 128),
+        AudioQualityOption(AudioQuality.Standard, "标准音质", "m4a", 64),
+        AudioQualityOption(AudioQuality.Low, "低品质", "m4a", 48),
+    ),
+)
+
+internal data class YouTubeAudioFormat(
+    val url: String,
+    val ext: String,
+    val bitrate: Int,
+    val quality: AudioQuality,
+    val itag: Int,
+)
+
+/** 按回包真实码率选最高音频；码率相同优先 m4a，避免无谓选 WebM。 */
+internal fun youtubeAudioFormat(player: JsonObject): YouTubeAudioFormat? {
+    val formats = (player["streamingData"] as? JsonObject)
+        ?.get("adaptiveFormats") as? JsonArray ?: return null
+    val audio = formats.mapNotNull { it as? JsonObject }.filter {
+        val mime = it.stringValue("mimeType").lowercase()
+        mime.startsWith("audio/") && it.stringValue("url").isNotBlank()
+    }
+    val selected = audio.maxWithOrNull(
+        compareBy<JsonObject> { youtubeBitrate(it) }
+            .thenBy { if (youtubeExt(it) == "m4a") 1 else 0 }
+            .thenBy { youtubeInt(it, "itag") },
+    ) ?: return null
+    val url = selected.stringValue("url")
+    return YouTubeAudioFormat(
+        url = url,
+        ext = youtubeExt(selected),
+        bitrate = youtubeBitrate(selected),
+        quality = youtubeQuality(selected),
+        itag = youtubeInt(selected, "itag"),
+    )
+}
+
+private fun youtubeQuality(format: JsonObject): AudioQuality {
+    val itag = youtubeInt(format, "itag")
+    if (itag == 140 || itag == 251) return AudioQuality.High
+    if (itag == 249 || itag == 250) return AudioQuality.Standard
+    if (itag == 139) return AudioQuality.Low
+    val bitrate = youtubeBitrate(format)
+    return when {
+        bitrate >= 120 -> AudioQuality.High
+        bitrate >= 64 -> AudioQuality.Standard
+        else -> AudioQuality.Low
+    }
+}
+
+private fun youtubeBitrate(format: JsonObject): Int =
+    youtubeNormalizeBitrate(youtubeInt(format, "bitrate"))
+
+private fun youtubeNormalizeBitrate(bitrate: Int): Int = if (bitrate > 10_000) bitrate / 1_000 else bitrate
+
+private fun youtubeExt(format: JsonObject): String {
+    val mime = format.stringValue("mimeType").lowercase()
+    val url = format.stringValue("url")
+    return when {
+        "mp4" in mime || "m4a" in mime -> "m4a"
+        "webm" in mime || "opus" in mime -> "webm"
+        else -> extensionFromUrl(url).ifBlank { "m4a" }
+    }
+}
+
+private fun JsonObject.stringValue(key: String): String =
+    (this[key] as? JsonPrimitive)?.contentOrNull.orEmpty()
+
+private fun youtubeInt(value: JsonObject, key: String): Int =
+    (value[key] as? JsonPrimitive)?.let { it.intOrNull ?: it.contentOrNull?.toIntOrNull() } ?: 0

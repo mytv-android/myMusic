@@ -51,6 +51,7 @@ class QianqianProvider : BaseNativeProvider(QIANQIAN_INFO) {
                 "pageSize" to "10",
                 "appid" to APP_ID,
             ),
+            sendCookie = false,
         )
         val root = json.decodeFromString<QianqianSearchResponse>(body)
         return root.data.typeTrack.mapNotNull { item ->
@@ -78,27 +79,55 @@ class QianqianProvider : BaseNativeProvider(QIANQIAN_INFO) {
                 putVolume(item.replayGain, item.meanVolume, item.maxVolume)
             },
         )
-        val url = try {
-            fetchDownloadUrl(cookie, tsid)
+        val audio = try {
+            resolveQianqianStream(cookie, song, AudioQuality.Auto)
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
-            ""
+            null
         }
-        return if (url.isNotEmpty()) song.copy(url = url) else song
+        return if (audio != null) {
+            song.copy(url = audio.url, ext = audio.ext, bitrate = audio.bitrate)
+        } else {
+            song
+        }
     }
 
     override suspend fun downloadUrl(cookie: String, song: Song, quality: AudioQuality): String {
         if (song.source != SOURCE) throw IllegalArgumentException("source mismatch")
+        return resolveQianqianStream(cookie, song, quality).url
+    }
+
+    private suspend fun resolveQianqianStream(cookie: String, song: Song, quality: AudioQuality): QianqianAudioInfo {
         val tsid = song.extra["tsid"].orEmpty().ifEmpty { song.id }
-        if (quality == AudioQuality.Auto) {
-            if (song.url.isNotEmpty()) return song.url
-            return fetchDownloadUrl(cookie, tsid)
+        if (quality != AudioQuality.Auto) {
+            val candidate = qianqianQualityCandidateFor(quality)
+                ?: throw IllegalArgumentException("unsupported qianqian audio quality: $quality")
+            val info = fetchAudioInfoWithRate(cookie, tsid, candidate)
+            if (info.preview || !QIANQIAN_QUALITY_LADDER.atLeast(info.quality, quality)) {
+                throw IllegalStateException("qianqian returned ${info.quality.id} instead of ${quality.id}")
+            }
+            return info
         }
-        // 指定档位时不能复用 song.url：那是自动选出来的最高档，不一定是请求的那一档
-        val candidate = qianqianQualityCandidateFor(quality)
-            ?: throw IllegalArgumentException("unsupported qianqian audio quality: $quality")
-        return fetchDownloadUrlWithRate(cookie, tsid, candidate.rate)
+
+        var best: QianqianAudioInfo? = null
+        for (candidate in QIANQIAN_QUALITY_CANDIDATES) {
+            val info = try {
+                fetchAudioInfoWithRate(cookie, tsid, candidate)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                continue
+            }
+            if (info.preview) continue
+            val current = best
+            if (current == null || qianqianAudioInfoBetter(info, current)) best = info
+            if (QIANQIAN_QUALITY_LADDER.atLeast(info.quality, candidate.option.value)) {
+                return best ?: info
+            }
+        }
+        return best?.takeIf { QIANQIAN_QUALITY_LADDER.atLeast(it.quality, AudioQuality.Standard) }
+            ?: throw IllegalStateException("qianqian auto stream unavailable")
     }
 
     /** 探测当前账号能拿到哪些档：拿一批搜索结果逐档试流，单曲可能缺档（没上架无损、版权限制）。 */
@@ -111,24 +140,28 @@ class QianqianProvider : BaseNativeProvider(QIANQIAN_INFO) {
             for (candidate in QIANQIAN_QUALITY_CANDIDATES) {
                 for (song in songs) {
                     val tsid = song.extra["tsid"].orEmpty().ifEmpty { song.id }
-                    if (runCatching { fetchDownloadUrlWithRate(cookie, tsid, candidate.rate) }.isSuccess) {
+                    val available = try {
+                        val info = fetchAudioInfoWithRate(cookie, tsid, candidate)
+                        !info.preview && QIANQIAN_QUALITY_LADDER.atLeast(info.quality, candidate.option.value)
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (_: Exception) {
+                        false
+                    }
+                    if (available) {
                         add(candidate.option)
                         break
                     }
                 }
             }
         }
-        availableQualityCache[cookie] = options
+        if (options.isNotEmpty() || cookie.isBlank()) availableQualityCache[cookie] = options
         return options
     }
 
     override suspend fun playableStream(cookie: String, song: Song, workDir: File, quality: AudioQuality): PlayableStream {
-        // 指定档位时走 downloadUrl，才能保证拿到请求的那一档；自动档沿用 song.url 的既有行为
-        val url = if (quality == AudioQuality.Auto) {
-            song.url.ifBlank { downloadUrl(cookie, song, AudioQuality.Auto) }
-        } else {
-            downloadUrl(cookie, song, quality)
-        }
+        // Auto 也重新取流，避免旧地址绕过当前账号权益或过期。
+        val info = resolveQianqianStream(cookie, song, quality)
         val hasVolume = song.extra.containsKey("qianqian_mean_volume") ||
             song.extra.containsKey("qianqian_replay_gain")
         val extra = if (hasVolume) {
@@ -136,13 +169,7 @@ class QianqianProvider : BaseNativeProvider(QIANQIAN_INFO) {
         } else {
             fetchVolume(cookie, song.extra["tsid"].orEmpty().ifEmpty { song.id })
         }
-        val candidate = qianqianQualityCandidateFor(quality)
-        return PlayableStream(
-            url = url,
-            ext = candidate?.option?.format ?: extensionFromUrl(url).ifBlank { song.ext },
-            bitrate = candidate?.option?.bitrate?.takeIf { it > 0 } ?: song.bitrate,
-            extra = extra,
-        )
+        return qianqianPlayableStream(info, extra)
     }
 
     private suspend fun fetchVolume(cookie: String, tsid: String): Map<String, String> {
@@ -164,7 +191,7 @@ class QianqianProvider : BaseNativeProvider(QIANQIAN_INFO) {
         // The song/info "lyric" field is a URL to the LRC file; return its text as-is.
         return NativeHttp.get(
             url = lyricUrl,
-            cookie = cookie,
+            cookie = "",
             userAgent = USER_AGENT,
         )
     }
@@ -181,6 +208,7 @@ class QianqianProvider : BaseNativeProvider(QIANQIAN_INFO) {
                 "appid" to APP_ID,
                 "timestamp" to unixTimestamp(),
             ),
+            sendCookie = false,
         )
         val raw = json.decodeFromString<QianqianRawSearchResponse>(body)
         if (!raw.state) return emptyList()
@@ -273,7 +301,7 @@ class QianqianProvider : BaseNativeProvider(QIANQIAN_INFO) {
     }
 
     override suspend fun categories(cookie: String): List<PlaylistCategory> {
-        val body = getSigned(cookie, TRACKLIST_CATEGORY_API, mapOf("appid" to APP_ID))
+        val body = getSigned(cookie, TRACKLIST_CATEGORY_API, mapOf("appid" to APP_ID), sendCookie = false)
         val root = json.decodeFromString<QianqianCategoryResponse>(body)
         if (!root.state && root.errno != 22000) {
             throw IllegalStateException("api error: ${root.errmsg} (code ${root.errno})")
@@ -322,7 +350,7 @@ class QianqianProvider : BaseNativeProvider(QIANQIAN_INFO) {
         )
         if (categoryId.isNotEmpty()) params["subCateId"] = categoryId
 
-        val body = getSigned(cookie, TRACKLIST_LIST_API, params)
+        val body = getSigned(cookie, TRACKLIST_LIST_API, params, sendCookie = false)
         val root = json.decodeFromString<QianqianCategoryPlaylistResponse>(body)
         if (!root.state && root.errno != 22000) {
             throw IllegalStateException("api error: ${root.errmsg} (code ${root.errno})")
@@ -355,10 +383,11 @@ class QianqianProvider : BaseNativeProvider(QIANQIAN_INFO) {
         cookie: String,
         base: String,
         params: Map<String, String>,
+        sendCookie: Boolean = true,
     ): String = NativeHttp.get(
         url = signedUrl(base, params),
         headers = mapOf("Referer" to REFERER),
-        cookie = cookie,
+        cookie = if (sendCookie) cookie else "",
         userAgent = USER_AGENT,
     )
 
@@ -386,38 +415,28 @@ class QianqianProvider : BaseNativeProvider(QIANQIAN_INFO) {
     }
 
     private suspend fun fetchSongInfo(cookie: String, tsid: String): QianqianSongInfoItem? {
-        val body = getSigned(cookie, SONG_INFO_API, mapOf("TSID" to tsid, "appid" to APP_ID))
+        val body = getSigned(cookie, SONG_INFO_API, mapOf("TSID" to tsid, "appid" to APP_ID), sendCookie = false)
         return json.decodeFromString<QianqianSongInfoResponse>(body).data.firstOrNull()
     }
 
-    private suspend fun fetchDownloadUrl(cookie: String, tsid: String): String {
-        for (rate in RATE_ORDER) {
-            val downloadUrl = try {
-                val body = getSigned(
-                    cookie,
-                    TRACK_LINK_API,
-                    mapOf("TSID" to tsid, "appid" to APP_ID, "rate" to rate),
-                )
-                val data = json.decodeFromString<QianqianTrackLinkResponse>(body).data
-                data.path.ifEmpty { data.trailAudioInfo.path }
-            } catch (error: CancellationException) {
-                throw error
-            } catch (_: Exception) {
-                continue
-            }
-            if (downloadUrl.isNotEmpty()) return downloadUrl
-        }
-        throw IllegalStateException("download url not found")
-    }
-
     /** 指定档位取流：只要这一档，接口没给就报错，不向上/向下找别的档。 */
-    private suspend fun fetchDownloadUrlWithRate(cookie: String, tsid: String, rate: String): String {
+    private suspend fun fetchAudioInfoWithRate(
+        cookie: String,
+        tsid: String,
+        candidate: QianqianQualityCandidate,
+    ): QianqianAudioInfo {
         if (tsid.isBlank()) throw IllegalArgumentException("qianqian tsid is empty")
-        val body = getSigned(cookie, TRACK_LINK_API, mapOf("TSID" to tsid, "appid" to APP_ID, "rate" to rate))
+        val body = getSigned(cookie, TRACK_LINK_API, mapOf("TSID" to tsid, "appid" to APP_ID, "rate" to candidate.rate))
         val data = json.decodeFromString<QianqianTrackLinkResponse>(body).data
-        val downloadUrl = data.path.ifEmpty { data.trailAudioInfo.path }
-        if (downloadUrl.isEmpty()) throw IllegalStateException("qianqian track link is empty")
-        return downloadUrl
+        val fullUrl = data.path.trim()
+        if (fullUrl.isNotEmpty()) {
+            return qianqianAudioInfo(fullUrl, data.format, data.size, data.duration, candidate, preview = false)
+        }
+        val trailUrl = data.trailAudioInfo.path.trim()
+        if (trailUrl.isNotEmpty()) {
+            return qianqianAudioInfo(trailUrl, data.format, data.size, data.duration, candidate, preview = true)
+        }
+        throw IllegalStateException("qianqian track link is empty")
     }
 
     private suspend fun searchAlbumItems(
@@ -460,6 +479,7 @@ class QianqianProvider : BaseNativeProvider(QIANQIAN_INFO) {
                 "pageSize" to "10",
                 "appid" to APP_ID,
             ),
+            sendCookie = false,
         )
         val raw = json.decodeFromString<QianqianRawSearchResponse>(body)
         if (!raw.state) {
@@ -492,6 +512,7 @@ class QianqianProvider : BaseNativeProvider(QIANQIAN_INFO) {
             cookie,
             TRACKLIST_INFO_API,
             mapOf("id" to playlistId, "appid" to APP_ID, "type" to "0"),
+            sendCookie = false,
         )
         val root = json.decodeFromString<QianqianPlaylistDetailResponse>(body)
         if (root.errno != 0 && root.errno != 22000) {
@@ -549,6 +570,7 @@ class QianqianProvider : BaseNativeProvider(QIANQIAN_INFO) {
             cookie,
             ALBUM_INFO_API,
             mapOf("albumAssetCode" to albumId, "appid" to APP_ID),
+            sendCookie = false,
         )
         val root = json.decodeFromString<QianqianAlbumDetailResponse>(body)
         if (!root.state && root.errno != 22000) {
@@ -620,6 +642,7 @@ class QianqianProvider : BaseNativeProvider(QIANQIAN_INFO) {
             cookie,
             ALBUM_ID_API,
             mapOf("albumid" to value, "appid" to APP_ID),
+            sendCookie = false,
         )
         val root = json.decodeFromString<QianqianAlbumPsidResponse>(body)
         if (!root.state && root.errno != 22000) {
@@ -783,13 +806,13 @@ private class RetryWithSanitizedKeywordException(message: String) : Exception(me
 /** 探测账号音质用的关键词，与 music-lib qianqian/quality.go 一致。 */
 private const val QIANQIAN_QUALITY_PROBE_KEYWORD = "痛仰乐队"
 
-private data class QianqianQualityCandidate(val option: AudioQualityOption, val rate: String)
+internal data class QianqianQualityCandidate(val option: AudioQualityOption, val rate: String)
 
 /**
  * 千千的可选音质档，从高到低。档位标签与 music-lib 的 model.AudioQualityOption 一字不差地对应；
  * `rate` 是 tracklink 接口的档位参数（3000 = 无损）。
  */
-private val QIANQIAN_QUALITY_CANDIDATES = listOf(
+internal val QIANQIAN_QUALITY_CANDIDATES = listOf(
     QianqianQualityCandidate(AudioQualityOption(AudioQuality.Lossless, "无损音质", "flac"), "3000"),
     QianqianQualityCandidate(AudioQualityOption(AudioQuality.High, "高品质 320k", "mp3", 320), "320"),
     QianqianQualityCandidate(AudioQualityOption(AudioQuality.Standard, "标准音质 128k", "mp3", 128), "128"),
@@ -799,8 +822,53 @@ private val QIANQIAN_QUALITY_CANDIDATES = listOf(
 internal val QIANQIAN_QUALITY_LADDER: AudioQualityLadder =
     AudioQualityLadder.of(QIANQIAN_QUALITY_CANDIDATES.map { it.option })
 
-private fun qianqianQualityCandidateFor(quality: AudioQuality): QianqianQualityCandidate? =
+internal fun qianqianQualityCandidateFor(quality: AudioQuality): QianqianQualityCandidate? =
     QIANQIAN_QUALITY_CANDIDATES.firstOrNull { it.option.value == quality }
+
+internal data class QianqianAudioInfo(
+    val url: String,
+    val ext: String,
+    val bitrate: Int,
+    val quality: AudioQuality,
+    val preview: Boolean = false,
+)
+
+internal fun qianqianAudioInfo(
+    url: String,
+    format: String,
+    size: Long,
+    duration: Int,
+    requested: QianqianQualityCandidate,
+    preview: Boolean,
+): QianqianAudioInfo {
+    val normalizedFormat = format.trim().trimStart('.').lowercase(java.util.Locale.ROOT)
+    val ext = normalizedFormat.takeIf { it in setOf("mp3", "flac", "m4a", "aac", "ogg", "opus", "wav") }
+        ?: extensionFromUrl(url).ifBlank { requested.option.format }
+    val measured = if (size > 0 && duration > 0) (size * 8 / 1000 / duration).toInt() else 0
+    val bitrate = measured.takeIf { it > 0 } ?: requested.option.bitrate
+    val quality = inferAudioQuality("", ext, bitrate, emptyMap())
+    return QianqianAudioInfo(url, ext, bitrate, quality, preview)
+}
+
+internal fun qianqianPlayableStream(info: QianqianAudioInfo, extra: Map<String, String> = emptyMap()): PlayableStream =
+    PlayableStream(
+        url = info.url,
+        ext = info.ext,
+        bitrate = info.bitrate,
+        level = info.quality.id,
+        preview = info.preview,
+        extra = extra,
+    )
+
+internal fun qianqianAudioMeetsQuality(info: QianqianAudioInfo, requested: AudioQuality): Boolean =
+    QIANQIAN_QUALITY_LADDER.atLeast(info.quality, requested)
+
+internal fun qianqianAudioInfoBetter(candidate: QianqianAudioInfo, current: QianqianAudioInfo): Boolean {
+    val candidateRank = QIANQIAN_QUALITY_LADDER.indexOf(candidate.quality)
+    val currentRank = QIANQIAN_QUALITY_LADDER.indexOf(current.quality)
+    if (candidateRank != currentRank) return candidateRank < currentRank
+    return candidate.bitrate > current.bitrate
+}
 
 
 @Serializable

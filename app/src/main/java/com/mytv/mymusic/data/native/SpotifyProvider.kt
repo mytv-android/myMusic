@@ -118,7 +118,13 @@ class SpotifyProvider : BaseNativeProvider(SPOTIFY_INFO) {
     private fun Config.marketOrDefault(): String = if (market.length == 2) market.uppercase() else DEFAULT_MARKET
 
     private suspend fun Config.ensureAccessToken(userOnly: Boolean): String {
-        val state = tokenCache.getOrPut(key) { TokenState() }
+        val state = tokenCache.getOrPut(key) {
+            TokenState(
+                accessToken = accessToken,
+                isUser = accessToken.isNotBlank(),
+                refreshToken = refreshToken,
+            )
+        }
         tokenMutex.withLock {
             if (state.accessToken.isNotBlank() &&
                 (!userOnly || state.isUser) &&
@@ -126,7 +132,7 @@ class SpotifyProvider : BaseNativeProvider(SPOTIFY_INFO) {
             ) {
                 return state.accessToken
             }
-            if (refreshToken.isNotBlank()) {
+            if (refreshToken.isNotBlank() || state.refreshToken.isNotBlank()) {
                 val fetched = runCatching { fetchAccessToken(state, "refresh_token") }.getOrNull()
                 if (fetched != null) return fetched
                 if (userOnly) throw IllegalStateException("spotify 用户歌单需要带 playlist-read-private 的 token")
@@ -145,7 +151,8 @@ class SpotifyProvider : BaseNativeProvider(SPOTIFY_INFO) {
             put("grant_type", grantType)
             when (grantType) {
                 "refresh_token" -> {
-                    put("refresh_token", refreshToken)
+                    // Spotify 可能轮换 refresh_token；后续刷新必须用最近一次回包里的值。
+                    put("refresh_token", spotifyRefreshToken(refreshToken, state.refreshToken))
                     if (clientSecret.isBlank()) put("client_id", clientId)
                 }
                 "client_credentials" -> Unit
@@ -235,20 +242,31 @@ class SpotifyProvider : BaseNativeProvider(SPOTIFY_INFO) {
         val clientToken: String,
         val clientVersion: String,
         val deviceId: String,
-        val cookie: String,
+        var cookie: String,
         val expiresAt: Long,
     )
 
     @Volatile
     private var anonymousAuth: AnonymousAuth? = null
+    private val anonymousAuthMutex = Mutex()
 
     private suspend fun anonymousAuthOrThrow(): AnonymousAuth {
         anonymousAuth?.takeIf { System.currentTimeMillis() + ANONYMOUS_AUTH_MARGIN_MS < it.expiresAt }?.let { return it }
-        val fetched = fetchAnonymousAuth() ?: throw IllegalStateException(
-            "spotify 匿名 Web Player 取 token 失败；协议可能已更换，需要更新 TOTP 版本",
-        )
-        anonymousAuth = fetched
-        return fetched
+        return anonymousAuthMutex.withLock {
+            anonymousAuth?.takeIf { System.currentTimeMillis() + ANONYMOUS_AUTH_MARGIN_MS < it.expiresAt }
+                ?.let { return@withLock it }
+            val fetched = fetchAnonymousAuth() ?: throw IllegalStateException(
+                "spotify 匿名 Web Player 取 token 失败；协议可能已更换，需要更新 TOTP 版本",
+            )
+            anonymousAuth = fetched
+            fetched
+        }
+    }
+
+    private suspend fun invalidateAnonymousAuth(expected: AnonymousAuth) {
+        anonymousAuthMutex.withLock {
+            if (anonymousAuth === expected) anonymousAuth = null
+        }
     }
 
     private suspend fun fetchAnonymousAuth(): AnonymousAuth? {
@@ -256,12 +274,12 @@ class SpotifyProvider : BaseNativeProvider(SPOTIFY_INFO) {
         var lastError: Throwable? = null
         for (secret in TOTP_SECRETS) {
             val totp = generateTotp(secret.values)
-            val token = runCatching { fetchWebPlayerToken(bootstrap.cookie, secret.version, totp) }.getOrElse { error ->
+            val token = runCatching { fetchWebPlayerToken(bootstrap, secret.version, totp) }.getOrElse { error ->
                 lastError = error
                 null
             } ?: continue
             val clientToken = runCatching {
-                fetchWebPlayerClientToken(bootstrap.cookie, bootstrap.clientVersion, token.clientId, bootstrap.deviceId)
+                fetchWebPlayerClientToken(bootstrap, token.clientId)
             }.getOrElse { error ->
                 lastError = error
                 null
@@ -279,7 +297,7 @@ class SpotifyProvider : BaseNativeProvider(SPOTIFY_INFO) {
         return null
     }
 
-    private class Bootstrap(val deviceId: String, val cookie: String, val clientVersion: String)
+    private class Bootstrap(var deviceId: String, var cookie: String, val clientVersion: String)
 
     private suspend fun fetchWebPlayerBootstrap(): Bootstrap? {
         val response = NativeHttp.getResponse(
@@ -290,13 +308,14 @@ class SpotifyProvider : BaseNativeProvider(SPOTIFY_INFO) {
         if (response.code !in 200..299) return null
         val deviceId = response.cookies["sp_t"]?.takeIf { it.isNotBlank() } ?: randomUuid()
         val clientVersion = appServerClientVersion(response.body) ?: return null
-        return Bootstrap(deviceId, "sp_t=$deviceId", clientVersion)
+        val cookie = mergeSpotifyCookies("", response.cookies).ifBlank { "sp_t=$deviceId" }
+        return Bootstrap(deviceId, cookie, clientVersion)
     }
 
     @Serializable
     private data class WebPlayerToken(val accessToken: String = "", val clientId: String = "")
 
-    private suspend fun fetchWebPlayerToken(cookie: String, totpVersion: Int, totp: String): WebPlayerToken {
+    private suspend fun fetchWebPlayerToken(bootstrap: Bootstrap, totpVersion: Int, totp: String): WebPlayerToken {
         val url = "$OPEN_BASE/api/token?" + listOf(
             "reason" to "init",
             "productType" to "web-player",
@@ -311,11 +330,12 @@ class SpotifyProvider : BaseNativeProvider(SPOTIFY_INFO) {
                 "Accept-Language" to "en-US,en;q=0.9",
                 "Origin" to OPEN_BASE,
                 "Referer" to "$OPEN_BASE/",
-                "Cookie" to cookie,
+                "Cookie" to bootstrap.cookie,
             ),
             userAgent = WEB_PLAYER_USER_AGENT,
         )
         if (response.code !in 200..299) throw IllegalStateException("spotify web player token ${response.code}")
+        bootstrap.cookie = mergeSpotifyCookies(bootstrap.cookie, response.cookies)
         val parsed = json.decodeFromString<WebPlayerToken>(response.body)
         if (parsed.accessToken.isBlank() || parsed.clientId.isBlank()) {
             throw IllegalStateException("spotify web player token 响应不完整")
@@ -330,21 +350,19 @@ class SpotifyProvider : BaseNativeProvider(SPOTIFY_INFO) {
     }
 
     private suspend fun fetchWebPlayerClientToken(
-        cookie: String,
-        clientVersion: String,
+        bootstrap: Bootstrap,
         clientId: String,
-        deviceId: String,
     ): String {
         val payload = buildJsonObject {
             putJsonObject("client_data") {
-                put("client_version", clientVersion)
+                put("client_version", bootstrap.clientVersion)
                 put("client_id", clientId)
                 putJsonObject("js_sdk_data") {
                     put("device_brand", "unknown")
                     put("device_model", "unknown")
                     put("os", "windows")
                     put("os_version", "NT 10.0")
-                    put("device_id", deviceId)
+                    put("device_id", bootstrap.deviceId)
                     put("device_type", "computer")
                 }
             }
@@ -356,11 +374,12 @@ class SpotifyProvider : BaseNativeProvider(SPOTIFY_INFO) {
                 "Accept" to "application/json",
                 "Origin" to OPEN_BASE,
                 "Referer" to "$OPEN_BASE/",
-                "Cookie" to cookie,
+                "Cookie" to bootstrap.cookie,
             ),
             userAgent = WEB_PLAYER_USER_AGENT,
         )
         if (response.code !in 200..299) throw IllegalStateException("spotify client token ${response.code}")
+        bootstrap.cookie = mergeSpotifyCookies(bootstrap.cookie, response.cookies)
         val token = json.decodeFromString<ClientTokenResponse>(response.body).granted_token?.token.orEmpty().trim()
         if (token.isBlank()) throw IllegalStateException("spotify client token 响应为空")
         return token
@@ -427,9 +446,10 @@ class SpotifyProvider : BaseNativeProvider(SPOTIFY_INFO) {
                 userAgent = WEB_PLAYER_USER_AGENT,
                 throwOnError = false,
             )
+            auth.cookie = mergeSpotifyCookies(auth.cookie, response.cookies)
             if ((response.code == 401 || response.code == 403) && !authRetried) {
                 authRetried = true
-                anonymousAuth = null
+                invalidateAnonymousAuth(auth)
                 continue
             }
             if (response.code !in 200..299) {
@@ -639,7 +659,6 @@ class SpotifyProvider : BaseNativeProvider(SPOTIFY_INFO) {
         if (song.source.isNotBlank() && !song.source.equals("spotify", ignoreCase = true)) {
             throw IllegalArgumentException("source mismatch")
         }
-        if (song.url.isNotBlank()) return song.url
         val id = song.id.ifBlank { extractSpotifyId(song.link, "track") }
         if (id.isBlank()) throw IllegalStateException("spotify 曲目 id 为空")
         val config = configOf(cookie)
@@ -652,6 +671,9 @@ class SpotifyProvider : BaseNativeProvider(SPOTIFY_INFO) {
         }
         throw IllegalStateException("spotify 该曲目没有试听地址；整曲受 DRM 保护")
     }
+
+    override suspend fun playableStream(cookie: String, song: Song, workDir: File, quality: AudioQuality): PlayableStream =
+        spotifyPreviewStream(downloadUrl(cookie, song, quality))
 
     override suspend fun availableQualityOptions(cookie: String): List<AudioQualityOption> {
         val probe = Song(id = SPOTIFY_PROBE_SONG_ID, source = "spotify")
@@ -1756,7 +1778,7 @@ class SpotifyProvider : BaseNativeProvider(SPOTIFY_INFO) {
         val SPOTIFY_PREVIEW_QUALITY = AudioQualityOption(
             value = AudioQuality.Preview,
             label = "试听片段",
-            format = "m4a",
+            format = "mp3",
         )
 
         val TOTP_SECRETS = listOf(
@@ -1873,3 +1895,28 @@ internal fun parseSpotifyConfig(raw: String): Map<String, String> {
 
 internal fun normalizeSpotifyConfigKey(key: String): String =
     key.trim().lowercase().replace("-", "_").replace(" ", "_")
+
+internal fun spotifyPreviewStream(url: String): PlayableStream {
+    require(url.isNotBlank()) { "spotify preview url is blank" }
+    return PlayableStream(
+        url = url,
+        ext = extensionFromUrl(url).ifBlank { "mp3" },
+        bitrate = 0,
+        level = AudioQuality.Preview.id,
+        preview = true,
+    )
+}
+
+internal fun spotifyRefreshToken(configured: String, cached: String): String =
+    cached.ifBlank { configured }
+
+/** 合并匿名 Web Player 各步返回的 Set-Cookie，保留未轮换项并让新值生效。 */
+internal fun mergeSpotifyCookies(existing: String, incoming: Map<String, String>): String {
+    val jar = linkedMapOf<String, String>()
+    existing.split(';').forEach { part ->
+        val index = part.indexOf('=')
+        if (index > 0) jar[part.substring(0, index).trim()] = part.substring(index + 1).trim()
+    }
+    incoming.forEach { (key, value) -> if (key.isNotBlank()) jar[key] = value }
+    return jar.entries.joinToString("; ") { "${it.key}=${it.value}" }
+}

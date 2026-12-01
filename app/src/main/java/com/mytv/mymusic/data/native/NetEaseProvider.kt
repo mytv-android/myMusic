@@ -176,7 +176,7 @@ class NetEaseProvider internal constructor(
         quality: AudioQuality,
     ): PlayableStream {
         val stream = resolveStream(cookie, song, quality)
-        return PlayableStream(stream.url, stream.ext, stream.bitrate, stream.level, preview = stream.preview, extra = stream.extra)
+        return neteasePlayableStream(stream)
     }
 
     /** 取流地址被 CDN 拒了以后重新取一遍：缓存里那条就是被拒的同一条。 */
@@ -208,20 +208,30 @@ class NetEaseProvider internal constructor(
                 }
             }
         }
-        availableQualityCache[cookie] = emptyList()
+        if (cookie.isBlank()) availableQualityCache[cookie] = emptyList()
         return emptyList()
     }
 
     private suspend fun resolveStream(cookie: String, song: Song, quality: AudioQuality): NeteaseStream {
         if (song.source != "netease") throw IllegalArgumentException("source mismatch")
         val songId = song.extra["song_id"]?.takeIf { it.isNotBlank() } ?: song.id
-        // 指定了档位就只准那一档：拿不到报错，不静默降到 128k
-        val pinned = quality != AudioQuality.Auto && NETEASE_QUALITY_LADDER.supports(quality)
+        // 指定了档位就只准那一档：拿不到报错，不静默降到 128k。
+        val pinned = quality != AudioQuality.Auto
+        if (pinned && !NETEASE_QUALITY_LADDER.supports(quality)) {
+            throw IllegalStateException("unsupported netease audio quality: ${quality.id}")
+        }
         val levels = if (pinned) neteaseLevelsForQuality(quality) else preferredLevels(song)
         val cacheKey = "$songId:${levels.joinToString(",")}:$quality:${NativeCrypto.md5Hex(cookie)}"
         urlCache[cacheKey]?.let { cached ->
             if (cached.expiresAt > System.currentTimeMillis()) return cached.stream
             urlCache.remove(cacheKey)
+        }
+
+        var best: NeteaseStream? = null
+        fun keep(candidate: NeteaseStream): NeteaseStream {
+            val current = best
+            if (current == null || neteaseStreamBetter(candidate, current)) best = candidate
+            return best ?: candidate
         }
 
         // 从歌曲支持的最高档逐级下探：eapi v1 对无权限档位可能直接返回空地址，
@@ -230,12 +240,20 @@ class NetEaseProvider internal constructor(
         if (cookie.isNotBlank()) {
             for (level in levels) {
                 val stream = runCatching { getEapiStream(cookie, songId, level) }.getOrNull() ?: continue
-                if (pinned && !NETEASE_QUALITY_LADDER.atLeast(inferAudioQuality(stream.level, stream.ext, stream.bitrate, NETEASE_STREAM_QUALITY_BY_LEVEL), quality)) continue
-                urlCache[cacheKey] = CachedUrl(stream, System.currentTimeMillis() + CACHE_TTL_MS)
-                return stream
-            }
-            if (pinned) {
-                throw IllegalStateException("netease $quality unavailable (might be vip or copyright restricted)")
+                val actual = neteaseActualQuality(stream.level, stream.ext, stream.bitrate)
+                if (pinned) {
+                    if (!NETEASE_QUALITY_LADDER.atLeast(actual, quality)) continue
+                    val resolved = keep(stream)
+                    urlCache[cacheKey] = CachedUrl(resolved, System.currentTimeMillis() + CACHE_TTL_MS)
+                    return resolved
+                }
+                val requested = neteaseQualityForLevel(level)
+                keep(stream)
+                if (requested != null && NETEASE_QUALITY_LADDER.atLeast(actual, requested)) {
+                    val resolved = best ?: stream
+                    urlCache[cacheKey] = CachedUrl(resolved, System.currentTimeMillis() + CACHE_TTL_MS)
+                    return resolved
+                }
             }
         }
 
@@ -248,21 +266,32 @@ class NetEaseProvider internal constructor(
             val item = runCatching { json.decodeFromString<NeteaseDownloadResponse>(response.body) }
                 .getOrNull()?.data?.firstOrNull() ?: continue
             val url = item.url
-            if (url.isNotBlank()) {
-                // 指定高档时不允许用 128k 兜底：接口对没权限的档就是这么“降级”的
-                if (pinned && br != 320000) continue
-                val stream = NeteaseStream(
-                    url = url,
-                    level = "",
-                    ext = item.type.lowercase(Locale.ROOT).ifBlank { extensionFromUrl(url) },
-                    bitrate = item.br / 1000,
-                    preview = item.preview,
-                    extra = item.volumeExtra(),
-                )
-                if (pinned && !NETEASE_QUALITY_LADDER.atLeast(inferAudioQuality(stream.level, stream.ext, stream.bitrate, NETEASE_STREAM_QUALITY_BY_LEVEL), quality)) continue
-                urlCache[cacheKey] = CachedUrl(stream, System.currentTimeMillis() + CACHE_TTL_MS)
-                return stream
+            if (url.isBlank()) continue
+            val ext = item.type.lowercase(Locale.ROOT).ifBlank { extensionFromUrl(url) }
+            val bitrate = item.br / 1000
+            val actual = neteaseActualQuality(item.level, ext, bitrate)
+            val stream = NeteaseStream(
+                url = url,
+                level = actual.id,
+                ext = ext,
+                bitrate = bitrate,
+                preview = item.preview,
+                extra = item.volumeExtra(),
+            )
+            if (pinned && !NETEASE_QUALITY_LADDER.atLeast(actual, quality)) continue
+            val expected = if (br >= 320000) AudioQuality.High else AudioQuality.Standard
+            keep(stream)
+            if (!pinned && NETEASE_QUALITY_LADDER.atLeast(actual, expected)) {
+                val resolved = best ?: stream
+                urlCache[cacheKey] = CachedUrl(resolved, System.currentTimeMillis() + CACHE_TTL_MS)
+                return resolved
             }
+        }
+        val minimum = if (pinned) quality else AudioQuality.Standard
+        val fallback = best?.takeIf { NETEASE_QUALITY_LADDER.atLeast(neteaseActualQuality(it.level, it.ext, it.bitrate), minimum) }
+        if (fallback != null) {
+            urlCache[cacheKey] = CachedUrl(fallback, System.currentTimeMillis() + CACHE_TTL_MS)
+            return fallback
         }
         throw IllegalStateException("download url not found (might be vip or copyright restricted)")
     }
@@ -565,7 +594,7 @@ class NetEaseProvider internal constructor(
                 put("offset", offset)
                 put("csrf_token", "")
             }
-            val response = weapiPost(ARTIST_SONGS_API, body, cookie)
+            val response = weapiPost(ARTIST_SONGS_API, body, cookie, sendCookie = false)
             val data = json.decodeFromString<NeteaseArtistSongsResponse>(response.body)
             if (data.code != 200) throw IllegalStateException("netease api error code: ${data.code}")
             val page = data.songs.map { it.id.toString() }.filter { it.isNotBlank() && it != "0" }
@@ -606,7 +635,7 @@ class NetEaseProvider internal constructor(
         val body = NativeHttp.get(
             ARTIST_DETAIL_API.format(artistId),
             headers = mapOf("Referer" to REFERER),
-            cookie = cookie,
+            cookie = "",
             randomIp = true,
         )
         val detail = parseArtistDetail(body)
@@ -655,7 +684,7 @@ class NetEaseProvider internal constructor(
         val body = NativeHttp.get(
             "$ARTIST_FANS_API?id=$artistId",
             headers = mapOf("Referer" to REFERER),
-            cookie = cookie,
+            cookie = "",
             randomIp = true,
         )
         val root = json.parseToJsonElement(body).jsonObject
@@ -668,7 +697,7 @@ class NetEaseProvider internal constructor(
         val body = NativeHttp.get(
             "$ARTIST_HEAD_API?id=$artistId",
             headers = mapOf("Referer" to REFERER),
-            cookie = cookie,
+            cookie = "",
             randomIp = true,
         )
         val root = json.parseToJsonElement(body).jsonObject
@@ -688,7 +717,7 @@ class NetEaseProvider internal constructor(
         val body = NativeHttp.get(
             ARTIST_ALBUMS_API.format(artistId) + "?offset=$offset&limit=$size&total=true",
             headers = mapOf("Referer" to REFERER),
-            cookie = cookie,
+            cookie = "",
             randomIp = true,
         )
         return parseArtistAlbums(body, artistId)
@@ -832,7 +861,7 @@ class NetEaseProvider internal constructor(
             TOP_LIST_API,
             emptyMap(),
             headers = mapOf("Referer" to REFERER),
-            cookie = cookie,
+            cookie = "",
             randomIp = true,
         )
         val data = json.decodeFromString<NeteaseTopListResponse>(response.body)
@@ -1068,7 +1097,16 @@ class NetEaseProvider internal constructor(
             803 -> "success"
             else -> "failed"
         }
-        val cookie = data.string("cookie").ifBlank { joinCookies(response.cookies) }
+        val cookies = LinkedHashMap<String, String>()
+        data.string("cookie").split(';').forEach { part ->
+            val index = part.indexOf('=')
+            if (index > 0) {
+                cookies[part.substring(0, index).trim()] = part.substring(index + 1).trim()
+            }
+        }
+        // Set-Cookie 可能轮换 body 里的登录键，以响应头为准，避免登录成功却马上失效。
+        response.cookies.forEach { (name, value) -> if (value.isNotBlank()) cookies[name] = value }
+        val cookie = joinCookies(cookies)
         return QRCheckResult(
             status = status,
             message = data.string("message"),
@@ -1102,7 +1140,7 @@ class NetEaseProvider internal constructor(
             SEARCH_EAPI,
             mapOf("params" to NativeCrypto.encryptEApi(SEARCH_EAPI, payload)),
             headers = mapOf("Referer" to REFERER),
-            cookie = cookie,
+            cookie = "",
             randomIp = true,
         )
     }
@@ -1162,13 +1200,14 @@ class NetEaseProvider internal constructor(
         cookie: String,
         playlistId: String,
         maxSongs: Int,
+        sendCookie: Boolean = true,
     ): Pair<Playlist, List<Song>> {
         val body = buildJsonObject {
             put("id", playlistId)
             put("n", 0)
             put("csrf_token", "")
         }
-        val response = weapiPost(PLAYLIST_API, body, cookie)
+        val response = weapiPost(PLAYLIST_API, body, cookie, sendCookie = sendCookie)
         val data = json.decodeFromString<NeteasePlaylistResponse>(response.body)
         if (data.code != 200) throw IllegalStateException("netease api error code: ${data.code}")
         val detail = data.playlist ?: throw IllegalStateException("netease playlist not found")
@@ -1204,7 +1243,7 @@ class NetEaseProvider internal constructor(
             put("c", c)
             put("ids", ids)
         }
-        val response = weapiPost(DETAIL_API, body, cookie)
+        val response = weapiPost(DETAIL_API, body, cookie, sendCookie = false)
         val data = json.decodeFromString<NeteaseSongDetailResponse>(response.body)
         // v3/song/detail 的音质权限在兄弟数组 privileges 里，不在 songs 内
         val privileges = data.privileges.associateBy { it.id }
@@ -1233,7 +1272,7 @@ class NetEaseProvider internal constructor(
 
     private suspend fun fetchAlbumDetail(cookie: String, albumId: String): Pair<Playlist, List<Song>> {
         val body = buildJsonObject { put("csrf_token", "") }
-        val response = weapiPost(ALBUM_API.format(albumId), body, cookie)
+        val response = weapiPost(ALBUM_API.format(albumId), body, cookie, sendCookie = false)
         val data = json.decodeFromString<NeteaseAlbumResponse>(response.body)
         if (data.code != 200) throw IllegalStateException("netease api error code: ${data.code}")
         val album = data.album ?: throw IllegalStateException("netease album not found")
@@ -1294,7 +1333,7 @@ class NetEaseProvider internal constructor(
         val id = topListId.trim()
         if (id.isBlank()) throw IllegalArgumentException("netease toplist id is empty")
         if (!id.all { it.isDigit() }) throw IllegalArgumentException("invalid netease toplist id: $id")
-        val (_, songs) = fetchPlaylistDetailLimited(cookie, id, limit)
+        val (_, songs) = fetchPlaylistDetailLimited(cookie, id, limit, sendCookie = false)
         return songs.mapIndexed { index, song ->
             song.copy(
                 extra = song.extra + mapOf(
@@ -1472,7 +1511,7 @@ class NetEaseProvider internal constructor(
     private fun JsonObject.long(key: String): Long =
         this[key]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L
 
-    private data class NeteaseStream(
+    internal data class NeteaseStream(
         val url: String,
         val level: String,
         val ext: String,
@@ -1613,6 +1652,53 @@ private val NETEASE_STREAM_QUALITY_BY_LEVEL = mapOf(
     "higher" to AudioQuality.Higher,
     "standard" to AudioQuality.Standard,
 )
+
+internal fun neteaseQualityForLevel(level: String): AudioQuality? =
+    NETEASE_STREAM_QUALITY_BY_LEVEL[level.trim().lowercase(Locale.ROOT)]
+
+/**
+ * 接口的 level 有时只是请求档位的回声，码率/格式却已经降档。
+ * 以格式+码率推断出的更低档为准，避免“请求无损、回 128k、level 仍写 lossless”被当成无损。
+ */
+internal fun neteaseActualQuality(level: String, ext: String, bitrate: Int): AudioQuality {
+    val kbps = bitrate.let { if (it > 100_000) it / 1000 else it }
+    val metadata = inferAudioQuality("", ext, kbps, emptyMap())
+    val named = neteaseQualityForLevel(level) ?: return metadata
+    if (kbps <= 0) return named
+    // 空间声/全景声的码率与普通无损有重叠，格式+码率无法证明它们降档，仍需信任平台档名。
+    if (named == AudioQuality.Spatial || named == AudioQuality.Vivid || named == AudioQuality.Atmos) return named
+    // FLAC VBR 的 900k 既可能是普通无损也可能是 Hi-Res；无损格式信任平台的 Hi-Res/无损/母带档名。
+    val format = ext.trim().lowercase(Locale.ROOT)
+    if ((format == "flac" || format == "wav") &&
+        (named == AudioQuality.Master || named == AudioQuality.HiRes || named == AudioQuality.Lossless)
+    ) {
+        return named
+    }
+    val namedRank = NETEASE_QUALITY_LADDER.indexOf(named)
+    val metadataRank = NETEASE_QUALITY_LADDER.indexOf(metadata)
+    return if (metadataRank >= 0 && (namedRank < 0 || metadataRank > namedRank)) metadata else named
+}
+
+internal fun neteasePlayableStream(stream: NetEaseProvider.NeteaseStream): PlayableStream = PlayableStream(
+    url = stream.url,
+    ext = stream.ext,
+    bitrate = stream.bitrate.let { if (it > 100_000) it / 1000 else it },
+    level = neteaseActualQuality(stream.level, stream.ext, stream.bitrate).id,
+    preview = stream.preview,
+    extra = stream.extra,
+)
+
+internal fun neteaseAudioMeetsQuality(stream: NetEaseProvider.NeteaseStream, requested: AudioQuality): Boolean =
+    NETEASE_QUALITY_LADDER.atLeast(neteaseActualQuality(stream.level, stream.ext, stream.bitrate), requested)
+
+internal fun neteaseStreamBetter(candidate: NetEaseProvider.NeteaseStream, current: NetEaseProvider.NeteaseStream): Boolean {
+    val candidateQuality = neteaseActualQuality(candidate.level, candidate.ext, candidate.bitrate)
+    val currentQuality = neteaseActualQuality(current.level, current.ext, current.bitrate)
+    val candidateRank = NETEASE_QUALITY_LADDER.indexOf(candidateQuality)
+    val currentRank = NETEASE_QUALITY_LADDER.indexOf(currentQuality)
+    if (candidateRank != currentRank) return candidateRank < currentRank
+    return candidate.bitrate > current.bitrate
+}
 
 /**
  * 取流尝试的档位序列：从歌曲标注的最高档开始逐级下探到 exhigh。

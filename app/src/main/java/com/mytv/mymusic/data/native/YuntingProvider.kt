@@ -99,7 +99,9 @@ class YuntingProvider : BaseNativeProvider(YUNTING_INFO) {
      */
     override suspend fun playableStream(cookie: String, song: Song, workDir: File, quality: AudioQuality): PlayableStream {
         if (song.extra["live"] != "1") {
-            val url = song.url.ifBlank { replayUrl(song) }
+            // 回听地址同样会过期：先用节目 id 拉本次的新地址，旧地址只作网络失败时的兜底。
+            val fresh = replayUrl(song)
+            val url = fresh.ifBlank { song.url }
             if (url.isBlank()) throw IllegalStateException("回听地址为空：${song.name}")
             return PlayableStream(url = url, ext = song.ext.ifBlank { "m4a" })
         }
@@ -122,9 +124,7 @@ class YuntingProvider : BaseNativeProvider(YUNTING_INFO) {
         if (contentId.isBlank() || programId.isBlank()) return ""
         val program = runCatching { programs(contentId) }.getOrDefault(emptyList())
             .firstOrNull { it.id == programId } ?: return ""
-        return program.playUrlHigh?.takeIf { it.isNotBlank() }
-            ?: program.playUrlLow?.takeIf { it.isNotBlank() }
-            .orEmpty()
+        return yuntingPreferredReplayUrl(program.playUrlHigh, program.playUrlLow)
     }
 
     // ---------------- 接口 ----------------
@@ -245,9 +245,8 @@ class YuntingProvider : BaseNativeProvider(YUNTING_INFO) {
         if (!canReplay) return emptyList()
         val list = runCatching { programs(contentId) }.getOrDefault(emptyList())
         return list.mapNotNull { program ->
-            val url = program.playUrlHigh?.takeIf { it.isNotBlank() }
-                ?: program.playUrlLow?.takeIf { it.isNotBlank() }
-                ?: return@mapNotNull null
+            val url = yuntingPreferredReplayUrl(program.playUrlHigh, program.playUrlLow)
+            if (url.isBlank()) return@mapNotNull null
             val seconds = ((program.endTime - program.startTime) / 1000).toInt().coerceAtLeast(0)
             Song(
                 id = REPLAY_PREFIX + program.id,
@@ -338,3 +337,6 @@ private data class YtProgram(
     val enableStatus: Int = 0,
     val columnEnableStatus: Int = 0,
 )
+
+internal fun yuntingPreferredReplayUrl(high: String?, low: String?): String =
+    high?.takeIf { it.isNotBlank() } ?: low?.takeIf { it.isNotBlank() }.orEmpty()

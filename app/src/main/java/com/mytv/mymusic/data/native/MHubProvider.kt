@@ -26,6 +26,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.io.File
+import java.io.IOException
 import java.net.URLEncoder
 import java.util.UUID
 
@@ -65,7 +66,13 @@ private val MHUB_INFO = ProviderInfo(
 class MHubProvider : BaseNativeProvider(MHUB_INFO) {
     private val json = NativeHttp.json
 
-    private data class Prepared(val url: String, val ext: String, val bitrate: Int, val at: Long)
+    private data class Prepared(
+        val url: String,
+        val ext: String,
+        val bitrate: Int,
+        val quality: AudioQuality?,
+        val at: Long,
+    )
 
     private val prepared = mutableMapOf<String, Prepared>()
 
@@ -201,11 +208,16 @@ class MHubProvider : BaseNativeProvider(MHUB_INFO) {
     }
 
     override suspend fun downloadUrl(cookie: String, song: Song, quality: AudioQuality): String =
-        prepare(song).url
+        prepare(song, quality).url
 
     override suspend fun playableStream(cookie: String, song: Song, workDir: File, quality: AudioQuality): PlayableStream {
-        val prepared = prepare(song)
-        return PlayableStream(url = prepared.url, ext = prepared.ext, bitrate = prepared.bitrate)
+        val prepared = prepare(song, quality)
+        return PlayableStream(
+            url = prepared.url,
+            ext = prepared.ext,
+            bitrate = prepared.bitrate,
+            level = prepared.quality?.id.orEmpty(),
+        )
     }
 
     override suspend fun lyrics(cookie: String, song: Song): String {
@@ -310,7 +322,8 @@ class MHubProvider : BaseNativeProvider(MHUB_INFO) {
         }
         val token = response.cookies["mhub_session"].orEmpty()
         if (token.isBlank()) throw IllegalStateException("登录失败：服务端没有返回会话")
-        return "mhub_session=$token"
+        // 会话 Cookie 之外，服务端可能同时种下后续请求需要的辅助 Cookie，一并保留。
+        return response.cookies.entries.joinToString("; ") { "${it.key}=${it.value}" }
     }
 
     override suspend fun accountInfo(cookie: String): AccountInfo? {
@@ -460,14 +473,24 @@ class MHubProvider : BaseNativeProvider(MHUB_INFO) {
         "x-mhub-client" to "mymusic",
     )
 
-    private suspend fun librarySnapshot(cookie: String): JsonObject? = runCatching {
-        val body = NativeHttp.get(
-            "$MHUB_BASE/api/v1/sync/library/json",
-            headers = clientHeaders(),
-            cookie = cookie,
-        )
-        json.parseToJsonElement(body).jsonObject
-    }.getOrNull()
+    private suspend fun librarySnapshot(cookie: String): JsonObject? {
+        if (cookie.isBlank()) return null
+        val response = try {
+            NativeHttp.getResponse(
+                "$MHUB_BASE/api/v1/sync/library/json",
+                headers = clientHeaders(),
+                cookie = cookie,
+                throwOnError = false,
+            )
+        } catch (_: IOException) {
+            return null
+        }
+        if (response.code == 401 || response.code == 403) {
+            throw PlaylistWriteException("登录状态已失效，请重新登录", PlaylistWriteFailure.NotLoggedIn)
+        }
+        if (response.code !in 200..299) return null
+        return runCatching { json.parseToJsonElement(response.body).jsonObject }.getOrNull()
+    }
 
     private suspend fun libraryPlaylist(cookie: String, id: String): JsonObject? {
         if (cookie.isBlank() || id.isBlank()) return null
@@ -525,22 +548,30 @@ class MHubProvider : BaseNativeProvider(MHUB_INFO) {
 
     // ---------------- 音乐准备 ----------------
 
-    private suspend fun prepare(song: Song): Prepared {
+    private suspend fun prepare(song: Song, quality: AudioQuality): Prepared {
         val platform = platformOf(song)
         val key = "$platform:${song.id}"
         if (song.id.isBlank()) throw IllegalArgumentException("music.op.wiki 曲目 ID 为空")
+        if (quality != AudioQuality.Auto && !MHUB_QUALITY_LADDER.supports(quality)) {
+            throw IllegalArgumentException("unsupported music.op.wiki audio quality: $quality")
+        }
         synchronized(prepared) { prepared[key] }?.takeIf {
-            System.currentTimeMillis() - it.at < PREPARED_TTL_MS
+            System.currentTimeMillis() - it.at < PREPARED_TTL_MS &&
+                mhubPreparedMeetsQuality(it.ext, it.bitrate, quality)
         }?.let { return it }
 
         return prepareGate.withLock {
             synchronized(prepared) { prepared[key] }?.takeIf {
-                System.currentTimeMillis() - it.at < PREPARED_TTL_MS
+                System.currentTimeMillis() - it.at < PREPARED_TTL_MS &&
+                    mhubPreparedMeetsQuality(it.ext, it.bitrate, quality)
             }?.let { return@withLock it }
 
             val task = createPlayback(platform, song)
             val result = awaitPlayback(task)
             synchronized(prepared) { prepared[key] = result }
+            if (!mhubPreparedMeetsQuality(result.ext, result.bitrate, quality)) {
+                throw IllegalStateException("music.op.wiki 返回的音质达不到 ${quality.id}")
+            }
             result
         }
     }
@@ -607,10 +638,16 @@ class MHubProvider : BaseNativeProvider(MHUB_INFO) {
                 "completed" -> {
                     val url = absoluteUrl(root.str("audio_url").ifBlank { lastUrl })
                     if (url.isBlank()) throw IllegalStateException("音源已就绪但没有播放地址")
+                    val ext = extensionOf(root.str("content_type"), root.str("format"))
+                    val rawBitrate = (root["bitrate"] as? JsonPrimitive)?.let {
+                        it.intOrNull ?: it.contentOrNull?.toIntOrNull()
+                    } ?: 0
+                    val bitrate = mhubNormalizeBitrate(rawBitrate)
                     return Prepared(
                         url = url,
-                        ext = extensionOf(root.str("content_type"), root.str("format")),
-                        bitrate = (root["bitrate"]?.jsonPrimitive?.intOrNull ?: 0) / 1000,
+                        ext = ext,
+                        bitrate = bitrate,
+                        quality = mhubAudioQuality(ext, bitrate),
                         at = System.currentTimeMillis(),
                     )
                 }
@@ -723,11 +760,15 @@ class MHubProvider : BaseNativeProvider(MHUB_INFO) {
 
     private fun extensionOf(contentType: String, format: String): String {
         val type = contentType.lowercase()
+        val normalizedFormat = format.lowercase()
         return when {
-            "flac" in type -> "flac"
-            "mp4" in type || "m4a" in type || "aac" in type -> "m4a"
-            "mpeg" in type || "mp3" in type -> "mp3"
-            format.isNotBlank() -> format.lowercase()
+            "flac" in type || "flac" in normalizedFormat -> "flac"
+            "mp4" in type || "m4a" in type || "aac" in type || normalizedFormat == "m4a" -> "m4a"
+            "mpeg" in type || "mp3" in type || normalizedFormat in setOf("mp3", "mpeg") -> "mp3"
+            "webm" in type || normalizedFormat == "webm" -> "webm"
+            "ogg" in type || normalizedFormat == "ogg" -> "ogg"
+            "wav" in type || normalizedFormat == "wav" -> "wav"
+            normalizedFormat.isNotBlank() -> normalizedFormat
             else -> "m4a"
         }
     }
@@ -790,4 +831,38 @@ class MHubProvider : BaseNativeProvider(MHUB_INFO) {
         const val MINE_CATEGORY = "mine"
         val DEFAULT_PLATFORMS = listOf("applemusic", "netease", "tencent", "bilibili", "youtubemusic")
     }
+}
+
+/** MHub 准备任务实际可能返回的档位；接口没给码率/格式时不猜档。 */
+internal val MHUB_QUALITY_LADDER: AudioQualityLadder = AudioQualityLadder.of(
+    listOf(
+        AudioQualityOption(AudioQuality.HiRes, "Hi-Res 无损", "flac"),
+        AudioQualityOption(AudioQuality.Lossless, "无损音质", "flac"),
+        AudioQualityOption(AudioQuality.High, "高品质", "m4a", 320),
+        AudioQualityOption(AudioQuality.Higher, "较高品质", "m4a", 192),
+        AudioQualityOption(AudioQuality.Standard, "标准音质", "m4a", 128),
+        AudioQualityOption(AudioQuality.Low, "低品质", "m4a", 64),
+    ),
+)
+
+internal fun mhubNormalizeBitrate(bitrate: Int): Int = if (bitrate > 10_000) bitrate / 1_000 else bitrate
+
+internal fun mhubAudioQuality(ext: String, bitrate: Int): AudioQuality? {
+    val format = ext.trim().lowercase()
+    val kbps = mhubNormalizeBitrate(bitrate)
+    return when {
+        format == "flac" || format == "wav" -> if (kbps >= 1_000) AudioQuality.HiRes else AudioQuality.Lossless
+        kbps <= 0 -> null
+        kbps >= 280 -> AudioQuality.High
+        kbps >= 180 -> AudioQuality.Higher
+        kbps >= 96 -> AudioQuality.Standard
+        else -> AudioQuality.Low
+    }
+}
+
+internal fun mhubPreparedMeetsQuality(ext: String, bitrate: Int, requested: AudioQuality): Boolean {
+    if (requested == AudioQuality.Auto) return true
+    if (!MHUB_QUALITY_LADDER.supports(requested)) return false
+    val actual = mhubAudioQuality(ext, bitrate) ?: return false
+    return MHUB_QUALITY_LADDER.atLeast(actual, requested)
 }

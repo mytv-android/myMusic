@@ -66,13 +66,17 @@ private const val RECOMMENDED_PLAYLIST_LIMIT = 24
 private const val RECOMMENDED_PLAYLIST_META_LIMIT = 12
 private const val QR_SESSION_TTL_MS = 3 * 60 * 1000L
 private const val LOGIN_SESSION_TTL_MS = 10 * 60 * 1000L
+private const val BILIBILI_SESSION_CACHE_TTL_MS = 10 * 60 * 1000L
 
 class BilibiliProvider : BaseNativeProvider(BILIBILI_INFO) {
     private val json = NativeHttp.json
-    private val vipCache = ConcurrentHashMap<String, Boolean>()
+    private val vipCache = ConcurrentHashMap<String, VipCacheEntry>()
     private val loginSessions = ConcurrentHashMap<String, BilibiliLoginSession>()
     /** 音质探测结果按 cookie 缓存：探测要打一次 playurl，不能每次进设置页都重跑。 */
-    private val availableQualityCache = ConcurrentHashMap<String, List<AudioQualityOption>>()
+    private val availableQualityCache = ConcurrentHashMap<String, QualityCacheEntry>()
+
+    private data class VipCacheEntry(val value: Boolean, val at: Long)
+    private data class QualityCacheEntry(val options: List<AudioQualityOption>, val at: Long)
 
     override suspend fun searchSongs(cookie: String, keyword: String): List<Song> {
         val body = NativeHttp.get(
@@ -290,8 +294,6 @@ class BilibiliProvider : BaseNativeProvider(BILIBILI_INFO) {
 
         val cover = normalizeCover(view.pic)
         val cid = targetPage.cid.toString()
-        val isVip = isVipAccount(cookie)
-        val audioUrl = runCatching { fetchAudioUrl(cookie, bvid, cid, isVip) }.getOrDefault("")
 
         return Song(
             id = "${view.bvid}|${targetPage.cid}",
@@ -300,7 +302,6 @@ class BilibiliProvider : BaseNativeProvider(BILIBILI_INFO) {
             album = view.bvid,
             duration = targetPage.duration,
             source = "bilibili",
-            url = audioUrl,
             cover = cover,
             link = "https://www.bilibili.com/video/${view.bvid}?p=$page",
             extra = mapOf(
@@ -310,26 +311,25 @@ class BilibiliProvider : BaseNativeProvider(BILIBILI_INFO) {
         )
     }
 
-    override suspend fun downloadUrl(cookie: String, song: Song, quality: AudioQuality): String {
+    override suspend fun downloadUrl(cookie: String, song: Song, quality: AudioQuality): String =
+        resolveBilibiliStream(cookie, song, quality).url
+
+    private suspend fun resolveBilibiliStream(
+        cookie: String,
+        song: Song,
+        quality: AudioQuality,
+    ): BilibiliAudioCandidate {
         if (song.source != "bilibili") throw IllegalArgumentException("source mismatch")
-        if (quality == AudioQuality.Auto && song.url.isNotEmpty()) return song.url
-
         val (bvid, cid) = bilibiliSongIdentity(song)
-        val isVip = isVipAccount(cookie)
-        if (quality == AudioQuality.Auto) return fetchAudioUrl(cookie, bvid, cid, isVip)
-
-        // 指定档位：只认这一档的 DASH 音频 id，拿不到就报错，不退到低档
-        if (!BILIBILI_QUALITY_DEFINITIONS.containsKey(quality)) {
-            throw IllegalArgumentException("unsupported bilibili audio quality: $quality")
-        }
-        val candidates = fetchAudioCandidates(cookie, bvid, cid, isVip)
-        return candidates.firstOrNull { it.option.value == quality }?.url
-            ?: throw IllegalStateException("bilibili audio quality $quality is unavailable")
+        val candidates = fetchAudioCandidates(cookie, bvid, cid, isVipAccount(cookie))
+        return bilibiliSelectAudioCandidate(candidates, quality)
     }
 
     /** 探测账号能拿到的档：拿公开音乐视频的 playurl 回包里实际出现的档位去重。 */
     override suspend fun availableQualityOptions(cookie: String): List<AudioQualityOption> {
-        availableQualityCache[cookie]?.let { return it }
+        availableQualityCache[cookie]?.takeIf {
+            System.currentTimeMillis() - it.at < BILIBILI_SESSION_CACHE_TTL_MS
+        }?.let { return it.options }
         val isVip = isVipAccount(cookie)
         val candidates = runCatching {
             fetchAudioCandidates(cookie, BILIBILI_QUALITY_PROBE_BVID, BILIBILI_QUALITY_PROBE_CID, isVip)
@@ -338,7 +338,10 @@ class BilibiliProvider : BaseNativeProvider(BILIBILI_INFO) {
         val options = candidates.mapNotNull { candidate ->
             if (!seen.add(candidate.option.value)) null else candidate.option
         }
-        availableQualityCache[cookie] = options
+        // 空结果可能是会话刚失效，不缓存，下次设置页重新探测。
+        if (options.isNotEmpty()) {
+            availableQualityCache[cookie] = QualityCacheEntry(options, System.currentTimeMillis())
+        }
         return options
     }
 
@@ -357,22 +360,10 @@ class BilibiliProvider : BaseNativeProvider(BILIBILI_INFO) {
         return bvid to cid
     }
 
-    /** 指定档位时不能走基类的 song.url 短路（那是自动选的最高档），必须重新按档取流。 */
+    /** Auto 与锁档都重新取流，并把本次实际选中的 ext/码率/档位一并带回。 */
     override suspend fun playableStream(cookie: String, song: Song, workDir: File, quality: AudioQuality): PlayableStream {
-        val url = if (quality == AudioQuality.Auto) {
-            song.url.ifBlank { downloadUrl(cookie, song, AudioQuality.Auto) }
-        } else {
-            downloadUrl(cookie, song, quality)
-        }
-        val option = BILIBILI_QUALITY_DEFINITIONS[quality]?.option
-        return PlayableStream(
-            url = url,
-            // 自动档时 fetchAudioUrl 挑的是「Hi-Res > 全景声 > 最高 DASH 档 > durl」，
-            // 挑中了哪一档没随地址带下来，而 DASH 音频在 B 站一律是 fMP4（地址后缀 .m4s，
-            // extensionFromUrl 认不出来），后缀为空就按 m4a 兜，别让下载文件命名成 .m4s
-            ext = option?.format ?: song.ext.ifBlank { "m4a" },
-            bitrate = option?.bitrate?.takeIf { it > 0 } ?: song.bitrate,
-        )
+        val candidate = resolveBilibiliStream(cookie, song, quality)
+        return bilibiliPlayableStream(candidate)
     }
 
     override suspend fun lyrics(cookie: String, song: Song): String {
@@ -530,17 +521,17 @@ class BilibiliProvider : BaseNativeProvider(BILIBILI_INFO) {
     }
 
     override suspend fun createLogin(type: String): QRCreateResult {
-        val body = NativeHttp.get(
+        val response = NativeHttp.getResponse(
             BILIBILI_QR_GENERATE_API,
             headers = mapOf("Referer" to BilibiliCdn.REFERER),
             randomIp = true,
             userAgent = BilibiliCdn.USER_AGENT,
         )
-        val response = json.decodeFromString<BilibiliQrGenerateResponse>(body)
-        val data = response.data ?: BilibiliQrGenerateData()
-        if (response.code != 0 || data.qrCodeKey.trim().isEmpty()) {
+        val payload = json.decodeFromString<BilibiliQrGenerateResponse>(response.body)
+        val data = payload.data ?: BilibiliQrGenerateData()
+        if (payload.code != 0 || data.qrCodeKey.trim().isEmpty()) {
             throw IllegalStateException(
-                "bilibili qr generate api error: code=${response.code} message=${response.message}"
+                "bilibili qr generate api error: code=${payload.code} message=${payload.message}"
             )
         }
 
@@ -551,6 +542,7 @@ class BilibiliProvider : BaseNativeProvider(BILIBILI_INFO) {
             key = data.qrCodeKey,
             createdAt = now,
             expiresAt = now + QR_SESSION_TTL_MS,
+            cookie = mergeBilibiliCookies("", response.cookies),
         )
         return QRCreateResult(
             sessionId = sessionId,
@@ -563,30 +555,40 @@ class BilibiliProvider : BaseNativeProvider(BILIBILI_INFO) {
     }
 
     override suspend fun checkLogin(sessionId: String, key: String): QRCheckResult {
-        if (!loginSessions.containsKey(sessionId)) {
-            throw IllegalStateException("login session not found")
+        val session = loginSessions[sessionId] ?: throw IllegalStateException("login session not found")
+        if (System.currentTimeMillis() > session.expiresAt) {
+            loginSessions.remove(sessionId)
+            throw IllegalStateException("login session expired")
         }
         val qrKey = key.trim()
         if (qrKey.isEmpty()) throw IllegalArgumentException("bilibili qr login key is empty")
+        if (qrKey != session.key) throw IllegalArgumentException("bilibili qr login key mismatch")
 
         val response = NativeHttp.getResponse(
             "$BILIBILI_QR_POLL_API?qrcode_key=${encode(qrKey)}",
             headers = mapOf("Referer" to BilibiliCdn.REFERER),
+            cookie = session.cookie,
             userAgent = BilibiliCdn.USER_AGENT,
         )
         val payload = json.decodeFromString<BilibiliQrPollResponse>(response.body)
         val data = payload.data ?: BilibiliQrPollData()
         val status = mapBilibiliQrStatus(data.code)
         val message = firstNonEmpty(data.message, payload.message)
+        // 轮询中间态也可能种 Cookie；下一轮和最终成功都要带上，不能只拿最后一跳。
+        val cookie = mergeBilibiliCookies(session.cookie, response.cookies)
 
         if (status == "success") {
-            val cookie = joinCookies(response.cookies)
+            if (cookie.isBlank()) throw IllegalStateException("bilibili 登录成功但没有返回 Cookie")
             loginSessions.remove(sessionId)
-            // Go resets its cached VIP state after a successful login.
             vipCache.clear()
+            availableQualityCache.clear()
             return QRCheckResult(status = status, message = message, cookie = cookie)
         }
-        if (status == "expired" || status == "failed") loginSessions.remove(sessionId)
+        if (status == "expired" || status == "failed") {
+            loginSessions.remove(sessionId)
+        } else {
+            loginSessions.replace(sessionId, session.copy(cookie = cookie))
+        }
         return QRCheckResult(status = status, message = message, cookie = "")
     }
 
@@ -845,57 +847,6 @@ class BilibiliProvider : BaseNativeProvider(BILIBILI_INFO) {
         return candidate
     }
 
-    private suspend fun fetchAudioUrl(
-        cookie: String,
-        bvid: String,
-        cid: String,
-        isVip: Boolean,
-    ): String {
-        val fnval = if (isVip) 4048 else 80
-        val url = "$BILIBILI_PLAY_URL_API?fnval=$fnval&qn=127&bvid=$bvid&cid=$cid"
-        val body = NativeHttp.get(
-            url,
-            headers = mapOf("Referer" to BilibiliCdn.REFERER),
-            cookie = effectiveCookie(cookie),
-            userAgent = BilibiliCdn.USER_AGENT,
-        )
-        // Go ignores JSON unmarshal errors here, treating a bad body as an empty response.
-        val response = runCatching {
-            json.decodeFromString<BilibiliPlayUrlResponse>(body)
-        }.getOrNull() ?: BilibiliPlayUrlResponse()
-        val data = response.data ?: BilibiliPlayUrlData()
-
-        val dash = data.dash
-
-        // 1. Hi-Res FLAC is specifically marked by id 30251.
-        val flacAudio = dash?.flac?.audio
-        if (flacAudio != null && flacAudio.id == 30251 && flacAudio.baseUrl.isNotEmpty()) {
-            return flacAudio.baseUrl
-        }
-
-        // 2. Dolby Atmos is specifically marked by id 30250.
-        dash?.dolby?.audio.orEmpty().firstOrNull {
-            it.id == 30250 && it.baseUrl.isNotEmpty()
-        }?.let { return it.baseUrl }
-
-        // 3. Highest-id standard DASH audio stream.
-        var bestUrl = ""
-        var highestId = -1
-        for (audio in dash?.audio.orEmpty()) {
-            if (audio.id > highestId && audio.baseUrl.isNotEmpty()) {
-                highestId = audio.id
-                bestUrl = audio.baseUrl
-            }
-        }
-        if (bestUrl.isNotEmpty()) return bestUrl
-
-        // 4. Fallback to the unsegmented DURL format.
-        val durl = data.durl.orEmpty()
-        if (durl.isNotEmpty()) return durl.first().url
-
-        throw IllegalStateException("no audio found")
-    }
-
     /** 拉一次 playurl，把 flac / dolby / dash 三处的音频流都摊平成候选，供按档位选择。 */
     private suspend fun fetchAudioCandidates(
         cookie: String,
@@ -923,15 +874,22 @@ class BilibiliProvider : BaseNativeProvider(BILIBILI_INFO) {
         for (audio in dash?.dolby?.audio.orEmpty()) bilibiliCandidateOrNull(audio)?.let { candidates += it }
         for (audio in dash?.audio.orEmpty()) bilibiliCandidateOrNull(audio)?.let { candidates += it }
         if (candidates.isEmpty()) {
-            // durl 无独立分档，按标准音质处理
+            // durl 无独立分档，按标准音质处理；码率/格式仍以回包为准。
             val option = BILIBILI_QUALITY_DEFINITIONS.getValue(AudioQuality.Standard).option
             for (durl in data.durl.orEmpty()) {
                 if (durl.url.isBlank()) continue
-                candidates += BilibiliAudioCandidate(option, durl.url, 0)
+                candidates += BilibiliAudioCandidate(
+                    option = option,
+                    url = durl.url,
+                    id = 0,
+                    ext = bilibiliAudioExt(durl.mimeType, option.format),
+                    bitrate = bilibiliNormalizeBitrate(durl.bandwidth).takeIf { it > 0 } ?: option.bitrate,
+                )
             }
         }
         return candidates.sortedWith(
             compareByDescending<BilibiliAudioCandidate> { BILIBILI_QUALITY_DEFINITIONS[it.option.value]?.rank ?: 0 }
+                .thenByDescending { it.bitrate }
                 .thenByDescending { it.id },
         )
     }
@@ -941,13 +899,34 @@ class BilibiliProvider : BaseNativeProvider(BILIBILI_INFO) {
         if (baseUrl.isEmpty()) return null
         val quality = bilibiliQualityForId(audio.id) ?: return null
         val option = BILIBILI_QUALITY_DEFINITIONS[quality]?.option ?: return null
-        return BilibiliAudioCandidate(option, baseUrl, audio.id)
+        return BilibiliAudioCandidate(
+            option = option,
+            url = baseUrl,
+            id = audio.id,
+            ext = bilibiliAudioExt(audio.mimeType, option.format),
+            bitrate = bilibiliNormalizeBitrate(audio.bandwidth).takeIf { it > 0 } ?: option.bitrate,
+        )
     }
+
+    private fun bilibiliAudioExt(mimeType: String, fallback: String): String {
+        val mime = mimeType.lowercase()
+        return when {
+            "flac" in mime -> "flac"
+            "mp4" in mime || "m4a" in mime -> "m4a"
+            "webm" in mime -> "webm"
+            "mpeg" in mime || "mp3" in mime -> "mp3"
+            else -> fallback
+        }
+    }
+
+    private fun bilibiliNormalizeBitrate(bitrate: Int): Int = if (bitrate > 10_000) bitrate / 1_000 else bitrate
 
     private suspend fun isVipAccount(cookie: String): Boolean {
         val effective = effectiveCookie(cookie)
         val cacheKey = NativeCrypto.md5Hex(effective)
-        vipCache[cacheKey]?.let { return it }
+        vipCache[cacheKey]?.takeIf {
+            System.currentTimeMillis() - it.at < BILIBILI_SESSION_CACHE_TTL_MS
+        }?.let { return it.value }
 
         val body = runCatching {
             NativeHttp.get(
@@ -963,11 +942,16 @@ class BilibiliProvider : BaseNativeProvider(BILIBILI_INFO) {
         }.getOrNull() ?: return false
 
         val data = response.data ?: BilibiliNavData()
-        val isVip = response.code == 0 &&
-            data.isLogin &&
-            data.vipStatus == 1 &&
-            data.vipType > 0
-        vipCache[cacheKey] = isVip
+        if (response.code != 0 || !data.isLogin) {
+            // 不把「会话失效」缓存成账号能力，否则用户重新登录前会一直按旧权益取流。
+            vipCache.remove(cacheKey)
+            if (cookie.isBlank() && response.code == 0) {
+                vipCache[cacheKey] = VipCacheEntry(false, System.currentTimeMillis())
+            }
+            return false
+        }
+        val isVip = data.vipStatus == 1 && data.vipType > 0
+        vipCache[cacheKey] = VipCacheEntry(isVip, System.currentTimeMillis())
         return isVip
     }
 
@@ -1084,7 +1068,8 @@ class BilibiliProvider : BaseNativeProvider(BILIBILI_INFO) {
     private fun pruneLoginSessions(now: Long) {
         val iterator = loginSessions.entries.iterator()
         while (iterator.hasNext()) {
-            if (now - iterator.next().value.createdAt > LOGIN_SESSION_TTL_MS) {
+            val session = iterator.next().value
+            if (now > session.expiresAt || now - session.createdAt > LOGIN_SESSION_TTL_MS) {
                 iterator.remove()
             }
         }
@@ -1104,12 +1089,6 @@ class BilibiliProvider : BaseNativeProvider(BILIBILI_INFO) {
         }
         return ""
     }
-
-    private fun joinCookies(cookies: Map<String, String>): String =
-        cookies.entries
-            .map { "${it.key}=${it.value}" }
-            .sorted()
-            .joinToString("; ")
 
     private fun cleanTitle(title: String): String {
         if (title.isEmpty()) return ""
@@ -1134,6 +1113,7 @@ class BilibiliProvider : BaseNativeProvider(BILIBILI_INFO) {
         val key: String,
         val createdAt: Long,
         val expiresAt: Long,
+        val cookie: String,
     )
 
     private data class BilibiliSeasonArchiveMeta(
@@ -1152,8 +1132,52 @@ class BilibiliProvider : BaseNativeProvider(BILIBILI_INFO) {
 private const val BILIBILI_QUALITY_PROBE_BVID = "BV1zYWB6qED9"
 private const val BILIBILI_QUALITY_PROBE_CID = "43575806705"
 
-/** 一个 DASH 音频候选：档位、地址、流的音频 id（同档时 id 越大越好）。 */
-private data class BilibiliAudioCandidate(val option: AudioQualityOption, val url: String, val id: Int)
+/** 一个音频候选：档位、地址、流的音频 id，以及本次回包里的实际格式/码率。 */
+internal data class BilibiliAudioCandidate(
+    val option: AudioQualityOption,
+    val url: String,
+    val id: Int,
+    val ext: String = option.format,
+    val bitrate: Int = option.bitrate,
+)
+
+/** Auto 取实际最高档；锁档时允许接口返回更高档，但绝不静默降到请求档以下。 */
+internal fun bilibiliSelectAudioCandidate(
+    candidates: List<BilibiliAudioCandidate>,
+    quality: AudioQuality,
+): BilibiliAudioCandidate {
+    val sorted = candidates.filter { it.url.isNotBlank() }.sortedWith(
+        compareByDescending<BilibiliAudioCandidate> { BILIBILI_QUALITY_DEFINITIONS[it.option.value]?.rank ?: 0 }
+            .thenByDescending { it.bitrate }
+            .thenByDescending { it.id },
+    )
+    if (quality == AudioQuality.Auto) {
+        return sorted.firstOrNull() ?: throw IllegalStateException("no audio found")
+    }
+    if (!BILIBILI_QUALITY_LADDER.supports(quality)) {
+        throw IllegalArgumentException("unsupported bilibili audio quality: $quality")
+    }
+    return sorted.firstOrNull { BILIBILI_QUALITY_LADDER.atLeast(it.option.value, quality) }
+        ?: throw IllegalStateException("bilibili audio quality $quality is unavailable")
+}
+
+internal fun bilibiliPlayableStream(candidate: BilibiliAudioCandidate): PlayableStream = PlayableStream(
+    url = candidate.url,
+    ext = candidate.ext.ifBlank { extensionFromUrl(candidate.url) },
+    bitrate = candidate.bitrate,
+    level = candidate.option.value.id,
+)
+
+/** 合并扫码轮询里多次 Set-Cookie；新值覆盖旧值，未轮换的 Cookie 保留。 */
+internal fun mergeBilibiliCookies(existing: String, incoming: Map<String, String>): String {
+    val jar = linkedMapOf<String, String>()
+    existing.split(';').forEach { part ->
+        val index = part.indexOf('=')
+        if (index > 0) jar[part.substring(0, index).trim()] = part.substring(index + 1).trim()
+    }
+    incoming.forEach { (key, value) -> if (key.isNotBlank()) jar[key] = value }
+    return jar.entries.joinToString("; ") { "${it.key}=${it.value}" }
+}
 
 private data class BilibiliQualityDefinition(val option: AudioQualityOption, val rank: Int)
 
@@ -1411,6 +1435,8 @@ private data class BilibiliPlayUrlData(
 @Serializable
 private data class BilibiliDurl(
     val url: String = "",
+    val mimeType: String = "",
+    val bandwidth: Int = 0,
 )
 
 @Serializable
@@ -1434,6 +1460,8 @@ private data class BilibiliDolby(
 private data class BilibiliAudioStream(
     val id: Int = 0,
     val baseUrl: String = "",
+    val mimeType: String = "",
+    val bandwidth: Int = 0,
 )
 
 @Serializable

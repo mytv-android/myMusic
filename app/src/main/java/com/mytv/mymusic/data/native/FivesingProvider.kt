@@ -37,7 +37,60 @@ private fun fivesingQualityCandidateFor(quality: AudioQuality): FivesingQualityC
     FIVESING_QUALITY_CANDIDATES.firstOrNull { it.option.value == quality }
 
 /** 三档地址，探测器按字段判断可用档。 */
-private data class FivesingAudioLinks(val sq: String, val hq: String, val lq: String)
+internal data class FivesingAudioLinks(val sq: String, val hq: String, val lq: String) {
+    fun streamForTier(tier: String): FivesingAudioInfo? {
+        val url = when (tier) {
+            "sq" -> sq
+            "hq" -> hq
+            "lq" -> lq
+            else -> ""
+        }.trim()
+        if (url.isEmpty()) return null
+        val quality = when (tier) {
+            "sq" -> AudioQuality.High
+            "hq" -> AudioQuality.Higher
+            else -> AudioQuality.Standard
+        }
+        return fivesingAudioInfo(url, quality)
+    }
+
+    fun bestStream(): FivesingAudioInfo? =
+        FIVESING_QUALITY_CANDIDATES.firstNotNullOfOrNull { streamForTier(it.tier) }
+}
+
+internal data class FivesingAudioInfo(
+    val url: String,
+    val quality: AudioQuality,
+    val ext: String,
+    val bitrate: Int,
+)
+
+internal fun fivesingAudioInfo(url: String, quality: AudioQuality): FivesingAudioInfo {
+    val option = fivesingQualityCandidateFor(quality)?.option
+    return FivesingAudioInfo(
+        url = url,
+        quality = quality,
+        ext = extensionFromUrl(url).ifBlank { option?.format.orEmpty() },
+        bitrate = option?.bitrate ?: 0,
+    )
+}
+
+internal fun fivesingPlayableStream(info: FivesingAudioInfo): PlayableStream = PlayableStream(
+    url = info.url,
+    ext = info.ext.ifBlank { extensionFromUrl(info.url) },
+    bitrate = info.bitrate,
+    level = info.quality.id,
+)
+
+internal fun fivesingAudioMeetsQuality(info: FivesingAudioInfo, requested: AudioQuality): Boolean =
+    FIVESING_QUALITY_LADDER.atLeast(info.quality, requested)
+
+internal fun fivesingAudioInfoBetter(candidate: FivesingAudioInfo, current: FivesingAudioInfo): Boolean {
+    val candidateRank = FIVESING_QUALITY_LADDER.indexOf(candidate.quality)
+    val currentRank = FIVESING_QUALITY_LADDER.indexOf(current.quality)
+    if (candidateRank != currentRank) return candidateRank < currentRank
+    return candidate.bitrate > current.bitrate
+}
 
 private val FIVESING_INFO = ProviderInfo(
     id = "fivesing",
@@ -102,23 +155,24 @@ class FivesingProvider : BaseNativeProvider(FIVESING_INFO) {
 
     override suspend fun downloadUrl(cookie: String, song: Song, quality: AudioQuality): String {
         if (song.source != "fivesing") throw IllegalArgumentException("source mismatch")
-        if (quality == AudioQuality.Auto) {
-            if (song.url.isNotBlank()) return song.url
-            val (songId, songType) = songParts(song)
-            return fetchAudioLink(cookie, songId, songType)
-        }
-        // 指定档位：只拿这一档，接口没给就报错；不能复用 song.url（自动选的最高档）
-        val candidate = fivesingQualityCandidateFor(quality)
-            ?: throw IllegalArgumentException("unsupported 5sing audio quality: $quality")
+        return resolveFivesingStream(cookie, song, quality).url
+    }
+
+    private suspend fun resolveFivesingStream(cookie: String, song: Song, quality: AudioQuality): FivesingAudioInfo {
         val (songId, songType) = songParts(song)
         val links = fetchAudioLinks(cookie, songId, songType)
-        val streamUrl = when (candidate.tier) {
-            "sq" -> links.sq
-            "hq" -> links.hq
-            else -> links.lq
+        if (quality == AudioQuality.Auto) {
+            return links.bestStream() ?: throw IllegalStateException("no valid download url found")
         }
-        if (streamUrl.isBlank()) throw IllegalStateException("5sing audio quality ${candidate.option.value} is unavailable")
-        return streamUrl
+        // 指定档位：只拿这一档，接口没给就报错；不能复用 song.url（自动选的最高档）。
+        val candidate = fivesingQualityCandidateFor(quality)
+            ?: throw IllegalArgumentException("unsupported 5sing audio quality: $quality")
+        val stream = links.streamForTier(candidate.tier)
+            ?: throw IllegalStateException("5sing audio quality ${candidate.option.value} is unavailable")
+        if (!FIVESING_QUALITY_LADDER.atLeast(stream.quality, quality)) {
+            throw IllegalStateException("5sing returned ${stream.quality.id} instead of ${quality.id}")
+        }
+        return stream
     }
 
     /** 用一个稳定曲目探测哪些档真正可解析：5sing 的 sq/hq/lq 是同一响应的三个字段。 */
@@ -137,19 +191,9 @@ class FivesingProvider : BaseNativeProvider(FIVESING_INFO) {
         return options
     }
 
-    /** 指定档位时不能走基类的 song.url 短路（那是自动选的最高档），必须重新按档取流。 */
     override suspend fun playableStream(cookie: String, song: Song, workDir: File, quality: AudioQuality): PlayableStream {
-        val url = if (quality == AudioQuality.Auto) {
-            song.url.ifBlank { downloadUrl(cookie, song, AudioQuality.Auto) }
-        } else {
-            downloadUrl(cookie, song, quality)
-        }
-        val candidate = fivesingQualityCandidateFor(quality)
-        return PlayableStream(
-            url = url,
-            ext = candidate?.option?.format ?: song.ext.ifBlank { extensionFromUrl(url) },
-            bitrate = candidate?.option?.bitrate?.takeIf { it > 0 } ?: song.bitrate,
-        )
+        // Auto 也重新取流，避免旧地址绕过当前账号权益或已经过期。
+        return fivesingPlayableStream(resolveFivesingStream(cookie, song, quality))
     }
 
     override suspend fun lyrics(cookie: String, song: Song): String {
@@ -214,7 +258,8 @@ class FivesingProvider : BaseNativeProvider(FIVESING_INFO) {
     }
 
     private suspend fun fetchSongInfo(cookie: String, songId: String, songType: String): Song {
-        val audioUrl = fetchAudioLink(cookie, songId, songType)
+        val audio = fetchAudioLinks(cookie, songId, songType).bestStream()
+            ?: throw IllegalStateException("no valid download url found")
         val body = runCatching {
             apiGet(
                 "$NEWGET_API?" + encodeParams(mapOf("songid" to songId, "songtype" to songType)),
@@ -230,17 +275,12 @@ class FivesingProvider : BaseNativeProvider(FIVESING_INFO) {
             artist = user?.get("NN")?.jsonPrimitive?.content.orEmpty(),
             source = "fivesing",
             cover = user?.get("I")?.jsonPrimitive?.content.orEmpty(),
-            url = audioUrl,
+            url = audio.url,
+            ext = audio.ext,
+            bitrate = audio.bitrate,
             link = "http://5sing.kugou.com/$songType/$songId.html",
             extra = mapOf("songid" to songId, "songtype" to songType),
         )
-    }
-
-    private suspend fun fetchAudioLink(cookie: String, songId: String, songType: String): String {
-        val links = fetchAudioLinks(cookie, songId, songType)
-        return firstValid(links.sq, links.hq, links.lq).ifBlank {
-            throw IllegalStateException("no valid download url found")
-        }
     }
 
     /** 一次取回 sq/hq/lq 三档地址，供选档与探测共用。 */
@@ -330,7 +370,7 @@ class FivesingProvider : BaseNativeProvider(FIVESING_INFO) {
     }
 
     private suspend fun apiGet(url: String, cookie: String): String =
-        NativeHttp.get(url, headers = mapOf("Referer" to "http://5sing.kugou.com/"), cookie = cookie, userAgent = USER_AGENT)
+        NativeHttp.get(url, headers = mapOf("Referer" to "http://5sing.kugou.com/"), cookie = "", userAgent = USER_AGENT)
 
     private fun songParts(song: Song): Pair<String, String> {
         val extraId = song.extra["songid"].orEmpty()

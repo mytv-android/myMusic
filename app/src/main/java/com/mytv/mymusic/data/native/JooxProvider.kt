@@ -19,6 +19,7 @@ import java.io.File
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.util.Base64
+import java.util.Locale
 
 private val JOOX_INFO = ProviderInfo(
     id = "joox",
@@ -45,7 +46,7 @@ class JooxProvider : BaseNativeProvider(JOOX_INFO) {
         val url = SEARCH_API + "?" + encodeParams(
             mapOf("country" to COUNTRY, "lang" to LANG, "keyword" to keyword)
         )
-        val body = jooxGet(url, cookie)
+        val body = jooxGet(url, cookie, sendCookie = false)
         val response = json.decodeFromString<JooxSongSearchResponse>(body)
         val songs = mutableListOf<Song>()
         for (section in response.sectionList) {
@@ -72,16 +73,22 @@ class JooxProvider : BaseNativeProvider(JOOX_INFO) {
 
     override suspend fun downloadUrl(cookie: String, song: Song, quality: AudioQuality): String {
         if (song.source != "joox") throw IllegalArgumentException("source mismatch")
-        if (quality == AudioQuality.Auto) {
-            // The interface returns only a URL, so a resolved URL/format cannot be written back to Song.
-            if (song.url.isNotEmpty()) return song.url
-            val songId = song.extra["songid"]?.takeIf { it.isNotEmpty() } ?: song.id
-            return fetchSongInfo(cookie, songId).url
-        }
         val songId = (song.extra["songid"]?.takeIf { it.isNotEmpty() } ?: song.id).trim()
         if (songId.isEmpty()) throw IllegalArgumentException("joox song id is empty")
-        // 指定档位：只认这一档，拿到低档就报错，不回退到 320k
-        return jooxDownloadUrlWithQuality(cookie, songId, quality)
+        return resolveJooxStream(cookie, songId, quality).url
+    }
+
+    private suspend fun resolveJooxStream(cookie: String, songId: String, quality: AudioQuality): JooxAudioInfo {
+        val detail = fetchJooxSongDetail(cookie, songId)
+        if (quality == AudioQuality.Auto) {
+            return detail.bestStream() ?: throw IllegalStateException("joox returned no playable stream")
+        }
+        val stream = detail.candidateStream(quality)
+            ?: throw IllegalStateException("joox audio quality $quality is unavailable")
+        if (!JOOX_QUALITY_LADDER.atLeast(stream.quality, quality)) {
+            throw IllegalStateException("joox returned ${stream.quality.id} instead of ${quality.id}")
+        }
+        return stream
     }
 
     /** 探测账号能拿到的档：用搜索结果的前几首取详情，只报实际返回了地址的档。 */
@@ -97,17 +104,8 @@ class JooxProvider : BaseNativeProvider(JOOX_INFO) {
             }
             emptyList<AudioQualityOption>()
         }.getOrDefault(emptyList())
-        availableQualityCache[cookie] = options
+        if (options.isNotEmpty() || cookie.isBlank()) availableQualityCache[cookie] = options
         return options
-    }
-
-    private suspend fun jooxDownloadUrlWithQuality(cookie: String, songId: String, quality: AudioQuality): String {
-        if (jooxQualityCandidateFor(quality) == null) {
-            throw IllegalArgumentException("unsupported joox audio quality: $quality")
-        }
-        val detail = fetchJooxSongDetail(cookie, songId)
-        return detail.candidateUrl(quality)
-            ?: throw IllegalStateException("joox audio quality $quality is unavailable")
     }
 
     /**
@@ -230,19 +228,10 @@ class JooxProvider : BaseNativeProvider(JOOX_INFO) {
         return values
     }
 
-    /** 指定档位时不能走基类的 song.url 短路（那是自动选的最高档），必须重新按档取流。 */
     override suspend fun playableStream(cookie: String, song: Song, workDir: File, quality: AudioQuality): PlayableStream {
-        val url = if (quality == AudioQuality.Auto) {
-            song.url.ifBlank { downloadUrl(cookie, song, AudioQuality.Auto) }
-        } else {
-            downloadUrl(cookie, song, quality)
-        }
-        val option = jooxQualityCandidateFor(quality)?.option
-        return PlayableStream(
-            url = url,
-            ext = option?.format ?: song.ext.ifBlank { extensionFromUrl(url) },
-            bitrate = option?.bitrate?.takeIf { it > 0 } ?: song.bitrate,
-        )
+        // Auto 也重新取流，避免旧地址绕过当前账号权益或已经过期。
+        val songId = (song.extra["songid"]?.takeIf { it.isNotEmpty() } ?: song.id).trim()
+        return jooxPlayableStream(resolveJooxStream(cookie, songId, quality))
     }
 
     override suspend fun lyrics(cookie: String, song: Song): String {
@@ -251,7 +240,7 @@ class JooxProvider : BaseNativeProvider(JOOX_INFO) {
         val url = LYRIC_API + "?" + encodeParams(
             mapOf("musicid" to songId, "country" to COUNTRY, "lang" to LANG)
         )
-        var body = jooxGet(url, cookie)
+        var body = jooxGet(url, cookie, sendCookie = false)
         val callbackIndex = body.indexOf("MusicJsonCallback(")
         if (callbackIndex >= 0) {
             body = body.substring(callbackIndex)
@@ -273,7 +262,7 @@ class JooxProvider : BaseNativeProvider(JOOX_INFO) {
         val url = SEARCH_API + "?" + encodeParams(
             mapOf("country" to COUNTRY, "lang" to LANG, "keyword" to keyword)
         )
-        val body = jooxGet(url, cookie)
+        val body = jooxGet(url, cookie, sendCookie = false)
         val response = json.decodeFromString<JooxPlaylistSearchResponse>(body)
         val playlists = mutableListOf<Playlist>()
         for (section in response.sectionList) {
@@ -323,7 +312,7 @@ class JooxProvider : BaseNativeProvider(JOOX_INFO) {
         val url = SEARCH_API + "?" + encodeParams(
             mapOf("country" to COUNTRY, "lang" to LANG, "keyword" to keyword)
         )
-        val body = jooxGet(url, cookie)
+        val body = jooxGet(url, cookie, sendCookie = false)
         val response = json.decodeFromString<JooxAlbumSearchResponse>(body)
         val albums = mutableListOf<Playlist>()
         val seen = mutableSetOf<String>()
@@ -733,7 +722,7 @@ class JooxProvider : BaseNativeProvider(JOOX_INFO) {
             mapOf("id" to id, "country" to COUNTRY, "lang" to LANG)
         )
         val body = try {
-            jooxGet(url, cookie)
+            jooxGet(url, cookie, sendCookie = false)
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
@@ -808,11 +797,16 @@ class JooxProvider : BaseNativeProvider(JOOX_INFO) {
         return page
     }
 
-    private suspend fun jooxGet(url: String, cookie: String, headers: Map<String, String> = emptyMap()): String =
+    private suspend fun jooxGet(
+        url: String,
+        cookie: String,
+        headers: Map<String, String> = emptyMap(),
+        sendCookie: Boolean = true,
+    ): String =
         NativeHttp.get(
             url,
             headers = mapOf("X-Forwarded-For" to X_FORWARDED_FOR) + headers,
-            cookie = cookie.ifEmpty { DEFAULT_COOKIE },
+            cookie = if (sendCookie) cookie.ifEmpty { DEFAULT_COOKIE } else DEFAULT_COOKIE,
             userAgent = USER_AGENT,
         )
 
@@ -1381,8 +1375,8 @@ private fun jooxQualityCandidateFor(quality: AudioQuality): JooxQualityCandidate
     JOOX_QUALITY_CANDIDATES.firstOrNull { it.option.value == quality }
 
 /** 从地址里认出档位：open 链路的播放地址按目录名区分（与 Go 的 jooxQualityFromStreamURL 一致）。 */
-private fun jooxQualityFromStreamUrl(streamUrl: String): AudioQuality? {
-    val upper = streamUrl.uppercase()
+internal fun jooxQualityFromStreamUrl(streamUrl: String): AudioQuality? {
+    val upper = streamUrl.uppercase(Locale.ROOT)
     return when {
         upper.contains("/F000") || upper.contains(".FLAC") -> AudioQuality.Lossless
         upper.contains("/M800") -> AudioQuality.High
@@ -1393,34 +1387,74 @@ private fun jooxQualityFromStreamUrl(streamUrl: String): AudioQuality? {
     }
 }
 
+internal data class JooxAudioInfo(
+    val url: String,
+    val quality: AudioQuality,
+    val ext: String,
+    val bitrate: Int,
+)
+
+internal fun jooxAudioInfo(url: String, quality: AudioQuality): JooxAudioInfo {
+    val option = jooxQualityCandidateFor(quality)?.option
+    return JooxAudioInfo(
+        url = url,
+        quality = quality,
+        ext = extensionFromUrl(url).ifBlank { option?.format.orEmpty() },
+        bitrate = option?.bitrate ?: 0,
+    )
+}
+
+internal fun jooxPlayableStream(info: JooxAudioInfo): PlayableStream = PlayableStream(
+    url = info.url,
+    ext = info.ext.ifBlank { extensionFromUrl(info.url) },
+    bitrate = info.bitrate,
+    level = info.quality.id,
+)
+
+internal fun jooxAudioMeetsQuality(info: JooxAudioInfo, requested: AudioQuality): Boolean =
+    JOOX_QUALITY_LADDER.atLeast(info.quality, requested)
+
+internal fun jooxAudioInfoBetter(candidate: JooxAudioInfo, current: JooxAudioInfo): Boolean {
+    val candidateRank = JOOX_QUALITY_LADDER.indexOf(candidate.quality)
+    val currentRank = JOOX_QUALITY_LADDER.indexOf(current.quality)
+    if (candidateRank != currentRank) return candidateRank < currentRank
+    return candidate.bitrate > current.bitrate
+}
+
 /** 一首歌两个来源的详情：open track 的地址只按档位归好，legacy 的走 kbps_map 可用性判断。 */
 private class JooxSongDetail(
     private val openUrls: Map<AudioQuality, String>?,
     private val legacy: JooxSongInfoResponse?,
     private val kbps: Map<String, JsonElement>,
 ) {
-    fun candidateUrl(quality: AudioQuality): String? {
+    fun candidateStream(quality: AudioQuality): JooxAudioInfo? {
         val candidate = jooxQualityCandidateFor(quality) ?: return null
-        if (openUrls != null) return openUrls[quality]
-        val resp = legacy ?: return null
-        val streamUrl = candidate.legacyUrl(resp).trim()
-        if (streamUrl.isEmpty()) return null
-        if (kbps.isEmpty()) return streamUrl
-        val value = kbps[candidate.key] ?: return null
-        return if (jooxKbpsValueAvailable(value)) streamUrl else null
+        val streamUrl = if (openUrls != null) {
+            openUrls[quality]
+        } else {
+            val resp = legacy ?: return null
+            candidate.legacyUrl(resp).trim().takeIf { it.isNotEmpty() }
+                ?.takeIf { kbps.isEmpty() || jooxKbpsValueAvailable(kbps[candidate.key] ?: JsonNull) }
+        }?.trim()
+        if (streamUrl.isNullOrEmpty()) return null
+        val actual = jooxQualityFromStreamUrl(streamUrl) ?: quality
+        if (!JOOX_QUALITY_LADDER.atLeast(actual, quality)) return null
+        return jooxAudioInfo(streamUrl, actual)
     }
 
     fun availableQualityOptions(): List<AudioQualityOption> =
         JOOX_QUALITY_CANDIDATES.mapNotNull { candidate ->
-            if (candidateUrl(candidate.option.value) != null) candidate.option else null
+            if (candidateStream(candidate.option.value) != null) candidate.option else null
         }
 
-    fun bestUrl(): String {
+    fun bestStream(): JooxAudioInfo? {
         for (candidate in JOOX_QUALITY_CANDIDATES) {
-            candidateUrl(candidate.option.value)?.let { if (it.isNotEmpty()) return it }
+            candidateStream(candidate.option.value)?.let { return it }
         }
-        return legacy?.let { firstJooxLegacyUrl(it) }.orEmpty()
+        return null
     }
+
+    fun bestUrl(): String = bestStream()?.url.orEmpty()
 
     companion object {
         fun fromOpen(resp: JooxOpenTrackResponse): JooxSongDetail {
@@ -1459,9 +1493,6 @@ private fun jooxKbpsValueAvailable(value: JsonElement): Boolean {
     if (primitive.isString) return primitive.content.trim().let { it.isNotEmpty() && it != "0" }
     return (primitive.content.toDoubleOrNull() ?: 0.0) > 0
 }
-
-private fun firstJooxLegacyUrl(resp: JooxSongInfoResponse): String =
-    listOf(resp.r320Url, resp.r192Url, resp.mp3Url, resp.m4aUrl).firstOrNull { it.trim().isNotEmpty() }.orEmpty()
 
 private fun unescapeJooxHtml(value: String): String =
     value.replace("&amp;", "&").replace("&#34;", "\"").replace("&#39;", "'")

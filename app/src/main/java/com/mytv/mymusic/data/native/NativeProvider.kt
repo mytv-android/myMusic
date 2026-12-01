@@ -69,8 +69,20 @@ interface NativeProvider {
         workDir: File,
         quality: AudioQuality = AudioQuality.Auto,
     ): PlayableStream {
-        val url = song.url.ifBlank { downloadUrl(cookie, song, quality) }
-        return PlayableStream(url = url, ext = song.ext.ifBlank { extensionFromUrl(url) }, bitrate = song.bitrate)
+        // Auto 可以复用列表里已解析的地址；锁档时即使有旧 URL 也必须重新按档取，
+        // 否则 Spotify 这类只实现 downloadUrl 的平台会把试听地址冒充成整曲返回。
+        val url = if (quality == AudioQuality.Auto) {
+            song.url.ifBlank { downloadUrl(cookie, song, quality) }
+        } else {
+            downloadUrl(cookie, song, quality)
+        }
+        return PlayableStream(
+            url = url,
+            ext = song.ext.ifBlank { extensionFromUrl(url) },
+            bitrate = song.bitrate,
+            level = if (quality == AudioQuality.Auto) "" else quality.id,
+            preview = quality == AudioQuality.Preview,
+        )
     }
 
     /**

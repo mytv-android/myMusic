@@ -100,12 +100,14 @@ class AppleProvider : BaseNativeProvider(APPLE_INFO) {
         if (quality != AudioQuality.Auto && quality != AudioQuality.Preview) {
             throw IllegalArgumentException("apple full-quality streams require DRM support; only preview is available")
         }
-        if (song.url.isNotBlank()) return song.url
+        // 预览地址也会轮换/过期；不能因为列表里带着旧 URL 就跳过当前目录请求。
+        return applePreviewUrl(cookie, song)
+    }
+
+    private suspend fun applePreviewUrl(cookie: String, song: Song): String {
         val parsed = parseSong(cookie, song.id)
-        if (parsed.url.isBlank()) {
-            throw IllegalStateException("apple music: no preview URL available")
-        }
-        return parsed.url
+        return parsed.url.takeIf { it.isNotBlank() }
+            ?: throw IllegalStateException("apple music: no preview URL available")
     }
 
     /** Apple 没有 DRM 解密就只能拿官方试听片段，这是唯一一档。 */
@@ -133,9 +135,7 @@ class AppleProvider : BaseNativeProvider(APPLE_INFO) {
         }
         // 明确要试听片段就不再拉整曲清单；自动档保持整曲优先、失败退回试听
         if (quality == AudioQuality.Preview) {
-            val preview = song.url.ifBlank { parseSong(cookie, song.id).url }
-            if (preview.isBlank()) throw IllegalStateException("apple music: 没有可播放的地址")
-            return PlayableStream(url = preview, ext = "m4a", bitrate = 0, preview = true)
+            return applePreviewStream(applePreviewUrl(cookie, song))
         }
         // 官方客户端（MusicKit v3 prepareCatalogSong）走 /v1/play/assets 拿清单，和目录里
         // enhancedHls 指向的**不是同一份资产**：后者有一类只带 FairPlay 密钥（安卓放不了），
@@ -160,6 +160,7 @@ class AppleProvider : BaseNativeProvider(APPLE_INFO) {
                 url = url,
                 ext = "m4a",
                 bitrate = variant.bitrate,
+                level = variant.quality.id,
                 extra = buildMap {
                     put(AppleWidevineDrmCallback.EXTRA_DRM_SCHEME, AppleWidevineDrmCallback.DRM_SCHEME_WIDEVINE)
                     put(AppleWidevineDrmCallback.EXTRA_DRM_PSSH, variant.pssh)
@@ -170,9 +171,7 @@ class AppleProvider : BaseNativeProvider(APPLE_INFO) {
         }
         // 整曲这条路不通：退回片段，并明确标出来
         AppLog.w(TAG, "没有可用的整曲清单，退回试听: ${song.name}")
-        val preview = song.url.ifBlank { parseSong(cookie, song.id).url }
-        if (preview.isBlank()) throw IllegalStateException("apple music: 没有可播放的地址")
-        return PlayableStream(url = preview, ext = "m4a", bitrate = 0, preview = true)
+        return applePreviewStream(applePreviewUrl(cookie, song))
     }
 
     /**
@@ -324,7 +323,13 @@ class AppleProvider : BaseNativeProvider(APPLE_INFO) {
             val playlistUrl = runCatching { baseUri.resolve(variant.uri)?.toString() }.getOrNull() ?: continue
             val media = runCatching { NativeHttp.get(playlistUrl, userAgent = APPLE_WEB_UA) }.getOrNull() ?: continue
             val pssh = AppleHlsManifest.widevinePssh(media) ?: continue
-            return AppleHlsVariant(playlistUrl = playlistUrl, playlistBody = media, pssh = pssh, bitrate = variant.bitrateKbps)
+            return AppleHlsVariant(
+                playlistUrl = playlistUrl,
+                playlistBody = media,
+                pssh = pssh,
+                bitrate = variant.bitrateKbps,
+                quality = appleAudioQuality(variant.group, variant.bitrateKbps),
+            )
         }
         // 全落空要留痕：老资产（HLSMusic211 一代）可能压根没有 Widevine key，或档位组名
         // 不在白名单里——没有这条只能对着"退回试听"四个字猜
@@ -338,6 +343,7 @@ class AppleProvider : BaseNativeProvider(APPLE_INFO) {
         val playlistBody: String,
         val pssh: String,
         val bitrate: Int,
+        val quality: AudioQuality,
     )
 
     override suspend fun lyrics(cookie: String, song: Song): String {
@@ -818,7 +824,6 @@ class AppleProvider : BaseNativeProvider(APPLE_INFO) {
         val token = userToken ?: ensureToken()
         // 歌词子资源要求 media-user-token 同时出现在请求头和 Cookie 里，只发 Cookie 拿不到
         val headers = buildMap {
-            put("Authorization", "Bearer $token")
             put("Origin", APPLE_HOME)
             put("Referer", "$APPLE_HOME/")
             if (mediaTokenHeader && mediaToken.isNotBlank()) put("media-user-token", mediaToken)
@@ -839,7 +844,9 @@ class AppleProvider : BaseNativeProvider(APPLE_INFO) {
         headers: Map<String, String>,
     ): String = NativeHttp.get(
         url,
-        headers = headers,
+        // token 参数必须是最终值：401 后重试时传的是新 developer token，
+        // 不能再沿用第一次构建好的旧 Authorization 头。
+        headers = appleBearerHeaders(token, headers),
         cookie = cookieHeader,
         userAgent = NativeHttp.DEFAULT_USER_AGENT,
     )
@@ -1084,6 +1091,34 @@ class AppleProvider : BaseNativeProvider(APPLE_INFO) {
         const val EXTRA_APPLE_HLS = "apple_hls"
     }
 }
+
+internal fun applePreviewStream(url: String): PlayableStream {
+    require(url.isNotBlank()) { "apple preview url is blank" }
+    return PlayableStream(
+        url = url,
+        ext = "m4a",
+        bitrate = 0,
+        level = AudioQuality.Preview.id,
+        preview = true,
+    )
+}
+
+/** Apple 只保留安卓可解码的 AAC 档；组名优先于清单里含容器开销的 BANDWIDTH。 */
+internal fun appleAudioQuality(group: String, bitrateKbps: Int = 0): AudioQuality {
+    val normalized = group.lowercase()
+    return when {
+        "he-stereo-64" in normalized -> AudioQuality.Low
+        "stereo-128" in normalized -> AudioQuality.Standard
+        "stereo-256" in normalized -> AudioQuality.High
+        bitrateKbps >= 200 -> AudioQuality.High
+        bitrateKbps >= 100 -> AudioQuality.Standard
+        else -> AudioQuality.Low
+    }
+}
+
+/** 每次请求都用当前 token 覆盖旧头，确保 developer token 刷新后的重试不会继续带旧 JWT。 */
+internal fun appleBearerHeaders(token: String, headers: Map<String, String>): Map<String, String> =
+    headers + ("Authorization" to "Bearer $token")
 
 /** music.apple.com 首页里可能承载 developer token 的 JS 包路径，按优先级去重。 */
 internal val APPLE_BUNDLE_REGEXES = listOf(

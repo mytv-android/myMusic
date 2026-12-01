@@ -159,6 +159,9 @@ object NativeHttp {
         if (cookie.isNotBlank()) header("Cookie", cookie)
         headers.forEach { (key, value) ->
             if (!key.equals("Content-Type", ignoreCase = true) && !key.equals("User-Agent", ignoreCase = true)) {
+                // 公开接口传空 Cookie 时不要真的发出一个空头：部分上游会把“头存在”当成
+                // 带登录态的私有请求，进而回 403/1000006。
+                if (key.equals("Cookie", ignoreCase = true) && value.isBlank()) return@forEach
                 header(key, value)
             }
         }

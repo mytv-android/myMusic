@@ -103,7 +103,7 @@ class QQProvider : BaseNativeProvider(QQ_INFO) {
         val body = NativeHttp.get(
             url,
             headers = mapOf("Referer" to QQ_SEARCH_REFERER),
-            cookie = cookie,
+            cookie = "",
             randomIp = true,
             userAgent = QQ_USER_AGENT,
         )
@@ -140,38 +140,37 @@ class QQProvider : BaseNativeProvider(QQ_INFO) {
         if (song.source != "qq") throw IllegalArgumentException("source mismatch")
         val songMid = song.extra["songmid"]?.takeIf { it.isNotBlank() } ?: song.id
         if (songMid.isBlank()) throw IllegalStateException("qq song id is empty")
+        return resolveQQStream(cookie, songMid, quality).url
+    }
 
-        // 指定了档位就只请求那一档：purl 为空就是这首歌/这个账号拿不到，不退回低档
+    private suspend fun resolveQQStream(cookie: String, songMid: String, quality: AudioQuality): QQAudioInfo {
         if (quality != AudioQuality.Auto) {
             val candidate = qqQualityCandidateFor(quality)
                 ?: throw IllegalStateException("unsupported qq audio quality: ${quality.id}")
-            val purls = requestQualityURLs(cookie, songMid, listOf(candidate))
-            val purl = purls[qqQualityFilename(songMid, candidate)].orEmpty()
-            if (purl.isEmpty()) {
-                throw IllegalStateException("qq audio quality ${quality.id} is unavailable for this song or account")
-            }
-            return "https://ws.stream.qqmusic.qq.com/$purl"
+            val infos = requestQualityURLs(cookie, songMid, listOf(candidate))
+            val matching = infos.filter { QQ_QUALITY_LADDER.atLeast(it.quality, quality) }
+            val actual = matching.maxWithOrNull(Comparator(::qqAudioInfoComparator))
+                ?: throw IllegalStateException(
+                    "qq returned ${infos.joinToString { it.quality.id }.ifBlank { "no stream" }} instead of ${quality.id}",
+                )
+            return actual
         }
 
-        // 自动档照旧从最高档往下取第一个有 purl 的；没有权限的档位接口只是不给 purl
-        val purls = runCatching { requestQualityURLs(cookie, songMid, QQ_QUALITY_CANDIDATES) }
-            .getOrDefault(emptyMap())
-        for (candidate in QQ_QUALITY_CANDIDATES) {
-            val purl = purls[qqQualityFilename(songMid, candidate)].orEmpty()
-            if (purl.isNotEmpty()) return "https://ws.stream.qqmusic.qq.com/$purl"
-        }
-        throw IllegalStateException("no valid download url found or vip required")
+        val infos = requestQualityURLs(cookie, songMid, QQ_QUALITY_CANDIDATES)
+        return infos.maxWithOrNull(Comparator(::qqAudioInfoComparator))
+            ?: throw IllegalStateException("no valid download url found or vip required")
     }
 
     /**
      * 一次请求多个 filename 拿 purl。会员的档位（母带、全景声、无损）都在这里，
-     * 接口对没有权限的 filename 只是不给 purl，不会报错。
+     * 接口对没有权限的 filename 只是不给 purl，不会报错。返回时按 purl/filename 里实际的
+     * 档位归一化，不能把“请求了母带但地址其实是 128k”当成母带成功。
      */
     private suspend fun requestQualityURLs(
         cookie: String,
         songMid: String,
         candidates: List<QQQualityCandidate>,
-    ): Map<String, String> {
+    ): List<QQAudioInfo> {
         val filenames = candidates.map { qqQualityFilename(songMid, it) }
         val body = buildJsonObject {
             putJsonObject("comm") {
@@ -211,19 +210,20 @@ class QQProvider : BaseNativeProvider(QQ_INFO) {
         if (parsed.req1.code != 0) {
             throw IllegalStateException("qq geturl api error code: ${parsed.req1.code}")
         }
-        return parsed.req1.data.midUrlInfo
-            .filter { it.filename.isNotEmpty() && it.purl.isNotEmpty() }
-            .associate { it.filename to it.purl }
+        return parsed.req1.data.midUrlInfo.mapNotNull { item ->
+            val requested = candidates.firstOrNull { qqQualityFilename(songMid, it) == item.filename }
+            qqAudioInfo(item.filename, item.purl, requested)
+        }
     }
 
     /**
      * 探测当前账号实际能取的音质档。用一首固定的热门曲目一次问齐所有 filename，
-     * 有 purl 的才算可用。匿名时接口回 code 1000，此时缓存空表——搜索还能用，但没有可播档位。
+     * 按接口实际回来的档位计数。匿名时接口回 code 1000，此时缓存空表——搜索还能用，但没有可播档位。
      */
     override suspend fun availableQualityOptions(cookie: String): List<AudioQualityOption> {
         val cacheKey = NativeCrypto.md5Hex(cookie)
         availableQualityCache[cacheKey]?.let { return it }
-        val purls = try {
+        val infos = try {
             requestQualityURLs(cookie, QQ_QUALITY_PROBE_SONG_MID, QQ_QUALITY_CANDIDATES)
         } catch (error: Exception) {
             if (error is CancellationException) throw error
@@ -234,33 +234,25 @@ class QQProvider : BaseNativeProvider(QQ_INFO) {
             }
             throw error
         }
-        val options = QQ_QUALITY_CANDIDATES
-            .filter { purls[qqQualityFilename(QQ_QUALITY_PROBE_SONG_MID, it)].orEmpty().isNotEmpty() }
-            .map { it.quality }
-        availableQualityCache[cacheKey] = options
+        val options = infos.map { it.quality }
+            .distinct()
+            .sortedBy { QQ_QUALITY_LADDER.indexOf(it) }
+            .mapNotNull { QQ_QUALITY_LADDER.optionFor(it) }
+        if (options.isNotEmpty() || cookie.isBlank()) availableQualityCache[cacheKey] = options
         vipCache[cacheKey] = options.any { it.vip }
         return options
     }
 
     override suspend fun playableStream(cookie: String, song: Song, workDir: File, quality: AudioQuality): PlayableStream {
-        // 指定档位时不能用 song.url：那是自动选档时抓到的地址，可能是低档
-        val url = if (quality != AudioQuality.Auto) {
-            downloadUrl(cookie, song, quality)
-        } else {
-            song.url.ifBlank { downloadUrl(cookie, song, AudioQuality.Auto) }
-        }
+        // Auto 也重新取流：song.url 可能属于旧账号、旧偏好或已经过期。
         val songMid = song.extra["songmid"]?.takeIf { it.isNotBlank() } ?: song.id
+        val info = resolveQQStream(cookie, songMid, quality)
         val extra = if (songMid.isBlank()) {
             emptyMap()
         } else {
             runCatching { fetchSongVolume(cookie, songMid) }.getOrDefault(emptyMap())
         }
-        return PlayableStream(
-            url = url,
-            ext = extensionFromUrl(url).ifBlank { song.ext },
-            bitrate = song.bitrate,
-            extra = extra,
-        )
+        return qqPlayableStream(info, extra)
     }
 
     /** 播放地址响应里没有响度，音量数据在歌曲详情里；按 songmid 缓存，避免每次切歌都请求。 */
@@ -276,7 +268,7 @@ class QQProvider : BaseNativeProvider(QQ_INFO) {
         val body = NativeHttp.get(
             url,
             headers = mapOf("Referer" to QQ_DOWNLOAD_REFERER),
-            cookie = cookie,
+            cookie = "",
             randomIp = true,
             userAgent = QQ_USER_AGENT,
         )
@@ -394,7 +386,7 @@ class QQProvider : BaseNativeProvider(QQ_INFO) {
         val body = NativeHttp.get(
             url,
             headers = mapOf("Referer" to "https://y.qq.com/"),
-            cookie = cookie,
+            cookie = "",
             userAgent = QQ_USER_AGENT,
         )
         return parseQqComments(body, safePage, safeLimit)
@@ -467,7 +459,7 @@ class QQProvider : BaseNativeProvider(QQ_INFO) {
             QQ_MUSICU_API,
             body.toString(),
             headers = mapOf("Referer" to QQ_LYRIC_REFERER),
-            cookie = cookie,
+            cookie = "",
             randomIp = true,
             userAgent = QQ_USER_AGENT,
         )
@@ -520,7 +512,7 @@ class QQProvider : BaseNativeProvider(QQ_INFO) {
         val body = NativeHttp.get(
             url,
             headers = mapOf("Referer" to "https://y.qq.com/portal/search.html"),
-            cookie = cookie,
+            cookie = "",
             randomIp = true,
             userAgent = QQ_CHROME_USER_AGENT,
         )
@@ -846,7 +838,7 @@ class QQProvider : BaseNativeProvider(QQ_INFO) {
         val body = NativeHttp.get(
             url,
             headers = mapOf("Referer" to "https://y.qq.com/portal/search.html"),
-            cookie = cookie,
+            cookie = "",
             randomIp = true,
             userAgent = QQ_WINDOWS_USER_AGENT,
         )
@@ -887,7 +879,7 @@ class QQProvider : BaseNativeProvider(QQ_INFO) {
         val body = NativeHttp.get(
             url,
             headers = mapOf("Referer" to QQ_SEARCH_REFERER),
-            cookie = cookie,
+            cookie = "",
             randomIp = true,
             userAgent = QQ_USER_AGENT,
         )
@@ -1022,7 +1014,7 @@ class QQProvider : BaseNativeProvider(QQ_INFO) {
                 "Referer" to "https://y.qq.com/",
                 "Content-Type" to "application/json",
             ),
-            cookie = cookie,
+            cookie = "",
             randomIp = true,
             userAgent = QQ_WINDOWS_USER_AGENT,
         )
@@ -1089,7 +1081,7 @@ class QQProvider : BaseNativeProvider(QQ_INFO) {
                 "Referer" to "https://y.qq.com/",
                 "Content-Type" to "application/json",
             ),
-            cookie = cookie,
+            cookie = "",
             randomIp = true,
             userAgent = QQ_WINDOWS_USER_AGENT,
         )
@@ -1324,7 +1316,6 @@ class QQProvider : BaseNativeProvider(QQ_INFO) {
     }
 
     override suspend fun topLists(cookie: String): List<TopList> {
-        val (uin, gtk) = qqLogin(cookie)
         val payload = buildJsonObject {
             putJsonObject("comm") {
                 put("cv", 4747474)
@@ -1335,9 +1326,9 @@ class QQProvider : BaseNativeProvider(QQ_INFO) {
                 put("notice", 0)
                 put("platform", "yqq.json")
                 put("needNewCode", 1)
-                put("uin", uin)
-                put("g_tk_new_20200303", gtk)
-                put("g_tk", gtk)
+                put("uin", "0")
+                put("g_tk_new_20200303", 5381)
+                put("g_tk", 5381)
             }
             putJsonObject("topList") {
                 put("module", "musicToplist.ToplistInfoServer")
@@ -1349,7 +1340,7 @@ class QQProvider : BaseNativeProvider(QQ_INFO) {
         val body = NativeHttp.get(
             url,
             headers = mapOf("Referer" to "https://y.qq.com/"),
-            cookie = cookie,
+            cookie = "",
             randomIp = true,
         )
         val response = json.decodeFromString<QQTopListResponse>(body)
@@ -1637,7 +1628,7 @@ class QQProvider : BaseNativeProvider(QQ_INFO) {
                 QQ_MUSICU_API,
                 body.toString(),
                 headers = headers,
-                cookie = cookie,
+                cookie = "",
                 randomIp = true,
                 userAgent = QQ_WINDOWS_USER_AGENT,
             )
@@ -1711,7 +1702,7 @@ class QQProvider : BaseNativeProvider(QQ_INFO) {
             QQ_MUSICU_API,
             detailBody.toString(),
             headers = headers,
-            cookie = cookie,
+            cookie = "",
             randomIp = true,
             userAgent = QQ_WINDOWS_USER_AGENT,
         )
@@ -1749,7 +1740,7 @@ class QQProvider : BaseNativeProvider(QQ_INFO) {
                 QQ_MUSICU_API,
                 songBody.toString(),
                 headers = headers,
-                cookie = cookie,
+                cookie = "",
                 randomIp = true,
                 userAgent = QQ_WINDOWS_USER_AGENT,
             )
@@ -1917,7 +1908,7 @@ class QQProvider : BaseNativeProvider(QQ_INFO) {
         val body = NativeHttp.get(
             url,
             headers = mapOf("Referer" to QQ_SEARCH_REFERER),
-            cookie = cookie,
+            cookie = "",
             randomIp = true,
             userAgent = QQ_USER_AGENT,
         )
@@ -1929,7 +1920,7 @@ class QQProvider : BaseNativeProvider(QQ_INFO) {
         val body = NativeHttp.get(
             url,
             headers = mapOf("Referer" to QQ_SEARCH_REFERER),
-            cookie = cookie,
+            cookie = "",
             randomIp = true,
             userAgent = QQ_USER_AGENT,
         )
@@ -2017,7 +2008,7 @@ class QQProvider : BaseNativeProvider(QQ_INFO) {
         val body = NativeHttp.get(
             url,
             headers = mapOf("Referer" to "https://y.qq.com/"),
-            cookie = cookie,
+            cookie = "",
             randomIp = true,
             userAgent = QQ_USER_AGENT,
         )
@@ -3309,6 +3300,65 @@ internal fun qqQualityCandidateFor(quality: AudioQuality): QQQualityCandidate? =
 /** vkey 接口按 filename 回 purl：前缀 + songmid + songmid + 扩展名。 */
 internal fun qqQualityFilename(songMid: String, candidate: QQQualityCandidate): String =
     "${candidate.prefix}$songMid$songMid.${candidate.ext}"
+
+internal data class QQAudioInfo(
+    val url: String,
+    val quality: AudioQuality,
+    val ext: String,
+    val bitrate: Int,
+)
+
+/** purl 和 filename 都是接口回来的实际档位证据；purl 优先，避免高档请求换回低档地址。 */
+internal fun qqQualityFromStreamUrl(streamUrl: String): QQQualityCandidate? {
+    val name = runCatching { URI(streamUrl).path }.getOrNull()
+        ?.substringAfterLast('/')
+        ?: streamUrl.substringAfterLast('/').substringBefore('?')
+    return qqQualityFromFilename(name)
+}
+
+internal fun qqQualityFromFilename(filename: String): QQQualityCandidate? {
+    val name = filename.substringAfterLast('/').substringBefore('?').uppercase(Locale.ROOT)
+    return QQ_QUALITY_CANDIDATES.firstOrNull { candidate ->
+        name.startsWith(candidate.prefix) && name.endsWith(".${candidate.ext.uppercase(Locale.ROOT)}")
+    }
+}
+
+internal fun qqAudioInfo(filename: String, purl: String, requested: QQQualityCandidate?): QQAudioInfo? {
+    val rawUrl = purl.trim()
+    if (rawUrl.isEmpty()) return null
+    val url = when {
+        rawUrl.startsWith("https://") || rawUrl.startsWith("http://") -> rawUrl
+        rawUrl.startsWith("//") -> "https:$rawUrl"
+        else -> "https://ws.stream.qqmusic.qq.com/" + rawUrl.trimStart('/')
+    }
+    val actual = qqQualityFromStreamUrl(url) ?: qqQualityFromFilename(filename) ?: requested ?: return null
+    return QQAudioInfo(url, actual.quality.value, actual.ext, actual.quality.bitrate)
+}
+
+internal fun qqPlayableStream(info: QQAudioInfo, extra: Map<String, String> = emptyMap()): PlayableStream =
+    PlayableStream(
+        url = info.url,
+        ext = info.ext.ifBlank { extensionFromUrl(info.url) },
+        bitrate = info.bitrate,
+        level = info.quality.id,
+        extra = extra,
+    )
+
+internal fun qqAudioMeetsQuality(info: QQAudioInfo, requested: AudioQuality): Boolean =
+    QQ_QUALITY_LADDER.atLeast(info.quality, requested)
+
+internal fun qqAudioInfoBetter(candidate: QQAudioInfo, current: QQAudioInfo): Boolean {
+    val candidateRank = QQ_QUALITY_LADDER.indexOf(candidate.quality)
+    val currentRank = QQ_QUALITY_LADDER.indexOf(current.quality)
+    if (candidateRank != currentRank) return candidateRank < currentRank
+    return candidate.bitrate > current.bitrate
+}
+
+internal fun qqAudioInfoComparator(left: QQAudioInfo, right: QQAudioInfo): Int = when {
+    qqAudioInfoBetter(left, right) -> -1
+    qqAudioInfoBetter(right, left) -> 1
+    else -> 0
+}
 
 @Serializable
 private data class QQSearchData(val song: QQSearchSong = QQSearchSong())

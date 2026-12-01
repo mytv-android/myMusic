@@ -69,34 +69,45 @@ class JamendoProvider : BaseNativeProvider(JAMENDO_INFO) {
 
     override suspend fun downloadUrl(cookie: String, song: Song, quality: AudioQuality): String {
         if (song.source != "jamendo") throw IllegalArgumentException("source mismatch")
-        if (quality == AudioQuality.Auto) {
-            if (song.url.isNotEmpty()) return song.url
-
-            val trackId = song.extra["track_id"]?.takeIf { it.isNotEmpty() } ?: song.id
-            if (trackId.isEmpty()) throw IllegalArgumentException("id missing")
-
-            val info = getTrackByID(
-                cookie,
-                trackId,
-                JamendoTrackMeta(
-                    artistName = song.artist,
-                    albumName = song.album,
-                    albumId = song.albumId,
-                ),
-            )
-            return info.url
-        }
-
-        // 指定档位：只取这一档地址并确认能访问，接口没给或 404 直接报错
-        val candidate = jamendoQualityCandidateFor(quality)
-            ?: throw IllegalArgumentException("unsupported jamendo audio quality: $quality")
         val trackId = (song.extra["track_id"]?.takeIf { it.isNotEmpty() } ?: song.id).trim()
         if (trackId.isEmpty()) throw IllegalArgumentException("jamendo track id is empty")
         val item = fetchTrackItem(cookie, trackId)
+        return resolveJamendoStream(cookie, item, quality).url
+    }
+
+    private suspend fun resolveJamendoStream(
+        cookie: String,
+        item: JamendoTrackItem,
+        quality: AudioQuality,
+    ): JamendoAudioInfo {
+        if (quality == AudioQuality.Auto) {
+            for (candidate in JAMENDO_QUALITY_CANDIDATES) {
+                val streamUrl = jamendoQualityUrl(item, candidate)
+                if (streamUrl.isEmpty()) continue
+                val info = jamendoAudioInfo(streamUrl, candidate.option.value)
+                val playable = try {
+                    jamendoProbeStream(streamUrl)
+                    true
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    false
+                }
+                if (playable) return info
+            }
+            throw IllegalStateException("jamendo returned no playable stream")
+        }
+
+        val candidate = jamendoQualityCandidateFor(quality)
+            ?: throw IllegalArgumentException("unsupported jamendo audio quality: $quality")
         val streamUrl = jamendoQualityUrl(item, candidate)
         if (streamUrl.isEmpty()) throw IllegalStateException("jamendo audio quality $quality is unavailable")
+        val info = jamendoAudioInfo(streamUrl, quality)
+        if (!JAMENDO_QUALITY_LADDER.atLeast(info.quality, quality)) {
+            throw IllegalStateException("jamendo returned ${info.quality.id} instead of ${quality.id}")
+        }
         jamendoProbeStream(streamUrl)
-        return streamUrl
+        return info
     }
 
     /**
@@ -134,19 +145,12 @@ class JamendoProvider : BaseNativeProvider(JAMENDO_INFO) {
         return results[0]
     }
 
-    /** 指定档位时不能走基类的 song.url 短路（那是自动选的最高档），必须重新按档取流。 */
     override suspend fun playableStream(cookie: String, song: Song, workDir: File, quality: AudioQuality): PlayableStream {
-        val url = if (quality == AudioQuality.Auto) {
-            song.url.ifBlank { downloadUrl(cookie, song, AudioQuality.Auto) }
-        } else {
-            downloadUrl(cookie, song, quality)
-        }
-        val option = jamendoQualityCandidateFor(quality)?.option
-        return PlayableStream(
-            url = url,
-            ext = option?.format ?: song.ext.ifBlank { extensionFromUrl(url) },
-            bitrate = option?.bitrate?.takeIf { it > 0 } ?: song.bitrate,
-        )
+        // Auto 也重新取流并实测 HEAD，避免复用已经 404 的旧地址。
+        val trackId = (song.extra["track_id"]?.takeIf { it.isNotEmpty() } ?: song.id).trim()
+        if (trackId.isEmpty()) throw IllegalArgumentException("jamendo track id is empty")
+        val item = fetchTrackItem(cookie, trackId)
+        return jamendoPlayableStream(resolveJamendoStream(cookie, item, quality))
     }
 
     override suspend fun searchPlaylists(cookie: String, keyword: String): List<Playlist> {
@@ -433,7 +437,7 @@ class JamendoProvider : BaseNativeProvider(JAMENDO_INFO) {
                 "x-jam-version" to X_JAM_VERSION,
                 "x-requested-with" to "XMLHttpRequest",
             ),
-            cookie = cookie,
+            cookie = "",
             userAgent = USER_AGENT,
         )
 
@@ -618,6 +622,40 @@ internal val JAMENDO_QUALITY_LADDER: AudioQualityLadder =
 
 private fun jamendoQualityCandidateFor(quality: AudioQuality): JamendoQualityCandidate? =
     JAMENDO_QUALITY_CANDIDATES.firstOrNull { it.option.value == quality }
+
+internal data class JamendoAudioInfo(
+    val url: String,
+    val quality: AudioQuality,
+    val ext: String,
+    val bitrate: Int,
+)
+
+internal fun jamendoAudioInfo(url: String, quality: AudioQuality): JamendoAudioInfo {
+    val option = jamendoQualityCandidateFor(quality)?.option
+    return JamendoAudioInfo(
+        url = url,
+        quality = quality,
+        ext = extensionFromUrl(url).ifBlank { option?.format.orEmpty() },
+        bitrate = option?.bitrate ?: 0,
+    )
+}
+
+internal fun jamendoPlayableStream(info: JamendoAudioInfo): PlayableStream = PlayableStream(
+    url = info.url,
+    ext = info.ext.ifBlank { extensionFromUrl(info.url) },
+    bitrate = info.bitrate,
+    level = info.quality.id,
+)
+
+internal fun jamendoAudioMeetsQuality(info: JamendoAudioInfo, requested: AudioQuality): Boolean =
+    JAMENDO_QUALITY_LADDER.atLeast(info.quality, requested)
+
+internal fun jamendoAudioInfoBetter(candidate: JamendoAudioInfo, current: JamendoAudioInfo): Boolean {
+    val candidateRank = JAMENDO_QUALITY_LADDER.indexOf(candidate.quality)
+    val currentRank = JAMENDO_QUALITY_LADDER.indexOf(current.quality)
+    if (candidateRank != currentRank) return candidateRank < currentRank
+    return candidate.bitrate > current.bitrate
+}
 
 private fun jamendoQualityUrl(item: JamendoTrackItem, candidate: JamendoQualityCandidate): String {
     for (source in candidate.sources) {

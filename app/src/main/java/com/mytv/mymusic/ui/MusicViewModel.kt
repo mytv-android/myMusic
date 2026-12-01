@@ -5293,10 +5293,17 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         val song = source.song
         // 列表里的 url 不一定能直接放，切歌时交回解析器重新取流：
         //  - 汽水：可能是试听或加密流，要签名/解密；
-        //  - Apple：url 恒为 30 秒试听片段（`previews[0]`），整曲是 Widevine 加密的 HLS，
+        //  - Apple：url 恒为 30 秒试听片段（previews[0]），整曲是 Widevine 加密的 HLS，
         //    只有 playableStream 才拿得到。不清掉的话 onMediaItemTransition 看到 url 非空
         //    就直接放片段，永远不会解析，DRM 三件套也就挂不上 MediaItem。
-        return if (song.source in NEEDS_RESOLVE_ON_SWITCH) song.copy(url = "") else song
+        //  - 用户锁了音质时，所有网络源都不能复用加入队列前那条地址：它可能是 Auto 选的
+        //    低档、别的账号权益或已经过期的 CDN 地址。本地文件不受音质偏好影响。
+        val lockedQuality = (AudioQuality.normalize(settingsState.value.audioQuality) ?: AudioQuality.Auto) != AudioQuality.Auto
+        return if (song.source in NEEDS_RESOLVE_ON_SWITCH || (lockedQuality && song.source != LOCAL_SOURCE)) {
+            song.copy(url = "")
+        } else {
+            song
+        }
     }
 
     /**
@@ -6950,8 +6957,33 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun setPlayerVolume(value: Int) =
         viewModelScope.launch { app.settings.playerVolume(value) }
-    fun setAudioQuality(value: AudioQuality) =
-        viewModelScope.launch { app.settings.audioQuality(value.id) }
+    fun setAudioQuality(value: AudioQuality) = viewModelScope.launch {
+        val currentQuality = AudioQuality.normalize(settingsState.value.audioQuality) ?: AudioQuality.Auto
+        if (currentQuality == value) return@launch
+        app.settings.audioQuality(value.id)
+        // 偏好变了，旧地址缓存和队列里预解析的 URL 都不能再用；当前正在播的那首不动，
+        // 从下一首起按新档位重新取流，避免已经在队列里的 QQ/网易/咪咕等平台继续放旧档。
+        resolver.clearCache()
+        val currentIndex = controller?.currentMediaItemIndex
+            ?: base.value.queue.indexOfFirst { it.key == base.value.current?.key }
+        val queued = base.value.queue
+        val updated = queued.mapIndexed { index, song ->
+            if (index != currentIndex && song.source != LOCAL_SOURCE && song.url.isNotBlank()) {
+                song.copy(url = "")
+            } else {
+                song
+            }
+        }
+        if (updated != queued) {
+            val player = controller
+            updated.forEachIndexed { index, song ->
+                if (song != queued[index] && player != null && index < player.mediaItemCount) {
+                    player.replaceMediaItem(index, mediaItem(song))
+                }
+            }
+            base.value = base.value.copy(queue = updated)
+        }
+    }
     fun setLyricsBackground(value: LyricsBackgroundMode) = viewModelScope.launch { app.settings.lyricsBackground(value) }
     fun setNotificationLyrics(value: Boolean) = viewModelScope.launch { app.settings.notificationLyrics(value) }
     fun setFloatingLyricsEnabled(value: Boolean) = viewModelScope.launch {
@@ -8149,6 +8181,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         /**
          * 切歌时必须重新走一遍解析的来源：这些平台列表里给的 url 不是能直接放的流。
          * 见 [preferredSong]——不清掉 url，onMediaItemTransition 会把它当成已有地址直接放。
+         * 汽水可能要签名/解密，Apple 列表 url 是试听片段，酷狗/酷我要按账号权益重新选档；
          * 云听的直播/回听地址带签发时刻的令牌，队列里放久了会失效，同样要现取现放。
          */
         val NEEDS_RESOLVE_ON_SWITCH = setOf("soda", "apple", "kugou", "kuwo", YUNTING_SOURCE)

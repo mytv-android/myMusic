@@ -88,6 +88,7 @@ class MiguProvider : BaseNativeProvider(MIGU_INFO) {
                 "searchSwitch" to """{"song":1,"album":0,"singer":0,"tagSong":0,"mvSong":0,"songlist":0,"bestShow":1}""",
             ),
             cookie,
+            sendCookie = false,
         )
         return json.decodeFromString<MiguSearchResponse>(body).songResultData.result.mapNotNull(::convertItem)
     }
@@ -96,47 +97,45 @@ class MiguProvider : BaseNativeProvider(MIGU_INFO) {
         val contentId = SONG_LINK.find(link)?.groupValues?.getOrNull(1)
             ?: throw IllegalArgumentException("invalid migu link")
         val song = fetchSongDetail(cookie, contentId)
-        val url = runCatching { downloadUrl(cookie, song, AudioQuality.Auto) }.getOrNull().orEmpty()
-        return if (url.isNotBlank()) song.copy(url = url) else song
+        val audio = runCatching { resolveMiguStream(cookie, song, AudioQuality.Auto) }.getOrNull()
+        return if (audio != null) {
+            song.copy(url = audio.url, ext = audio.ext, bitrate = audio.bitrate)
+        } else {
+            song
+        }
     }
 
     override suspend fun downloadUrl(cookie: String, song: Song, quality: AudioQuality): String {
         if (song.source.isNotBlank() && song.source != "migu") throw IllegalArgumentException("source mismatch")
-        if (quality != AudioQuality.Auto) return downloadAtQuality(cookie, song, quality)
-        val parts = song.id.split("|")
-        val contentId = song.extra["content_id"]?.takeIf { it.isNotBlank() } ?: parts.getOrNull(0).orEmpty()
-        if (contentId.isBlank()) throw IllegalStateException("invalid id structure and missing content id")
-        val resourceType = song.extra["resource_type"]?.takeIf { it.isNotBlank() } ?: parts.getOrNull(1).orEmpty().ifBlank { "2" }
-        val formatType = song.extra["format_type"]?.takeIf { it.isNotBlank() } ?: parts.getOrNull(2).orEmpty()
-        val copyrightId = song.extra["copyright_id"].orEmpty()
-        val songId = song.extra["song_id"].orEmpty()
-        val albumId = song.extra["album_id"].orEmpty().ifBlank { song.albumId }
-        val targetFormat = normalizeTone(formatType).ifBlank { normalizeTone(song.ext) }.ifBlank { "PQ" }
-        val tones = listOf("ZQ32", targetFormat, "PQ").distinct()
-        var lastMessage = ""
+        return resolveMiguStream(cookie, song, quality).url
+    }
 
-        for (tone in tones) {
-            val params = buildMap {
-                put("netType", "01")
-                put("resourceType", resourceType.ifBlank { "2" })
-                put("contentId", contentId)
-                put("toneFlag", tone)
-                if (copyrightId.isNotBlank()) put("copyrightId", copyrightId)
-                if (songId.isNotBlank()) put("songId", songId)
-                if (albumId.isNotBlank()) put("albumId", albumId)
-            }
-            val body = runCatching { miguGet(LISTEN_URL, params, cookie, ANDROID_UA, "https://music.migu.cn/") }.getOrNull()
-                ?: continue
-            val response = runCatching { json.decodeFromString<MiguListenResponse>(body) }.getOrNull() ?: continue
-            if (response.code.isNotBlank() && response.code != "000000") {
-                lastMessage = response.info.ifBlank { response.data.dialogInfo.text }
-                continue
-            }
-            val url = normalizeDownloadUrl(response.data.url)
-            if (url.isNotBlank() && !isEncryptedDirectUrl(url)) return url
-            lastMessage = response.data.dialogInfo.text.ifBlank { response.info }.ifBlank { "empty download url" }
+    private suspend fun resolveMiguStream(cookie: String, song: Song, quality: AudioQuality): MiguAudioInfo =
+        if (quality != AudioQuality.Auto) {
+            downloadAtQuality(cookie, song, quality)
+        } else {
+            fetchBestMiguAudioInfo(cookie, song)
         }
-        throw IllegalStateException(lastMessage.ifBlank { "migu returned no download quality" })
+
+    /** Auto 先把接口实际回来的档都收齐，再尝试把最佳地址改写到更高档；不能只看 URL 非空。 */
+    private suspend fun fetchBestMiguAudioInfo(cookie: String, song: Song): MiguAudioInfo {
+        val tones = MIGU_QUALITY_CANDIDATES.flatMap { it.tones }.distinct()
+        var best: MiguAudioInfo? = null
+        for (tone in tones) {
+            val info = fetchMiguAudioInfo(cookie, song, tone) ?: continue
+            if (info.preview) continue
+            val current = best
+            if (current == null || miguAudioInfoBetter(info, current)) best = info
+        }
+        val explicit = best ?: throw IllegalStateException("migu returned no full download quality")
+        for (candidate in MIGU_QUALITY_CANDIDATES) {
+            if (MIGU_QUALITY_LADDER.atLeast(explicit.quality, candidate.option.value)) break
+            val rewritten = miguRewrittenToneUrl(explicit.url, candidate.tones.first()) ?: continue
+            if (!miguDirectUrlPlayable(cookie, rewritten)) continue
+            return miguAudioInfo(rewritten, candidate.tones.first(), bitrate = 0, preview = false)
+                ?: continue
+        }
+        return explicit
     }
 
     override suspend fun accountInfo(cookie: String): AccountInfo? {
@@ -206,6 +205,7 @@ class MiguProvider : BaseNativeProvider(MIGU_INFO) {
             RESOURCE_INFO_URL,
             mapOf("resourceId" to contentId, "resourceType" to "2"),
             cookie,
+            sendCookie = false,
         )
         val resource = json.decodeFromString<MiguLyricResponse>(body).resource.firstOrNull()
             ?: throw IllegalStateException("resource info not found")
@@ -214,7 +214,7 @@ class MiguProvider : BaseNativeProvider(MIGU_INFO) {
         val lrc = NativeHttp.get(
             lyricUrl.replaceFirst("http://", "https://"),
             headers = mapOf("Referer" to "https://y.migu.cn/"),
-            cookie = cookie,
+            cookie = "",
             userAgent = MIGU_LYRIC_USER_AGENT,
         )
         // 翻译是单独一份同时间轴的 LRC（trcUrl），咪咕不会把它并进 lrcUrl
@@ -257,6 +257,7 @@ class MiguProvider : BaseNativeProvider(MIGU_INFO) {
                 PLAYLIST_SONGS_URL,
                 mapOf("pageNo" to page.toString(), "pageSize" to "50", "playlistId" to playlistId),
                 cookie,
+                sendCookie = false,
             )
             val response = json.decodeFromString<MiguSongsPageResponse>(body)
             if (response.code.isNotBlank() && response.code != "000000") {
@@ -297,6 +298,7 @@ class MiguProvider : BaseNativeProvider(MIGU_INFO) {
                 "searchSwitch" to """{"song":0,"album":1,"singer":0,"tagSong":0,"mvSong":0,"songlist":0,"bestShow":1}""",
             ),
             cookie,
+            sendCookie = false,
         )
         return json.decodeFromString<MiguAlbumSearchResponse>(body).albumResultData.result.mapNotNull { item ->
             val id = item.id.trim()
@@ -361,7 +363,7 @@ class MiguProvider : BaseNativeProvider(MIGU_INFO) {
     override suspend fun topLists(cookie: String): List<TopList> {
         val errors = mutableListOf<String>()
         for (endpoint in TOP_LIST_INDEX_APIS) {
-            val body = runCatching { miguGet(endpoint, emptyMap(), cookie) }.getOrElse {
+            val body = runCatching { miguGet(endpoint, emptyMap(), cookie, sendCookie = false) }.getOrElse {
                 errors += it.message.orEmpty()
                 continue
             }
@@ -566,6 +568,7 @@ class MiguProvider : BaseNativeProvider(MIGU_INFO) {
                 "searchSwitch" to """{"song":0,"album":0,"singer":0,"tagSong":0,"mvSong":0,"songlist":1,"bestShow":1}""",
             ),
             cookie,
+            sendCookie = false,
         )
         return json.decodeFromString<MiguPlaylistSearchResponse>(body).songListResultData.result.mapNotNull { item ->
             val id = item.id.trim()
@@ -616,6 +619,7 @@ class MiguProvider : BaseNativeProvider(MIGU_INFO) {
             RESOURCE_INFO_URL,
             mapOf("needSimple" to "00", "resourceType" to "2021", "resourceId" to id),
             cookie,
+            sendCookie = false,
         )
         val response = json.decodeFromString<MiguPlaylistInfoResponse>(body)
         if (response.code.isNotBlank() && response.code != "000000") {
@@ -656,6 +660,7 @@ class MiguProvider : BaseNativeProvider(MIGU_INFO) {
                 ALBUM_SONGS_URL,
                 mapOf("albumId" to albumId, "pageNo" to page.toString(), "pageSize" to "50"),
                 cookie,
+                sendCookie = false,
             )
             val response = json.decodeFromString<MiguSongsPageResponse>(body)
             if (response.code.isNotBlank() && response.code != "000000") {
@@ -685,6 +690,7 @@ class MiguProvider : BaseNativeProvider(MIGU_INFO) {
             RESOURCE_INFO_URL,
             mapOf("needSimple" to "00", "resourceType" to "2003", "resourceId" to albumId),
             cookie,
+            sendCookie = false,
         )
         val response = json.decodeFromString<MiguAlbumInfoResponse>(body)
         if (response.code.isNotBlank() && response.code != "000000") {
@@ -729,7 +735,7 @@ class MiguProvider : BaseNativeProvider(MIGU_INFO) {
         val seen = mutableSetOf<String>()
         var page = 1
         while (page <= 10) {
-            val body = miguGet(TOP_LIST_SONGS_API, mapOf("pageNo" to page.toString(), "rankId" to rankId), cookie)
+            val body = miguGet(TOP_LIST_SONGS_API, mapOf("pageNo" to page.toString(), "rankId" to rankId), cookie, sendCookie = false)
             val response = json.decodeFromString<MiguRankInfoResponse>(body)
             if (response.code.isNotBlank() && response.code != "000000") {
                 throw IllegalStateException("migu toplist songs api error: ${response.info} (code ${response.code})")
@@ -764,6 +770,7 @@ class MiguProvider : BaseNativeProvider(MIGU_INFO) {
             RESOURCE_INFO_URL,
             mapOf("resourceType" to "2", "resourceId" to contentId),
             cookie,
+            sendCookie = false,
         )
         val response = json.decodeFromString<MiguSongDetailResponse>(body)
         val item = response.resource.firstOrNull() ?: throw IllegalStateException("song detail not found")
@@ -982,20 +989,15 @@ class MiguProvider : BaseNativeProvider(MIGU_INFO) {
         song: Song,
         quality: AudioQuality,
         fallbackTones: Boolean = true,
-    ): String {
+    ): MiguAudioInfo {
         val candidate = MIGU_QUALITY_CANDIDATES.firstOrNull { it.option.value == quality }
             ?: throw IllegalStateException("unsupported migu audio quality: ${quality.id}")
         val parts = song.id.split("|")
         val contentId = song.extra["content_id"]?.takeIf { it.isNotBlank() } ?: parts.getOrNull(0).orEmpty()
         if (contentId.isBlank()) throw IllegalStateException("invalid id structure and missing content id")
-        val resourceType = song.extra["resource_type"]?.takeIf { it.isNotBlank() }
-            ?: parts.getOrNull(1).orEmpty().ifBlank { "2" }
-        val copyrightId = song.extra["copyright_id"].orEmpty()
-        val songId = song.extra["song_id"].orEmpty()
-        val albumId = song.extra["album_id"].orEmpty().ifBlank { song.albumId }
 
         // 接口拒绝显式 VIP tone 时仍会回低档地址，低档地址改写路径就是拿高档的正路；
-        // 所以除了目标 tone，还要把歌曲自带的档和 HQ/PQ 一起问一遍
+        // 所以除了目标 tone，还要把歌曲自带的档和 HQ/PQ 一起问一遍。
         val sourceTone = normalizeTone(song.extra["format_type"].orEmpty().ifBlank { parts.getOrNull(2).orEmpty() })
         val requestTones = buildList {
             addAll(candidate.tones)
@@ -1006,39 +1008,72 @@ class MiguProvider : BaseNativeProvider(MIGU_INFO) {
             }
         }.filter { it.isNotBlank() }.distinct()
 
-        var firstUsableUrl = ""
+        var firstUsable: MiguAudioInfo? = null
         for (tone in requestTones) {
-            val params = buildMap {
-                put("netType", "01")
-                put("resourceType", resourceType)
-                put("contentId", contentId)
-                put("toneFlag", tone)
-                if (copyrightId.isNotBlank()) put("copyrightId", copyrightId)
-                if (songId.isNotBlank()) put("songId", songId)
-                if (albumId.isNotBlank()) put("albumId", albumId)
+            val info = fetchMiguAudioInfo(cookie, song, tone) ?: continue
+            if (info.preview) continue
+            val current = firstUsable
+            if (current == null || miguAudioInfoBetter(info, current)) firstUsable = info
+            if (MIGU_QUALITY_LADDER.atLeast(info.quality, quality)) return info
+        }
+        // 接口拒了显式 VIP tone 时，同一个文件其实能靠改写 CDN 路径加到高档。
+        val base = firstUsable
+        if (fallbackTones && base != null) {
+            val rewritten = miguRewrittenToneUrl(base.url, candidate.tones.first())
+            if (rewritten != null && miguDirectUrlPlayable(cookie, rewritten)) {
+                miguAudioInfo(rewritten, candidate.tones.first(), bitrate = 0, preview = false)?.let { return it }
             }
-            val body = runCatching { miguGet(LISTEN_URL, params, cookie, ANDROID_UA, "https://music.migu.cn/") }
-                .getOrNull() ?: continue
-            val response = runCatching { json.decodeFromString<MiguListenResponse>(body) }.getOrNull() ?: continue
-            if (response.code.isNotBlank() && response.code != "000000") continue
-            val url = normalizeDownloadUrl(response.data.url)
-            if (url.isBlank() || isEncryptedDirectUrl(url)) continue
-            // 接口常不回 formatType，此时按 CDN 目录认档（Go 侧也是这么判的），
-            // 两者都缺才按请求的 tone 算
-            val actual = normalizeTone(response.data.formatType)
-                .ifBlank { miguToneFromUrl(url) }
-                .ifBlank { tone }
-            if (firstUsableUrl.isBlank()) firstUsableUrl = url
-            if (candidate.matchesTone(actual)) return url
         }
-        // 接口拒了显式 VIP tone 时，同一个文件其实能靠改写 CDN 路径加到高档；
-        // 咪咕就是这么「只给低档地址、档位靠目录名区分」的
-        if (fallbackTones && firstUsableUrl.isNotBlank()) {
-            miguRewrittenToneUrl(firstUsableUrl, candidate.tones.first())
-                ?.takeIf { miguDirectUrlPlayable(cookie, it) }
-                ?.let { return it }
+        val actual = firstUsable?.quality?.id ?: "none"
+        throw IllegalStateException("migu returned $actual instead of ${quality.id}")
+    }
+
+    /** 单 tone 取流，并按响应 formatType / CDN 路径还原实际档位。 */
+    private suspend fun fetchMiguAudioInfo(cookie: String, song: Song, tone: String): MiguAudioInfo? {
+        val parts = song.id.split("|")
+        val contentId = song.extra["content_id"]?.takeIf { it.isNotBlank() } ?: parts.getOrNull(0).orEmpty()
+        if (contentId.isBlank()) return null
+        val resourceType = song.extra["resource_type"]?.takeIf { it.isNotBlank() }
+            ?: parts.getOrNull(1).orEmpty().ifBlank { "2" }
+        val copyrightId = song.extra["copyright_id"].orEmpty()
+        val songId = song.extra["song_id"].orEmpty()
+        val albumId = song.extra["album_id"].orEmpty().ifBlank { song.albumId }
+        val params = buildMap {
+            put("netType", "01")
+            put("resourceType", resourceType)
+            put("contentId", contentId)
+            put("toneFlag", tone)
+            if (copyrightId.isNotBlank()) put("copyrightId", copyrightId)
+            if (songId.isNotBlank()) put("songId", songId)
+            if (albumId.isNotBlank()) put("albumId", albumId)
         }
-        throw IllegalStateException("migu audio quality ${quality.id} unavailable")
+        val body = runCatching { miguGet(LISTEN_URL, params, cookie, ANDROID_UA, "https://music.migu.cn/") }
+            .getOrNull() ?: return null
+        val response = runCatching { json.decodeFromString<MiguListenResponse>(body) }.getOrNull() ?: return null
+        if (response.code.isNotBlank() && response.code != "000000") return null
+        val url = normalizeDownloadUrl(response.data.url)
+        if (url.isBlank() || isEncryptedDirectUrl(url)) return null
+        val actualTone = normalizeTone(response.data.formatType)
+            .ifBlank { miguToneFromUrl(url) }
+            .ifBlank { tone }
+        val bitrate = miguResponseBitrate(response.data, actualTone, song)
+        return miguAudioInfo(url, actualTone, bitrate, preview = miguTrialUrl(url))
+    }
+
+    private fun miguResponseBitrate(data: MiguListenData, tone: String, song: Song): Int {
+        val explicit = data.bitrate.let { if (it > 100_000) it / 1000 else it }
+        if (explicit > 0) return explicit
+        val format = collectFormats(data.songItem).firstOrNull { normalizeTone(it.formatType) == tone }
+        val size = format?.let { firstNonZero(it.androidSize, it.asize, it.size, it.isize).toLongOrNull() }
+            ?.takeIf { it > 0 }
+            ?: data.fileSize.takeIf { it > 0 }
+            ?: 0L
+        val duration = data.duration.takeIf { it > 0 }
+            ?: data.songItem.duration.takeIf { it > 0 }
+            ?: song.duration.takeIf { it > 0 }
+            ?: 0
+        if (size > 0 && duration > 0) return (size * 8 / 1000 / duration).toInt()
+        return miguNominalBitrate(tone)
     }
 
     /**
@@ -1100,23 +1135,13 @@ class MiguProvider : BaseNativeProvider(MIGU_INFO) {
                 break
             }
         }
-        availableQualityCache[cacheKey] = result
+        if (result.isNotEmpty() || cookie.isBlank()) availableQualityCache[cacheKey] = result
         return result
     }
 
     override suspend fun playableStream(cookie: String, song: Song, workDir: File, quality: AudioQuality): PlayableStream {
-        // 指定档位时不能用 song.url：那是搜索时抓到的最高档地址，可能不是请求的档
-        val url = if (quality != AudioQuality.Auto) {
-            downloadUrl(cookie, song, quality)
-        } else {
-            song.url.ifBlank { downloadUrl(cookie, song, AudioQuality.Auto) }
-        }
-        return PlayableStream(
-            url = url,
-            ext = extensionFromUrl(url).ifBlank { song.ext },
-            bitrate = song.bitrate,
-            preview = miguTrialUrl(url),
-        )
+        // Auto 也重新取流，避免旧地址绕过当前账号权益、音质偏好或已经过期。
+        return miguPlayableStream(resolveMiguStream(cookie, song, quality))
     }
 
     private fun normalizeTone(value: String): String {
@@ -1162,6 +1187,7 @@ class MiguProvider : BaseNativeProvider(MIGU_INFO) {
         cookie: String,
         userAgent: String = USER_AGENT,
         referer: String = REFERER,
+        sendCookie: Boolean = true,
     ): String {
         val full = if (params.isEmpty()) url else "$url?${encodeParams(params)}"
         return NativeHttp.get(
@@ -1173,7 +1199,7 @@ class MiguProvider : BaseNativeProvider(MIGU_INFO) {
                     put("version", ANDROID_VERSION)
                 }
             },
-            cookie = cookie,
+            cookie = if (sendCookie) cookie else "",
             userAgent = userAgent,
         )
     }
@@ -1257,6 +1283,70 @@ class MiguProvider : BaseNativeProvider(MIGU_INFO) {
 internal fun miguTrialUrl(url: String): Boolean {
     val path = runCatching { java.net.URI(url).path }.getOrNull().orEmpty()
     return Regex("/[^/]*_60s/").containsMatchIn(path)
+}
+
+internal data class MiguAudioInfo(
+    val url: String,
+    val tone: String,
+    val quality: AudioQuality,
+    val ext: String,
+    val bitrate: Int,
+    val preview: Boolean = false,
+)
+
+internal fun miguQualityForTone(tone: String): AudioQuality? = when (tone.trim().uppercase(Locale.ROOT)) {
+    "ZQ32" -> AudioQuality.Master
+    "Z3D", "I3D", "3D60" -> AudioQuality.Spatial
+    "ZQ24", "ZQ" -> AudioQuality.HiRes
+    "SQ" -> AudioQuality.Lossless
+    "HQ" -> AudioQuality.High
+    "PQ" -> AudioQuality.Standard
+    "LQ" -> AudioQuality.Low
+    else -> null
+}
+
+internal fun miguNominalBitrate(tone: String): Int = when (tone.trim().uppercase(Locale.ROOT)) {
+    "HQ" -> 320
+    "PQ" -> 128
+    "LQ" -> 64
+    else -> 0
+}
+
+internal fun miguAudioInfo(
+    url: String,
+    tone: String,
+    bitrate: Int = 0,
+    preview: Boolean = false,
+): MiguAudioInfo? {
+    val normalizedTone = tone.trim().uppercase(Locale.ROOT)
+    val quality = miguQualityForTone(normalizedTone) ?: return null
+    val normalizedBitrate = bitrate.let { if (it > 100_000) it / 1000 else it }
+    return MiguAudioInfo(
+        url = url,
+        tone = normalizedTone,
+        quality = quality,
+        ext = MIGU_TONE_EXTENSIONS[normalizedTone] ?: extensionFromUrl(url),
+        bitrate = normalizedBitrate.takeIf { it > 0 } ?: miguNominalBitrate(normalizedTone),
+        preview = preview || miguTrialUrl(url),
+    )
+}
+
+internal fun miguPlayableStream(info: MiguAudioInfo): PlayableStream = PlayableStream(
+    url = info.url,
+    ext = info.ext.ifBlank { extensionFromUrl(info.url) },
+    bitrate = info.bitrate,
+    level = info.quality.id,
+    preview = info.preview,
+)
+
+internal fun miguAudioMeetsQuality(info: MiguAudioInfo, requested: AudioQuality): Boolean =
+    MIGU_QUALITY_LADDER.atLeast(info.quality, requested)
+
+internal fun miguAudioInfoBetter(candidate: MiguAudioInfo, current: MiguAudioInfo): Boolean {
+    val candidateRank = MIGU_QUALITY_LADDER.indexOf(candidate.quality)
+    val currentRank = MIGU_QUALITY_LADDER.indexOf(current.quality)
+    if (candidateRank != currentRank) return candidateRank < currentRank
+    return candidate.bitrate > current.bitrate
 }
 
 /** 一个音质档与它的 tone 参数；同一档可能有多个 tone（24bit 有 ZQ24 和 ZQ 两种写法）。 */
@@ -1573,6 +1663,9 @@ private data class MiguListenResponse(
 private data class MiguListenData(
     val url: String = "",
     val formatType: String = "",
+    val bitrate: Int = 0,
+    val fileSize: Long = 0,
+    val duration: Int = 0,
     val dialogInfo: MiguDialogInfo = MiguDialogInfo(),
     val songItem: MiguSongItem = MiguSongItem(),
 )
