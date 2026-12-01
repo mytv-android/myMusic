@@ -43,7 +43,7 @@ import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenu
+import com.mytv.mymusic.ui.components.AppDropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -727,7 +727,7 @@ private fun TargetPicker(
             Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
             Icon(Icons.Filled.ArrowDropDown, null, tint = MaterialTheme.colorScheme.primary)
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }, shape = RoundedCornerShape(20.dp)) {
+        AppDropdownMenu(expanded = open, onDismissRequest = { open = false }, shape = RoundedCornerShape(20.dp)) {
             options.forEach { option ->
                 DropdownMenuItem(
                     text = { Text(targetLabel(plan, list, option)) },

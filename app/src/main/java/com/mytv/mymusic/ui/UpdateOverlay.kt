@@ -21,7 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.SystemUpdate
-import androidx.compose.material3.AlertDialog
+import com.mytv.mymusic.ui.components.AppAlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -184,7 +184,7 @@ fun UpdatePromptDialog(info: UpdateInfo, actions: MusicActions) {
             if (info.publishedAt.isNotBlank()) append(" · ${formatReleaseDate(info.publishedAt, zone)}")
         }
     }
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = actions::postponeUpdate,
         modifier = Modifier.widthIn(max = 440.dp),
         title = {

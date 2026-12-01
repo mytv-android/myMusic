@@ -19,7 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material3.AlertDialog
+import com.mytv.mymusic.ui.components.AppAlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
@@ -118,7 +118,7 @@ fun PlatformImportSheet(state: PlatformImportUi, actions: MusicActions) {
         }
     }
     if (confirmLeave) {
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { confirmLeave = false },
             title = { DialogAvoidsFold(); Text("导入还在进行") },
             text = {

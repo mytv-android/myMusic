@@ -71,13 +71,11 @@ import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -730,11 +728,9 @@ internal fun AmllLyrics(ctx: LyricStageContext, look: AmllLook, color: State<Col
     val localDensity = LocalDensity.current
     val fontPx = with(localDensity) { fontSp.sp.toPx() }
     val pick = LocalLyricPickProbe.current.takeIf { display.touch }
-    val haptics = LocalHapticFeedback.current
     val shape = remember(fontPx, localDensity) { RoundedCornerShape(with(localDensity) { (fontPx * 0.25f).toDp() }) }
-    val onTap: (Int) -> Unit = remember(engine, haptics) {
+    val onTap: (Int) -> Unit = remember(engine) {
         { index: Int ->
-            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
             engine.resetScroll()
             current.value.seek(engine.groups[index].startMs.toLong())
         }

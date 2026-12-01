@@ -73,7 +73,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.ui.text.style.TextOverflow
 import com.mytv.mymusic.ui.artist.splitArtistNames
 import com.mytv.mymusic.ui.charts.CommentsSheet
-import androidx.compose.material3.DropdownMenu
+import com.mytv.mymusic.ui.components.AppDropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -680,7 +680,7 @@ internal fun MoreMenu(
     if (commentsOpen) CommentsSheet(song, actions, onDismiss = { commentsOpen = false })
     Box {
         IconButton(onClick = { open = true }) { Icon(Icons.Filled.MoreVert, "更多", tint = MaterialTheme.colorScheme.onSurface) }
-        DropdownMenu(open, onDismissRequest = { open = false }, shape = RoundedCornerShape(20.dp)) {
+        AppDropdownMenu(open, onDismissRequest = { open = false }, shape = RoundedCornerShape(20.dp)) {
             DropdownMenuItem(text = { Text("全屏歌词") }, leadingIcon = { Icon(Icons.Filled.Lyrics, null) }, onClick = { open = false; onLyricsMode(true) })
             if (!context.isTelevision()) {
                 DropdownMenuItem(

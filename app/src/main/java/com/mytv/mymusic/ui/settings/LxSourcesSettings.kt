@@ -30,7 +30,7 @@ import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material3.AlertDialog
+import com.mytv.mymusic.ui.components.AppAlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -244,7 +244,7 @@ internal fun LxSourcesSettingsScreen(
         )
     }
     deleteFor?.let { record ->
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { deleteFor = null },
             title = { Text("删除 ${record.name}？") },
             text = { Text("会删除本机保存的脚本；已有歌曲和歌单不会删除，之后取流回退到内置接口。") },
@@ -259,7 +259,7 @@ internal fun LxSourcesSettingsScreen(
         )
     }
     filePickerError?.let { message ->
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { filePickerError = null },
             title = { Text("无法打开文件选择器") },
             text = { Text(message) },
@@ -267,7 +267,7 @@ internal fun LxSourcesSettingsScreen(
         )
     }
     notice?.let { update ->
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = model::dismissNotice,
             title = { Text("${update.name} 有更新提示") },
             text = { Text(update.log, Modifier.verticalScroll(rememberScrollState())) },

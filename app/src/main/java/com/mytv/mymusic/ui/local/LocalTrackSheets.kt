@@ -32,7 +32,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
+import com.mytv.mymusic.ui.components.AppDropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Icon
@@ -647,7 +647,7 @@ private fun LocalCloudCopies(localId: String, library: LocalLibrary, onUpload: (
                         IconButton(onClick = { menu = true }, modifier = Modifier.tvFocusRing(androidx.compose.foundation.shape.CircleShape)) {
                             Icon(Icons.Filled.MoreVert, "${cloudInText(provider).trimStart()}副本的更多操作")
                         }
-                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        AppDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                             if (onUpload != null && provider.canUpload) {
                                 DropdownMenuItem(
                                     text = { Text("重新上传到${cloudInText(provider).trimEnd()}") },

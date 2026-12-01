@@ -4,6 +4,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import com.materialkolor.PaletteStyle
+import com.mytv.mymusic.data.HapticStrength
 import kotlin.math.abs
 
 /** 品牌松绿，封面取色失败、没有壁纸取色时的兜底种子色。 */
@@ -53,6 +54,14 @@ enum class FontScale(val label: String, val scale: Float) {
     }
 }
 
+internal val HapticStrength.label: String
+    get() = when (this) {
+        HapticStrength.Off -> "关闭"
+        HapticStrength.Light -> "轻微"
+        HapticStrength.Standard -> "标准"
+        HapticStrength.Strong -> "强烈"
+    }
+
 /** 外观设置的完整快照，主题层只读这一个对象。 */
 @Immutable
 data class Appearance(
@@ -67,6 +76,7 @@ data class Appearance(
     val amoled: Boolean = false,
     val blur: BlurMode = BlurMode.Auto,
     val reduceMotion: Boolean = false,
+    val hapticStrength: HapticStrength = HapticStrength.Standard,
     val lastSeed: Int = 0,
 ) {
     fun isDark(system: Boolean): Boolean = when (theme) {

@@ -81,7 +81,7 @@ import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
+import com.mytv.mymusic.ui.components.AppDropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -1491,7 +1491,7 @@ private fun TrackMenu(ctx: SearchCtx, track: CanonicalTrack, expanded: Boolean, 
     val song = preferredSong(track, ctx.cookies.value) ?: return
     val favorite = favoriteSong(track, ctx.favoriteKeys.value)
     var pickPlaylist by remember(expanded) { mutableStateOf(false) }
-    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss, shape = RoundedCornerShape(20.dp)) {
+    AppDropdownMenu(expanded = expanded, onDismissRequest = onDismiss, shape = RoundedCornerShape(20.dp)) {
         if (!pickPlaylist) {
             MenuItem("播放", Icons.Filled.PlayArrow) { onDismiss(); ctx.play(track) }
             MenuItem("下一首播放", Icons.Filled.QueuePlayNext) { onDismiss(); ctx.playNext(track) }

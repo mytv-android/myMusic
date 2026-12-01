@@ -56,10 +56,10 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SyncProblem
 import androidx.compose.material.icons.outlined.Cloud
-import androidx.compose.material3.AlertDialog
+import com.mytv.mymusic.ui.components.AppAlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
-import androidx.compose.material3.DropdownMenu
+import com.mytv.mymusic.ui.components.AppDropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
@@ -1300,7 +1300,7 @@ private fun NewPlaylistSplitButton(menu: NewMenu, modifier: Modifier = Modifier)
                 ) {
                     Icon(Icons.Filled.KeyboardArrowDown, null, Modifier.size(SplitButtonDefaults.TrailingIconSize))
                 }
-                DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }, shape = RoundedCornerShape(20.dp)) {
+                AppDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }, shape = RoundedCornerShape(20.dp)) {
                     DropdownMenuItem(
                         text = { Text("导入歌单链接") },
                         leadingIcon = { Icon(Icons.Filled.Link, null) },
@@ -1328,7 +1328,7 @@ private fun LinkImportDialog(isLink: (String) -> Boolean, onImport: (String) -> 
             onDismiss()
         }
     }
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = onDismiss,
         title = {
             DialogAvoidsFold()

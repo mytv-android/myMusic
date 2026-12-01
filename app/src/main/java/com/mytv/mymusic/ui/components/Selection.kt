@@ -33,7 +33,6 @@ import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -618,7 +617,7 @@ fun SelectionMenu(onSelect: () -> Unit) {
         IconButton(onClick = { open = true }, modifier = Modifier.tvFocusRing(CircleShape)) {
             Icon(Icons.Filled.MoreVert, contentDescription = "更多操作")
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }, shape = RoundedCornerShape(20.dp)) {
+        AppDropdownMenu(expanded = open, onDismissRequest = { open = false }, shape = RoundedCornerShape(20.dp)) {
             DropdownMenuItem(
                 text = { Text("多选") },
                 leadingIcon = { Icon(Icons.Filled.Checklist, null) },

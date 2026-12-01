@@ -59,7 +59,6 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import com.mytv.mymusic.ui.adaptive.DialogFoldAnchor
@@ -136,7 +135,7 @@ fun AdaptiveSheet(
         ) {
             // 返回键：比面板自带的返回处理注册得晚，先拿到；不依赖面板的返回键会不会问 confirmValueChange
             BackHandler(enabled = dismissGuard?.blocked() == true) { guard.value?.onBlocked() }
-            Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
+            Column(Modifier.fillMaxWidth().appTapHaptics().padding(bottom = 16.dp)) {
                 SheetHeader(title, subtitle, subtitleProvider, null)
                 CompositionLocalProvider(LocalSheetClose provides close) { content() }
             }
@@ -148,7 +147,7 @@ fun AdaptiveSheet(
         val current = guard.value
         if (current?.blocked() == true) current.onBlocked() else onDismiss()
     }
-    Dialog(
+    AppDialog(
         onDismissRequest = requestDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {

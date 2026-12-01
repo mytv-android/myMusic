@@ -61,9 +61,9 @@ import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material3.AlertDialog
+import com.mytv.mymusic.ui.components.AppAlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
+import com.mytv.mymusic.ui.components.AppDropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -121,12 +121,13 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
+import com.mytv.mymusic.ui.components.AppDialog
 import coil3.compose.AsyncImage
 import com.mytv.mymusic.aggregate.MatchStrictness
 import com.mytv.mymusic.aggregate.PlaybackMode
 import com.mytv.mymusic.data.CrossfadeAnimation
 import com.mytv.mymusic.data.CrossfadeMode
+import com.mytv.mymusic.data.HapticStrength
 import com.mytv.mymusic.data.native.AudioQuality
 import com.mytv.mymusic.data.ProviderInfo
 import com.mytv.mymusic.data.lx.LxPlatform
@@ -168,6 +169,7 @@ import com.mytv.mymusic.ui.theme.FontScale
 import com.mytv.mymusic.ui.theme.LayoutMode
 import com.mytv.mymusic.ui.theme.LocalAppearance
 import com.mytv.mymusic.ui.theme.SchemeStyle
+import com.mytv.mymusic.ui.theme.label
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.cancellation.CancellationException
@@ -289,6 +291,16 @@ fun AppearanceSettingsScreen(
                 count = if (tv) 1 else 2,
                 summary = "关闭形变、波浪和页面转场",
                 icon = Icons.Filled.Animation,
+            )
+        }
+        item(key = "hapticHead", contentType = "sectionHeader") { SectionLabel("触控反馈") }
+        item(key = "haptic", contentType = "toggleGroup") {
+            ConnectedToggleGroup(
+                options = HapticStrength.entries,
+                selected = appearance.hapticStrength,
+                onSelect = actions::setHapticStrength,
+                label = { it.label },
+                modifier = groupWidth,
             )
         }
         item(key = "blurHead", contentType = "sectionHeader") { SectionLabel("模糊效果") }
@@ -1356,7 +1368,7 @@ internal fun AccountsSettingsScreen(
         )
     }
     if (resetDeviceOpen) {
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { resetDeviceOpen = false },
             title = { Text("重置汽水登录设备") },
             text = {
@@ -1491,7 +1503,7 @@ private fun AccountRow(
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        AppDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                             DropdownMenuItem(
                                 text = { Text("导入我的歌单…") },
                                 onClick = {
@@ -1574,7 +1586,7 @@ private fun QrLoginPanel(
         }
         return
     }
-    Dialog(onDismissRequest = onDismiss) {
+    AppDialog(onDismissRequest = onDismiss) {
         DialogAvoidsFold()
         Surface(
             shape = RoundedCornerShape(28.dp),
@@ -1739,7 +1751,7 @@ private fun QrLoginBody(
 @Composable
 private fun CookieDialog(provider: ProviderInfo, initial: String, onSave: (String) -> Unit, onDismiss: () -> Unit) {
     var value by remember(provider.id) { mutableStateOf(initial) }
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = onDismiss,
         title = {
             DialogAvoidsFold()
@@ -1785,7 +1797,7 @@ private fun PasswordLoginDialog(
     val status = if (active) state.loginStatus else ""
     val busy = status == "登录中…"
     val error = status.takeIf { it.startsWith("登录失败") }.orEmpty()
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
         title = {
             DialogAvoidsFold()
@@ -1881,7 +1893,7 @@ private fun SodaSignerDialog(
     var custom by remember { mutableStateOf(initialUrl.isNotBlank()) }
     var url by remember { mutableStateOf(initialUrl) }
     var token by remember { mutableStateOf(initialToken) }
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = onDismiss,
         title = {
             DialogAvoidsFold()

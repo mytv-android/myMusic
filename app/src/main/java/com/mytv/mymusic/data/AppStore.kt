@@ -73,6 +73,12 @@ enum class RhythmIntensity { Soft, Standard, Strong }
 private fun String?.toRhythmIntensity(): RhythmIntensity =
     RhythmIntensity.entries.firstOrNull { it.name == this } ?: RhythmIntensity.Standard
 
+/** 点按、长按和手势跨过阈值时的震动强度；关闭后应用内主动触发的反馈全部静音。 */
+enum class HapticStrength { Off, Light, Standard, Strong }
+
+internal fun String?.toHapticStrength(): HapticStrength =
+    HapticStrength.entries.firstOrNull { it.name == this } ?: HapticStrength.Standard
+
 /** 跟拍校准的范围（毫秒）。 */
 const val RHYTHM_OFFSET_MAX_MS = 200
 
@@ -367,6 +373,7 @@ class SettingsStore(private val context: Context) {
     /** 原平台无词或缺封面时，查询 LRCLIB / Apple 公开搜索。 */
     private val metadataFallbackKey = booleanPreferencesKey("metadata_fallback")
     private val rhythmIntensityKey = stringPreferencesKey("rhythm_intensity")
+    private val hapticStrengthKey = stringPreferencesKey("haptic_strength")
     private val coverShapeKey = stringPreferencesKey("cover_shape")
     private val tvAmbientClockKey = booleanPreferencesKey("tv_ambient_clock")
     private val tvProgressStyleKey = stringPreferencesKey("tv_progress_style")
@@ -469,6 +476,7 @@ class SettingsStore(private val context: Context) {
             lyriconProviderEnabled = values[lyriconProviderEnabledKey] ?: true,
             lyriconSubscriberEnabled = values[lyriconSubscriberEnabledKey] ?: false,
             rhythmIntensity = values[rhythmIntensityKey].toRhythmIntensity(),
+            hapticStrength = values[hapticStrengthKey].toHapticStrength(),
             coverShape = values[coverShapeKey].toCoverShapeChoice(),
             tvAmbientClock = values[tvAmbientClockKey] ?: true,
             tvProgressStyle = values[tvProgressStyleKey].toTvProgressStyle(),
@@ -574,6 +582,7 @@ class SettingsStore(private val context: Context) {
     suspend fun lyriconProviderEnabled(value: Boolean) = context.dataStore.edit { it[lyriconProviderEnabledKey] = value }
     suspend fun lyriconSubscriberEnabled(value: Boolean) = context.dataStore.edit { it[lyriconSubscriberEnabledKey] = value }
     suspend fun rhythmIntensity(value: RhythmIntensity) = context.dataStore.edit { it[rhythmIntensityKey] = value.name }
+    suspend fun hapticStrength(value: HapticStrength) = context.dataStore.edit { it[hapticStrengthKey] = value.name }
     suspend fun coverShape(value: CoverShapeChoice) = context.dataStore.edit { it[coverShapeKey] = value.name }
     suspend fun tvAmbientClock(value: Boolean) = context.dataStore.edit { it[tvAmbientClockKey] = value }
     suspend fun tvProgressStyle(value: TvProgressStyle) = context.dataStore.edit { it[tvProgressStyleKey] = value.name }
@@ -1251,6 +1260,7 @@ data class AppSettings(
     val lyriconProviderEnabled: Boolean = true,
     val lyriconSubscriberEnabled: Boolean = false,
     val rhythmIntensity: RhythmIntensity = RhythmIntensity.Standard,
+    val hapticStrength: HapticStrength = HapticStrength.Standard,
     val coverShape: CoverShapeChoice = CoverShapeChoice.Random,
     /** 电视环境模式右上角是否显示时钟。 */
     val tvAmbientClock: Boolean = true,

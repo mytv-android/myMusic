@@ -72,10 +72,8 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
@@ -249,7 +247,6 @@ internal fun RushLyricList(ctx: LyricStageContext, look: RushLook, content: Stat
     val depth = if (Build.VERSION.SDK_INT >= 31) look.blur else 0f
     val blur = depth > RUSH_BLUR_OFF
     val shape = MaterialTheme.shapes.medium
-    val haptics = LocalHapticFeedback.current
     LazyColumn(
         state = list,
         modifier = modifier
@@ -302,7 +299,6 @@ internal fun RushLyricList(ctx: LyricStageContext, look: RushLook, content: Stat
                         .then(
                             if (display.touch) {
                                 Modifier.clickable(onClickLabel = "从这一句播放") {
-                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                     manual.value = false
                                     ctx.seek(row.startMs)
                                 }

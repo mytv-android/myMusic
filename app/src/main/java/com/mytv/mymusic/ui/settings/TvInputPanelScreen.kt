@@ -13,7 +13,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.ui.window.Dialog
+import com.mytv.mymusic.ui.components.AppDialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.LoadingIndicator
@@ -354,7 +354,7 @@ internal fun TvFieldInputDialog(
     }
     val session = rememberTvInputPanelSession(generation, snapshot, handlers, serverRef)
     val status = rememberTvInputStatus(session)
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    AppDialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         DialogAvoidsFold()
         Surface(
             modifier = Modifier.width(460.dp),

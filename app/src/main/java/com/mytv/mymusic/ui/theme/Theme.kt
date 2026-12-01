@@ -22,11 +22,12 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontVariation
-import com.mytv.mymusic.R
 import androidx.compose.ui.text.font.FontWeight
 import com.materialkolor.dynamiccolor.ColorSpec
 import com.materialkolor.material3.ktx.animateColorScheme
 import com.materialkolor.material3.rememberDynamicColorScheme
+import com.mytv.mymusic.R
+import com.mytv.mymusic.ui.components.ProvideAppHaptics
 
 val LocalAppearance = staticCompositionLocalOf { Appearance() }
 
@@ -129,11 +130,13 @@ fun MyMusicTheme(appearance: Appearance, coverSeed: Color?, content: @Composable
         LocalSeedColor provides seed,
         LocalBlurPolicy provides rememberBlurPolicy(appearance.blur, tv),
     ) {
-        MaterialExpressiveTheme(
-            colorScheme = animated(scheme, appearance.reduceMotion),
-            motionScheme = if (appearance.reduceMotion) MotionScheme.standard() else MotionScheme.expressive(),
-            typography = AppTypography,
-        ) { OnSurfaceContent(content) }
+        ProvideAppHaptics(appearance.hapticStrength) {
+            MaterialExpressiveTheme(
+                colorScheme = animated(scheme, appearance.reduceMotion),
+                motionScheme = if (appearance.reduceMotion) MotionScheme.standard() else MotionScheme.expressive(),
+                typography = AppTypography,
+            ) { OnSurfaceContent(content) }
+        }
     }
 }
 

@@ -49,7 +49,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SearchOff
 import androidx.compose.material.icons.filled.SyncProblem
 import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
+import com.mytv.mymusic.ui.components.AppDropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
@@ -1139,7 +1139,7 @@ private fun PlaylistMoreMenu(
         IconButton(onClick = { open = true }, modifier = Modifier.tvFocusRing(CircleShape)) {
             Icon(Icons.Filled.MoreVert, "歌单更多操作")
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }, shape = RoundedCornerShape(20.dp)) {
+        AppDropdownMenu(expanded = open, onDismissRequest = { open = false }, shape = RoundedCornerShape(20.dp)) {
             // 操作行放不下、收进来的
             onAdd?.let { add ->
                 DropdownMenuItem(

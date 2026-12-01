@@ -6920,6 +6920,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     fun setPlayerStyle(value: SchemeStyle) = viewModelScope.launch { app.settings.playerStyle(value.name) }
     fun setContrast(value: Float) = viewModelScope.launch { app.settings.contrast(value) }
     fun setFontScale(value: FontScale) = viewModelScope.launch { app.settings.fontScale(value.scale) }
+    fun setHapticStrength(value: com.mytv.mymusic.data.HapticStrength) =
+        viewModelScope.launch { app.settings.hapticStrength(value) }
     fun setAmoled(value: Boolean) = viewModelScope.launch { app.settings.amoled(value) }
     fun setBlurMode(value: BlurMode) = viewModelScope.launch { app.settings.blurMode(value.name) }
 
@@ -8321,6 +8323,7 @@ internal fun AppSettings.toAppearance() = Appearance(
     amoled = amoled,
     blur = BlurMode.entries.find { it.name == blurMode } ?: BlurMode.Auto,
     reduceMotion = reduceMotion,
+    hapticStrength = hapticStrength,
     lastSeed = lastSeed,
 )
 

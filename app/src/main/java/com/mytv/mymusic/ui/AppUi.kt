@@ -60,7 +60,7 @@ import androidx.compose.material.icons.filled.QueuePlayNext
 import androidx.compose.material.icons.filled.FindReplace
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material3.AlertDialog
+import com.mytv.mymusic.ui.components.AppAlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -299,6 +299,7 @@ class MusicActions(private val model: MusicViewModel) {
     fun setPlayerStyle(value: com.mytv.mymusic.ui.theme.SchemeStyle) = model.setPlayerStyle(value)
     fun setContrast(value: Float) = model.setContrast(value)
     fun setFontScale(value: com.mytv.mymusic.ui.theme.FontScale) = model.setFontScale(value)
+    fun setHapticStrength(value: com.mytv.mymusic.data.HapticStrength) = model.setHapticStrength(value)
     fun setAmoled(value: Boolean) = model.setAmoled(value)
     fun setBlurMode(value: com.mytv.mymusic.ui.theme.BlurMode) = model.setBlurMode(value)
     fun setLyricsBackground(value: com.mytv.mymusic.data.LyricsBackgroundMode) = model.setLyricsBackground(value)
@@ -671,7 +672,7 @@ fun InputDialog(
     onDismiss: () -> Unit,
 ) {
     var value by remember { mutableStateOf(initial) }
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = onDismiss,
         title = {
             DialogAvoidsFold()
@@ -705,7 +706,7 @@ fun ConfirmDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = onDismiss,
         title = {
             DialogAvoidsFold()
@@ -1335,7 +1336,7 @@ fun MergeDialog(track: CanonicalTrack, candidates: List<CanonicalTrack>, onMerge
     val confirmFocus = remember { androidx.compose.ui.focus.FocusRequester() }
     val tv = com.mytv.mymusic.ui.components.LocalAppWindow.current.isTv
     androidx.compose.runtime.LaunchedEffect(tv) { if (tv) runCatching { confirmFocus.requestFocus() } }
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier.widthIn(max = 440.dp),
         title = {

@@ -26,7 +26,6 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.ButtonGroupDefaults
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -310,7 +309,7 @@ fun PlayAllSplitButton(
                     ) {
                         Icon(Icons.Filled.KeyboardArrowDown, null, Modifier.size(SplitButtonDefaults.TrailingIconSize))
                     }
-                    DropdownMenu(
+                    AppDropdownMenu(
                         expanded = expanded,
                         onDismissRequest = { expanded = false },
                         shape = RoundedCornerShape(20.dp),

@@ -79,7 +79,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
+import com.mytv.mymusic.ui.components.AppDialog
 import androidx.compose.ui.window.DialogProperties
 import com.mytv.mymusic.data.sync.InitialMergePreview
 import com.mytv.mymusic.data.sync.SyncConflictUi
@@ -649,7 +649,7 @@ private fun ConflictResolver(
         return
     }
     // 大屏：居中对话框，宽 440dp；折叠屏书本 / 桌面姿态挪到右页 / 上半屏
-    Dialog(onDismissRequest = { if (dismissible) onCancel() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    AppDialog(onDismissRequest = { if (dismissible) onCancel() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         DialogAvoidsFold()
         Surface(
             shape = RoundedCornerShape(28.dp),

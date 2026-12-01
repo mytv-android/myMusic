@@ -22,7 +22,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material3.AlertDialog
+import com.mytv.mymusic.ui.components.AppAlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -426,7 +426,7 @@ private fun SubsonicServerForm(
     }
     certificate?.let { observed ->
         val changed = existing?.let { app.subsonic.security.pinned(it) } != null
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { certificate = null },
             title = { Text(if (changed) "服务器证书已更换" else "确认服务器证书") },
             text = {
