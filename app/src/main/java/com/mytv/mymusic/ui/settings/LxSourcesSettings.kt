@@ -1,5 +1,6 @@
 package com.mytv.mymusic.ui.settings
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -109,6 +110,8 @@ internal fun LxSourcesSettingsScreen(
     var selectedId by remember { mutableStateOf<String?>(null) }
     var replaceId by remember { mutableStateOf<String?>(null) }
     var deleteFor by remember { mutableStateOf<LxSourceRecord?>(null) }
+    var filePickerError by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
     val openUri = rememberOpenUri()
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -116,6 +119,20 @@ internal fun LxSourcesSettingsScreen(
             model.importLocal(uri, target) {
                 importOpen = false
                 replaceId = null
+            }
+        }
+    }
+    val launchFilePicker: (String?) -> Unit = { target ->
+        replaceId = target
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*")
+        if (!hasRealActivity(context, intent)) {
+            filePickerError = "此设备没有可用的文件选择器。请改用在线地址导入，或通过手机输入面板选择脚本文件。"
+        } else {
+            try {
+                filePicker.launch(arrayOf("*/*"))
+            } catch (_: ActivityNotFoundException) {
+                // 部分车机/定制系统查询时能解析到占位应用，真正 launch 时才抛异常（issue #63）。
+                filePickerError = "此设备没有可用的文件选择器。请改用在线地址导入，或通过手机输入面板选择脚本文件。"
             }
         }
     }
@@ -209,10 +226,7 @@ internal fun LxSourcesSettingsScreen(
             onDismiss = { selectedId = null },
             onTest = { model.test(record, state.current, state.cookies) },
             onUpdate = { model.update(record) },
-            onReplace = {
-                replaceId = record.id
-                filePicker.launch(arrayOf("*/*"))
-            },
+            onReplace = { launchFilePicker(record.id) },
             onMove = { model.move(record, it) },
             onDelete = { deleteFor = record },
             onOpenHomepage = { if (record.homepage.isNotBlank()) openUri(record.homepage) },
@@ -224,10 +238,7 @@ internal fun LxSourcesSettingsScreen(
             error = operations.errors["import"].orEmpty(),
             onDismiss = { if ("import" !in operations.busy) importOpen = false },
             onImport = { url -> model.importOnline(url) { importOpen = false } },
-            onFile = {
-                replaceId = null
-                filePicker.launch(arrayOf("*/*"))
-            },
+            onFile = { launchFilePicker(null) },
             onOpenCatalog = { openUri("https://github.com/pdone/lx-music-source") },
             onSendFromPhone = onOpenInputPanel,
         )
@@ -245,6 +256,14 @@ internal fun LxSourcesSettingsScreen(
                 }) { Text("删除", color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = { TextButton(onClick = { deleteFor = null }) { Text("取消") } },
+        )
+    }
+    filePickerError?.let { message ->
+        AlertDialog(
+            onDismissRequest = { filePickerError = null },
+            title = { Text("无法打开文件选择器") },
+            text = { Text(message) },
+            confirmButton = { TextButton(onClick = { filePickerError = null }) { Text("知道了") } },
         )
     }
     notice?.let { update ->
@@ -477,14 +496,13 @@ private fun LxImportSheet(
                     Text(if (busy) "下载并验证中…" else "下载并导入", Modifier.padding(start = 8.dp))
                 }
             } else {
-                // 电视上常常没有文件管理器：占位应用也能解析 OPEN_DOCUMENT，launch 不抛异常、只弹一句
-                // 「没有可以执行此操作的应用」（issue #61），所以先查一遍，查不到就把这条收起来，
-                // 只留扫码面板和授权浏览电视存储这两条
+                // 电视、车机和定制 ROM 都可能没有文件选择器；占位应用还会让 launch 到系统层才抛异常，
+                // 所以所有设备都先查真实 handler，不能只靠 isTv 判断（issue #63）。
                 val canPickFile = remember(context) {
-                    !tv || hasRealActivity(context, Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*"))
+                    hasRealActivity(context, Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*"))
                 }
-                // 电视上常常没有文件管理器，本地选择会直接失败；扫码面板是能用的那条路。
-                val phoneChannel = onSendFromPhone != null && tv
+                // 没有本地选择器时，手机输入面板是车机等非电视设备的备用入口。
+                val phoneChannel = onSendFromPhone != null && (tv || !canPickFile)
                 // 面板翻电视存储要「所有文件管理」；用户可能正在电视设置里开，回前台重新查
                 var storageGranted by remember { mutableStateOf(canBrowseStorage(context)) }
                 LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { storageGranted = canBrowseStorage(context) }
@@ -507,8 +525,11 @@ private fun LxImportSheet(
                     if (mode == "local" && tv && !storageGranted) askStorage()
                 }
                 val grantRow = tv && !storageGranted
-                val rows = (if (canPickFile) 1 else 0) + (if (phoneChannel) 1 else 0) + (if (grantRow) 1 else 0)
-                val phoneIndex = if (canPickFile) 1 else 0
+                val missingPickerRow = !canPickFile
+                val rows = (if (canPickFile) 1 else 0) + (if (missingPickerRow) 1 else 0) +
+                    (if (phoneChannel) 1 else 0) + (if (grantRow) 1 else 0)
+                val missingPickerIndex = if (canPickFile) 1 else 0
+                val phoneIndex = missingPickerIndex + (if (missingPickerRow) 1 else 0)
                 val grantIndex = phoneIndex + (if (phoneChannel) 1 else 0)
                 SegmentedGroup {
                     if (canPickFile) {
@@ -525,6 +546,21 @@ private fun LxImportSheet(
                             } else null,
                         )
                     }
+                    if (missingPickerRow) {
+                        ListRow(
+                            title = "此设备没有文件选择器",
+                            index = missingPickerIndex,
+                            count = rows,
+                            onClick = null,
+                            icon = Icons.Filled.FileOpen,
+                            summary = if (phoneChannel) {
+                                "请改用在线地址，或用手机输入面板选择脚本文件"
+                            } else {
+                                "请切换到「在线地址」导入脚本"
+                            },
+                            showChevron = false,
+                        )
+                    }
                     if (phoneChannel) {
                         ListRow(
                             title = "用手机选择脚本文件",
@@ -532,7 +568,7 @@ private fun LxImportSheet(
                             count = rows,
                             onClick = onSendFromPhone,
                             icon = Icons.Filled.PhoneAndroid,
-                            summary = "扫码后在手机上翻这台电视的文件夹，或从手机存储上传",
+                            summary = "扫码后在手机上翻这台设备的文件夹，或从手机存储上传",
                         )
                     }
                     if (grantRow) {
