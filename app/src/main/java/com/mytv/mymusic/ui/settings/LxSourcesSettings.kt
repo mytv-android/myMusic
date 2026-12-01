@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
@@ -409,10 +410,15 @@ private fun LxSourceDetailSheet(
                     summary = "第 ${index + 1} 位，共 $count 个音源",
                     showChevron = false,
                     trailing = {
-                        IconButton(onClick = { onMove(-1) }, enabled = index > 0) {
+                        // 电视上这两个钮是这一行唯一的焦点位，没有描边的话遥控器停上来看不出来
+                        IconButton(onClick = { onMove(-1) }, enabled = index > 0, modifier = Modifier.tvFocusRing(CircleShape)) {
                             Icon(Icons.Filled.KeyboardArrowUp, "上移${record.name}")
                         }
-                        IconButton(onClick = { onMove(1) }, enabled = index < count - 1) {
+                        IconButton(
+                            onClick = { onMove(1) },
+                            enabled = index < count - 1,
+                            modifier = Modifier.tvFocusRing(CircleShape),
+                        ) {
                             Icon(Icons.Filled.KeyboardArrowDown, "下移${record.name}")
                         }
                     },
@@ -497,18 +503,30 @@ private fun LxImportSheet(
                     enabled = !busy,
                     trailingIcon = {
                         Row {
-                            IconButton(onClick = { clipboard.getText()?.text?.let { url = it } }, enabled = !busy) {
+                            IconButton(
+                                onClick = { clipboard.getText()?.text?.let { url = it } },
+                                enabled = !busy,
+                                modifier = Modifier.tvFocusRing(CircleShape),
+                            ) {
                                 Icon(Icons.Filled.ContentPaste, "粘贴脚本地址")
                             }
                             if (tv) {
-                                IconButton(onClick = { remoteInput = true }, enabled = !busy) {
+                                IconButton(
+                                    onClick = { remoteInput = true },
+                                    enabled = !busy,
+                                    modifier = Modifier.tvFocusRing(CircleShape),
+                                ) {
                                     Icon(Icons.Filled.PhoneAndroid, "用手机输入脚本地址")
                                 }
                             }
                         }
                     },
                 )
-                TextButton(onClick = onOpenCatalog, enabled = !busy, modifier = Modifier.align(Alignment.End)) {
+                TextButton(
+                    onClick = onOpenCatalog,
+                    enabled = !busy,
+                    modifier = Modifier.align(Alignment.End).tvFocusRing(CircleShape),
+                ) {
                     Text("打开 pdone 音源合集")
                     Spacer(Modifier.width(4.dp))
                     Icon(Icons.AutoMirrored.Filled.OpenInNew, null, Modifier.size(16.dp))

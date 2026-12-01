@@ -268,7 +268,7 @@ internal fun WebDavForm(
         placeholder = if (reusePassword) ({ Text("已保存，留空沿用") }) else null,
         leadingIcon = { Icon(Icons.Filled.Lock, null) },
         trailingIcon = {
-            IconButton(onClick = { showPassword = !showPassword }) {
+            IconButton(onClick = { showPassword = !showPassword }, modifier = Modifier.tvFocusRing(RoundedCornerShape(20.dp))) {
                 Icon(
                     if (showPassword) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
                     if (showPassword) "隐藏密码" else "显示密码",

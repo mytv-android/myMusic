@@ -1720,7 +1720,7 @@ private fun QrLoginBody(
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
         ) {
             if (onCookie != null) {
-                TextButton(onClick = onCookie) { Text("改用 Cookie 登录") }
+                TextButton(onClick = onCookie, modifier = Modifier.tvFocusRing(RoundedCornerShape(20.dp))) { Text("改用 Cookie 登录") }
             }
             if (ended) {
                 Button(
@@ -1914,7 +1914,11 @@ private fun SodaSignerDialog(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Switch(checked = enabled, onCheckedChange = { enabled = it })
+                    Switch(
+                        checked = enabled,
+                        onCheckedChange = { enabled = it },
+                        modifier = Modifier.tvFocusRing(RoundedCornerShape(20.dp)),
+                    )
                 }
                 if (enabled) {
                     Text(

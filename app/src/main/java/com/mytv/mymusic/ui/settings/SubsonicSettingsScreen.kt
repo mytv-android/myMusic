@@ -311,7 +311,7 @@ private fun SubsonicServerForm(
                             visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                             trailingIcon = {
-                                IconButton(onClick = { showPassword = !showPassword }) {
+                                IconButton(onClick = { showPassword = !showPassword }, modifier = Modifier.tvFocusRing(CircleShape)) {
                                     Icon(
                                         if (showPassword) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
                                         if (showPassword) "隐藏密码" else "显示密码",

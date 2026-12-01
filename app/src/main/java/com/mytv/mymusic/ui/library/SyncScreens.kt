@@ -840,7 +840,7 @@ fun SyncConnectScreen(
             label = { Text("访问令牌") },
             leadingIcon = { Icon(Icons.Filled.Lock, null) },
             trailingIcon = {
-                IconButton(onClick = { showToken = !showToken }) {
+                IconButton(onClick = { showToken = !showToken }, modifier = Modifier.tvFocusRing(RoundedCornerShape(20.dp))) {
                     Icon(
                         if (showToken) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
                         if (showToken) "隐藏令牌" else "显示令牌",
