@@ -22,10 +22,13 @@
 // 2026-11-28 起对齐和位移按 Apple Music 的实测值：字顶对齐舞台高的 24.6%、每句 430ms 贝塞尔过渡（没有弹簧），见 AmllScene.kt。
 // 翻译 / 罗马音排在句子里（0.5 倍字号，当前句 45%、别的句子 20%），跟应用里“歌词下面那一行”的设置。
 // 2026-12-01 myMusic 改动：背景照 react-full（PrebuiltLyricPlayer / configAtoms 的 BACKGROUND_RENDERERS）对齐：
-// 网格（MeshGradientRenderer，默认）· 封面（PixiRenderer，见 AmllPixi.kt）· 纯色（css-bg，#111111），都不再叠宿主的遮罩；
-// 流光（宿主的流光 / 律动背景）是 myMusic 自己加的，保留。歌词一律白字（纯色以前跟播放页的底色和文字色）。
+// 网格（MeshGradientRenderer，默认）· 封面（PixiRenderer，见 AmllPixi.kt）· 渐变（IsolationRenderer，AmllIsolation.kt）·
+// 流沙（TitaniumRenderer，AmllTitanium.kt；要 Android 13 的 AGSL，更早的版本不列这一项，存着的设置和上游不支持时一样回落到网格）·
+// 纯色（css-bg，#111111），都不再叠宿主的遮罩；流光（宿主的流光 / 律动背景）是 myMusic 自己加的，保留。
+// 歌词一律白字（纯色以前跟播放页的底色和文字色）。
 package com.mytv.mymusic.ui.player.stage.modes
 
+import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
@@ -69,8 +72,9 @@ object AmllVisualizer : LyricVisualizer {
     override val settings: List<LyricSetting>
         get() = if (StageDevice.liveBlur) SETTINGS_BLUR_ON else SETTINGS_BLUR_OFF
 
-    /** 只有网格背景跟低频响度。 */
-    override fun wantsAudio(settings: SettingValues): Boolean = settings.choice(AMLL_KEY_BACKGROUND) == AMLL_BG_MESH
+    /** 网格和流沙跟低频响度（流沙不支持时回落到网格，也要）。 */
+    override fun wantsAudio(settings: SettingValues): Boolean =
+        settings.choice(AMLL_KEY_BACKGROUND).let { it == AMLL_BG_MESH || it == AMLL_BG_TITANIUM }
 
     @Composable
     override fun Background(ctx: LyricStageContext, modifier: Modifier) {
@@ -92,6 +96,9 @@ object AmllVisualizer : LyricVisualizer {
             // react-full 的 css-bg：固定 #111111
             AMLL_BG_SOLID -> Box(modifier.background(AMLL_SOLID_BACKGROUND))
             AMLL_BG_PIXI -> AmllPixiBackground(ctx, modifier)
+            AMLL_BG_ISOLATION -> AmllIsolationBackground(ctx, modifier)
+            // 上游 resolveBackgroundRenderer：不支持的渲染器回落到网格
+            AMLL_BG_TITANIUM -> if (amllTitaniumSupported) AmllTitaniumBackground(ctx, modifier) else AmllMeshBackground(ctx, modifier)
             // 上游的背景上不叠遮罩（AMLL 不规定层叠样式，react-full 也没加）
             else -> AmllMeshBackground(ctx, modifier)
         }
@@ -125,11 +132,21 @@ internal fun amllLook(settings: SettingValues): AmllLook = AmllLook(
     voices = settings.toggle(AMLL_KEY_VOICES),
 )
 
+/** 背景选项，顺序照 react-full 的 BACKGROUND_RENDERERS，再接纯色和我们加的流光。流沙要 Android 13（AGSL）。 */
+private val AMLL_BACKGROUNDS: List<Pair<String, String>> = buildList {
+    add(AMLL_BG_MESH to "网格")
+    add(AMLL_BG_PIXI to "封面")
+    add(AMLL_BG_ISOLATION to "渐变")
+    if (Build.VERSION.SDK_INT >= 33) add(AMLL_BG_TITANIUM to "流沙")
+    add(AMLL_BG_SOLID to "纯色")
+    add(AMLL_BG_FLOW to "流光")
+}
+
 private fun amllSettings(blurDefault: Boolean): List<LyricSetting> = listOf(
     LyricSetting.Choice(
         AMLL_KEY_BACKGROUND,
         "背景",
-        listOf(AMLL_BG_MESH to "网格", AMLL_BG_PIXI to "封面", AMLL_BG_SOLID to "纯色", AMLL_BG_FLOW to "流光"),
+        AMLL_BACKGROUNDS,
         AMLL_BG_MESH,
     ),
     LyricSetting.Number(AMLL_KEY_SIZE, "字号", 0.8f, 1.4f, 0.1f, 1f),
@@ -168,6 +185,8 @@ internal const val AMLL_BG_MESH = "mesh"
 internal const val AMLL_BG_FLOW = "flow"
 internal const val AMLL_BG_SOLID = "solid"
 internal const val AMLL_BG_PIXI = "pixi"
+internal const val AMLL_BG_ISOLATION = "isolation"
+internal const val AMLL_BG_TITANIUM = "titanium"
 
 /** react-full 的 css-bg 默认值。 */
 private val AMLL_SOLID_BACKGROUND = Color(0xFF111111)

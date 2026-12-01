@@ -374,7 +374,13 @@ class AmllTest {
         assertEquals(0, defaults.changed)
 
         val background = schema[0] as LyricSetting.Choice
-        assertEquals(listOf("mesh" to "网格", "flow" to "流光", "solid" to "纯色"), background.options)
+        // 照 react-full 的渲染器顺序，再接纯色和我们加的流光；流沙要 Android 13，单测的 SDK_INT 是 0，不列
+        assertEquals(
+            listOf("mesh" to "网格", "pixi" to "封面", "isolation" to "渐变", "solid" to "纯色", "flow" to "流光"),
+            background.options,
+        )
+        // 别的设备存下的流沙，在这里回落到网格
+        assertEquals("mesh", SettingValues(schema, mapOf("background" to "titanium")).choice("background"))
         assertEquals("mesh", SettingValues(schema, mapOf("background" to "bogus")).choice("background"))
 
         val size = schema[1] as LyricSetting.Number
@@ -400,11 +406,13 @@ class AmllTest {
     }
 
     @Test
-    fun onlyTheMeshBackgroundListens() {
+    fun onlyMeshAndTitaniumBackgroundsListen() {
         val schema = AmllVisualizer.settings
         assertTrue(AmllVisualizer.wantsAudio(SettingValues(schema, emptyMap())))
         assertFalse(AmllVisualizer.wantsAudio(SettingValues(schema, mapOf("background" to "flow"))))
         assertFalse(AmllVisualizer.wantsAudio(SettingValues(schema, mapOf("background" to "solid"))))
+        assertFalse(AmllVisualizer.wantsAudio(SettingValues(schema, mapOf("background" to "pixi"))))
+        assertFalse(AmllVisualizer.wantsAudio(SettingValues(schema, mapOf("background" to "isolation"))))
     }
 
     @Test
