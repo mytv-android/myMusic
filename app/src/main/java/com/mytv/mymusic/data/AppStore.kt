@@ -295,6 +295,23 @@ private fun String?.toCollectionView(): CollectionView =
 private fun String?.toMiniPlayerTarget(): MiniPlayerTarget =
     MiniPlayerTarget.entries.firstOrNull { it.name == this } ?: MiniPlayerTarget.Player
 
+/** 合并服务端轮换的 Cookie；空值表示删除该字段，其余原字段保持原顺序。 */
+internal fun mergeCookieHeader(current: String, updates: Map<String, String>): String {
+    val pairs = linkedMapOf<String, String>()
+    fun put(name: String, value: String) {
+        val key = name.trim()
+        if (key.isEmpty()) return
+        if (value.isEmpty()) pairs.remove(key) else pairs[key] = value.trim()
+    }
+    current.split(';').forEach { part ->
+        val name = part.substringBefore('=', "").trim()
+        if (name.isEmpty()) return@forEach
+        put(name, part.substringAfter('=', "").trim())
+    }
+    updates.forEach { (name, value) -> put(name, value) }
+    return pairs.entries.joinToString("; ") { (name, value) -> "$name=$value" }
+}
+
 class SettingsStore(private val context: Context) {
     private val providerKey = stringPreferencesKey("provider")
     private val chartsSourceKey = stringPreferencesKey("charts_source")
@@ -1021,6 +1038,33 @@ class SettingsStore(private val context: Context) {
         updatedAt[provider] = System.currentTimeMillis()
         it[cookiesKey] = json.encodeToString(current)
         it[cookieUpdatedAtKey] = json.encodeToString(updatedAt)
+    }
+
+    /**
+     * 服务端轮换登录 Cookie 时只改值，不推进同步时间戳。
+     *
+     * Set-Cookie 是每次请求都可能发生的会话续期，不是用户重新登录；如果在这里 bump
+     * cookieUpdatedAt，两台设备会各自续期、互相覆盖，同步合并就成了乒乓。只有当前 Cookie
+     * 仍是调用方发给请求的那一份才写入，避免迟到的响应覆盖用户刚切换的账号。
+     */
+    suspend fun rotateCookieIfCurrent(
+        provider: String,
+        expectedRaw: String,
+        updates: Map<String, String>,
+    ): Boolean {
+        if (updates.isEmpty()) return false
+        var written = false
+        context.dataStore.edit { values ->
+            val current = runCatching {
+                json.decodeFromString<Map<String, String>>(values[cookiesKey] ?: "{}")
+            }.getOrDefault(emptyMap())
+            if (current[provider] != expectedRaw) return@edit
+            val merged = mergeCookieHeader(current[provider].orEmpty(), updates)
+            if (merged == current[provider].orEmpty()) return@edit
+            values[cookiesKey] = json.encodeToString(current + (provider to merged))
+            written = true
+        }
+        return written
     }
 
     /** 只有当前值仍等于调用方读到的那一份才写入，避免迟到的认证探测覆盖删除或新账号配置。 */

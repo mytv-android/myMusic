@@ -113,7 +113,10 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
             val info = if (quality == AudioQuality.Auto) {
                 try {
                     resolveDownloadInfo(cookie, trackId, null)
+                } catch (error: CancellationException) {
+                    throw error
                 } catch (error: Exception) {
+                    if (error is SodaLoginExpiredException) throw error
                     if (cached != null && cached.url.isNotEmpty()) return downloadInfoUrl(cached)
                     throw error
                 }
@@ -185,7 +188,7 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
             ext = info.format.ifBlank { extensionFromUrl(url) }.ifBlank { song.ext },
             // 播放信息里的码率是 bps，Song.bitrate 是 kbps
             bitrate = info.bitrate.takeIf { it > 0 }?.let(::normalizeSodaBitrate) ?: song.bitrate,
-            level = info.quality,
+            level = sodaDownloadInfoQuality(info).id,
             // 会员曲拿到的可能只是片段：地址能用但时长对不上整曲，标记出来让解析器换源
             preview = info.preview,
         )
@@ -465,7 +468,7 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
         val safePage = page.coerceAtLeast(1)
         val safeLimit = if (limit < 1) CATEGORY_PLAYLIST_DEFAULT_LIMIT else limit
         val offset = (safePage - 1) * safeLimit
-        val items = fetchCategoryPlaylistItems(cookie, channel, categoryPlaylistRounds(offset, safeLimit))
+        val items = fetchCategoryPlaylistItems(channel, categoryPlaylistRounds(offset, safeLimit))
         if (offset >= items.size) return emptyList()
         val end = minOf(offset + safeLimit, items.size)
         return items.subList(offset, end).mapNotNull { item ->
@@ -517,7 +520,7 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
 
     override suspend fun topLists(cookie: String): List<TopList> {
         val topLists = builtinTopLists().toMutableList()
-        topLists += fetchRecommendTopLists(cookie)
+        topLists += fetchRecommendTopLists()
         return topLists
     }
 
@@ -654,6 +657,24 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
     }
 
     /**
+     * 把服务端轮换的登录 Cookie 落盘。只认会话字段，避免把统计/风控种下的无关 Cookie
+     * 塞进登录头；写入层还会校验当前 Cookie 仍是这次请求使用的那一份。
+     */
+    private suspend fun persistRotatedCookies(cookie: String, response: NativeResponse) {
+        if (cookie.isBlank() || response.cookies.isEmpty()) return
+        val updates = response.cookies.filterKeys { it in SODA_SESSION_COOKIE_NAMES }
+        if (updates.isEmpty()) return
+        val writer = cookieWriter ?: return
+        try {
+            writer(cookie, updates)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            AppLog.w(TAG, "保存服务端轮换的登录 Cookie 失败：${error.message}")
+        }
+    }
+
+    /**
      * 搜索回包。2026-11 起 Android `/luna/search/all` 对未签名请求只回
      * `{"extra":{"empty_search":1}}`（或空 body），PC 端 `/luna/pc/search/all`
      * 带应用签名才返回完整 result_groups。所以配了签名器就走 PC 综合搜索，
@@ -661,15 +682,16 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
      * 对齐 libresoda `search.rs` 的 `fetch_search_body`。
      */
     private suspend fun fetchSearchBody(
-        cookie: String,
+        _cookie: String,
         searchType: String,
         keyword: String,
         page: Int,
         pageSize: Int,
     ): String = if (isSignerConfigured()) {
-        fetchPcSearchAll(cookie, keyword, page, pageSize, searchType)
+        // 搜索是公开读接口：带登录 Cookie 会被服务端按 PC 私有请求拒绝（1000006）。
+        fetchPcSearchAll(keyword, page, pageSize, searchType)
     } else {
-        fetchAndroidSearch(cookie, searchType, keyword, page, pageSize)
+        fetchAndroidSearch("", searchType, keyword, page, pageSize)
     }
 
     /**
@@ -679,7 +701,6 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
      * 它至少还能给出已收录的结果，比「搜不到」更接近真相。
      */
     private suspend fun fetchPcSearchAll(
-        cookie: String,
         keyword: String,
         page: Int,
         pageSize: Int,
@@ -711,14 +732,13 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
             "x-luna-background-type" to "foreground",
             "x-luna-is-background-req" to "0",
             "x-luna-is-local-user" to "0",
-            "Cookie" to cookie,
         )
         val signed = signRequest(requestUrl, "", headers, "GET")
         signed.headers.forEach { (key, value) -> headers[key] = value }
         val response = NativeHttp.getResponse(
             signed.url,
             headers,
-            cookie = cookie,
+            cookie = "",
             userAgent = PC_SEARCH_USER_AGENT,
         )
         val body = response.body
@@ -727,7 +747,7 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
                 TAG,
                 "pc search/all 无结果 HTTP=${response.code} body=${body.length}B，退回 Android 搜索接口",
             )
-            return fetchAndroidSearch(cookie, fallbackType, keyword, page, pageSize)
+            return fetchAndroidSearch("", fallbackType, keyword, page, pageSize)
         }
         return body
     }
@@ -903,20 +923,30 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
         val track = resp.primaryTrack()
         if (track.id.isEmpty()) throw IllegalStateException("track info not found")
         var song = buildSongFromTrack(track)
-        runCatching { resolveDownloadInfo(cookie, track.id, resp) }.getOrNull()?.let { info ->
-            song = applyDownloadInfo(song, info)
+        try {
+            resolveDownloadInfo(cookie, track.id, resp).let { info ->
+                song = applyDownloadInfo(song, info)
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            if (error is SodaLoginExpiredException) throw error
         }
         return song
     }
 
     private suspend fun fetchWebTrackV2(cookie: String, trackId: String): SodaTrackV2Response {
         val body = try {
-            NativeHttp.get(webTrackV2Url(trackId), cookie = cookie, userAgent = SODA_USER_AGENT)
+            val response = NativeHttp.getResponse(webTrackV2Url(trackId), cookie = cookie, userAgent = SODA_USER_AGENT)
+            persistRotatedCookies(cookie, response)
+            response.body
         } catch (error: Exception) {
+            if (error is SodaLoginExpiredException) throw error
             AppLog.w(TAG, "web track_v2 请求失败，试 SEO 兜底: ${error.message}")
             return try {
                 fetchSeoTrackData(cookie, trackId)
             } catch (seoError: Exception) {
+                if (seoError is SodaLoginExpiredException) throw seoError
                 throw IllegalStateException(
                     "soda track_v2 failed: ${error.message} (seo fallback: ${seoError.message})",
                     error,
@@ -926,10 +956,12 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
         return try {
             parseTrackV2Response(body)
         } catch (parseError: Exception) {
+            if (parseError is SodaLoginExpiredException) throw parseError
             AppLog.w(TAG, "web track_v2 解析失败，试 SEO 兜底: ${parseError.message}")
             try {
                 fetchSeoTrackData(cookie, trackId)
             } catch (seoError: Exception) {
+                if (seoError is SodaLoginExpiredException) throw seoError
                 throw IllegalStateException(
                     "soda track_v2 parse failed: ${parseError.message} (seo fallback: ${seoError.message})",
                     parseError,
@@ -949,8 +981,9 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
     }
 
     private suspend fun fetchSeoTrackData(cookie: String, trackId: String): SodaTrackV2Response {
-        val body = NativeHttp.get(seoTrackUrl(trackId), cookie = cookie, userAgent = SODA_USER_AGENT)
-        val seo = decodeSodaJson<SodaSeoTrackResponse>(body, "soda seo_track json parse error")
+        val response = NativeHttp.getResponse(seoTrackUrl(trackId), cookie = cookie, userAgent = SODA_USER_AGENT)
+        persistRotatedCookies(cookie, response)
+        val seo = decodeSodaJson<SodaSeoTrackResponse>(response.body, "soda seo_track json parse error")
         if (seo.statusCode != 0) {
             val message = seo.statusInfo.statusMsg.trim().ifEmpty { "unknown error" }
             throw sodaApiError("seo_track", seo.statusCode.toLong(), message)
@@ -1048,6 +1081,7 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
+                    if (error is SodaLoginExpiredException) throw error
                     AppLog.w(TAG, "pc track_v2 失败: ${error.message}")
                     lastError = error
                 }
@@ -1097,6 +1131,7 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
+            if (error is SodaLoginExpiredException) throw error
             // 抓流失败时，若歌曲里缓存的地址正好是请求的档位就直接用
             val cached = cachedDownloadInfo(song)
             if (cached != null && sodaDownloadInfoQuality(cached) == quality) return cached
@@ -1109,8 +1144,14 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
     /** 探测当前账号能拿到哪些档：用一首会员曲把所有流抓一遍，再按推断出的档位归类。 */
     override suspend fun availableQualityOptions(cookie: String): List<AudioQualityOption> {
         availableQualityCache[cookie]?.let { return it }
-        val streams = runCatching { collectAvailableStreams(cookie, SODA_QUALITY_PROBE_TRACK_ID) }
-            .getOrNull() ?: return emptyList()
+        val streams = try {
+            collectAvailableStreams(cookie, SODA_QUALITY_PROBE_TRACK_ID)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            if (error is SodaLoginExpiredException) throw error
+            return emptyList()
+        }
         val options = SODA_QUALITY_CANDIDATES.filter { candidate ->
             streams.any { sodaDownloadInfoQuality(it) == candidate.value }
         }
@@ -1129,6 +1170,7 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
         val webPlayerUrl = webResp.trackPlayer.urlPlayerInfo
         if (webPlayerUrl.isNotEmpty()) {
             val playerResult = runCatching { fetchPlayerInfoList(cookie, webPlayerUrl) }
+            playerResult.onFailure { if (it is SodaLoginExpiredException) throw it }
             playerResult.getOrNull()?.let { streams += it }
             // videoModel 也没有流时才让播放信息这一步的错误上抛
             if (playerResult.isFailure && streams.isEmpty()) throw playerResult.exceptionOrNull()!!
@@ -1139,7 +1181,8 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
                 fetchPcTrackV2Signed(cookie, id)
             } catch (error: CancellationException) {
                 throw error
-            } catch (_: Exception) {
+            } catch (error: Exception) {
+                if (error is SodaLoginExpiredException) throw error
                 null
             }
             if (pcResp != null) {
@@ -1147,9 +1190,9 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
                 if (pcDuration > 0) fullDuration = pcDuration
                 streams += downloadInfosFromVideoModel(pcResp.trackPlayer.videoModel)
                 if (pcResp.trackPlayer.urlPlayerInfo.isNotEmpty()) {
-                    runCatching { fetchPlayerInfoList(cookie, pcResp.trackPlayer.urlPlayerInfo) }
-                        .getOrNull()
-                        ?.let { streams += it }
+                    val playerResult = runCatching { fetchPlayerInfoList(cookie, pcResp.trackPlayer.urlPlayerInfo) }
+                    playerResult.onFailure { if (it is SodaLoginExpiredException) throw it }
+                    playerResult.getOrNull()?.let { streams += it }
                 }
             }
         }
@@ -1198,8 +1241,9 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
     }
 
     private suspend fun fetchPlayerInfoList(cookie: String, playerInfoUrl: String): List<DownloadInfo> {
-        val body = NativeHttp.get(playerInfoUrl, cookie = cookie, userAgent = SODA_USER_AGENT)
-        val resp = decodeSodaJson<SodaPlayerInfoResponse>(body, "parse play info response error")
+        val response = NativeHttp.getResponse(playerInfoUrl, cookie = cookie, userAgent = SODA_USER_AGENT)
+        persistRotatedCookies(cookie, response)
+        val resp = decodeSodaJson<SodaPlayerInfoResponse>(response.body, "parse play info response error")
         val list = resp.result.data.playInfoList
         if (list.isEmpty()) {
             val message = resp.responseMetadata.error.message
@@ -1266,8 +1310,9 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
     }
 
     private suspend fun fetchPlayerInfo(cookie: String, playerInfoUrl: String): DownloadInfo {
-        val body = NativeHttp.get(playerInfoUrl, cookie = cookie, userAgent = SODA_USER_AGENT)
-        val resp = decodeSodaJson<SodaPlayerInfoResponse>(body, "parse play info response error")
+        val response = NativeHttp.getResponse(playerInfoUrl, cookie = cookie, userAgent = SODA_USER_AGENT)
+        persistRotatedCookies(cookie, response)
+        val resp = decodeSodaJson<SodaPlayerInfoResponse>(response.body, "parse play info response error")
         val list = resp.result.data.playInfoList
         if (list.isEmpty()) {
             val message = resp.responseMetadata.error.message
@@ -1275,7 +1320,7 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
                 AppLog.w(TAG, "player_info 无音频流: $message")
                 throw IllegalStateException(message)
             }
-            AppLog.w(TAG, "player_info 无音频流，返回体 ${body.length}B")
+            AppLog.w(TAG, "player_info 无音频流，返回体 ${response.body.length}B")
             throw IllegalStateException("no audio stream found")
         }
         val best = bestPlayerInfo(list) ?: throw IllegalStateException("invalid download url")
@@ -1508,8 +1553,8 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
             "x-luna-background-type" to "foreground",
             "x-luna-is-background-req" to "0",
             "x-luna-is-local-user" to "1",
-            "Cookie" to cookie,
         )
+        if (cookie.isNotBlank()) headers["Cookie"] = cookie
         headers.putAll(extraHeaders)
         // 写接口必须带应用级签名；签名失败时不能静默退回未签名请求，否则服务端回空壳也会被当成成功。
         val signed = if (signing) {
@@ -1536,6 +1581,7 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
             cookie = cookie,
             userAgent = creds.userAgentOrDefault(),
         )
+        persistRotatedCookies(cookie, response)
         if (requireSigner && response.body.isBlank()) {
             throw PlaylistWriteException(
                 "汽水音乐写入失败：签名头未被接受，请检查签名器设置",
@@ -1590,8 +1636,8 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
             "x-luna-background-type" to "foreground",
             "x-luna-is-background-req" to "0",
             "x-luna-is-local-user" to "1",
-            "Cookie" to cookie,
         )
+        if (cookie.isNotBlank()) headers["Cookie"] = cookie
         headers.putAll(extraHeaders)
         val signed = if (signing) runCatching { signRequest(requestUrl, "", headers, "GET") }.getOrNull() else null
         signed?.headers?.forEach { (key, value) -> headers[key] = value }
@@ -1601,6 +1647,7 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
             cookie = cookie,
             userAgent = creds.userAgentOrDefault(),
         )
+        persistRotatedCookies(cookie, response)
         if (response.body.isBlank()) {
             // 和 pc track_v2 同一个信号：签名头没被接受，或设备指纹和签名器不一致
             signerCredentials = null
@@ -2211,7 +2258,7 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
         SodaJson.stringList(this, "pclines").joinToString(" ").trim()
 
     private suspend fun fetchAlbumDetailFromSharePage(cookie: String, id: String): Pair<Playlist, List<Song>> {
-        val body = NativeHttp.get(sodaAlbumLink(id), cookie = cookie, userAgent = SODA_USER_AGENT)
+        val body = NativeHttp.get(sodaAlbumLink(id), userAgent = SODA_USER_AGENT)
         val page = parseSodaShareAlbumPage(body)
         val info = page.loaderData.albumPage.albumInfo
         if (info.id.isEmpty()) throw IllegalStateException("album not found")
@@ -2300,7 +2347,7 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
         val raw = pcGet(
             SODA_SUG_PATH,
             listOf("q" to query, "sug_scene" to "main", "sug_search_id" to java.util.UUID.randomUUID().toString()),
-            cookie,
+            cookie = "",
         )
         val root = SodaJson.parse(raw) ?: return emptyList()
         return SodaArtistApi.firstArray(root, "sugs", "items").mapNotNull { entry ->
@@ -2317,7 +2364,7 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
     /** 热搜词：`GET /luna/suggest-words/{type}`，`default` 是客户端默认那一档。 */
     suspend fun hotSearchWords(cookie: String, type: String = "default"): List<String> {
         val kind = type.trim().ifEmpty { "default" }
-        val raw = pcGet("${SODA_SUGGEST_WORDS_PATH}/$kind", cookie = cookie)
+        val raw = pcGet("${SODA_SUGGEST_WORDS_PATH}/$kind", cookie = "")
         val root = SodaJson.parse(raw) ?: return emptyList()
         return SodaArtistApi.firstArray(root, "words", "suggest_words", "items").mapNotNull { entry ->
             val text = listOf(
@@ -2388,6 +2435,7 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
             cookie = cookie,
             userAgent = creds.userAgentOrDefault(),
         )
+        persistRotatedCookies(cookie, response)
         if (response.body.isBlank()) {
             // 签名器可能换了设备号或重启：清掉缓存，下次从 /sign 回包里重新对齐
             signerCredentials = null
@@ -2713,13 +2761,14 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
         cursor: String,
         count: Int,
     ): SodaPlaylistDetailResponse {
-        val body = NativeHttp.get(
+        val response = NativeHttp.getResponse(
             pcPlaylistDetailUrl(playlistId, cursor, count),
             pcHeaders(),
             cookie,
             userAgent = PC_APP_USER_AGENT,
         )
-        val resp = decodeSodaJson<SodaPlaylistDetailResponse>(body, "soda playlist detail json error")
+        persistRotatedCookies(cookie, response)
+        val resp = decodeSodaJson<SodaPlaylistDetailResponse>(response.body, "soda playlist detail json error")
         if (resp.statusCode != 0) {
             val message = resp.statusInfo.statusMsg.trim().ifEmpty { "unknown error" }
             throw sodaApiError("playlist detail", resp.statusCode.toLong(), message)
@@ -2745,12 +2794,13 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
             "device_platform" to "web",
             "channel" to "pc_web",
         )
-        val body = NativeHttp.get(
+        val response = NativeHttp.getResponse(
             "https://api.qishui.com/luna/pc/playlist/detail?${buildQuery(params)}",
             cookie = cookie,
             userAgent = SODA_USER_AGENT,
         )
-        val resp = decodeSodaJson<SodaWebPlaylistResponse>(body, "soda playlist detail json error")
+        persistRotatedCookies(cookie, response)
+        val resp = decodeSodaJson<SodaWebPlaylistResponse>(response.body, "soda playlist detail json error")
 
         var playlist = Playlist(
             source = SODA_SOURCE,
@@ -3047,14 +3097,13 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
     }
 
     private suspend fun fetchCategoryPlaylistItems(
-        cookie: String,
         channel: Int,
         rounds: Int,
     ): List<SodaUserPlaylistItem> {
         val safeRounds = rounds.coerceAtLeast(1)
         val results = coroutineScope {
             (0 until safeRounds).map {
-                async { runCatching { fetchRecommendChannel(cookie, channel) } }
+                async { runCatching { fetchRecommendChannel(channel) } }
             }.map { it.await() }
         }
 
@@ -3093,7 +3142,7 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
         )
     }
 
-    private suspend fun fetchRecommendChannel(cookie: String, channel: Int): List<SodaUserPlaylistItem> {
+    private suspend fun fetchRecommendChannel(channel: Int): List<SodaUserPlaylistItem> {
         val payload = buildString {
             append("{")
             append("\"block_type\":\"discover_playlist_mix\",")
@@ -3107,7 +3156,6 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
             "$RECOMMEND_PLAYLISTS_API?${buildQuery(pcAppParams())}",
             payload,
             headers = pcHeaders(),
-            cookie = cookie,
             userAgent = PC_APP_USER_AGENT,
         ).body
         return parseDiscoverMixResponse(body)
@@ -3128,10 +3176,10 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
         return items
     }
 
-    private suspend fun fetchRecommendTopLists(cookie: String): List<TopList> {
+    private suspend fun fetchRecommendTopLists(): List<TopList> {
         val batches = coroutineScope {
             (0 until RECOMMEND_CHANNEL_COUNT).map { channel ->
-                async { runCatching { fetchRecommendChannel(cookie, channel) }.getOrDefault(emptyList()) }
+                async { runCatching { fetchRecommendChannel(channel) }.getOrDefault(emptyList()) }
             }.map { it.await() }
         }
         val seen = mutableSetOf<String>()
@@ -3357,13 +3405,14 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
     // ---------------------------------------------------------------------
 
     private suspend fun fetchPcMe(cookie: String): SodaPcMeResponse {
-        val body = NativeHttp.get(
+        val response = NativeHttp.getResponse(
             "https://api.qishui.com/luna/pc/me?${buildQuery(pcAppParams())}",
             pcHeaders(),
             cookie,
             userAgent = PC_APP_USER_AGENT,
         )
-        val resp = decodeSodaJson<SodaPcMeResponse>(body, "soda me json parse error")
+        persistRotatedCookies(cookie, response)
+        val resp = decodeSodaJson<SodaPcMeResponse>(response.body, "soda me json parse error")
         if (resp.statusCode != 0) {
             val message = resp.statusInfo.statusMsg.trim().ifEmpty { "unknown error" }
             throw sodaApiError("me", resp.statusCode.toLong(), message)
@@ -3382,13 +3431,14 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
         params["user_id"] = userId.trim()
         params["cursor"] = cursor.trim()
         params["count"] = safeCount.toString()
-        val body = NativeHttp.get(
+        val response = NativeHttp.getResponse(
             "https://api.qishui.com/luna/pc/user/playlist?${buildQuery(params)}",
             pcHeaders(),
             cookie,
             userAgent = PC_APP_USER_AGENT,
         )
-        val resp = decodeSodaJson<SodaUserPlaylistResponse>(body, "soda user playlist json parse error")
+        persistRotatedCookies(cookie, response)
+        val resp = decodeSodaJson<SodaUserPlaylistResponse>(response.body, "soda user playlist json parse error")
         if (resp.statusCode != 0) {
             val message = resp.statusInfo.statusMsg.trim().ifEmpty { "unknown error" }
             throw sodaApiError("user playlist", resp.statusCode.toLong(), message)
@@ -4028,6 +4078,17 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
         @Volatile private var signerToken = ""
         @Volatile private var signerCredentials: SodaAppCredentials? = null
 
+        /** 由应用注入：只轮换当前会话的 Cookie 值，不改变用户主动登录/退出时的同步时间戳。 */
+        @Volatile private var cookieWriter: (suspend (String, Map<String, String>) -> Boolean)? = null
+
+        internal fun configureCookieWriter(writer: (suspend (String, Map<String, String>) -> Boolean)?) {
+            cookieWriter = writer
+        }
+
+        private val SODA_SESSION_COOKIE_NAMES = setOf(
+            "sessionid", "sessionid_ss", "sid_guard", "sid_tt", "odin_tt",
+        )
+
         fun configureSigner(url: String, token: String, enabled: Boolean = true) {
             val nextUrl = normalizeSignerUrl(url)
             val nextToken = token.trim()
@@ -4205,9 +4266,16 @@ internal class SodaLoginExpiredException(message: String) : IllegalStateExceptio
 private fun sodaLoginExpiredCode(statusCode: Long): Boolean =
     statusCode == 7L || statusCode == 401L || statusCode == 403L
 
-/** HTTP 401 同样是登录态失效（NativeHttp 的非 2xx 是 `IOException("HTTP 401 ...")`）。 */
-private fun sodaLoginExpiredHttp(message: String): Boolean =
-    message.contains("HTTP 401") || message.contains("HTTP 403")
+/**
+ * HTTP 401 是明确的未认证；403 还可能是「公开接口带了登录 Cookie」被当成私有请求拒绝，
+ * 只有错误文案也指向会话/登录时才判过期，避免把网络权限或风控误报成退出登录。
+ */
+internal fun sodaLoginExpiredHttp(message: String): Boolean {
+    if (message.contains("HTTP 401")) return true
+    if (!message.contains("HTTP 403")) return false
+    val text = message.lowercase(Locale.ROOT)
+    return listOf("login", "log in", "logged-in", "session", "token", "unauthorized", "未登录", "登录").any(text::contains)
+}
 
 /**
  * 接口报错时统一过一遍登录态判定：失效就把人话提到前面，技术原文留给日志。

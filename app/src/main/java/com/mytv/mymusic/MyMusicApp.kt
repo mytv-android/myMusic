@@ -156,6 +156,9 @@ class MyMusicApp : Application(), ViewModelStoreOwner, Configuration.Provider {
         })
         repository = MusicRepository()
         settings = SettingsStore(this)
+        SodaProvider.configureCookieWriter { expectedCookie, updates ->
+            settings.rotateCookieIfCurrent(SodaProvider.SODA_PROVIDER_ID, expectedCookie, updates)
+        }
         database = AppDatabase.create(this)
         subsonic = SubsonicManager(this, settings, appScope, database)
         cacheEvictor = AdjustableLruEvictor(defaultCacheLimitMb() * MB)
@@ -268,10 +271,13 @@ class MyMusicApp : Application(), ViewModelStoreOwner, Configuration.Provider {
                 } else if (values.mhubLoginDevice.isNotBlank()) {
                     MHubProvider.configureLoginDevice(values.mhubLoginDevice)
                 }
-                // 第一次开启：先把设备指纹落盘，之后每次启动都用同一个
-                if (values.playReportEnabled && values.sodaReportDeviceId.isBlank() && !reportDeviceIdReady) {
+                // 业务设备指纹不是播放上报的附属品：即使关了上报，取流/风控也必须跨启动稳定。
+                // 第一次收集设置时无条件生成并落盘，之后同步或用户修改再跟随。
+                if (!reportDeviceIdReady) {
                     reportDeviceIdReady = true
                     SodaProvider.configureFallbackDeviceId(settings.sodaReportDeviceId())
+                } else {
+                    SodaProvider.configureFallbackDeviceId(values.sodaReportDeviceId)
                 }
                 // 汽水「只能试听」类反馈先看这里：登录态字段和签名器配置各是什么
                 if (!sodaDiagLogged) {

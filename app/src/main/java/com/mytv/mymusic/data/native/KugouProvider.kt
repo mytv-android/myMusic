@@ -174,10 +174,12 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
             if (retry != null && retry.data.lists.isNotEmpty()) resp = retry
         }
 
-        val isVip = runCatching { isVipAccount(cookie, VipCache()) }.getOrDefault(false)
+        val isVip = isKugouVipForSearch(cookie)
         return resp.data.lists.map { item ->
             var finalHash = item.fileHash
-            if (item.privilege != 10 && isVip) finalHash = item.sqFileHash
+            if (item.privilege != 10 && isVip) {
+                finalHash = firstNonEmpty(item.resFileHash, item.sqFileHash)
+            }
             if (finalHash.trim().isEmpty()) {
                 finalHash = firstNonEmpty(
                     item.sqFileHash,
@@ -235,34 +237,66 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
         return fetchSongInfo(cookie, match.groupValues[1])
     }
 
-    override suspend fun downloadUrl(cookie: String, song: Song, quality: AudioQuality): String {
-        if (song.source != "kugou") throw IllegalArgumentException("source mismatch")
-        if (quality != AudioQuality.Auto) return downloadAtQuality(cookie, song, quality)
-        if (song.url.isNotEmpty()) return song.url
+    override suspend fun downloadUrl(cookie: String, song: Song, quality: AudioQuality): String =
+        resolveKugouStream(cookie, song, quality).url
 
+    private suspend fun resolveKugouStream(cookie: String, song: Song, quality: AudioQuality): Song {
+        if (song.source != "kugou") throw IllegalArgumentException("source mismatch")
+        return if (quality != AudioQuality.Auto) {
+            downloadAtQuality(cookie, song, quality)
+        } else {
+            resolveAutoStream(cookie, song)
+        }
+    }
+
+    private suspend fun resolveAutoStream(cookie: String, song: Song): Song {
         val hash = song.extra["hash"].orEmpty().ifEmpty { song.id }
         val privilege = song.extra["privilege"]?.trim()?.toIntOrNull() ?: -1
         val vipCache = VipCache()
+        val candidates = mutableListOf<Song>()
+        var lastError: Exception? = null
 
         if (shouldTryHighQuality(cookie, privilege)) {
-            val info = runCatching { fetchVipSongInfo(cookie, song, vipCache) }.getOrNull()
-            if (info != null && info.url.isNotEmpty()) return info.url
+            try {
+                fetchVipSongInfo(cookie, song, vipCache)?.let { candidates += it }
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                lastError = error
+            }
         }
 
-        val isVip = runCatching { isVipAccount(cookie, vipCache) }.getOrDefault(false)
+        val isVip = vipCache.value ?: try {
+            isVipAccount(cookie, vipCache)
+        } catch (error: Exception) {
+            if (error is CancellationException) throw error
+            lastError = error
+            false
+        }
         if (isVip) {
-            val info = runCatching { fetchTrackerSongInfo(cookie, hash) }.getOrNull()
-            if (info != null && info.url.isNotEmpty()) return info.url
+            try {
+                candidates += fetchTrackerSongInfo(cookie, hash)
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                lastError = error
+            }
         }
 
-        return fetchSongInfo(cookie, hash).url
+        try {
+            candidates += fetchSongInfo(cookie, hash)
+        } catch (error: Exception) {
+            if (error is CancellationException) throw error
+            lastError = error
+        }
+
+        return kugouBestStream(candidates)
+            ?: throw IllegalStateException("kugou auto stream unavailable: ${lastError?.message ?: "no playable hash"}", lastError)
     }
 
     /**
      * 酷狗同一首歌有多个 hash，每个 hash 对应一档音质。按请求档位挑 hash，
      * 取回的流再按 ext+码率复核：接口给低了就换下一个 hash，绝不返回低档地址。
      */
-    private suspend fun downloadAtQuality(cookie: String, song: Song, quality: AudioQuality): String {
+    private suspend fun downloadAtQuality(cookie: String, song: Song, quality: AudioQuality): Song {
         val hashes = kugouHashesForQuality(song, quality)
         if (hashes.isEmpty()) {
             throw IllegalStateException("kugou audio quality ${quality.id} is unavailable for this song")
@@ -282,7 +316,7 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
                 ),
             )
             val info = try {
-                fetchKugouQualityInfo(cookie, candidate, hash)
+                fetchKugouQualityInfo(cookie, candidate, hash, quality)
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
                 lastError = error
@@ -290,11 +324,11 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
             }
             if (info.url.isBlank()) continue
             val actual = kugouSongQuality(info)
-            if (actual != quality) {
+            if (!KUGOU_QUALITY_LADDER.atLeast(actual, quality)) {
                 lastError = IllegalStateException("kugou returned ${actual.id} instead of ${quality.id}")
                 continue
             }
-            return info.url
+            return info
         }
         throw IllegalStateException(
             "kugou audio quality ${quality.id} unavailable: ${lastError?.message ?: "no playable hash"}",
@@ -303,10 +337,10 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
     }
 
     /** 依次试 VIP 下载、songinfo v2、tracker 和匿名取流；前一个失败就退下一个。 */
-    private suspend fun fetchKugouQualityInfo(cookie: String, song: Song, hash: String): Song {
+    private suspend fun fetchKugouQualityInfo(cookie: String, song: Song, hash: String, quality: AudioQuality): Song {
         var lastError: Exception? = null
         try {
-            val info = fetchVipSongInfo(cookie, song, VipCache())
+            val info = fetchVipSongInfo(cookie, song, VipCache(), quality)
             if (info != null && info.url.isNotEmpty()) return info
         } catch (error: Exception) {
             if (error is CancellationException) throw error
@@ -367,19 +401,11 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
     }
 
     override suspend fun playableStream(cookie: String, song: Song, workDir: File, quality: AudioQuality): PlayableStream {
-        // 指定档位时不能用 song.url（那是搜索时的最高档 hash），必须按档位重新取
-        val url = if (quality != AudioQuality.Auto) {
-            downloadUrl(cookie, song, quality)
-        } else {
-            song.url.ifBlank { downloadUrl(cookie, song, AudioQuality.Auto) }
-        }
-        val hash = song.extra["hash"].orEmpty().ifEmpty { song.id }
-        return PlayableStream(
-            url = url,
-            ext = extensionFromUrl(url).ifBlank { song.ext },
-            bitrate = song.bitrate,
-            extra = volumeCache[hash].orEmpty(),
-        )
+        // 指定档位时不能用 song.url（那是搜索时的最高档 hash），必须按档位重新取。
+        // Auto 也重新取一次，才能把本次实际返回的 ext/码率带回播放器。
+        val info = resolveKugouStream(cookie, song, quality)
+        val hash = info.extra["hash"].orEmpty().ifEmpty { info.id }
+        return kugouPlayableStream(info, song, volumeCache[hash].orEmpty())
     }
 
     private fun kugouVolumeExtra(resp: JsonObject): Map<String, String> = buildMap {
@@ -1328,7 +1354,70 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
             userAgent = KUGOU_ANDROID_UA,
         )
         val root = json.parseToJsonElement(body).jsonObject
-        return root["data"] as? JsonObject
+        val data = root["data"] as? JsonObject
+        rememberKugouVipSession(cookie, data ?: root)
+        return data
+    }
+
+    internal fun parseKugouVipSession(data: JsonObject?): KugouVipSession? {
+        if (data == null) return null
+        val vipType = firstNonEmpty(
+            data.findString("vip_type", "vipType", "viptype"),
+            data.findInt("vip_type", "vipType", "is_vip").takeIf { it > 0 }?.toString().orEmpty(),
+        )
+        val vipToken = firstNonEmpty(data.findString("vip_token", "vipToken", "viptoken"))
+        if (vipType.isEmpty() && vipToken.isEmpty()) return null
+        return KugouVipSession(vipType = vipType, vipToken = vipToken)
+    }
+
+    private fun rememberKugouVipSession(cookie: String, data: JsonObject?) {
+        val parsed = parseKugouVipSession(data) ?: return
+        val session = parsed.copy(
+            vipToken = parsed.vipToken.ifBlank { parseKugouCookie(cookie)["vip_token"].orEmpty() },
+        )
+        val key = kugouVipSessionKey(cookie)
+        if (key.isEmpty()) return
+        if (vipSessionCache.size > 32) vipSessionCache.clear()
+        vipSessionCache[key] = KugouVipSessionEntry(session, System.currentTimeMillis())
+    }
+
+    private suspend fun withKugouVipSession(cookie: String): String {
+        val cookieMap = parseKugouCookie(cookie)
+        if (!kugouHasAppCookie(cookieMap)) return cookie
+        val key = kugouVipSessionKey(cookie)
+        vipSessionCache[key]?.takeIf {
+            System.currentTimeMillis() - it.fetchedAt < KUGOU_VIP_SESSION_TTL_MS
+        }?.let { return mergeKugouVipCookie(cookie, it.session) }
+        if (cookieMap["vip_type"].orEmpty().isNotBlank() &&
+            cookieMap["vip_token"].orEmpty().isNotBlank()
+        ) {
+            return cookie
+        }
+
+        val token = cookieMap["token"].orEmpty().trim()
+        val userid = cookieMap["userid"].orEmpty().trim()
+        val mid = cookieMap["KUGOU_API_MID"].orEmpty().trim()
+        val dfid = firstNonEmpty(
+            cookieMap["dfid"].orEmpty(),
+            cookieMap["KUGOU_API_DFID"].orEmpty(),
+            cookieMap["kg_dfid"].orEmpty(),
+            "-",
+        )
+        val data = try {
+            fetchUnionVip(cookie, token, userid, mid, dfid)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            return cookie
+        }
+        vipSessionCache[key]?.let { return mergeKugouVipCookie(cookie, it.session) }
+        val parsed = parseKugouVipSession(data) ?: return cookie
+        val session = parsed.copy(
+            vipToken = parsed.vipToken.ifBlank { cookieMap["vip_token"].orEmpty() },
+        )
+        if (vipSessionCache.size > 32) vipSessionCache.clear()
+        vipSessionCache[key] = KugouVipSessionEntry(session, System.currentTimeMillis())
+        return mergeKugouVipCookie(cookie, session)
     }
 
     /**
@@ -1410,73 +1499,79 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
         )
     }
 
+    private suspend fun isKugouVipForSearch(cookie: String): Boolean {
+        val sessionCookie = withKugouVipSession(cookie)
+        if (kugouCookieHasVipSession(sessionCookie)) return true
+        return try {
+            isVipAccount(cookie, VipCache())
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            false
+        }
+    }
+
     private suspend fun shouldTryHighQuality(cookie: String, privilege: Int): Boolean {
         if (privilege == 10 || privilege == 8) return true
         return kugouHasAppCookie(parseKugouCookie(cookie))
     }
 
-    private suspend fun fetchVipSongInfo(cookie: String, song: Song, vipCache: VipCache): Song? {
+    private suspend fun fetchVipSongInfo(
+        cookie: String,
+        song: Song,
+        vipCache: VipCache,
+        requestedQuality: AudioQuality = AudioQuality.Auto,
+    ): Song? {
         if (cookie.trim().isEmpty()) throw IllegalStateException("cookie required for kugou vip download")
 
-        var fallback: Song? = null
+        val sessionCookie = withKugouVipSession(cookie)
+        var best: Song? = null
         var lastError: Throwable? = null
-        for (hash in collectCandidateHashes(song)) {
-            try {
-                val info = fetchUrlV5(cookie, song, hash)
-                if (info.url.isNotEmpty()) {
-                    if (looksLossless(info.ext, info.bitrate, info.size)) {
-                        vipCache.value = true
-                        return info
-                    }
-                    if (fallback == null) fallback = info
-                }
-            } catch (error: Throwable) {
-                lastError = error
+        for (hash in kugouCandidateHashes(song)) {
+            val hashQuality = if (requestedQuality != AudioQuality.Auto) {
+                requestedQuality
+            } else {
+                kugouQualityForHash(song, hash) ?: AudioQuality.High
             }
-            try {
-                val info = fetchPrivUrlV6(cookie, song, hash)
-                if (info.url.isNotEmpty()) {
-                    if (looksLossless(info.ext, info.bitrate, info.size)) {
+            val attempts: List<suspend () -> Song> = listOf(
+                { fetchUrlV5(sessionCookie, song, hash, hashQuality) },
+                { fetchPrivUrlV6(sessionCookie, song, hash) },
+                { fetchSonginfoV2(sessionCookie, hash) },
+                { fetchTrackerSongInfo(sessionCookie, hash) },
+            )
+            for (attempt in attempts) {
+                try {
+                    val info = attempt()
+                    if (info.url.isBlank()) continue
+                    best = kugouBestStream(listOfNotNull(best, info))
+                    val actual = kugouSongQuality(info)
+                    if (requestedQuality != AudioQuality.Auto &&
+                        KUGOU_QUALITY_LADDER.atLeast(actual, requestedQuality)
+                    ) {
+                        vipCache.value = actual == AudioQuality.HiRes || actual == AudioQuality.Lossless
+                        return info
+                    }
+                    if (actual == AudioQuality.HiRes) {
                         vipCache.value = true
                         return info
                     }
-                    if (fallback == null) fallback = info
+                } catch (error: Exception) {
+                    if (error is CancellationException) throw error
+                    lastError = error
                 }
-            } catch (error: Throwable) {
-                lastError = error
-            }
-            try {
-                val info = fetchSonginfoV2(cookie, hash)
-                if (info.url.isNotEmpty()) {
-                    if (looksLossless(info.ext, info.bitrate, info.size)) {
-                        vipCache.value = true
-                        return info
-                    }
-                    if (fallback == null) fallback = info
-                }
-            } catch (error: Throwable) {
-                lastError = error
-            }
-            try {
-                val info = fetchTrackerSongInfo(cookie, hash)
-                if (info.url.isNotEmpty()) {
-                    if (looksLossless(info.ext, info.bitrate, info.size)) {
-                        vipCache.value = true
-                        return info
-                    }
-                    if (fallback == null) fallback = info
-                }
-            } catch (error: Throwable) {
-                lastError = error
             }
         }
 
-        fallback?.let { return it }
+        best?.let {
+            vipCache.value = kugouSongQuality(it) == AudioQuality.HiRes ||
+                kugouSongQuality(it) == AudioQuality.Lossless
+            return it
+        }
         vipCache.value = false
         throw lastError ?: IllegalStateException("kugou vip download url not found")
     }
 
-    private suspend fun fetchUrlV5(cookie: String, song: Song, rawHash: String): Song {
+    private suspend fun fetchUrlV5(cookie: String, song: Song, rawHash: String, quality: AudioQuality): Song {
         val hash = rawHash.trim().lowercase()
         if (!isValidHash(hash)) throw IllegalArgumentException("invalid kugou hash")
 
@@ -1511,7 +1606,7 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
             "ssa_flag" to "is_fromtrack",
             "version" to "11436",
             "page_id" to "967177915",
-            "quality" to "flac",
+            "quality" to kugouV5Quality(quality),
             "album_audio_id" to albumAudioID,
             "behavior" to "play",
             "pid" to "411",
@@ -1539,8 +1634,7 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
             throw IllegalStateException("kugou v5 url unavailable, status=${resp.findInt("status")} error_code=${resp.findInt("error_code", "errcode")}")
         }
 
-        var ext = normalizeKugouExt(resp.findString("fileType", "extName", "extname"), downloadUrl)
-        if (ext.isEmpty()) ext = "flac"
+        val ext = normalizeKugouExt(resp.findString("fileType", "extName", "extname"), downloadUrl)
         val volumeExtra = kugouVolumeExtra(resp)
         if (volumeExtra.isNotEmpty()) {
             if (volumeCache.size > 300) volumeCache.clear()
@@ -1552,6 +1646,7 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
             artist = firstNonEmpty(resp.findString("authorName", "author_name", "singerName"), song.artist),
             album = song.album,
             albumId = albumID,
+            duration = song.duration,
             size = resp.findLong("fileSize", "filesize"),
             bitrate = normalizeKugouBitrate(resp.findInt("bitRate", "bitrate")),
             source = "kugou",
@@ -1571,7 +1666,8 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
         val hash = rawHash.trim().lowercase()
         if (!isValidHash(hash)) throw IllegalArgumentException("invalid kugou hash")
 
-        val cookieMap = parseKugouCookie(cookie)
+        val sessionCookie = withKugouVipSession(cookie)
+        val cookieMap = parseKugouCookie(sessionCookie)
         val token = cookieMap["token"].orEmpty().trim()
         val userID = cookieMap["userid"].orEmpty().trim()
         val mid = cookieMap["KUGOU_API_MID"].orEmpty().trim()
@@ -1621,7 +1717,7 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
                 put("open_time", "")
                 put("pid", "411")
                 put("pidversion", "3001")
-                put("priv_vip_type", "6")
+                put("priv_vip_type", vipType)
                 put("viptoken", vipToken)
             })
             put("userid", userID)
@@ -1644,7 +1740,7 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
             url,
             bodyData,
             headers = androidHeaders(dfid, mid, clienttime),
-            cookie = cookie,
+            cookie = sessionCookie,
             randomIp = true,
             userAgent = KUGOU_ANDROID_UA,
         ).body
@@ -1665,6 +1761,7 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
             artist = firstNonEmpty(resp.findString("authorName", "author_name", "singerName"), song.artist),
             album = song.album,
             albumId = song.albumId,
+            duration = song.duration,
             size = resp.findLong("fileSize", "filesize"),
             bitrate = normalizeKugouBitrate(resp.findInt("bitRate", "bitrate")),
             source = "kugou",
@@ -3420,28 +3517,6 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
         return name.trim()
     }
 
-    private fun collectCandidateHashes(song: Song): List<String> {
-        val hashes = mutableListOf(
-            song.extra["hash"].orEmpty(),
-            song.extra["sq_hash"].orEmpty(),
-            song.extra["hq_hash"].orEmpty(),
-            song.extra["res_hash"].orEmpty(),
-            song.extra["ogg_320_hash"].orEmpty(),
-            song.extra["file_hash"].orEmpty(),
-            song.extra["ogg_128_hash"].orEmpty(),
-            song.id,
-        )
-        val seen = HashSet<String>()
-        val result = mutableListOf<String>()
-        for (hash in hashes) {
-            val normalized = hash.trim().lowercase()
-            if (!isValidHash(normalized)) continue
-            if (!seen.add(normalized)) continue
-            result += normalized
-        }
-        return result
-    }
-
     private fun kugouHasAppCookie(cookie: Map<String, String>): Boolean =
         cookie["token"].orEmpty().trim().isNotEmpty() &&
             cookie["userid"].orEmpty().trim().isNotEmpty() &&
@@ -3575,12 +3650,6 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
             path.endsWith(".mp3") -> "mp3"
             else -> ""
         }
-    }
-
-    private fun looksLossless(ext: String, bitrate: Int, size: Long): Boolean {
-        val normalized = ext.trim().lowercase()
-        if (normalized == "flac" || normalized == "ape" || normalized == "wav") return true
-        return bitrate >= 700 || size >= 20L * 1024 * 1024
     }
 
     private fun pickKugouResponseUrl(resp: JsonObject): String {
@@ -3846,6 +3915,10 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
          */
         @Volatile private var fallbackLoginDevice: Map<String, String>? = null
 
+        /** get_union_vip 返回的权益按账号缓存，后续 v6/priv_url 直接复用，不必每个 hash 重取。 */
+        private val vipSessionCache = ConcurrentHashMap<String, KugouVipSessionEntry>()
+        private const val KUGOU_VIP_SESSION_TTL_MS = 10 * 60 * 1000L
+
         fun configureLoginDevice(seed: String) {
             val next = seed.trim()
             if (next == loginDeviceSeed) return
@@ -3980,6 +4053,126 @@ internal val KUGOU_QUALITY_PROBE_SONG: Song = Song(
 
 private const val KUGOU_QUALITY_PROBE_KEYWORD = "痛仰乐队"
 
+internal data class KugouVipSession(val vipType: String = "", val vipToken: String = "")
+
+private data class KugouVipSessionEntry(val session: KugouVipSession, val fetchedAt: Long)
+
+internal fun kugouVipSessionKey(cookie: String): String {
+    val jar = parseKugouCookie(cookie)
+    val token = jar["token"].orEmpty().trim()
+    val userid = jar["userid"].orEmpty().trim()
+    val mid = jar["KUGOU_API_MID"].orEmpty().trim().ifBlank {
+        jar["kg_mid"].orEmpty().trim()
+    }.ifBlank {
+        jar["mid"].orEmpty().trim()
+    }
+    if (token.isEmpty() || userid.isEmpty() || userid == "0" || mid.isEmpty()) return ""
+    return "$userid|$mid|$token"
+}
+
+internal fun kugouCookieHasVipSession(cookie: String): Boolean {
+    val jar = parseKugouCookie(cookie)
+    val vipToken = jar["vip_token"].orEmpty().trim().ifBlank { jar["viptoken"].orEmpty().trim() }
+    if (vipToken.isEmpty()) return false
+    val vipType = jar["vip_type"].orEmpty().trim().ifBlank { jar["vipType"].orEmpty().trim() }
+    if (vipType.isEmpty()) return true
+    val type = vipType.toIntOrNull() ?: return true
+    return type > 0
+}
+
+internal fun mergeKugouVipCookie(cookie: String, session: KugouVipSession): String {
+    val jar = parseKugouCookie(cookie).toMutableMap()
+    if (session.vipType.isNotBlank()) jar["vip_type"] = session.vipType.trim()
+    if (session.vipToken.isNotBlank()) jar["vip_token"] = session.vipToken.trim()
+    return jar.entries
+        .filter { it.key.trim().isNotEmpty() }
+        .sortedBy { it.key }
+        .joinToString("; ") { "${it.key}=${it.value}" }
+}
+
+/**
+ * Auto 候选 hash 按接口语义从高到低排；当前 hash 没有显式档位时按搜索结果自身的码率排。
+ * 先去重再排序，避免同一个 hash 因出现在多个字段里而被重复请求。
+ */
+internal fun kugouCandidateHashes(song: Song): List<String> {
+    val inferredRank = KUGOU_QUALITY_LADDER.indexOf(kugouSongQuality(song)).takeIf { it >= 0 } ?: 3
+    val ranked = linkedMapOf<String, Int>()
+    fun add(key: String, rank: Int) {
+        val hash = song.extra[key].orEmpty().trim().lowercase(Locale.ROOT)
+        if (!kugouValidHash(hash)) return
+        val previous = ranked[hash]
+        if (previous == null || rank < previous) ranked[hash] = rank
+    }
+    add("res_hash", 0)
+    add("sq_hash", 1)
+    add("ogg_320_hash", 2)
+    add("hq_hash", 2)
+    add("hash", inferredRank)
+    add("file_hash", 4)
+    add("ogg_128_hash", 5)
+    val id = song.id.trim().lowercase(Locale.ROOT)
+    if (kugouValidHash(id)) {
+        val previous = ranked[id]
+        if (previous == null || inferredRank < previous) ranked[id] = inferredRank
+    }
+    return ranked.entries.sortedBy { it.value }.map { it.key }
+}
+
+internal fun kugouQualityForHash(song: Song, rawHash: String): AudioQuality? {
+    val hash = rawHash.trim().lowercase(Locale.ROOT)
+    val matches = buildList {
+        if (hash == song.extra["res_hash"].orEmpty().trim().lowercase(Locale.ROOT)) add(AudioQuality.HiRes)
+        if (hash == song.extra["sq_hash"].orEmpty().trim().lowercase(Locale.ROOT)) add(AudioQuality.Lossless)
+        if (hash == song.extra["ogg_320_hash"].orEmpty().trim().lowercase(Locale.ROOT) ||
+            hash == song.extra["hq_hash"].orEmpty().trim().lowercase(Locale.ROOT)
+        ) add(AudioQuality.High)
+        if (hash == song.extra["file_hash"].orEmpty().trim().lowercase(Locale.ROOT)) add(AudioQuality.Standard)
+        if (hash == song.extra["ogg_128_hash"].orEmpty().trim().lowercase(Locale.ROOT)) add(AudioQuality.Standard)
+        if (hash == song.extra["hash"].orEmpty().trim().lowercase(Locale.ROOT) ||
+            hash == song.id.trim().lowercase(Locale.ROOT)
+        ) {
+            if (song.bitrate > 0 || song.ext.isNotBlank() || song.size > 0) add(kugouSongQuality(song))
+        }
+    }
+    return matches.minByOrNull { KUGOU_QUALITY_LADDER.indexOf(it).takeIf { index -> index >= 0 } ?: Int.MAX_VALUE }
+}
+
+internal fun kugouV5Quality(quality: AudioQuality): String = when (quality) {
+    AudioQuality.HiRes -> "high"
+    AudioQuality.Lossless -> "flac"
+    AudioQuality.High -> "320"
+    AudioQuality.Higher -> "192"
+    AudioQuality.Standard -> "128"
+    AudioQuality.Low -> "64"
+    else -> "flac"
+}
+
+internal fun kugouBestStream(songs: List<Song>): Song? =
+    songs.filter { it.url.isNotBlank() }.maxWithOrNull(
+        compareBy<Song> { -kugouStreamRank(it) }
+            .thenBy { kugouInferBitrate(it.bitrate, it.size, it.duration) }
+            .thenBy { it.size },
+    )
+
+private fun kugouStreamRank(song: Song): Int =
+    KUGOU_QUALITY_LADDER.indexOf(kugouSongQuality(song)).takeIf { it >= 0 }
+        ?: KUGOU_QUALITY_LADDER.options.size
+
+internal fun kugouPlayableStream(
+    info: Song,
+    original: Song,
+    volumeExtra: Map<String, String> = emptyMap(),
+): PlayableStream {
+    val resolved = if (info.duration > 0) info else info.copy(duration = original.duration)
+    return PlayableStream(
+        url = resolved.url,
+        ext = resolved.ext.ifBlank { extensionFromUrl(resolved.url) },
+        bitrate = kugouInferBitrate(resolved.bitrate, resolved.size, resolved.duration),
+        level = kugouSongQuality(resolved).id,
+        extra = resolved.extra + volumeExtra,
+    )
+}
+
 /**
  * 档位 → 候选 hash。同一首歌不同档对应不同 hash：低档优先 ogg_128，320k 用 ogg_320/hq，
  * 无损用 sq，Hi-Res 用 res。返回空表表示这首歌没有这一档。
@@ -4014,7 +4207,7 @@ internal fun kugouSongQuality(song: Song): AudioQuality {
     val bitrate = kugouInferBitrate(song.bitrate, song.size, song.duration)
     return when {
         ext == "flac" && bitrate >= 1000 -> AudioQuality.HiRes
-        kugouLooksLossless(ext, bitrate, song.size) -> AudioQuality.Lossless
+        kugouLooksLossless(ext, bitrate) -> AudioQuality.Lossless
         bitrate >= 280 -> AudioQuality.High
         bitrate >= 180 -> AudioQuality.Higher
         bitrate >= 96 -> AudioQuality.Standard
@@ -4030,9 +4223,9 @@ private fun kugouInferBitrate(bitrate: Int, size: Long, duration: Int): Int {
     return (size * 8 / seconds / 1000).toInt()
 }
 
-private fun kugouLooksLossless(ext: String, bitrate: Int, size: Long): Boolean {
+private fun kugouLooksLossless(ext: String, bitrate: Int): Boolean {
     if (ext == "flac" || ext == "ape" || ext == "wav") return true
-    return bitrate >= 700 || size >= 20L * 1024 * 1024
+    return bitrate >= 700
 }
 
 private fun kugouValidHash(hash: String): Boolean =

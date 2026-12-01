@@ -260,6 +260,86 @@ class SourceResolverTest {
     // ---------- 音质偏好：锁了档位拿不到时不能整首播不出来 ----------
 
     @Test
+    fun autoModeCompetesOnResolvedBitrateInsteadOfStaleMetadata() = runBlocking {
+        val repository = FakeRepository(
+            emptyMap(),
+            onQuality = { source, _ ->
+                when (source.source) {
+                    "netease" -> PlayableStream(url = "https://example.com/n-320.mp3", bitrate = 320, level = "high")
+                    else -> PlayableStream(url = "https://example.com/k-128.mp3", bitrate = 128, level = "standard")
+                }
+            },
+        )
+        val resolver = SourceResolver(repository, { emptyMap() }, { AggregationSettings() }, { File(".") })
+        val netease = neteaseSource().copy(song = song("n1", "netease", bitrate = 128))
+        val kugou = TrackSource("kugou", "酷狗音乐", song("k1", "kugou", bitrate = 320))
+        val ready = resolver.resolve(
+            track(listOf(kugou, netease)),
+            policy = SourcePolicy(mode = PlaybackMode.Auto, priority = listOf("kugou", "netease")),
+        ) as Resolution.Ready
+        assertEquals("netease", ready.source.providerId)
+        assertEquals(320, ready.source.song.bitrate)
+    }
+
+    @Test
+    fun fallenBackQualityIsCachedAsAuto() = runBlocking {
+        var preference = AudioQuality.Lossless
+        val requested = mutableListOf<AudioQuality>()
+        val resolver = SourceResolver(
+            repository = FakeRepository(
+                emptyMap(),
+                onQuality = { _, quality ->
+                    requested += quality
+                    if (quality == AudioQuality.Lossless) {
+                        PlayableStream(url = "")
+                    } else {
+                        PlayableStream(url = "https://example.com/auto-320.mp3", bitrate = 320, level = "high")
+                    }
+                },
+            ),
+            cookies = { emptyMap() },
+            settings = { AggregationSettings() },
+            workDir = { File(".") },
+            quality = { preference },
+        )
+        val target = track(listOf(neteaseSource()))
+        val policy = SourcePolicy(priority = listOf("netease"))
+        resolver.resolve(target, policy = policy)
+        assertEquals(listOf(AudioQuality.Lossless, AudioQuality.Auto), requested)
+
+        // 回退到 Auto 拿到的地址必须记成 Auto；否则用户切回自动档还会白白再取一次。
+        preference = AudioQuality.Auto
+        resolver.resolve(target, policy = policy)
+        assertEquals(2, requested.size)
+    }
+
+    @Test
+    fun silentlyDowngradedQualityIsNotCachedAsRequestedTier() = runBlocking {
+        var preference = AudioQuality.Lossless
+        var calls = 0
+        val resolver = SourceResolver(
+            repository = FakeRepository(
+                emptyMap(),
+                onQuality = { _, _ ->
+                    calls++
+                    PlayableStream(url = "https://example.com/high-320.mp3", bitrate = 320, level = "high")
+                },
+            ),
+            cookies = { emptyMap() },
+            settings = { AggregationSettings() },
+            workDir = { File(".") },
+            quality = { preference },
+        )
+        val target = track(listOf(neteaseSource()))
+        val policy = SourcePolicy(priority = listOf("netease"))
+        resolver.resolve(target, policy = policy)
+        // 平台没报错但实际只给了 High：缓存键必须是 High，不能冒充无损。
+        preference = AudioQuality.High
+        resolver.resolve(target, policy = policy)
+        assertEquals(1, calls)
+    }
+
+    @Test
     fun pinnedQualityFallsBackToAutoSoTheSongStillPlays() = runBlocking {
         var autoRetried = false
         val resolver = previewResolver(

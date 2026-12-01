@@ -119,36 +119,39 @@ class KuwoProvider : BaseNativeProvider(KUWO_INFO) {
         return fetchFullSongInfo(cookie, match.groupValues[1])
     }
 
-    override suspend fun downloadUrl(cookie: String, song: Song, quality: AudioQuality): String {
+    override suspend fun downloadUrl(cookie: String, song: Song, quality: AudioQuality): String =
+        resolveKuwoStream(cookie, song, quality).url
+
+    private suspend fun resolveKuwoStream(cookie: String, song: Song, quality: AudioQuality): KuwoAudioInfo {
         if (song.source != "kuwo") throw IllegalArgumentException("source mismatch")
         val rid = song.extra["rid"]?.takeIf { it.isNotEmpty() } ?: song.id
-        if (quality != AudioQuality.Auto) return downloadAtQuality(cookie, rid, quality)
-        if (song.url.isNotEmpty()) return song.url
-        return fetchAudioUrl(cookie, rid)
+        return if (quality != AudioQuality.Auto) {
+            downloadAtQuality(cookie, rid, quality)
+        } else {
+            fetchBestKuwoAudioInfo(cookie, rid)
+                ?: throw IllegalStateException("kuwo auto stream unavailable")
+        }
     }
 
     override suspend fun playableStream(cookie: String, song: Song, workDir: File, quality: AudioQuality): PlayableStream {
-        // 指定档位时不能用 song.url：解析歌曲时抓到的那条可能是自动选档的最高档
-        val url = if (quality != AudioQuality.Auto) {
-            downloadUrl(cookie, song, quality)
-        } else {
-            song.url.ifBlank { downloadUrl(cookie, song, AudioQuality.Auto) }
-        }
-        return PlayableStream(url = url, ext = extensionFromUrl(url).ifBlank { song.ext }, bitrate = song.bitrate)
+        // 指定档位时不能用 song.url：解析歌曲时抓到的那条可能是自动选档的最高档。
+        // Auto 也重新校验一次，避免把高档请求换回来的 128k 地址直接交给播放器。
+        val info = resolveKuwoStream(cookie, song, quality)
+        return kuwoPlayableStream(info)
     }
 
     /** 按档位取流：接口回的码率/格式低于请求档位就报错，不返回降档地址。 */
-    private suspend fun downloadAtQuality(cookie: String, rid: String, quality: AudioQuality): String {
+    private suspend fun downloadAtQuality(cookie: String, rid: String, quality: AudioQuality): KuwoAudioInfo {
         val candidate = KUWO_QUALITY_CANDIDATES.firstOrNull { it.option.value == quality }
             ?: throw IllegalStateException("unsupported kuwo audio quality: ${quality.id}")
         if (rid.trim().isEmpty()) throw IllegalStateException("kuwo rid is empty")
         val info = fetchKuwoAudioInfo(cookie, rid, candidate.br)
             ?: throw IllegalStateException("kuwo audio quality ${quality.id} unavailable")
-        val actual = kuwoAudioQuality(info.bitrate, info.format)
-        if (actual != quality) {
+        if (!kuwoAudioMeetsQuality(info.bitrate, info.format, quality)) {
+            val actual = kuwoAudioQuality(info.bitrate, info.format)
             throw IllegalStateException("kuwo returned ${actual.id} instead of ${quality.id}")
         }
-        return info.url
+        return info
     }
 
     /**
@@ -1151,13 +1154,16 @@ class KuwoProvider : BaseNativeProvider(KUWO_INFO) {
         }
         if (name.isEmpty()) name = "Kuwo_Song_$rid"
 
-        val audioUrl = fetchAudioUrl(cookie, rid)
+        val audio = fetchBestKuwoAudioInfo(cookie, rid)
+            ?: throw IllegalStateException("download url not found (copyright restricted)")
         return Song(
             id = rid,
             name = name,
             artist = artist,
             cover = cover,
-            url = audioUrl,
+            url = audio.url,
+            ext = audio.format.ifBlank { extensionFromUrl(audio.url) },
+            bitrate = kuwoNormalizeBitrate(audio.bitrate),
             source = "kuwo",
             link = "http://www.kuwo.cn/play_detail/$rid",
             extra = mapOf("rid" to rid),
@@ -1185,28 +1191,27 @@ class KuwoProvider : BaseNativeProvider(KUWO_INFO) {
         return KuwoAudioInfo(data.url, data.bitrate, data.format)
     }
 
-    private suspend fun fetchAudioUrl(cookie: String, rid: String): String {
-        val randomId = "C_APK_guanwang_${System.currentTimeMillis() * 1_000_000L + Random.nextLong(1_000_000L)}"
-        // 从最高档往下试；反过来会永远命中 128k，登录也拿不到无损
-        for (br in listOf("2000kflac", "flac", "320kmp3", "128kmp3")) {
-            val url = "$MOBI_API?" + query(
-                "f" to "web",
-                "source" to "kwplayercar_ar_6.0.0.9_B_jiakong_vh.apk",
-                "from" to "PC",
-                "type" to "convert_url_with_sign",
-                "br" to br,
-                "rid" to rid,
-                "user" to randomId,
-            )
-            val body = runCatching {
-                NativeHttp.get(url, cookie = cookie, randomIp = true, userAgent = KUWO_USER_AGENT)
-            }.getOrNull() ?: continue
-            val dataUrl = runCatching {
-                json.decodeFromString<KuwoMobiResponse>(body).data?.url.orEmpty()
-            }.getOrDefault("")
-            if (dataUrl.isNotEmpty()) return dataUrl
+    /**
+     * Auto 从高档往低档试，但每一档都必须用返回的 bitrate/format 复核。
+     * 高档接口回 128k 时不能因为 URL 非空就停，要继续请求下一档。
+     */
+    private suspend fun fetchBestKuwoAudioInfo(cookie: String, rid: String): KuwoAudioInfo? {
+        var best: KuwoAudioInfo? = null
+        for (candidate in KUWO_QUALITY_CANDIDATES) {
+            val info = fetchKuwoAudioInfo(cookie, rid, candidate.br) ?: continue
+            if (kuwoAudioMeetsQuality(info.bitrate, info.format, candidate.option.value)) {
+                val currentBest = best
+                return if (currentBest != null && kuwoAudioInfoBetter(currentBest, info)) currentBest else info
+            }
+            val currentBest = best
+            if (currentBest == null || kuwoAudioInfoBetter(info, currentBest)) best = info
         }
+        best?.takeIf { kuwoAudioMeetsQuality(it.bitrate, it.format, AudioQuality.Standard) }?.let { return it }
+        return fetchKuwoFallbackAudioInfo(cookie, rid)
+            ?.takeIf { kuwoAudioMeetsQuality(it.bitrate, it.format, AudioQuality.Standard) }
+    }
 
+    private suspend fun fetchKuwoFallbackAudioInfo(cookie: String, rid: String): KuwoAudioInfo? {
         var secretCookie = cookie
         if (!secretCookie.contains("kw_token")) secretCookie += "; kw_token=secret_token"
         val fallbackUrl = "$PLAY_URL_FALLBACK_API?mid=$rid&type=music&httpsStatus=1"
@@ -1218,14 +1223,13 @@ class KuwoProvider : BaseNativeProvider(KUWO_INFO) {
                 randomIp = true,
                 userAgent = KUWO_USER_AGENT,
             )
-        }.getOrNull()
-        if (fallbackBody != null) {
-            val url = runCatching {
-                json.decodeFromString<KuwoPlayUrlResponse>(fallbackBody).data?.url.orEmpty()
-            }.getOrNull()
-            if (url != null && url.isNotEmpty()) return url
-        }
-        throw IllegalStateException("download url not found (copyright restricted)")
+        }.getOrNull() ?: return null
+        val data = runCatching {
+            json.decodeFromString<KuwoPlayUrlResponse>(fallbackBody).data
+        }.getOrNull() ?: return null
+        if (data.url.isBlank()) return null
+        val format = data.format.ifBlank { extensionFromUrl(data.url) }
+        return KuwoAudioInfo(data.url, kuwoNormalizeBitrate(data.bitrate), format)
     }
 
     private suspend fun fetchNewLyrics(cookie: String, rid: String): String {
@@ -1911,31 +1915,21 @@ class KuwoProvider : BaseNativeProvider(KUWO_INFO) {
         return raw
     }
 
-    private fun parseSizeFromMInfo(minfo: String): Long {
-        if (minfo.isEmpty()) return 0
-        val formats = parseKuwoFormats(minfo)
-        formats.firstOrNull { it.format == "mp3" && it.bitrate == "128" }?.let { return it.size }
-        formats.firstOrNull { it.format == "mp3" && it.bitrate == "320" }?.let { return it.size }
-        formats.firstOrNull { it.format == "flac" }?.let { return it.size }
-        formats.firstOrNull { it.format == "flac" && it.bitrate == "2000" }?.let { return it.size }
-        return formats.maxOfOrNull { it.size } ?: 0L
-    }
+    private fun parseSizeFromMInfo(minfo: String): Long =
+        bestKuwoMInfoFormat(minfo)?.size ?: 0L
 
-    private fun parseBitrateFromMInfo(minfo: String): Int {
-        if (minfo.isEmpty()) return 128
-        val formats = parseKuwoFormats(minfo)
-        formats.firstOrNull { it.format == "mp3" && it.bitrate == "128" }?.let { return 128 }
-        formats.firstOrNull { it.format == "mp3" && it.bitrate == "320" }?.let { return 320 }
-        formats.firstOrNull { it.format == "flac" && it.bitrate == "2000" }?.let {
-            return it.bitrate.toIntOrNull()?.takeIf { value -> value > 0 } ?: 2000
-        }
-        formats.firstOrNull { it.format == "flac" }?.let {
-            return it.bitrate.toIntOrNull()?.takeIf { value -> value > 0 } ?: 800
-        }
-        return 128
-    }
+    private fun parseBitrateFromMInfo(minfo: String): Int =
+        bestKuwoMInfoFormat(minfo)?.bitrate?.toIntOrNull()?.let(::kuwoNormalizeBitrate) ?: 0
 
-    private fun parseKuwoFormats(minfo: String): List<KuwoFormatInfo> {
+    internal fun bestKuwoMInfoFormat(minfo: String): KuwoFormatInfo? =
+        parseKuwoFormats(minfo).maxWithOrNull(
+            compareBy<KuwoFormatInfo> { info ->
+                val quality = kuwoAudioQuality(info.bitrate.toIntOrNull() ?: 0, info.format)
+                -(KUWO_QUALITY_LADDER.indexOf(quality).takeIf { it >= 0 } ?: Int.MAX_VALUE)
+            }.thenBy { it.bitrate.toIntOrNull() ?: 0 }.thenBy { it.size },
+        )
+
+    internal fun parseKuwoFormats(minfo: String): List<KuwoFormatInfo> {
         val formats = mutableListOf<KuwoFormatInfo>()
         for (part in minfo.split(";")) {
             val values = mutableMapOf<String, String>()
@@ -2120,9 +2114,9 @@ class KuwoProvider : BaseNativeProvider(KUWO_INFO) {
         }
     }
 
-    private data class KuwoFormatInfo(val format: String, val bitrate: String, val size: Long)
+    internal data class KuwoFormatInfo(val format: String, val bitrate: String, val size: Long)
 
-    private data class KuwoAudioInfo(val url: String, val bitrate: Int, val format: String)
+    internal data class KuwoAudioInfo(val url: String, val bitrate: Int, val format: String)
 
     private data class KuwoBangMenuItem(
         val id: String,
@@ -2221,7 +2215,7 @@ private const val KUWO_QUALITY_PROBE_RID = "624683929"
 /** 取回来的流实际是哪一档；接口不给码率时按格式判断，和 Go 侧 kuwoAudioQuality 一致。 */
 internal fun kuwoAudioQuality(bitrate: Int, format: String): AudioQuality {
     val normalizedFormat = format.trim().lowercase(Locale.ROOT)
-    val kbps = if (bitrate > 100_000) bitrate / 1000 else bitrate
+    val kbps = kuwoNormalizeBitrate(bitrate)
     return when {
         normalizedFormat.contains("flac") && kbps >= 1000 -> AudioQuality.HiRes
         normalizedFormat.contains("flac") -> AudioQuality.Lossless
@@ -2231,6 +2225,32 @@ internal fun kuwoAudioQuality(bitrate: Int, format: String): AudioQuality {
         else -> AudioQuality.Low
     }
 }
+
+internal fun kuwoNormalizeBitrate(bitrate: Int): Int = if (bitrate > 100_000) bitrate / 1000 else bitrate
+
+internal fun kuwoPlayableStream(info: KuwoProvider.KuwoAudioInfo): PlayableStream = PlayableStream(
+    url = info.url,
+    ext = info.format.ifBlank { extensionFromUrl(info.url) },
+    bitrate = kuwoNormalizeBitrate(info.bitrate),
+    level = kuwoAudioQuality(info.bitrate, info.format).id,
+)
+
+internal fun kuwoAudioMeetsQuality(bitrate: Int, format: String, requested: AudioQuality): Boolean =
+    KUWO_QUALITY_LADDER.atLeast(kuwoAudioQuality(bitrate, format), requested)
+
+internal fun kuwoAudioInfoBetter(candidate: KuwoProvider.KuwoAudioInfo, current: KuwoProvider.KuwoAudioInfo): Boolean {
+    val candidateRank = kuwoAudioRank(candidate.bitrate, candidate.format)
+    val currentRank = kuwoAudioRank(current.bitrate, current.format)
+    if (candidateRank != currentRank) return candidateRank < currentRank
+    val candidateBitrate = kuwoNormalizeBitrate(candidate.bitrate)
+    val currentBitrate = kuwoNormalizeBitrate(current.bitrate)
+    if (candidateBitrate != currentBitrate) return candidateBitrate > currentBitrate
+    return candidate.format.length > current.format.length
+}
+
+private fun kuwoAudioRank(bitrate: Int, format: String): Int =
+    KUWO_QUALITY_LADDER.indexOf(kuwoAudioQuality(bitrate, format)).takeIf { it >= 0 }
+        ?: KUWO_QUALITY_LADDER.options.size
 
 @Serializable
 private data class KuwoSearchResponse(val abslist: List<KuwoSearchItem>? = null)
@@ -2490,7 +2510,11 @@ private data class KuwoMobiData(
 private data class KuwoPlayUrlResponse(val data: KuwoPlayUrlData? = null)
 
 @Serializable
-private data class KuwoPlayUrlData(val url: String = "")
+private data class KuwoPlayUrlData(
+    val url: String = "",
+    val bitrate: Int = 0,
+    val format: String = "",
+)
 
 @Serializable
 private data class KuwoLyricResponse(val data: KuwoLyricData? = null)

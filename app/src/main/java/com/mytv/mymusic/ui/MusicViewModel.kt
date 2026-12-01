@@ -7200,6 +7200,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             accountProfileCache = accountProfileCache - providerId
             app.accountProfiles.remove(providerId)
         } else {
+            _loginExpired.update { it - providerId }
             refreshAccountProfile(providerId, cookie, force = true)
         }
         message("Cookie 已保存")
@@ -7286,7 +7287,17 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     fun resetSodaLoginDevice() = viewModelScope.launch {
         val (deviceId, installId) = app.settings.resetSodaLoginDevice()
         SodaProvider.configureLoginDevice(deviceId, installId)
-        message("已重置汽水登录设备，下次扫码用新设备身份")
+        // 新身份拿不到旧会话：清掉 Cookie、过期标记和账号资料，避免继续用半套凭据取流。
+        resolver.clearCache()
+        searchEngine.clearCache()
+        app.settings.cookie(SodaProvider.SODA_PROVIDER_ID, "")
+        app.sync.onLocalChange()
+        accountInfoJobs.remove(SodaProvider.SODA_PROVIDER_ID)?.cancel()
+        _accountProfiles.update { it - SodaProvider.SODA_PROVIDER_ID }
+        _loginExpired.update { it - SodaProvider.SODA_PROVIDER_ID }
+        accountProfileCache = accountProfileCache - SodaProvider.SODA_PROVIDER_ID
+        app.accountProfiles.remove(SodaProvider.SODA_PROVIDER_ID)
+        message("已重置汽水登录设备，请重新扫码登录")
     }
 
     /**
@@ -7344,6 +7355,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         app.sync.onLocalChange()
         accountInfoJobs.remove(providerId)?.cancel()
         _accountProfiles.update { it - providerId }
+        _loginExpired.update { it - providerId }
         accountProfileCache = accountProfileCache - providerId
         app.accountProfiles.remove(providerId)
         message("已退出平台账号")
@@ -7387,6 +7399,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                         val previousCookie = settingsState.value.cookies[providerId].orEmpty()
                         app.settings.cookie(providerId, result.cookie)
                         app.sync.onLocalChange()
+                        _loginExpired.update { it - providerId }
+                        accountInfoJobs.remove(providerId)?.cancel()
+                        refreshAccountProfile(providerId, result.cookie, force = true)
                         base.value = base.value.copy(login = null, loginStatus = "", loginProviderId = "")
                         message("登录成功")
                         maybePromptPlatformImport(providerId, previousCookie, result.cookie)
@@ -8136,7 +8151,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
          * 见 [preferredSong]——不清掉 url，onMediaItemTransition 会把它当成已有地址直接放。
          * 云听的直播/回听地址带签发时刻的令牌，队列里放久了会失效，同样要现取现放。
          */
-        val NEEDS_RESOLVE_ON_SWITCH = setOf("soda", "apple", YUNTING_SOURCE)
+        val NEEDS_RESOLVE_ON_SWITCH = setOf("soda", "apple", "kugou", "kuwo", YUNTING_SOURCE)
 
         /** 听歌模式队列剩这么多首时开始续取，避免放到最后一首才去请求。 */
         const val FEED_EXTEND_THRESHOLD = 3
