@@ -450,9 +450,9 @@ private fun SubsonicServerForm(
                     app.subsonic.security.trust(account, observed)
                     certificate = null
                     scope.launch { test() }
-                }) { Text("信任并继续") }
+                }, modifier = Modifier.tvFocusRing(CircleShape)) { Text("信任并继续") }
             },
-            dismissButton = { TextButton(onClick = { certificate = null }) { Text("取消") } },
+            dismissButton = { TextButton(onClick = { certificate = null }, modifier = Modifier.tvFocusRing(CircleShape)) { Text("取消") } },
         )
     }
 }

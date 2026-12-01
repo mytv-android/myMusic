@@ -356,7 +356,7 @@ private fun GithubMirrorDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("关闭") }
+            TextButton(onClick = onDismiss, modifier = Modifier.tvFocusRing(CircleShape)) { Text("关闭") }
         },
     )
 }

@@ -264,9 +264,9 @@ internal fun LxSourcesSettingsScreen(
                     model.delete(record)
                     selectedId = null
                     deleteFor = null
-                }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+                }, modifier = Modifier.tvFocusRing(CircleShape)) { Text("删除", color = MaterialTheme.colorScheme.error) }
             },
-            dismissButton = { TextButton(onClick = { deleteFor = null }) { Text("取消") } },
+            dismissButton = { TextButton(onClick = { deleteFor = null }, modifier = Modifier.tvFocusRing(CircleShape)) { Text("取消") } },
         )
     }
     filePickerError?.let { message ->
@@ -274,7 +274,7 @@ internal fun LxSourcesSettingsScreen(
             onDismissRequest = { filePickerError = null },
             title = { Text("无法打开文件选择器") },
             text = { Text(message) },
-            confirmButton = { TextButton(onClick = { filePickerError = null }) { Text("知道了") } },
+            confirmButton = { TextButton(onClick = { filePickerError = null }, modifier = Modifier.tvFocusRing(CircleShape)) { Text("知道了") } },
         )
     }
     notice?.let { update ->
@@ -287,13 +287,13 @@ internal fun LxSourcesSettingsScreen(
                     TextButton(onClick = {
                         openUri(update.updateUrl)
                         model.dismissNotice()
-                    }) { Text("查看更新") }
+                    }, modifier = Modifier.tvFocusRing(CircleShape)) { Text("查看更新") }
                 } else {
-                    TextButton(onClick = model::dismissNotice) { Text("知道了") }
+                    TextButton(onClick = model::dismissNotice, modifier = Modifier.tvFocusRing(CircleShape)) { Text("知道了") }
                 }
             },
             dismissButton = if (update.updateUrl.isNotBlank()) {
-                { TextButton(onClick = model::dismissNotice) { Text("关闭") } }
+                { TextButton(onClick = model::dismissNotice, modifier = Modifier.tvFocusRing(CircleShape)) { Text("关闭") } }
             } else null,
         )
     }

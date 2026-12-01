@@ -1113,10 +1113,10 @@ private fun SourceRow(
                 )
             }
         } else {
-            IconButton(onClick = { onMove(-1) }, enabled = index > 0) {
+            IconButton(onClick = { onMove(-1) }, enabled = index > 0, modifier = Modifier.tvFocusRing(CircleShape)) {
                 Icon(Icons.Filled.KeyboardArrowUp, "上移$name")
             }
-            IconButton(onClick = { onMove(1) }, enabled = index < count - 1) {
+            IconButton(onClick = { onMove(1) }, enabled = index < count - 1, modifier = Modifier.tvFocusRing(CircleShape)) {
                 Icon(Icons.Filled.KeyboardArrowDown, "下移$name")
             }
         }
@@ -1381,10 +1381,10 @@ internal fun AccountsSettingsScreen(
                 TextButton(onClick = {
                     actions.resetSodaLoginDevice()
                     resetDeviceOpen = false
-                }) { Text("重置") }
+                }, modifier = Modifier.tvFocusRing(CircleShape)) { Text("重置") }
             },
             dismissButton = {
-                TextButton(onClick = { resetDeviceOpen = false }) { Text("取消") }
+                TextButton(onClick = { resetDeviceOpen = false }, modifier = Modifier.tvFocusRing(CircleShape)) { Text("取消") }
             },
         )
     }
@@ -1510,6 +1510,7 @@ private fun AccountRow(
                                     menuOpen = false
                                     onImport()
                                 },
+                                modifier = Modifier.tvFocusRing(RoundedCornerShape(4.dp)),
                             )
                             DropdownMenuItem(
                                 text = { Text("下次登录再问一次") },
@@ -1517,6 +1518,7 @@ private fun AccountRow(
                                     menuOpen = false
                                     onResetPrompt()
                                 },
+                                modifier = Modifier.tvFocusRing(RoundedCornerShape(4.dp)),
                             )
                         }
                     }
@@ -1529,7 +1531,7 @@ private fun AccountRow(
                     Spacer(Modifier.width(6.dp))
                     Text("登录", Modifier.semantics { contentDescription = "扫码登录${provider.name}" })
                 }
-                provider.loginRequired && !tv -> FilledTonalButton(onClick = onCookie) { Text("Cookie", Modifier.semantics { contentDescription = "用 Cookie 登录${provider.name}" }) }
+                provider.loginRequired && !tv -> FilledTonalButton(onClick = onCookie, modifier = Modifier.tvFocusRing(CircleShape)) { Text("Cookie", Modifier.semantics { contentDescription = "用 Cookie 登录${provider.name}" }) }
             }
         },
     )
@@ -1773,8 +1775,8 @@ private fun CookieDialog(provider: ProviderInfo, initial: String, onSave: (Strin
                 )
             }
         },
-        confirmButton = { TextButton(onClick = { onSave(value) }) { Text("保存") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+        confirmButton = { TextButton(onClick = { onSave(value) }, modifier = Modifier.tvFocusRing(CircleShape)) { Text("保存") } },
+        dismissButton = { TextButton(onClick = onDismiss, modifier = Modifier.tvFocusRing(CircleShape)) { Text("取消") } },
     )
 }
 
@@ -1842,10 +1844,11 @@ private fun PasswordLoginDialog(
             TextButton(
                 onClick = { onSubmit(username, password) },
                 enabled = username.isNotBlank() && password.isNotBlank() && !busy,
+                modifier = Modifier.tvFocusRing(CircleShape),
             ) { Text(if (busy) "登录中…" else "登录") }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss, enabled = !busy) { Text("取消") }
+            TextButton(onClick = onDismiss, enabled = !busy, modifier = Modifier.tvFocusRing(CircleShape)) { Text("取消") }
         },
     )
 }
@@ -1968,9 +1971,10 @@ private fun SodaSignerDialog(
                 onClick = {
                     onSave(if (custom) url else "", if (custom) token else "", enabled)
                 },
+                modifier = Modifier.tvFocusRing(CircleShape),
             ) { Text("保存") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+        dismissButton = { TextButton(onClick = onDismiss, modifier = Modifier.tvFocusRing(CircleShape)) { Text("取消") } },
     )
 }
 

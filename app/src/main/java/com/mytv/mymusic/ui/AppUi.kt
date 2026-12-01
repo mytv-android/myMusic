@@ -691,9 +691,10 @@ fun InputDialog(
             TextButton(
                 onClick = { onConfirm(value); onDismiss() },
                 enabled = value.isNotBlank(),
+                modifier = Modifier.tvFocusRing(CircleShape),
             ) { Text(confirmLabel) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+        dismissButton = { TextButton(onClick = onDismiss, modifier = Modifier.tvFocusRing(CircleShape)) { Text("取消") } },
     )
 }
 
@@ -714,11 +715,11 @@ fun ConfirmDialog(
         },
         text = { Text(message, style = MaterialTheme.typography.bodyMedium) },
         confirmButton = {
-            TextButton(onClick = { onConfirm(); onDismiss() }) {
+            TextButton(onClick = { onConfirm(); onDismiss() }, modifier = Modifier.tvFocusRing(CircleShape)) {
                 Text(confirmLabel, color = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+        dismissButton = { TextButton(onClick = onDismiss, modifier = Modifier.tvFocusRing(CircleShape)) { Text("取消") } },
     )
 }
 
@@ -859,7 +860,7 @@ fun TrackActionsSheet(
                         )
                     }
                 }
-                TextButton(onClick = { showPlaylists = false }, modifier = Modifier.padding(top = 8.dp)) { Text("返回") }
+                TextButton(onClick = { showPlaylists = false }, modifier = Modifier.padding(top = 8.dp).tvFocusRing(CircleShape)) { Text("返回") }
             }
         }
     }
@@ -1123,7 +1124,7 @@ fun PlaylistPickerSheet(
                         ) { Text("创建并加入") }
                     },
                 )
-                TextButton(onClick = { creating = false }, modifier = Modifier.padding(top = 8.dp)) { Text("返回") }
+                TextButton(onClick = { creating = false }, modifier = Modifier.padding(top = 8.dp).tvFocusRing(CircleShape)) { Text("返回") }
             } else {
                 if (tabs != null) {
                     // 分组 tab：默认选中项由调用方按当前音源算好，这里只负责显示和切换

@@ -329,7 +329,7 @@ internal fun LyricsSettingsScreen(
                     summary = "中文、英文或主要使用的字体",
                     value = state.lyricFonts.primaryName.ifBlank { "系统默认" },
                     trailing = if (state.lyricFonts.primaryName.isBlank()) null else {
-                        { TextButton(onClick = { actions.clearLyricFont(LYRIC_FONT_PRIMARY) }) { Text("移除") } }
+                        { TextButton(onClick = { actions.clearLyricFont(LYRIC_FONT_PRIMARY) }, modifier = Modifier.tvFocusRing(CircleShape)) { Text("移除") } }
                     },
                 )
                 ListRow(
@@ -340,7 +340,7 @@ internal fun LyricsSettingsScreen(
                     summary = if (state.lyricFonts.primaryName.isBlank()) "先导入首选字体；缺字时再试这个字体，最后回退系统" else "首选字体缺字时先试这个字体，最后回退系统",
                     value = state.lyricFonts.fallbackName.ifBlank { "未设置" },
                     trailing = if (state.lyricFonts.fallbackName.isBlank()) null else {
-                        { TextButton(onClick = { actions.clearLyricFont(LYRIC_FONT_FALLBACK) }) { Text("移除") } }
+                        { TextButton(onClick = { actions.clearLyricFont(LYRIC_FONT_FALLBACK) }, modifier = Modifier.tvFocusRing(CircleShape)) { Text("移除") } }
                     },
                 )
             }

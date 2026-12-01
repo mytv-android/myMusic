@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -34,6 +35,7 @@ import com.mytv.mymusic.ui.components.AppLoading
 import com.mytv.mymusic.ui.components.ListRow
 import com.mytv.mymusic.ui.components.LocalSheetClose
 import com.mytv.mymusic.ui.components.SegmentGap
+import com.mytv.mymusic.ui.components.tvFocusRing
 import com.mytv.mymusic.ui.library.TvDefaultFocus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -195,7 +197,7 @@ private fun FavoriteSyncPicker(
                     result == null -> item(key = "loading") { AppLoading(text = "正在读取歌单…") }
                     playlists == null -> {
                         item(key = "error") { SettingsNote(favoritePickerError(result.exceptionOrNull())) }
-                        item(key = "retry") { TextButton(onClick = { retry++ }) { Text("重试") } }
+                        item(key = "retry") { TextButton(onClick = { retry++ }, modifier = Modifier.tvFocusRing(CircleShape)) { Text("重试") } }
                     }
                     playlists.isEmpty() -> item(key = "empty") {
                         SettingsNote(

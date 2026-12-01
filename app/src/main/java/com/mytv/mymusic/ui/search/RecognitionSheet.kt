@@ -39,6 +39,7 @@ import com.mytv.mymusic.recognize.RecognitionPhase
 import com.mytv.mymusic.recognize.RecognitionUiState
 import com.mytv.mymusic.ui.Cover
 import com.mytv.mymusic.ui.components.AdaptiveSheet
+import com.mytv.mymusic.ui.components.tvFocusRing
 
 @Composable
 fun RecognitionSheet(
@@ -106,7 +107,7 @@ private fun ListeningBody(state: RecognitionUiState, onDismiss: () -> Unit) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(8.dp))
-        TextButton(onClick = onDismiss) { Text("取消") }
+        TextButton(onClick = onDismiss, modifier = Modifier.tvFocusRing(CircleShape)) { Text("取消") }
         Spacer(Modifier.height(4.dp))
     }
 }
@@ -125,7 +126,7 @@ private fun MatchingBody(onDismiss: () -> Unit) {
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        TextButton(onClick = onDismiss) { Text("取消") }
+        TextButton(onClick = onDismiss, modifier = Modifier.tvFocusRing(CircleShape)) { Text("取消") }
     }
 }
 
@@ -174,8 +175,8 @@ private fun ResultsBody(
             }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
-            TextButton(onClick = onRetry) { Text("重新识别") }
-            TextButton(onClick = onDismiss) { Text("关闭") }
+            TextButton(onClick = onRetry, modifier = Modifier.tvFocusRing(CircleShape)) { Text("重新识别") }
+            TextButton(onClick = onDismiss, modifier = Modifier.tvFocusRing(CircleShape)) { Text("关闭") }
         }
     }
 }
@@ -199,7 +200,7 @@ private fun ErrorBody(message: String, onRetry: () -> Unit, onDismiss: () -> Uni
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Button(onClick = onRetry) { Text("再试一次") }
-        TextButton(onClick = onDismiss) { Text("关闭") }
+        Button(onClick = onRetry, modifier = Modifier.tvFocusRing(CircleShape)) { Text("再试一次") }
+        TextButton(onClick = onDismiss, modifier = Modifier.tvFocusRing(CircleShape)) { Text("关闭") }
     }
 }
