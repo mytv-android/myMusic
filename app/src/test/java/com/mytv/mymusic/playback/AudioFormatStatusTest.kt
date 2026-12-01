@@ -9,7 +9,7 @@ import org.junit.Test
 class AudioFormatStatusTest {
 
     @Test
-    fun `lossless shows codec and sample rate instead of nominal bitrate`() {
+    fun `lossless prefers actual bitrate when available`() {
         val info = actualAudioFormat(
             "song",
             Format.Builder()
@@ -20,8 +20,9 @@ class AudioFormatStatusTest {
                 .build(),
         )
         assertEquals("FLAC", info.codec)
+        assertEquals(1411, info.bitrateKbps)
         assertEquals(44_100, info.sampleRateHz)
-        assertEquals("FLAC · 44.1 kHz", info.label)
+        assertEquals("1411 kbps · FLAC", info.label)
     }
 
     @Test

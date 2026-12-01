@@ -21,24 +21,16 @@ data class ActualAudioFormat(
     val sampleRateHz: Int,
     val channelCount: Int,
 ) {
-    /** 音源胶囊上的一行，例如「AAC · 320 kbps」「FLAC · 44.1 kHz」「E-AC-3 · 640 kbps · 5.1」。 */
+    /** 音源胶囊上的一行，例如「320 kbps · AAC」「1411 kbps · FLAC」「FLAC · 96 kHz」。 */
     val label: String
         get() {
             val parts = mutableListOf<String>()
-            if (lossless) {
-                parts += codec
-                sampleRateLabel()?.let(parts::add)
-            } else {
-                if (bitrateKbps > 0) parts += "$bitrateKbps kbps"
-                parts += codec
-                if (bitrateKbps <= 0) sampleRateLabel()?.let(parts::add)
-            }
+            if (bitrateKbps > 0) parts += "$bitrateKbps kbps"
+            parts += codec
+            if (bitrateKbps <= 0) sampleRateLabel()?.let(parts::add)
             if (channelCount > 2) parts += channelLabel()
             return parts.joinToString(" · ")
         }
-
-    private val lossless: Boolean
-        get() = codec == "FLAC" || codec == "ALAC" || codec == "PCM" || codec == "DSD"
 
     private fun sampleRateLabel(): String? = when {
         sampleRateHz <= 0 -> null
