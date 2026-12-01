@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Tune
@@ -74,6 +75,7 @@ import com.mytv.mymusic.ui.components.ListRow
 import com.mytv.mymusic.ui.components.LocalAppWindow
 import com.mytv.mymusic.ui.components.SectionLabel
 import com.mytv.mymusic.ui.components.SegmentedGroup
+import com.mytv.mymusic.ui.components.SwitchRow
 import com.mytv.mymusic.ui.components.tvFocusRing
 import com.mytv.mymusic.ui.library.hasRealActivity
 
@@ -112,6 +114,7 @@ internal fun LxSourcesSettingsScreen(
     var deleteFor by remember { mutableStateOf<LxSourceRecord?>(null) }
     var filePickerError by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
+    val tv = LocalAppWindow.current.isTv
     val openUri = rememberOpenUri()
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -180,11 +183,17 @@ internal fun LxSourcesSettingsScreen(
                             summary = sourceSummary(record),
                             showChevron = false,
                             trailing = {
+                                // 电视上开关只作显示：开关自己可聚焦的话，遥控器确认键会停在它上面只能开关，
+                                // 整行「打开音源设置」反而选不到。开关改到详情面板里
                                 Switch(
                                     checked = record.enabled,
-                                    onCheckedChange = { model.setEnabled(record, !record.enabled) },
+                                    onCheckedChange = if (tv) null else ({ model.setEnabled(record, !record.enabled) }),
                                     modifier = Modifier.semantics {
-                                        contentDescription = "${if (record.enabled) "关闭" else "启用"}${record.name}"
+                                        contentDescription = if (tv) {
+                                            "${record.name}${if (record.enabled) "已启用" else "已关闭"}"
+                                        } else {
+                                            "${if (record.enabled) "关闭" else "启用"}${record.name}"
+                                        }
                                     },
                                 )
                             },
@@ -224,6 +233,7 @@ internal fun LxSourcesSettingsScreen(
                 ?: operations.errors["toggle:${record.id}"]
                 ?: operations.errors["move:${record.id}"],
             onDismiss = { selectedId = null },
+            onToggleEnabled = { model.setEnabled(record, it) },
             onTest = { model.test(record, state.current, state.cookies) },
             onUpdate = { model.update(record) },
             onReplace = { launchFilePicker(record.id) },
@@ -298,6 +308,7 @@ private fun LxSourceDetailSheet(
     testResult: String,
     error: String?,
     onDismiss: () -> Unit,
+    onToggleEnabled: (Boolean) -> Unit,
     onTest: () -> Unit,
     onUpdate: () -> Unit,
     onReplace: () -> Unit,
@@ -326,11 +337,26 @@ private fun LxSourceDetailSheet(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            val infoCount = if (record.homepage.isBlank()) 2 else 3
             SegmentedGroup {
+                // 电视上列表里的开关只作显示，启停改到这里：整行可确认，遥控器不会只停在开关上
+                SwitchRow(
+                    title = if (record.enabled) "已启用" else "已关闭",
+                    checked = record.enabled,
+                    onCheckedChange = onToggleEnabled,
+                    index = 0,
+                    count = infoCount,
+                    summary = if (record.enabled) {
+                        "关闭后脚本保留，不再参与取流"
+                    } else {
+                        "脚本仍保存在本机，可随时重新启用"
+                    },
+                    icon = Icons.Filled.PowerSettingsNew,
+                )
                 ListRow(
                     title = "支持平台与音质",
-                    index = 0,
-                    count = if (record.homepage.isBlank()) 1 else 2,
+                    index = 1,
+                    count = infoCount,
                     onClick = null,
                     icon = Icons.Filled.Tune,
                     summary = sourceCapabilities(record),
@@ -339,8 +365,8 @@ private fun LxSourceDetailSheet(
                 if (record.homepage.isNotBlank()) {
                     ListRow(
                         title = "脚本主页",
-                        index = 1,
-                        count = 2,
+                        index = 2,
+                        count = infoCount,
                         onClick = onOpenHomepage,
                         icon = Icons.AutoMirrored.Filled.OpenInNew,
                         summary = record.homepage.substringAfter("://").substringBefore('/'),
