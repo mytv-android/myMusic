@@ -321,6 +321,7 @@ footer { padding: 34px 0 70px; border-top: 1px solid var(--line); color: #8f8b95
 <section class="block" id="s8">
   <div class="block-head"><span class="kicker">08</span><h2>其他主题：背景跟各自的上游</h2></div>
   <p class="sub">01–07 改的是<strong>经典</strong>，那是 myMusic 自己设计的背景。其余九个主题逐个对照了上游源码：7 个 Folia 模组在上游自己不画底，靠 Folia 宿主背景，而我们一直给它们垫的是经典流光，这是最大的差异。动感波光已经一致。AMLL 和 Rush 各有几处我们自己加的东西。</p>
+  <p class="note plain"><b>2026-12-01 已实现</b>（「上游有的，按上游对齐」）：Rush 封面 db07d49；AMLL 封面（Pixi）、网格去遮罩、纯色 #111111 abc3060，渐变（Isolation）、流沙（Titanium）和取色 03aff11 + 6b0f7d3；Folia 七个主题的 Latent 7368325；许可说明 12ac915 和本次。全部单测 2055 个通过；没有上真机看，电视上的帧耗时是估算。</p>
 
   <div class="scroll">
   <table>
@@ -341,8 +342,8 @@ footer { padding: 34px 0 70px; border-top: 1px solid var(--line); color: #8f8b95
       <tr>
         <td><b>AMLL</b></td>
         <td>网格（移植的上游 MeshGradientRenderer）上面<b>再盖一层播放页遮罩</b>；另有「流光」（借用经典背景）和「纯色」两个选项</td>
-        <td>core 只有 <code>MeshGradientRenderer</code> 和 <code>PixiRenderer</code> 两种渲染器。官方文档：「AMLL 本身不会定义背景组件与歌词组件的定位与层级样式」，不带遮罩。</td>
-        <td><span class="adj">网格去掉遮罩</span>；「流光」<span class="adj">换成移植的 PixiRenderer</span>；「纯色」<span class="adj">去掉</span>（上游没有），存了纯色的设置回到网格。</td>
+        <td>core（@4d8e0270）有四种渲染器：<code>MeshGradientRenderer</code>（默认）、<code>PixiRenderer</code>、<code>IsolationRenderer</code>（2026-09 加）、<code>TitaniumRenderer</code>（2026-10 加）。播放器 react-full 的设置里就是这四种，再加一个固定 <code>#111111</code> 的 CSS 纯色（<code>css-bg</code>）。官方文档：「AMLL 本身不会定义背景组件与歌词组件的定位与层级样式」，react-full 也不叠遮罩。</td>
+        <td><span class="adj">网格去掉遮罩</span>；<span class="adj">补齐 Pixi（「封面」）、Isolation（「渐变」）、Titanium（「流沙」）</span>，Titanium 要 Android 13+，更早的版本和上游不支持时一样回落到网格；<span class="adj">纯色改成上游的 #111111</span>，歌词一律白字。「流光」是我们自己加的，保留。</td>
       </tr>
       <tr>
         <td><b>Rush</b></td>
@@ -353,7 +354,7 @@ footer { padding: 34px 0 70px; border-top: 1px solid var(--line); color: #8f8b95
     </tbody>
   </table>
   </div>
-  <p class="note plain">Rush 的封面和流光，上游在低版本上是直接不提供的，原因是 API 不够（12 以下没有 RenderEffect，14 以下不跑它的着色器），不是设计上不想要。这里的取舍是保留选项、把画面做成和上游一样；如果你要严格照上游，在低版本上隐藏这两项即可。</p>
+  <p class="note plain">定了：上游有的照上游对齐；我们自己加的保留，画面尽量做成上游那样。Rush 的封面和流光，上游在低版本上直接不提供（12 以下没有 RenderEffect，14 以下不跑它的着色器），不是设计上不想要，所以保留：封面在 12 以下用软件把同样的 80dp 模糊做进小图，流光本来就是所有版本同一画面。AMLL 的「流光」也是我们加的，保留。</p>
 
   <h3>Latent 长什么样（浏览器里用上游着色器实时画）</h3>
   <p class="sub">下面直接加载上游用的 Paper Shaders 0.0.80（Apache-2.0），按 Folia 当前 main（2026-11-28）的 Latent 默认参数实时渲染：底色、MeshGradient、soft-light 叠一层 Dithering 点阵，最上面盖 35% 底色。颜色取封面的 6 个代表色，算法和 Folia 的 <code>extractRepresentativeColors</code> 一致，底色、强调色用 Folia 的默认主题 Midnight。「模拟音乐」按上游的响应公式，用一段 120 BPM 的合成节拍去驱动流速和形变。</p>
@@ -393,16 +394,22 @@ footer { padding: 34px 0 70px; border-top: 1px solid var(--line); color: #8f8b95
 
   <h3>在 Android 上怎么画</h3>
   <ul class="clean">
-    <li><b>一套 CPU 实现，所有版本一样</b>（和 Rush 流光的 <code>RushMesh</code> 同一个思路）：MeshGradient 很平滑，算进长边约 160px 的小图再双线性放大；Dithering 本来就是点阵，按点（电视 2.5×2 = 5px 一格，1080p 约 384×216 格）逐格算 warp 图案和 Bayer 阈值，和 mesh 在同一张格子图里做 soft-light 混合、盖遮罩，再用最近邻放大，点阵边缘保持锐利。Android 10 以下没有 soft-light 混合模式，在 CPU 上自己混正好绕开。</li>
-    <li><b>帧率：</b>电视和背景一样走 30 帧节拍（<code>TvFrameGate</code>）；暂停、减少动画时停算。每帧大约 1.4 万次 mesh 求值加 8 万格点阵，都在后台线程。</li>
+    <li><b>一套 CPU 实现，所有版本一样</b>（和 Rush 流光的 <code>RushMesh</code> 同一个思路）：按点（2.5dp 一格，电视 1080p 约 384×216 格）出一张格子图，最近邻放大，点阵边缘保持锐利（上游画布封顶 1280×720，1080p 上点边反而是糊的）。MeshGradient 很平滑，约每 20dp 精确算一次、中间双线性；warp 图案约每 10dp 精确算一次相位、中间插值，逐格比 Bayer 阈值，和 mesh 在格子里做 soft-light 混合、盖遮罩。Android 10 以下没有 soft-light 混合模式，在 CPU 上自己混正好绕开。mesh 的颗粒（最多 ±2/255）不画。</li>
+    <li><b>帧率：</b>电视走 30 帧节拍（<code>TvFrameGate</code>），四核以上的盒子按行分两线程算；格子图都在后台线程画，三张位图轮流用。暂停时照上游缓到 0.12 倍速，减少动画时画第 0 帧、不跑循环。桌面机实测 1080p 每帧 0.5–1.5ms，估计电视（A53 级）两核 2–4ms。</li>
+    <li><b>在哪画：</b>舞台在换模式的淡入淡出外面画 Latent，七个 Folia 主题之间切换背景不重来；和经典、AMLL、Rush 之间按换模式的动画淡入淡出。手机歌词页、平板专注、电视环境模式里 Latent 铺满整页时，底下的经典流光停掉；桌面姿态只铺舞台那半屏；等歌词时留在模式里，不在 Latent 和经典之间闪；面板缩略图画 Latent 的第 0 帧。</li>
     <li><b>音频：</b>舞台只有低、中、高三段，映射成上游的五段：中低取低和中的平均，人声取中频。</li>
     <li><b>取色：</b>移植 <code>extractRepresentativeColorsFromPixels</code>（50×50、4 位量化、按权重中位切分，取 6 个），不用 myMusic 的 Score 取色。</li>
-    <li><b>正确性：</b>两段着色器移植成 Kotlin 后，在浏览器里用上游 WebGL 按固定参数和时间读回像素做「金标准」，逐格比对。</li>
+    <li><b>正确性：</b>两段着色器移植成 Kotlin 后，在浏览器里用上游 WebGL 按固定参数和时间读回像素做「金标准」：mesh 最大差 1/255，点阵 19692 个像素全对；取色用 Node 直接跑 Folia 的 TS，7 张图逐个一致。整套渲染（含插值）和逐格精确值比，点阵约 1.9% 的格子在阈值边上翻转，mesh 平均差 1.6/255。</li>
     <li><b>许可：</b>Paper Shaders 0.0.80 是 Apache-2.0，Folia 是 AGPL-3.0，都记进 <code>THIRD_PARTY_NOTICES.md</code>。</li>
   </ul>
 
-  <h3>AMLL 的 Pixi 背景（替换「流光」）</h3>
-  <p class="sub">上游 <code>pixi-renderer.ts</code>：同一张封面做成 4 个精灵，边长分别是长边的 √2、0.8、0.5、0.25 倍，转速 1、2、1、1.33 弧度/秒 × 流速（第二、四个反着转），第三个还沿横向来回摆。整层叠 5–7 级模糊（5、10、20、40、80px，短边超过 768 再加 160，超过 1536 再加 320），然后饱和度 1.2、亮度 0.6、对比度 0.3，再轻模糊 5px，最后在对角两处加凸起变形（随机二选一）。Android 上按经典背景的办法做：模糊在后台预先做好的小图上完成，旋转和摆动只改图层属性，所有版本一样。</p>
+  <h3>AMLL 的 Pixi 背景（「封面」）</h3>
+  <p class="sub">上游 <code>pixi-renderer.ts</code>：同一张封面拉成正方形做 4 个精灵，边长分别是长边的 √2、0.8、0.5、0.25 倍，每秒转 0.06、0.12、0.06、0.08 弧度（第二、四个反着转；原版按「60 帧为 1」的 delta 记，流速默认 1），第三个沿对角线绕中心慢慢摆（每秒 0.045 弧度），第四个按原版写法只抖 ±1 点。整层依次过模糊 5、10、20×2、40×2、80×2（短边超过 768 再加 160×4，超过 1536 再加 320×4），然后饱和度 1.2、亮度 0.6、对比度 0.3（Pixi 叠乘矩阵时把偏移除了 255，实际只剩 ×1.3），再轻模糊 5，最后在对角两处加凸起变形（随机二选一）。换封面时新的一组 1 秒淡入、旧的同时淡出。</p>
+  <p class="sub">Android 上全部在 CPU 上算：精灵画进长边 48 格的小图，整串模糊各遍的五点核都落在 5dp 的整数倍上，先合成一个核一次做完；调色按格做，凸起按坐标映射取样，再放大铺满，每秒 30 次。和浏览器里 Pixi 7.4.3 按同一张图、同一组转角实算的结果比，电视画面平均差 1.1/255、手机 0.6/255。</p>
+
+  <h3>AMLL 的 Isolation（「渐变」）与 Titanium（「流沙」）</h3>
+  <p class="sub">两种都不贴封面，而是从封面取 4 个主色（上游移植自 Impressionist 的取色：K-Means 和八叉树各取一套，择更分散的一支），按每张封面随机的参数作画。Isolation 是 OkLab 里的四点流动渐变，画面很平滑，在 CPU 上算进长边 160px 的小图再放大，所有版本一样；上游那层 ±0.5/255 的屏幕抖动在放大的小图上没有意义，不做。Titanium 是金属沙面：解析高度场加两层 1–3px 的沙粒和闪粉，必须逐像素在屏幕分辨率上算，所以翻成 AGSL，只在 Android 13 起提供；更早的版本不列这一项，别处存下的设置和上游「不支持就回落」一样退回网格。</p>
+  <p class="sub">验证：取色用 Node 直接跑上游 TS，6 张合成封面 × 6 组选项，和 Kotlin 逐位一致（最大相对误差 1.4e-15）；两段着色器在浏览器里用上游 GLSL 实算读回像素，Isolation 最大差 0.005/255，Titanium 最大差 0.49/255（喂同样的哈希值时）。</p>
 
   <h3>改动范围</h3>
   <div class="scroll">
@@ -410,10 +417,10 @@ footer { padding: 34px 0 70px; border-top: 1px solid var(--line); color: #8f8b95
     <thead><tr><th style="width:34%">文件</th><th>改什么</th></tr></thead>
     <tbody>
       <tr><td><code>ui/player/stage/LatentBackground.kt</code>（新）</td><td>Latent 宿主背景：取色、mesh 小图、点阵格子图、soft-light 混合、遮罩、流速与音频响应；纯函数部分单测、对金标准。</td></tr>
-      <tr><td><code>ui/player/stage/LyricVisualizer.kt</code></td><td>宿主背景从「画 / 不画」改成三档：经典、Latent、不画（模式自己画）。7 个 Folia 模组选 Latent。</td></tr>
-      <tr><td><code>ui/player/PlayerScreen.kt</code>、<code>TvPlayer.kt</code>、<code>stage/LyricStage.kt</code></td><td>歌词页按模式选的宿主背景画；电视上歌词和封面同一屏，选了 Folia 主题时整页是 Latent。封面页（非歌词）仍是经典。</td></tr>
+      <tr><td><code>ui/player/stage/LyricVisualizer.kt</code>、<code>StageChoices.kt</code></td><td>宿主背景加一项 <code>hostBackdrop</code>（经典 / Latent），7 个 Folia 模组选 Latent；原来的「画 / 不画」不动。</td></tr>
+      <tr><td><code>ui/player/PlayerScreen.kt</code>、<code>stage/LyricStage.kt</code></td><td>舞台画 Latent；铺满整页时（手机歌词页、平板专注、电视环境模式）停掉经典流光。封面页（非歌词）仍是经典。</td></tr>
       <tr><td><code>stage/StagePreview.kt</code></td><td>面板缩略图：Folia 主题用 Latent 的静帧代替现在的渐变替身。</td></tr>
-      <tr><td><code>stage/modes/AmllVisualizer.kt</code>、<code>AmllPixi.kt</code>（新）</td><td>网格去遮罩；「流光」换成 Pixi；「纯色」去掉，旧设置回落到网格。</td></tr>
+      <tr><td><code>stage/modes/AmllVisualizer.kt</code>、<code>AmllPixi.kt</code>、<code>AmllIsolation.kt</code>、<code>AmllTitanium.kt</code>、<code>AmllPalette.kt</code>（新）</td><td>网格去遮罩；补 Pixi、Isolation、Titanium 和它们共用的取色（Impressionist）；纯色改 #111111；流光保留。</td></tr>
       <tr><td><code>stage/modes/RushBackgrounds.kt</code></td><td>封面按显示尺寸取图，模糊在软件里做好，所有版本一样。</td></tr>
       <tr><td><code>THIRD_PARTY_NOTICES.md</code></td><td>补 Paper Shaders（Apache-2.0）和 Folia Latent、AMLL Pixi 的来源。</td></tr>
     </tbody>

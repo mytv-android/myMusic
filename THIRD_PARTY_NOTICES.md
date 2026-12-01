@@ -245,6 +245,25 @@ These features were written from the mods' public descriptions only; none of the
 - Per-song random animation — lyric-style-switcher 1.2.1 (Huaq520, https://github.com/Huaq520/lyric-style-switcher).
 - Simplified-to-Traditional conversion and romanization use the transliterators built into Android (`android.icu.text.Transliterator`, Android 10+); no dictionary or library is bundled. opencc-traditional-lyrics and bilingual-ruby-lyrics were consulted only for the feature set.
 
+### Folia "Latent" host background (AGPL-3.0)
+
+- Upstream: https://github.com/chthollyphile/folia-major, revision a82d000d077e4731427bff895db5dc6b3c3c8c7b (2026-11-28)
+- License: GNU Affero General Public License v3.0
+- Location: `app/src/main/java/com/mytv/mymusic/ui/player/stage/LatentBackground.kt`
+- Usage: under the seven Folia-derived lyric animations above, the player paints Folia's default host background "Latent" instead of myMusic's own flow backdrop, ported from `src/components/visualizer/backgrounds/latent/` (`LatentBackground.tsx`, `tuning.ts`, `entry.tsx`), `backgrounds/useBlendedColors.ts`, `src/utils/colorPalette.ts` (`extractRepresentativeColorsFromPixels`), `src/utils/colorExtractor.ts`, `src/utils/colorMix.ts`, the Midnight theme in `src/services/baseThemes.ts`, the defaults in `src/types.ts` and the colour blend timing in `styleTransition/softFocus.ts`. Both shader layers are evaluated on the CPU (the mesh on a coarse grid, the dither pattern per cell); the audio response maps myMusic's three bands onto Folia's five. This file is a derivative work distributed under AGPL-3.0; modifications must retain this notice and the AGPL-3.0 terms.
+
+### Paper Shaders (Apache-2.0)
+
+- Upstream: https://github.com/paper-design/shaders (`@paper-design/shaders` 0.0.80, with the `@paper-design/shaders-react` 0.0.80 defaults Folia relies on)
+- License: Apache License 2.0
+- Usage: `LatentBackground.kt` reimplements in Kotlin the `meshGradient` and `dithering` fragment shaders (with the shared vertex shader's sizing and fit logic) that Latent draws with. No Paper Shaders code is bundled. The upstream NOTICE reads:
+
+  > Paper Shaders
+  > Copyright 2026 Paper
+  >
+  > Powered by Paper Shaders:
+  > https://shaders.paper.design
+
 ## Rush (full-screen lyric animation "Rush" and lyric share cards)
 
 - Upstream: https://github.com/shub39/Rush
