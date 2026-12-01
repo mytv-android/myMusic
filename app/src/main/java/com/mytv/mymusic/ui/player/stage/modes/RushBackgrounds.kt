@@ -22,43 +22,52 @@
 // 2026-11-29 myMusic 改动：跟到 Rush 7.5.3（@546e72f）：流光从 AGSL 着色器换成 3×3 网格渐变（RushMesh.kt），在 CPU 上算进
 // 长边最多 160px 的小图再放大，所有 Android 版本都画（原版要 Android 14，不再退回上下渐变）；每秒最多重算 30 次，
 // 暂停时不算，减少动画时停在相位 0.17；分享卡的静止帧同一套。上面“两个 AGSL 着色器”现在只剩条纹那个。
+// 2026-12-01 myMusic 改动：封面背景照 ArtFromUrl + Modifier.blur(80.dp) 对齐（按显示尺寸取图、Resonate 加载微光）；
+// 上游 Android 12 以下不给封面，这里保留，用软件把同样的模糊做进小图（原来是不模糊的 24px 小图）。
 package com.mytv.mymusic.ui.player.stage.modes
 
-import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.RuntimeShader
 import android.os.Build
 import androidx.annotation.RequiresApi
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.ShaderBrush
-import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import coil3.SingletonImageLoader
-import coil3.request.ImageRequest
-import coil3.request.SuccessResult
-import coil3.toBitmap
+import coil3.compose.SubcomposeAsyncImage
+import com.mytv.mymusic.ui.player.softBlurredCover
 import com.mytv.mymusic.ui.player.stage.LyricStageContext
 import com.mytv.mymusic.ui.player.stage.StageAudio
 import com.mytv.mymusic.ui.player.stage.StageClock
@@ -91,53 +100,105 @@ internal fun RushBackground(ctx: LyricStageContext, look: RushLook, colors: Rush
 }
 
 /**
- * 封面：24px 小图铺满后模糊 80dp（Android 12 起；更早的版本只靠小图放大的柔化），上面盖一层 50% 的底色，歌词才看得清。
+ * 封面：照 Rush 7.5.3 的 ArtFromUrl + Modifier.blur(80.dp)。封面按显示尺寸取图、居中裁满，整层模糊 80dp，上面盖一层 50% 的底色。
+ * 加载中是 Landscapist 的 Resonate 微光（[RushResonate]），取图失败只剩底色（上游的占位图标在 80dp 模糊下也看不出来）。
+ * 上游在 Android 12 以下不提供这一项（没有 RenderEffect）；这里保留，改由软件把同样的模糊做进小图：
+ * RenderEffect 的 80dp 半径按 σ = 0.57735r + 0.5 换成屏上的标准差，再按封面铺满时的放大倍数折算到封面上，画出来和 12 以上一样。
  */
 @Composable
 private fun RushCoverBackground(url: String, background: State<Color>, modifier: Modifier) {
-    val context = LocalContext.current
-    val image by produceState<ImageBitmap?>(null, url) { value = loadRushCover(context, url) }
     Box(modifier.drawBehind { drawRect(background.value) }) {
-        image?.let { art ->
-            Spacer(
-                Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        if (Build.VERSION.SDK_INT >= 31) {
-                            val radius = RUSH_COVER_BLUR.toPx()
-                            renderEffect = BlurEffect(radius, radius, TileMode.Clamp)
-                        }
-                        clip = true
-                    }
-                    .drawBehind {
-                        // 居中裁成铺满
-                        val scale = maxOf(size.width / art.width, size.height / art.height)
-                        val srcW = (size.width / scale).coerceAtMost(art.width.toFloat())
-                        val srcH = (size.height / scale).coerceAtMost(art.height.toFloat())
-                        drawImage(
-                            art,
-                            srcOffset = IntOffset(((art.width - srcW) / 2f).roundToInt(), ((art.height - srcH) / 2f).roundToInt()),
-                            srcSize = IntSize(srcW.roundToInt().coerceAtLeast(1), srcH.roundToInt().coerceAtLeast(1)),
-                            dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()),
-                            filterQuality = FilterQuality.High,
-                        )
-                    },
+        if (Build.VERSION.SDK_INT >= 31) {
+            SubcomposeAsyncImage(
+                model = url,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize().blur(RUSH_COVER_BLUR),
+                contentScale = ContentScale.Crop,
+                loading = { RushResonate(Modifier.fillMaxSize()) },
             )
+        } else {
+            RushSoftBlurredCover(url, Modifier.fillMaxSize())
         }
         Spacer(Modifier.fillMaxSize().drawBehind { drawRect(background.value.copy(alpha = 0.5f)) })
     }
 }
 
-
-private suspend fun loadRushCover(context: Context, url: String): ImageBitmap? {
-    if (url.isBlank()) return null
-    // 单独的缓存键：和大封面共用地址做键时，24px 的小图会顶掉内存里的大封面，每次切歌大封面都得重新解码
-    val request = ImageRequest.Builder(context).data(url).size(RUSH_COVER_PX).memoryCacheKey("$url#backdrop").build()
-    val result = SingletonImageLoader.get(context).execute(request) as? SuccessResult ?: return null
-    return result.image.toBitmap().asImageBitmap()
+/** Android 12 以下：软件模糊好的封面小图，居中裁满；加载中同样是 Resonate 微光。 */
+@Composable
+private fun RushSoftBlurredCover(url: String, modifier: Modifier) {
+    val context = LocalContext.current
+    val blurPx = with(LocalDensity.current) { RUSH_COVER_BLUR.toPx() }
+    var longEdge by remember { mutableIntStateOf(0) }
+    // 模糊量是封面边长的比例，按 0.5% 一档取整，尺寸小变动不重算
+    val step = if (longEdge == 0) 0 else ((0.57735f * blurPx + 0.5f) / longEdge * SOFT_BLUR_STEPS).roundToInt().coerceAtLeast(1)
+    val art by produceState<RushArt>(RushArt.Loading, url, step) {
+        if (step == 0) return@produceState
+        value = softBlurredCover(context, url, step.toFloat() / SOFT_BLUR_STEPS)?.let(RushArt::Loaded) ?: RushArt.Failed
+    }
+    Box(modifier.onSizeChanged { longEdge = maxOf(it.width, it.height) }) {
+        when (val current = art) {
+            RushArt.Loading -> RushResonate(Modifier.matchParentSize())
+            RushArt.Failed -> Unit
+            is RushArt.Loaded -> Spacer(
+                Modifier
+                    .matchParentSize()
+                    .drawBehind {
+                        val image = current.image
+                        // 居中裁成铺满
+                        val scale = maxOf(size.width / image.width, size.height / image.height)
+                        val srcW = (size.width / scale).coerceAtMost(image.width.toFloat())
+                        val srcH = (size.height / scale).coerceAtMost(image.height.toFloat())
+                        drawImage(
+                            image,
+                            srcOffset = IntOffset(((image.width - srcW) / 2f).roundToInt(), ((image.height - srcH) / 2f).roundToInt()),
+                            srcSize = IntSize(srcW.roundToInt().coerceAtLeast(1), srcH.roundToInt().coerceAtLeast(1)),
+                            dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()),
+                        )
+                    },
+            )
+        }
+    }
 }
 
-private const val RUSH_COVER_PX = 24
+private sealed interface RushArt {
+    data object Loading : RushArt
+    data object Failed : RushArt
+    class Loaded(val image: ImageBitmap) : RushArt
+}
+
+/**
+ * Landscapist 的 Shimmer.Resonate（Rush 的 ArtFromUrl 用它做加载占位）：先铺底色 surface，再画一圈 primary 的径向光，
+ * 圆心在左上角、半径从 0 扩到长边的两倍，透明度在前 60% 从 0 升到 1、之后落回 0；1 秒一轮、FastOutSlowIn。
+ */
+@Composable
+private fun RushResonate(modifier: Modifier) {
+    val base = MaterialTheme.colorScheme.surface
+    val highlight = MaterialTheme.colorScheme.primary
+    val progress by rememberInfiniteTransition(label = "rushResonate").animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(RESONATE_MS), RepeatMode.Restart),
+        label = "rushResonateProgress",
+    )
+    Spacer(
+        modifier.drawBehind {
+            drawRect(base)
+            val p = progress
+            val brush = Brush.radialGradient(
+                listOf(highlight.copy(alpha = 0f), highlight, highlight.copy(alpha = 0f)),
+                center = Offset.Zero,
+                radius = (size.maxDimension * p * 2f).coerceAtLeast(0.01f),
+            )
+            val alpha = if (p <= RESONATE_PEAK) p / RESONATE_PEAK else 1f - (p - RESONATE_PEAK) / (1f - RESONATE_PEAK)
+            drawRect(brush, alpha = alpha)
+        },
+    )
+}
+
+private const val SOFT_BLUR_STEPS = 200
+private const val RESONATE_MS = 1000
+private const val RESONATE_PEAK = 0.6f
+
 /**
  * 流光：Rush 7.5.3 的网格渐变（顶点漂移、颜色沿 12 色串流动，见 RushMesh.kt），所有 Android 版本都一样。
  * 舞台时钟按 1/30 秒分档，跨档才重画这一层、重算网格；暂停时时钟不走，什么都不算；减少动画时停在相位 0.17。

@@ -73,6 +73,32 @@ internal suspend fun backdropSample(context: Context, url: String): BackdropSamp
     }
 }
 
+/**
+ * 软件模糊好的封面小图（[SHEET_PX] 见方）：面积平均后按 [sigmaFraction]（封面边长的比例）做高斯。
+ * 给上游靠 RenderEffect 模糊、而 Android 12 以下没有 RenderEffect 的背景用，画出来和 12 以上一样。
+ */
+internal suspend fun softBlurredCover(context: Context, url: String, sigmaFraction: Float): ImageBitmap? {
+    if (url.isBlank()) return null
+    val request = ImageRequest.Builder(context)
+        .data(url)
+        .size(COLOR_SAMPLE_PX)
+        .allowHardware(false)
+        .memoryCacheKey(coverColorCacheKey(url))
+        .build()
+    val result = SingletonImageLoader.get(context).execute(request) as? SuccessResult ?: return null
+    return withContext(Dispatchers.Default) {
+        runCatching {
+            val bitmap = result.image.toBitmap()
+            val side = minOf(bitmap.width, bitmap.height)
+            val pixels = IntArray(side * side)
+            bitmap.getPixels(pixels, 0, side, (bitmap.width - side) / 2, (bitmap.height - side) / 2, side, side)
+            val rgb = areaAverage(pixels, side, SHEET_PX)
+            gaussianBlur(rgb, SHEET_PX, RGB, (SHEET_PX * sigmaFraction).coerceAtLeast(0.5f), clampEdges = true)
+            rgbBitmap(rgb, SHEET_PX)
+        }.getOrNull()
+    }
+}
+
 private fun buildBackdropSample(bitmap: Bitmap, picked: List<Color>): BackdropSample {
     // 居中裁成正方形，和封面的显示方式一致
     val side = minOf(bitmap.width, bitmap.height)
