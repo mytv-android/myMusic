@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -129,12 +130,15 @@ fun PlatformImportSheet(state: PlatformImportUi, actions: MusicActions) {
                 )
             },
             confirmButton = {
-                TextButton(onClick = {
-                    confirmLeave = false
-                    actions.dismissPlatformImport()
-                }) { Text("离开") }
+                TextButton(
+                    onClick = {
+                        confirmLeave = false
+                        actions.dismissPlatformImport()
+                    },
+                    modifier = Modifier.tvFocusRing(CircleShape),
+                ) { Text("离开") }
             },
-            dismissButton = { TextButton(onClick = { confirmLeave = false }) { Text("继续导入") } },
+            dismissButton = { TextButton(onClick = { confirmLeave = false }, modifier = Modifier.tvFocusRing(CircleShape)) { Text("继续导入") } },
         )
     }
 }

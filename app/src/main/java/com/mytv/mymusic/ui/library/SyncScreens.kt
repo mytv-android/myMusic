@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -639,10 +640,10 @@ private fun ConflictResolver(
                 }
                 Button(
                     onClick = apply,
-                    modifier = Modifier.fillMaxWidth().padding(top = 16.dp).heightIn(min = 56.dp),
+                    modifier = Modifier.fillMaxWidth().padding(top = 16.dp).heightIn(min = 56.dp).tvFocusRing(CircleShape),
                 ) { Text("应用") }
                 if (dismissible && dismissLabel != "取消") {
-                    TextButton(onClick = onCancel, modifier = Modifier.fillMaxWidth()) { Text(dismissLabel) }
+                    TextButton(onClick = onCancel, modifier = Modifier.fillMaxWidth().tvFocusRing(CircleShape)) { Text(dismissLabel) }
                 }
             }
         }

@@ -319,6 +319,7 @@ fun PlayAllSplitButton(
                                 text = { Text("随机播放") },
                                 leadingIcon = { Icon(Icons.Filled.Shuffle, null) },
                                 onClick = { expanded = false; it() },
+                                modifier = Modifier.tvFocusRing(RoundedCornerShape(4.dp)),
                             )
                         }
                         onQueue?.let {
@@ -326,6 +327,7 @@ fun PlayAllSplitButton(
                                 text = { Text("加入队列") },
                                 leadingIcon = { Icon(Icons.AutoMirrored.Filled.QueueMusic, null) },
                                 onClick = { expanded = false; it() },
+                                modifier = Modifier.tvFocusRing(RoundedCornerShape(4.dp)),
                             )
                         }
                         onSave?.let {
@@ -333,6 +335,7 @@ fun PlayAllSplitButton(
                                 text = { Text(saveLabel) },
                                 leadingIcon = { Icon(Icons.AutoMirrored.Filled.PlaylistAdd, null) },
                                 onClick = { expanded = false; it() },
+                                modifier = Modifier.tvFocusRing(RoundedCornerShape(4.dp)),
                             )
                         }
                     }

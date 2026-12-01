@@ -189,7 +189,7 @@ private fun PhonePlaylists(
             if (window.isTablet && (playlists.canCategorize || playlists.canListen)) {
                 ModeToggle(playlists, actions::setPlaylistMode, Modifier.width(if (playlists.canListen) 400.dp else 240.dp))
             }
-            IconButton(onClick = onOpenSearch) { Icon(Icons.Filled.Search, "搜索歌单") }
+            IconButton(onClick = onOpenSearch, modifier = Modifier.tvFocusRing(CircleShape)) { Icon(Icons.Filled.Search, "搜索歌单") }
         },
     ) { padding ->
         BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -313,7 +313,10 @@ private fun androidx.compose.foundation.lazy.LazyListScope.recommendContent(
             val lead = items.first()
             item(key = "leadLabel", contentType = "label") {
                 SectionLabel("编辑推荐", Modifier.padding(horizontal = gutter)) {
-                    TextButton(onClick = actions::refreshPlaylists, modifier = Modifier.heightIn(min = 48.dp)) { Text("换一批") }
+                    TextButton(
+                        onClick = actions::refreshPlaylists,
+                        modifier = Modifier.heightIn(min = 48.dp).tvFocusRing(CircleShape),
+                    ) { Text("换一批") }
                 }
             }
             item(key = "lead", contentType = "lead") {
@@ -715,7 +718,7 @@ private fun CategoryChips(playlists: PlaylistsUiState, actions: MusicActions, mo
             MusicChip(category.name, playlists.selectedCategoryId == category.id) { actions.selectCategory(category) }
         }
         if (visible.size > limit) {
-            TextButton(onClick = { expanded = !expanded }, modifier = Modifier.heightIn(min = 48.dp)) {
+            TextButton(onClick = { expanded = !expanded }, modifier = Modifier.heightIn(min = 48.dp).tvFocusRing(CircleShape)) {
                 Text(if (expanded) "收起" else "更多 ${visible.size - limit} 个")
             }
         }

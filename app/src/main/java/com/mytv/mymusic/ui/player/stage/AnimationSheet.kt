@@ -801,6 +801,7 @@ private fun ModeMenu(open: Boolean, cards: List<LyricVisualizer>, current: Strin
                 text = { Text(mode.label) },
                 trailingIcon = if (mode.id == current) ({ Icon(Icons.Filled.Check, null) }) else null,
                 onClick = { onPick(mode.id) },
+                modifier = Modifier.tvFocusRing(RoundedCornerShape(4.dp)),
             )
         }
     }
@@ -966,6 +967,7 @@ private fun ModeCard(
                             menuOpen = false
                             item.onClick()
                         },
+                        modifier = Modifier.tvFocusRing(RoundedCornerShape(4.dp)),
                     )
                 }
             }

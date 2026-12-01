@@ -1305,11 +1305,13 @@ private fun NewPlaylistSplitButton(menu: NewMenu, modifier: Modifier = Modifier)
                         text = { Text("导入歌单链接") },
                         leadingIcon = { Icon(Icons.Filled.Link, null) },
                         onClick = { expanded = false; menu.onLink() },
+                        modifier = Modifier.tvFocusRing(RoundedCornerShape(4.dp)),
                     )
                     DropdownMenuItem(
                         text = { Text("从文件导入") },
                         leadingIcon = { Icon(Icons.Filled.FileOpen, null) },
                         onClick = { expanded = false; menu.onFile() },
+                        modifier = Modifier.tvFocusRing(RoundedCornerShape(4.dp)),
                     )
                 }
             }
@@ -1354,8 +1356,8 @@ private fun LinkImportDialog(isLink: (String) -> Boolean, onImport: (String) -> 
                 )
             }
         },
-        confirmButton = { TextButton(onClick = submit, enabled = valid) { Text("识别") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+        confirmButton = { TextButton(onClick = submit, enabled = valid, modifier = Modifier.tvFocusRing(CircleShape)) { Text("识别") } },
+        dismissButton = { TextButton(onClick = onDismiss, modifier = Modifier.tvFocusRing(CircleShape)) { Text("取消") } },
     )
 }
 

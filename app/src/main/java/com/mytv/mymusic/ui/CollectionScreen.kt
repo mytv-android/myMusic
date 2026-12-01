@@ -496,17 +496,17 @@ private fun PhoneCollection(
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
+                    IconButton(onClick = onBack, modifier = Modifier.tvFocusRing(CircleShape)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
                 },
                 actions = {
-                    IconButton(onClick = { onSearchOpen(!searchOpen) }) {
+                    IconButton(onClick = { onSearchOpen(!searchOpen) }, modifier = Modifier.tvFocusRing(CircleShape)) {
                         Icon(if (searchOpen) Icons.Filled.Close else Icons.Filled.Search, if (searchOpen) "关闭歌单内检索" else "歌单内检索")
                     }
                     ops.openPlaybackSettings?.let { open ->
-                        IconButton(onClick = open) { Icon(Icons.Filled.Tune, "换源设置") }
+                        IconButton(onClick = open, modifier = Modifier.tvFocusRing(CircleShape)) { Icon(Icons.Filled.Tune, "换源设置") }
                     }
                     // 操作行已经放了播放全部、收藏、多选，海报视图的入口放顶栏
-                    IconButton(onClick = onPosterView) { Icon(Icons.Filled.GridView, "海报视图") }
+                    IconButton(onClick = onPosterView, modifier = Modifier.tvFocusRing(CircleShape)) { Icon(Icons.Filled.GridView, "海报视图") }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = surface.copy(alpha = 0f),
@@ -673,7 +673,7 @@ private fun TwoPaneCollection(
                         .padding(bottom = LocalFoldPane.current.bottom(overlay + 24.dp)),
                 ) {
                     if (!tv) {
-                        IconButton(onClick = onBack, modifier = Modifier.padding(bottom = 8.dp)) {
+                        IconButton(onClick = onBack, modifier = Modifier.padding(bottom = 8.dp).tvFocusRing(CircleShape)) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回")
                         }
                     }

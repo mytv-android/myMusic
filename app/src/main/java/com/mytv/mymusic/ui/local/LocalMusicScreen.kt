@@ -295,7 +295,7 @@ fun LocalMusicScreen(
                     label = { Text("搜索本地音乐") },
                     leadingIcon = { Icon(Icons.Filled.Search, null) },
                     trailingIcon = {
-                        IconButton(onClick = { query = ""; searching = false }) { Icon(Icons.Filled.Close, "关闭搜索") }
+                        IconButton(onClick = { query = ""; searching = false }, modifier = Modifier.tvFocusRing(CircleShape)) { Icon(Icons.Filled.Close, "关闭搜索") }
                     },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     // 边输边筛，回车只收起键盘

@@ -427,6 +427,7 @@ private fun CloudEntryRow(
                     menu = false
                     onDelete(entry, localId)
                 },
+                modifier = Modifier.tvFocusRing(RoundedCornerShape(4.dp)),
             )
         }
     }

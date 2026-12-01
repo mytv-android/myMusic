@@ -655,6 +655,7 @@ private fun LocalCloudCopies(localId: String, library: LocalLibrary, onUpload: (
                                         menu = false
                                         onUpload(provider, true)
                                     },
+                                    modifier = Modifier.tvFocusRing(RoundedCornerShape(4.dp)),
                                 )
                             }
                             DropdownMenuItem(
@@ -663,6 +664,7 @@ private fun LocalCloudCopies(localId: String, library: LocalLibrary, onUpload: (
                                     menu = false
                                     confirm = provider
                                 },
+                                modifier = Modifier.tvFocusRing(RoundedCornerShape(4.dp)),
                             )
                         }
                     }

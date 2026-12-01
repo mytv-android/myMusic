@@ -1146,6 +1146,7 @@ private fun PlaylistMoreMenu(
                     text = { Text("添加歌曲") },
                     leadingIcon = { Icon(Icons.Filled.Add, null) },
                     onClick = { open = false; add() },
+                    modifier = Modifier.tvFocusRing(RoundedCornerShape(4.dp)),
                 )
             }
             onMultiSelect?.let { multi ->
@@ -1153,6 +1154,7 @@ private fun PlaylistMoreMenu(
                     text = { Text("批量选择") },
                     leadingIcon = { Icon(Icons.Filled.DoneAll, null) },
                     onClick = { open = false; multi() },
+                    modifier = Modifier.tvFocusRing(RoundedCornerShape(4.dp)),
                 )
             }
             onPosterView?.let { poster ->
@@ -1160,6 +1162,7 @@ private fun PlaylistMoreMenu(
                     text = { Text("海报视图") },
                     leadingIcon = { Icon(Icons.Filled.GridView, null) },
                     onClick = { open = false; poster() },
+                    modifier = Modifier.tvFocusRing(RoundedCornerShape(4.dp)),
                 )
             }
             menu.onEdit?.let { edit ->
@@ -1167,6 +1170,7 @@ private fun PlaylistMoreMenu(
                     text = { Text("编辑歌单") },
                     leadingIcon = { Icon(Icons.Filled.Edit, null) },
                     onClick = { open = false; edit() },
+                    modifier = Modifier.tvFocusRing(RoundedCornerShape(4.dp)),
                 )
             }
             menu.onSync?.let { sync ->
@@ -1174,6 +1178,7 @@ private fun PlaylistMoreMenu(
                     text = { Text("同步平台歌单") },
                     leadingIcon = { Icon(Icons.Filled.Sync, null) },
                     onClick = { open = false; sync() },
+                    modifier = Modifier.tvFocusRing(RoundedCornerShape(4.dp)),
                 )
             }
             menu.onUnbind?.let { unbind ->
@@ -1181,22 +1186,26 @@ private fun PlaylistMoreMenu(
                     text = { Text("解除绑定") },
                     leadingIcon = { Icon(Icons.Filled.LinkOff, null) },
                     onClick = { open = false; unbind() },
+                    modifier = Modifier.tvFocusRing(RoundedCornerShape(4.dp)),
                 )
             }
             DropdownMenuItem(
                 text = { Text("重命名") },
                 leadingIcon = { Icon(Icons.Filled.Edit, null) },
                 onClick = { open = false; menu.onRename() },
+                modifier = Modifier.tvFocusRing(RoundedCornerShape(4.dp)),
             )
             DropdownMenuItem(
                 text = { Text("导出歌单…") },
                 leadingIcon = { Icon(Icons.Filled.SaveAlt, null) },
                 onClick = { open = false; menu.onExport() },
+                modifier = Modifier.tvFocusRing(RoundedCornerShape(4.dp)),
             )
             DropdownMenuItem(
                 text = { Text("删除歌单", color = MaterialTheme.colorScheme.error) },
                 leadingIcon = { Icon(Icons.Filled.Delete, null, tint = MaterialTheme.colorScheme.error) },
                 onClick = { open = false; menu.onDelete() },
+                modifier = Modifier.tvFocusRing(RoundedCornerShape(4.dp)),
             )
         }
     }
@@ -1297,7 +1306,7 @@ internal fun AddTracksSheet(
                 placeholder = { Text("歌曲名或歌手") },
                 leadingIcon = { Icon(Icons.Filled.Search, null) },
                 trailingIcon = {
-                    TextButton(onClick = { onSearch(query) }, enabled = query.isNotBlank()) { Text("搜索") }
+                    TextButton(onClick = { onSearch(query) }, enabled = query.isNotBlank(), modifier = Modifier.tvFocusRing(CircleShape)) { Text("搜索") }
                 },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { onSearch(query) }),

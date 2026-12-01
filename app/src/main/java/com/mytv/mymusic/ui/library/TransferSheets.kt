@@ -736,6 +736,7 @@ private fun TargetPicker(
                         open = false
                         onTarget(option)
                     },
+                    modifier = Modifier.tvFocusRing(RoundedCornerShape(4.dp)),
                 )
             }
         }

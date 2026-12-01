@@ -260,7 +260,7 @@ private fun PhoneArtist(
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", tint = iconColor) }
+                    IconButton(onClick = onBack, modifier = Modifier.tvFocusRing(CircleShape)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", tint = iconColor) }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = barColor),
             )
@@ -454,7 +454,7 @@ private fun TwoPaneArtist(
                         .padding(bottom = LocalFoldPane.current.bottom(overlay + 24.dp)),
                 ) {
                     if (!tv) {
-                        IconButton(onClick = onBack, modifier = Modifier.padding(bottom = 8.dp)) {
+                        IconButton(onClick = onBack, modifier = Modifier.padding(bottom = 8.dp).tvFocusRing(CircleShape)) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回")
                         }
                     }

@@ -624,7 +624,7 @@ private fun SearchField(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (onBack != null) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回结果") }
+            IconButton(onClick = onBack, modifier = Modifier.tvFocusRing(CircleShape)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回结果") }
         } else {
             Icon(Icons.Filled.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.width(12.dp))
@@ -1505,6 +1505,7 @@ private fun TrackMenu(ctx: SearchCtx, track: CanonicalTrack, expanded: Boolean, 
                 trailingIcon = { Icon(Icons.Filled.ChevronRight, null) },
                 enabled = ctx.playlists.value.isNotEmpty(),
                 onClick = { pickPlaylist = true },
+                modifier = Modifier.tvFocusRing(RoundedCornerShape(4.dp)),
             )
             MenuItem("下载", Icons.Filled.Download) { onDismiss(); ctx.actions.download(song) }
             HorizontalDivider()
@@ -1521,6 +1522,7 @@ private fun TrackMenu(ctx: SearchCtx, track: CanonicalTrack, expanded: Boolean, 
                         onDismiss()
                         ctx.actions.addSongToPlaylist(playlist.id, song)
                     },
+                    modifier = Modifier.tvFocusRing(RoundedCornerShape(4.dp)),
                 )
             }
         }
@@ -1529,7 +1531,12 @@ private fun TrackMenu(ctx: SearchCtx, track: CanonicalTrack, expanded: Boolean, 
 
 @Composable
 private fun MenuItem(label: String, icon: ImageVector, onClick: () -> Unit) {
-    DropdownMenuItem(text = { Text(label) }, leadingIcon = { Icon(icon, null) }, onClick = onClick)
+    DropdownMenuItem(
+        text = { Text(label) },
+        leadingIcon = { Icon(icon, null) },
+        onClick = onClick,
+        modifier = Modifier.tvFocusRing(RoundedCornerShape(4.dp)),
+    )
 }
 
 /** 最佳匹配：primary 容器。手机横排（封面 96dp），平板 / 电视左栏竖排。 */

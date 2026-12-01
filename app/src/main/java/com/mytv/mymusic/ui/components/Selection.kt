@@ -625,6 +625,7 @@ fun SelectionMenu(onSelect: () -> Unit) {
                     open = false
                     onSelect()
                 },
+                modifier = Modifier.tvFocusRing(RoundedCornerShape(4.dp)),
             )
         }
     }
