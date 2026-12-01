@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>播放页背景去光团 · myMusic 设计方案</title>
+<meta name="description" content="电视上播放页沉浸式背景出现大团模糊光团、圆形杂色的成因（24px 抽样小图、低版本不模糊的光晕、取不到色时的回落光团），以及改成 128px 软件低通取样的方案和逐帧模拟对照。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;600;700;800;900&family=Roboto+Flex:opsz,wdth,wght@8..144,100..125,300..900&display=swap" rel="stylesheet">
+<style>
+:root {
+  --page: #f4f1f2; --paper: #ffffff; --ink: #1d1b20; --muted: #6b6772; --line: #e4e0e3;
+  --red: #c8102e; --soft-red: #fbe9ec; --dark: #151318; --green: #1b6b3a; --amber: #8a5a00;
+  --body: "Roboto Flex", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  --mono: ui-monospace, "Cascadia Code", "SF Mono", Consolas, monospace;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 15px/1.7 var(--body); -webkit-font-smoothing: antialiased; }
+h1, h2, h3, p { margin: 0; }
+img { display: block; max-width: 100%; }
+.page-head, main, footer { width: min(1180px, calc(100% - 32px)); margin-inline: auto; }
+.page-head { padding: 62px 0 30px; }
+.doc-label { color: var(--red); font-size: 13px; font-weight: 800; letter-spacing: .16em; }
+h1 { max-width: 980px; margin-top: 14px; font-size: clamp(34px, 5.4vw, 66px); line-height: 1.1; letter-spacing: -.04em; font-weight: 900; text-wrap: balance; }
+h1 em { font-style: normal; color: var(--red); }
+.lede { max-width: 900px; margin-top: 24px; color: var(--muted); font-size: 17px; line-height: 1.85; }
+.lede strong { color: var(--ink); font-weight: 700; }
+.chips { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 26px; }
+.chip2 { display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 999px; background: var(--paper); color: var(--muted); font-size: 13px; }
+.chip2 b { color: var(--ink); font-weight: 700; }
+.chip2 .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--red); }
+nav.toc { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 22px; font-size: 13.5px; }
+nav.toc a { color: var(--muted); text-decoration: none; } nav.toc a:hover { color: var(--red); }
+nav.toc a b { color: var(--red); font: 700 12px var(--mono); margin-right: 4px; }
+section.block { padding: 46px 0; border-top: 1px solid var(--line); }
+.block-head { display: flex; align-items: baseline; gap: 14px; margin-bottom: 8px; }
+.kicker { color: var(--red); font-size: 13px; font-weight: 800; letter-spacing: .14em; }
+h2 { font-size: clamp(23px, 3vw, 31px); line-height: 1.25; letter-spacing: -.025em; font-weight: 800; }
+.sub { margin: 10px 0 22px; color: var(--muted); font-size: 14.5px; line-height: 1.8; max-width: 920px; }
+.sub strong { color: var(--ink); font-weight: 700; }
+h3 { margin: 30px 0 12px; font-size: 18px; font-weight: 750; letter-spacing: -.01em; }
+table { width: 100%; border-collapse: collapse; background: var(--paper); border: 1px solid var(--line); font-size: 13.5px; }
+th, td { padding: 11px 14px; border-top: 1px solid var(--line); text-align: left; vertical-align: top; line-height: 1.65; }
+thead th { border-top: 0; background: #faf7f8; color: var(--muted); font-size: 12.5px; font-weight: 700; }
+code { font-family: var(--mono); font-size: 12px; background: #f1edf1; border-radius: 6px; padding: 1px 6px; overflow-wrap: anywhere; }
+.scroll { overflow-x: auto; border-radius: 16px; border: 1px solid var(--line); }
+.scroll table { border: 0; min-width: 760px; }
+.note { margin-top: 14px; padding: 14px 16px; border-left: 3px solid var(--red); background: #fbf6f7; border-radius: 0 14px 14px 0; color: var(--muted); font-size: 13.5px; line-height: 1.75; }
+.note b { color: var(--ink); }
+.note.plain { border-left-color: #cfcad4; background: #f7f5f7; }
+ul.clean { margin: 10px 0 0; padding-left: 20px; color: var(--muted); font-size: 14px; line-height: 1.85; }
+ul.clean b { color: var(--ink); }
+.yes { color: var(--green); font-weight: 700; } .no { color: var(--red); font-weight: 700; } .adj { color: var(--amber); font-weight: 700; }
+
+/* 封面切换 */
+.picker { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 18px; padding: 10px; background: var(--paper); border: 1px solid var(--line); border-radius: 18px; position: sticky; top: 8px; z-index: 10; box-shadow: 0 10px 30px -24px rgb(0 0 0 / .5); }
+.picker button { display: flex; align-items: center; gap: 10px; padding: 6px 12px 6px 6px; border: 1px solid var(--line); border-radius: 14px; background: var(--paper); color: var(--ink); font: 600 13px/1.3 var(--body); cursor: pointer; text-align: left; }
+.picker button img { width: 40px; height: 40px; border-radius: 9px; }
+.picker button small { display: block; color: var(--muted); font-weight: 500; font-size: 11.5px; }
+.picker button[aria-pressed="true"] { border-color: var(--red); background: var(--soft-red); }
+.picker button:focus-visible { outline: 2px solid var(--red); outline-offset: 2px; }
+
+.trio { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+.shot { margin: 0; background: var(--paper); border: 1px solid var(--line); border-radius: 18px; overflow: hidden; }
+.shot a { display: block; background: #0d0c10; }
+.shot figcaption { padding: 10px 14px 12px; font-size: 13px; color: var(--muted); line-height: 1.6; }
+.shot figcaption b { color: var(--ink); display: block; font-size: 14px; }
+.shot.bad figcaption b::before { content: "现状 · "; color: var(--red); }
+.shot.good figcaption b::before { content: "改进后 · "; color: var(--green); }
+.strip { display: grid; grid-template-columns: repeat(3, minmax(0, 200px)); gap: 14px; margin-top: 14px; }
+.strip figure { margin: 0; }
+.strip img { border-radius: 14px; border: 1px solid var(--line); image-rendering: pixelated; width: 100%; aspect-ratio: 1; }
+.strip figcaption { margin-top: 6px; font-size: 12.5px; color: var(--muted); }
+.duo { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; }
+.devices { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2.6fr); gap: 14px; align-items: start; }
+
+/* 流程 */
+.flow { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px; margin-top: 14px; }
+.step { flex: 1 1 160px; padding: 14px; background: var(--paper); border: 1px solid var(--line); border-radius: 16px; }
+.step .n { font: 700 11px var(--mono); color: var(--red); }
+.step h4 { margin: 4px 0 6px; font-size: 14.5px; }
+.step p { color: var(--muted); font-size: 12.5px; line-height: 1.65; }
+.arrow { align-self: center; color: #b9b3bd; font-size: 18px; }
+.outs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 10px; }
+.out { padding: 12px 14px; border-radius: 14px; background: var(--dark); color: #d9d5df; font-size: 12.5px; line-height: 1.65; }
+.out b { color: #fff; display: block; font-size: 13.5px; margin-bottom: 2px; }
+
+footer { padding: 34px 0 70px; border-top: 1px solid var(--line); color: #8f8b95; font-size: 12.5px; line-height: 1.8; }
+
+@media (max-width: 860px) {
+  .trio, .duo, .outs, .devices { grid-template-columns: 1fr; }
+  .arrow { display: none; }
+  .picker { position: static; }
+}
+@media (max-width: 520px) {
+  .strip { grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .picker button { flex: 1 1 calc(50% - 8px); }
+}
+</style>
+</head>
+<body>
+
+<header class="page-head">
+  <div class="doc-label">设计方案 · 播放页背景</div>
+  <h1>电视上的<em>模糊光团</em>：背景改用真正的低通取样</h1>
+  <p class="lede">
+    电视上一部分歌的播放页背景会冒出一大团光，低画质封面尤其明显，大屏上能看到一颗颗发亮的圆形色块。
+    原因不在模糊算法本身，而在<strong>模糊之前取的那张 24px 小图</strong>：它是隔点抽出来的，封面上的噪点、星点、文字被抽中，就成了一整格亮色。
+    1080p 电视上一格放大到约 136 像素宽，Android 12 以下根本不模糊，Android 12 起的模糊半径也只有半格。
+    封面后面那圈光晕、背景里的四团色光在电视上各自也会叠出一团。
+    方案是<strong>每首歌只在后台做一次 128px 取样</strong>：先面积平均、再软件高斯、再压高光，底图、光晕、光团三处都用这一份结果。所有 Android 版本走同一条路径，不再依赖 RenderEffect。
+  </p>
+  <div class="chips">
+    <span class="chip2"><span class="dot"></span><b>改三处</b> 流光底图 · 封面光晕 · 光团补色</span>
+    <span class="chip2"><b>顺带受益</b> Rush 封面背景</span>
+    <span class="chip2"><b>解码</b> 每首 3 次 → 1 次（与取色共用）</span>
+    <span class="chip2"><b>状态</b> 方案稿，代码未动</span>
+  </div>
+  <nav class="toc">
+    <a href="#s1"><b>01</b>成因</a>
+    <a href="#s2"><b>02</b>电视对照</a>
+    <a href="#s3"><b>03</b>方案</a>
+    <a href="#s4"><b>04</b>手机与平板</a>
+    <a href="#s5"><b>05</b>改动范围</a>
+    <a href="#s6"><b>06</b>代价与不做的</a>
+    <a href="#s7"><b>07</b>验证</a>
+  </nav>
+</header>
+
+<main>
+
+<section class="block" id="s1">
+  <div class="block-head"><span class="kicker">01</span><h2>成因：电视上有三层会叠成「光团」</h2></div>
+  <p class="sub">播放页背景从下到上是：放大慢转的封面底图（透明度 0.42）、四团 Screen 混合的封面色光、固定遮罩，再往上是封面后的光晕。三层都来自封面，所以「有些歌」才会出现，而且都是圆的。</p>
+  <div class="scroll">
+  <table>
+    <thead><tr><th style="width:14%">层</th><th style="width:30%">现在怎么画</th><th>在电视上为什么会成团</th></tr></thead>
+    <tbody>
+      <tr>
+        <td><b>封面底图</b><br><code>LyricsBackdrop.kt:549</code></td>
+        <td>Coil 直接解成 <b>24px</b>，画进长边 1.7 倍的正方形里慢慢转。Android 12+ 加 RenderEffect 模糊（σ = 长边 3.5%）；<b>Android 9–11 不模糊</b>（<code>:499</code>）。</td>
+        <td>
+          ① <b>取样是抽点，不是平均。</b>BitmapFactory 的 <code>inSampleSize</code> 取 2 的幂：500px JPEG 是 16，先按 1/8 块平均解出 62px，再隔一点取一点；1000px PNG 是 32，<b>每 32×32 块里只留 1 个像素</b>。颗粒、星点、细字落在取样点上，就成了一整格亮色，没落上就整片消失。<br>
+          ② <b>一格放得太大。</b>1080p 电视上底图边长 1920 × 1.7 = 3264px，24px 一格约 136px。Android 12+ 的模糊 σ ≈ 67px，只有半格，每个亮格糊成一颗圆斑；Android 9–11 只靠双线性放大，看得出菱形块和折痕。
+        </td>
+      </tr>
+      <tr>
+        <td><b>封面光晕</b><br><code>CoverStage.kt:565</code></td>
+        <td>封面后放一张 1.7 倍大、饱和度 ×1.4、透明度 0.62 的封面副本。Android 12+ 用 96px 裁圆再模糊；<b>Android 9–11 用 24px 直接放大</b>，只加一道径向渐隐（<code>:574</code>）。</td>
+        <td>电视封面 280dp，光晕直径约 950px。Android 9–11 上，24px 的抽样小图被拉到这么大，每格约 40px，饱和度又被提高，四周只是渐隐成圆，所以就是<b>一大团带色块的圆形光</b>。</td>
+      </tr>
+      <tr>
+        <td><b>四团色光</b><br><code>LyricsBackdrop.kt:584</code></td>
+        <td>颜色按 Score 从封面取，取不满 4 个就用播放页配色补（primary / tertiary / secondary / primaryContainer），明度夹到 tone 30–72，最大半径是长边的 0.66 倍。</td>
+        <td>低画质、低彩度的封面经常取不到色，种子色会沿用<b>上一首歌的颜色</b>（<code>Theme.kt:114</code>）。于是背景里出现一团和这张封面不相干的亮色圆光（配色里的浅色调，夹到 tone 72），在电视左半边最显眼，那里遮罩只压了 22%。</td>
+      </tr>
+    </tbody>
+  </table>
+  </div>
+  <p class="note plain">AMLL 歌词背景没有这个问题：它本来就是「128px → 32px → 盒式模糊 4 遍」（<code>AmllMesh.kt:492</code>）。这次是让默认流光背景也走同样的思路。</p>
+</section>
+
+<section class="block" id="s2">
+  <div class="block-head"><span class="kicker">02</span><h2>电视对照（1080p）</h2></div>
+  <p class="sub">这些图按代码里的实际参数用 Python 逐层复现：Coil 取样规则、1/8 节点、1/4 流光层、RenderEffect σ、电视遮罩、光晕。脚本是 <code>docs/measurement-scripts/backdrop_sim.py</code>。封面是合成的测试图，<strong>不是真机截图</strong>。缩略图点开看原图，下面一排是 1:1 的局部。</p>
+
+  <div class="picker" role="group" aria-label="测试封面">
+    <button type="button" data-cover="night" aria-pressed="true"><img src="images/tv-backdrop/night-cover.webp" alt=""><span>夜景<small>500px 低质量 JPEG</small></span></button>
+    <button type="button" data-cover="confetti" aria-pressed="false"><img src="images/tv-backdrop/confetti-cover.webp" alt=""><span>细碎图案<small>1000px PNG</small></span></button>
+    <button type="button" data-cover="bright" aria-pressed="false"><img src="images/tv-backdrop/bright-cover.webp" alt=""><span>亮色<small>300px JPEG</small></span></button>
+    <button type="button" data-cover="gray" aria-pressed="false"><img src="images/tv-backdrop/gray-cover.webp" alt=""><span>黑白翻拍<small>240px 强压缩</small></span></button>
+  </div>
+
+  <div class="trio">
+    <figure class="shot bad"><a data-src="tv-{c}-now30.webp" target="_blank" rel="noopener"><img data-src="tv-{c}-now30.webp" alt="Android 9–11 现状"></a><figcaption><b>Android 9–11</b>底图不模糊，光晕是 24px 放大</figcaption></figure>
+    <figure class="shot bad"><a data-src="tv-{c}-now31.webp" target="_blank" rel="noopener"><img data-src="tv-{c}-now31.webp" alt="Android 12+ 现状"></a><figcaption><b>Android 12+</b>模糊只有半格，亮格变成圆斑</figcaption></figure>
+    <figure class="shot good"><a data-src="tv-{c}-new.webp" target="_blank" rel="noopener"><img data-src="tv-{c}-new.webp" alt="改进后"></a><figcaption><b>所有版本</b>同一张 64px 预模糊底图</figcaption></figure>
+  </div>
+  <h3>原尺寸截取（1080p 画面的左下 960×540，光晕和底图都在这块）</h3>
+  <div class="trio">
+    <figure class="shot bad"><a data-src="tv-{c}-now30-crop.webp" target="_blank" rel="noopener"><img data-src="tv-{c}-now30-crop.webp" alt="Android 9–11 局部"></a><figcaption><b>Android 9–11</b>色块和折痕清楚可见</figcaption></figure>
+    <figure class="shot bad"><a data-src="tv-{c}-now31-crop.webp" target="_blank" rel="noopener"><img data-src="tv-{c}-now31-crop.webp" alt="Android 12+ 局部"></a><figcaption><b>Android 12+</b>一颗颗发亮的圆斑</figcaption></figure>
+    <figure class="shot good"><a data-src="tv-{c}-new-crop.webp" target="_blank" rel="noopener"><img data-src="tv-{c}-new-crop.webp" alt="改进后局部"></a><figcaption><b>所有版本</b>只剩大片的颜色过渡</figcaption></figure>
+  </div>
+  <h3>喂给 GPU 的那张小图</h3>
+  <div class="strip">
+    <figure><img data-src="{c}-cover.webp" alt="原封面" style="image-rendering:auto"><figcaption>原封面</figcaption></figure>
+    <figure><img data-src="{c}-24px.webp" alt="现在的 24px"><figcaption>现在：Coil 24px（抽样）</figcaption></figure>
+    <figure><img data-src="{c}-64px.webp" alt="改进的 64px"><figcaption>改进：64px 平均 + 高斯 + 压高光</figcaption></figure>
+  </div>
+  <p class="note">「黑白翻拍」那张能看到第三层：取不到色时，现状的光团沿用上一首（这里假设上一首是红色封面）的配色，背景泛出一团红光；改进后用底图本身的灰调补色。</p>
+</section>
+
+<section class="block" id="s3">
+  <div class="block-head"><span class="kicker">03</span><h2>方案：一次取样，三处共用</h2></div>
+  <p class="sub">新增 <code>BackdropSample</code>，按封面地址缓存。它在 Default 线程把 128px 软件位图（就是 <code>CoverSeedRepository</code> 取种子色解出来的那张，缓存键相同，通常已经在内存里）加工成三份结果。</p>
+  <div class="flow">
+    <div class="step"><div class="n">1</div><h4>128px 软件位图</h4><p>复用取色的请求和缓存键 <code>coverColorCacheKey</code>，不另外解码。</p></div>
+    <div class="arrow">→</div>
+    <div class="step"><div class="n">2</div><h4>面积平均到 64px</h4><p>每个输出像素平均 2×2 块，128px 里每个像素都算进去，不再抽点。</p></div>
+    <div class="arrow">→</div>
+    <div class="step"><div class="n">3</div><h4>软件高斯</h4><p>σ = 封面边长的 5%（64px 上约 3.2 格），横竖分离、边缘夹住。</p></div>
+    <div class="arrow">→</div>
+    <div class="step"><div class="n">4</div><h4>压高光</h4><p>线性亮度超过 0.30（约 tone 62）的部分软压，封顶 0.50（约 tone 76），色度不动。</p></div>
+  </div>
+  <div class="outs">
+    <div class="out"><b>底图 64px</b>替换 24px 小图。<code>CoverSheet</code> 的 RenderEffect 模糊删掉，Android 9–11 和 12+ 画出来一样。Rush 的封面背景也换成这张。</div>
+    <div class="out"><b>光晕 96px（带透明）</b>同一份平均结果裁圆、饱和度 ×1.4、按原型的 σ（封面边长 30/280）在软件里模糊好。<code>CoverHalo</code> 两条版本分支和 <code>AsyncImage</code> 都去掉，只画这张图。</div>
+    <div class="out"><b>光团颜色</b>先照旧用 Score 取；取不满时，不再用配色补，而是取底图上对应区域（左上、右中、左下、右上）的平均色，明度上限 tone 56。</div>
+  </div>
+
+  <h3>参数</h3>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>项</th><th>现在</th><th>改进后</th><th>理由</th></tr></thead>
+    <tbody>
+      <tr><td>底图来源</td><td>Coil 24px，<code>#backdrop</code> 键</td><td>128px 面积平均到 64px</td><td>每个源像素都参与平均；格子从 136px 缩到 51px（1080p 电视）</td></tr>
+      <tr><td>底图模糊</td><td>12+：σ = 长边 3.5%（约 0.5 格）<br>9–11：无</td><td>软件高斯 σ = 封面 5%（3.2 格），GPU 不再模糊</td><td>模糊要盖住好几格才看不出格子；所有版本一致</td></tr>
+      <tr><td>高光</td><td>不处理</td><td>线性亮度 0.30 起软压，封顶 0.50</td><td>暗底封面上的一盏灯、一行白字不会再变成背景里最亮的一团</td></tr>
+      <tr><td>光晕来源</td><td>12+：96px + RenderEffect<br>9–11：24px 放大 + 径向渐隐</td><td>96px 预模糊图，两条分支合一</td><td>Android 9–11 电视上的圆形色块团就是这条分支画的</td></tr>
+      <tr><td>光团补色</td><td>播放页配色（可能是上一首的种子）</td><td>底图对应区域的平均色，tone ≤ 56</td><td>补出来的颜色和这张封面同源，不会凭空多出一团别的颜色</td></tr>
+      <tr><td>每首歌解码</td><td>24px + 96/24px + 128px</td><td>128px 一次（取种子色时已解）</td><td>少两次网络缓存读取和解码</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p class="note plain">不变的部分：流光的运动、四团光的位置、半径和透明度、律动跟拍、遮罩、封面透明度 0.42、减少动画时的静止画面、AMLL 背景。</p>
+</section>
+
+<section class="block" id="s4">
+  <div class="block-head"><span class="kicker">04</span><h2>手机与平板</h2></div>
+  <p class="sub">同一条取样路径对所有设备生效。手机和平板屏幕小，加上流光层只缩小一半，现状本来就不太看得出格子，改完后基本一样，只是更干净一些。下面对照的是 Android 12+ 现状与改进后（这两类设备基本都在 12 以上）。</p>
+  <div class="picker" role="group" aria-label="设备对照封面" style="position:static">
+    <button type="button" data-dev="confetti" aria-pressed="true"><img src="images/tv-backdrop/confetti-cover.webp" alt=""><span>细碎图案<small>1000px PNG</small></span></button>
+    <button type="button" data-dev="bright" aria-pressed="false"><img src="images/tv-backdrop/bright-cover.webp" alt=""><span>亮色<small>300px JPEG</small></span></button>
+  </div>
+  <div class="devices">
+    <div class="duo">
+      <figure class="shot bad"><a data-dsrc="phone-{d}-now31.webp" target="_blank" rel="noopener"><img data-dsrc="phone-{d}-now31.webp" alt="手机现状"></a><figcaption><b>手机竖屏</b></figcaption></figure>
+      <figure class="shot good"><a data-dsrc="phone-{d}-new.webp" target="_blank" rel="noopener"><img data-dsrc="phone-{d}-new.webp" alt="手机改进后"></a><figcaption><b>手机竖屏</b></figcaption></figure>
+    </div>
+    <div style="display:grid;gap:14px">
+      <figure class="shot bad"><a data-dsrc="tablet-{d}-now31.webp" target="_blank" rel="noopener"><img data-dsrc="tablet-{d}-now31.webp" alt="平板现状"></a><figcaption><b>平板 / 折叠屏横屏</b></figcaption></figure>
+      <figure class="shot good"><a data-dsrc="tablet-{d}-new.webp" target="_blank" rel="noopener"><img data-dsrc="tablet-{d}-new.webp" alt="平板改进后"></a><figcaption><b>平板 / 折叠屏横屏</b></figcaption></figure>
+    </div>
+  </div>
+</section>
+
+<section class="block" id="s5">
+  <div class="block-head"><span class="kicker">05</span><h2>改动范围</h2></div>
+  <div class="scroll">
+  <table>
+    <thead><tr><th style="width:32%">文件</th><th>改什么</th></tr></thead>
+    <tbody>
+      <tr><td><code>ui/player/BackdropSample.kt</code>（新）</td><td>取样、面积平均、分离高斯、高光软压、光晕裁圆模糊、区域平均色；纯 <code>IntArray</code> 运算，方便单测。按地址做 LRU 缓存（16 条，每条约 52KB）。</td></tr>
+      <tr><td><code>ui/player/LyricsBackdrop.kt</code></td><td><code>CoverSheet</code> 画 64px 底图、删 <code>coverBlur</code>；<code>loadBackdropCover</code> 和 <code>coverBlobColors</code> 改成从 <code>BackdropSample</code> 取；<code>blobColors</code> 的补位改成区域平均色。</td></tr>
+      <tr><td><code>ui/player/CoverStage.kt</code></td><td><code>CoverHalo</code> 画 96px 预模糊图；删掉 SDK 分支、<code>AsyncImage</code>、径向渐隐、<code>HALO_BLUR_PX</code> / <code>HALO_TINY_PX</code>。图层的缩放、透明度、律动加亮都不变。</td></tr>
+      <tr><td><code>ui/player/stage/modes/RushBackgrounds.kt</code></td><td>封面背景改用 64px 底图（Android 12+ 的 80dp 模糊保留）。</td></tr>
+      <tr><td><code>ui/player/stage/StagePreview.kt</code></td><td>预览取光团颜色的调用跟着换名。</td></tr>
+      <tr><td><code>test/…/BackdropSampleTest.kt</code>（新）</td><td>见第 07 节。</td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section class="block" id="s6">
+  <div class="block-head"><span class="kicker">06</span><h2>代价、风险与不做的</h2></div>
+  <ul class="clean">
+    <li><b>CPU：</b>每首歌在 Default 线程算一次：64px 高斯约 52 万次乘加，96px 光晕约 290 万次，弱电视芯片上也只是几毫秒；换歌时和现在一样淡入。</li>
+    <li><b>GPU：</b>Android 12+ 上底图和光晕各少一层 RenderEffect 模糊，Android 9–11 上少一个离屏的径向渐隐图层，电视只会更轻。</li>
+    <li><b>观感：</b>背景里不再看得出封面的细节（字、小图案），只剩大片的颜色，这是有意的。很亮的封面，光晕会比现在稍暗一点（被压了高光）。</li>
+    <li><b>风险：</b>取种子色的 128px 位图如果被挤出内存缓存，会多一次磁盘缓存解码，和现在取光团颜色时一样。</li>
+    <li><b>不做：</b>色带抖动（这次的现象跟歌有关，不是所有歌都有的色带）；遮罩数值；AMLL 背景（它已经是预模糊）。</li>
+  </ul>
+</section>
+
+<section class="block" id="s7">
+  <div class="block-head"><span class="kicker">07</span><h2>验证</h2></div>
+  <ul class="clean">
+    <li><b>单测：</b>纯色图经过平均、高斯后不变；单个亮点模糊后总量守恒、峰值低于原值的 1/20；压高光单调，knee 以下逐像素不变，输出不超过封顶值；光晕四角全透明、圆心不透明；区域色取对四块；取不满时补位不再用配色。</li>
+    <li><b>构建：</b><code>./gradlew :app:assembleDebug</code>、<code>./gradlew test</code>。</li>
+    <li><b>真机：</b>电视上找原来会出光团的那几首歌对照（我这边没有电视，需要你看一眼）。</li>
+  </ul>
+</section>
+
+</main>
+
+<footer>
+  myMusic 设计方案 · 播放页背景去光团 · 2026-12-01 · 模拟图由 <code>docs/measurement-scripts/backdrop_sim.py</code> 生成，测试封面为合成图。
+</footer>
+
+<script>
+(() => {
+  const base = 'images/tv-backdrop/';
+  const apply = (attr, key, value) => {
+    document.querySelectorAll(`[data-${attr}]`).forEach(el => {
+      const src = base + el.dataset[attr].replace(key, value);
+      if (el.tagName === 'A') el.href = src; else el.src = src;
+    });
+  };
+  const bind = (attr, key, dataKey) => {
+    const buttons = document.querySelectorAll(`.picker button[data-${dataKey}]`);
+    const pick = value => {
+      buttons.forEach(b => b.setAttribute('aria-pressed', String(b.dataset[dataKey] === value)));
+      apply(attr, key, value);
+    };
+    buttons.forEach(b => b.addEventListener('click', () => pick(b.dataset[dataKey])));
+    pick(buttons[0].dataset[dataKey]);
+  };
+  bind('src', '{c}', 'cover');
+  bind('dsrc', '{d}', 'dev');
+})();
+</script>
+</body>
+</html>
