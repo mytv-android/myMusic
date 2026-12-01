@@ -3,6 +3,7 @@ package com.mytv.mymusic.ui.player.stage
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,11 +22,15 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -141,8 +146,11 @@ internal fun LyricStage(
         // 安全区由排法在测量阶段写好、再量舞台，这里（舞台的测量阶段）读到的已经是这一帧的值
         val textHeight = maxHeight - with(density) { (insets.top + insets.bottom).toDp() }
         val waiting = stale || (loading && (lyrics.raw.isBlank() || !lyrics.synced))
-        val holdInMode = waiting && !mode.hostBackground
-        if (stageUsesClassic(mode, textHeight, noLyrics, lyrics.synced, holdInMode)) {
+        // 画 Latent 的模式等歌词时也留在模式里：不然每次换歌都要在 Latent 和经典流光之间闪一下
+        val holdInMode = waiting && (!mode.hostBackground || mode.paintsLatent)
+        val usesClassic = stageUsesClassic(mode, textHeight, noLyrics, lyrics.synced, holdInMode)
+        StageLatent(!usesClassic && mode.paintsLatent, song.cover, playing, edgeFade, fade)
+        if (usesClassic) {
             classic(Modifier.fillMaxSize().stageSafePadding(adjusted))
         } else {
             Crossfade(mode, Modifier.fillMaxSize(), fade, label = "lyricStageMode") { shown ->
@@ -163,6 +171,52 @@ internal fun LyricStage(
 internal class StageBackdrop(val hostVisible: Boolean, val scrim: BackdropScrim, val draw: @Composable (Modifier) -> Unit)
 
 internal val LocalStageBackdrop = compositionLocalOf<StageBackdrop?> { null }
+
+/**
+ * 舞台这会儿画不画 Latent（[LyricVisualizer.paintsLatent] 的模式、没有退回经典）。宿主据此在 Latent 盖满整页时停掉经典流光；
+ * 同一时间可能有两个舞台（过渡中），按舞台分别记。
+ */
+@androidx.compose.runtime.Stable
+internal class StageLatentReport {
+    private val owners = mutableStateListOf<Any>()
+
+    val shown: Boolean get() = owners.isNotEmpty()
+
+    fun set(owner: Any, on: Boolean) {
+        if (on && owner !in owners) owners.add(owner) else if (!on) owners.remove(owner)
+    }
+}
+
+internal val LocalStageLatent = compositionLocalOf<StageLatentReport?> { null }
+
+/**
+ * Folia 七个模组的宿主背景 Latent。画在换模式的 Crossfade 外面：换成同样画 Latent 的模式时背景不重来（上游也是背景留着、
+ * 只换样式）；和经典、自己画背景的模式之间按换模式的 [spec] 淡入淡出。不叠播放页遮罩（Latent 自己的 35% 底色就是遮罩），
+ * 和自己画背景的模式一样往外铺到窗口边缘、在桌面姿态上下边渐隐。
+ */
+@Composable
+private fun StageLatent(show: Boolean, cover: String, playing: Boolean, edgeFade: Dp, spec: FiniteAnimationSpec<Float>) {
+    val report = LocalStageLatent.current
+    val owner = remember { Any() }
+    SideEffect { report?.set(owner, show) }
+    DisposableEffect(report) { onDispose { report?.set(owner, false) } }
+    val alpha = animateFloatAsState(if (show) 1f else 0f, spec, label = "stageLatent")
+    val visible by remember { derivedStateOf { alpha.value > 0f } }
+    if (!show && !visible) return
+    LatentBackground(
+        cover,
+        playing,
+        Modifier
+            .fillMaxSize()
+            // 只画一张图，逐次乘透明度就够，不用离屏（离屏会把铺到系统栏下面的那一截裁掉）
+            .graphicsLayer {
+                this.alpha = alpha.value
+                compositingStrategy = CompositingStrategy.ModulateAlpha
+            }
+            .stageEdgeFade(edgeFade)
+            .bleedToWindowEdges(),
+    )
+}
 
 /** 舞台左上角的标签：[preview] 时是草稿预览（黄底），否则是“正在用”（半透明黑底）。 */
 @androidx.compose.runtime.Immutable
@@ -486,7 +540,7 @@ private fun StageFrames(
  * 按“此刻听到的位置”从分析器取帧，写进 [StageAudio]：响度、三段电平平滑，48 段频谱取最新一帧，低频起拍记数并做包络。
  * 和律动背景各用各的游标，互不影响。
  */
-private class StageAudioFeed(private val analyzer: RhythmAnalyzer, private val audio: StageAudio) {
+internal class StageAudioFeed(private val analyzer: RhythmAnalyzer, private val audio: StageAudio) {
     private val cursor = RhythmTimeline.Cursor()
     private var lastKickCount = NO_KICK
     private var targetPower = 0f

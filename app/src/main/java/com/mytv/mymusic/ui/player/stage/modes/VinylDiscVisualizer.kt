@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
 import com.mytv.mymusic.ui.LyricWord
+import com.mytv.mymusic.ui.player.stage.HostBackdrop
 import com.mytv.mymusic.ui.player.stage.LyricSetting
 import com.mytv.mymusic.ui.player.stage.LyricStageContext
 import com.mytv.mymusic.ui.player.stage.LyricVisualizer
@@ -114,6 +115,8 @@ object VinylDiscVisualizer : LyricVisualizer {
     override val drawsCover = true
     override val order = 50
     override val hostBackground = true
+    // 上游 hostLayers.background 为 true：画在 Folia 的宿主背景上，默认是 Latent
+    override val hostBackdrop = HostBackdrop.Latent
     override val hostSubtitles = false
     override val wantsAudio = false
     override val drawsWithoutLyrics = true

@@ -75,6 +75,9 @@ interface LyricVisualizer {
     /** false：宿主不画流光背景，改由 [Background] 画。 */
     val hostBackground: Boolean get() = true
 
+    /** [hostBackground] 为 true 时宿主画哪种背景：经典流光，或 Folia 的 Latent（七个 Folia 模组在上游都画在它上面）。 */
+    val hostBackdrop: HostBackdrop get() = HostBackdrop.Classic
+
     /** false：模式自己排翻译，宿主副行让位。 */
     val hostSubtitles: Boolean get() = true
 
@@ -129,6 +132,18 @@ interface LyricVisualizer {
     @Composable
     fun Stage(ctx: LyricStageContext, modifier: Modifier)
 }
+
+/** 宿主背景，见 [LyricVisualizer.hostBackdrop]。 */
+enum class HostBackdrop {
+    /** 播放页的流光背景（LyricsBackdrop）。 */
+    Classic,
+
+    /** Folia 的默认宿主背景 Latent（[LatentBackground]）。 */
+    Latent,
+}
+
+/** 宿主在舞台下面画 Latent：宿主画背景、并且选的是 Latent。 */
+val LyricVisualizer.paintsLatent: Boolean get() = hostBackground && hostBackdrop == HostBackdrop.Latent
 
 /** 文字区放得下动画的默认最小高度，见 [LyricVisualizer.minTextHeight]。 */
 val DefaultMinTextHeight: Dp = 160.dp

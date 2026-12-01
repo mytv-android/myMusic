@@ -28,6 +28,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.sp
+import com.mytv.mymusic.ui.player.stage.HostBackdrop
 import com.mytv.mymusic.ui.player.stage.LyricSetting
 import com.mytv.mymusic.ui.player.stage.LyricStageContext
 import com.mytv.mymusic.ui.player.stage.LyricVisualizer
@@ -72,6 +73,8 @@ object Rings52HzVisualizer : LyricVisualizer {
     override val wantsAudio = true
     override val drawsWithoutLyrics = true
     override val hostBackground = true
+    // 上游没写 hostLayers：画在 Folia 的宿主背景上，默认是 Latent
+    override val hostBackdrop = HostBackdrop.Latent
     override val hostSubtitles = true
     override val hiddenSettings = 0
 

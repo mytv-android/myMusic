@@ -24,6 +24,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.mytv.mymusic.ui.player.stage.HostBackdrop
 import com.mytv.mymusic.ui.player.stage.LyricSetting
 import com.mytv.mymusic.ui.player.stage.LyricStageContext
 import com.mytv.mymusic.ui.player.stage.LyricVisualizer
@@ -65,6 +66,8 @@ object StardriftVisualizer : LyricVisualizer {
     override val origin = ModOrigin("stardrift", "1.39.0", "w0w1w2", "MIT")
     override val order = 70
     override val hostBackground = true
+    // 上游没写 hostLayers：画在 Folia 的宿主背景上，默认是 Latent
+    override val hostBackdrop = HostBackdrop.Latent
     override val hostSubtitles = true
     override val wantsAudio = true
     override val drawsWithoutLyrics = true

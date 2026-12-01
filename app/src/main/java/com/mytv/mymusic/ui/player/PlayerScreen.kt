@@ -115,10 +115,12 @@ import com.mytv.mymusic.ui.LyricPipeline
 import com.mytv.mymusic.ui.withSubline
 import com.mytv.mymusic.ui.player.stage.AnimationSheet
 import com.mytv.mymusic.ui.player.stage.LocalStageBackdrop
+import com.mytv.mymusic.ui.player.stage.LocalStageLatent
 import com.mytv.mymusic.ui.player.stage.SongDecision
 import com.mytv.mymusic.ui.player.stage.SongRowState
 import com.mytv.mymusic.ui.player.stage.StageBackdrop
 import com.mytv.mymusic.ui.player.stage.StageBinding
+import com.mytv.mymusic.ui.player.stage.StageLatentReport
 import com.mytv.mymusic.ui.player.stage.StageTag
 import com.mytv.mymusic.ui.player.stage.isDirty
 import com.mytv.mymusic.ui.player.stage.isKnown
@@ -281,14 +283,20 @@ fun PlayerScreen(
     // 自己画背景的动画（动感波光）铺满歌词页时，底下的流光背景停掉；等歌词页淡入完再停，免得过渡中闪一下纯色。
     // 桌面姿态的舞台只占上半屏，下半屏的控件还要流光背景
     val stageCoversBackdrop = lyricsMode && !stageMode.hostBackground && !window.isTv && !tabletop
+    // 舞台画着 Latent（Folia 七个模组的宿主背景）、又铺满整页时（手机歌词页、平板专注、电视环境模式），经典流光也停掉：
+    // Latent 不透明，盖在上面看不见。舞台退回经典（没有同步歌词、文字区太矮）时它不报，流光照旧
+    val latentReport = remember { StageLatentReport() }
     var backdropOff by remember { mutableStateOf(false) }
-    LaunchedEffect(stageCoversBackdrop) {
-        if (stageCoversBackdrop) {
-            delay(BACKDROP_OFF_DELAY_MS)
-            backdropOff = true
-        } else {
-            backdropOff = false
-        }
+    LaunchedEffect(stageCoversBackdrop, lyricsMode, tabletop, window.isTv) {
+        snapshotFlow { stageCoversBackdrop || (latentReport.shown && !tabletop && if (window.isTv) idle.idle else lyricsMode) }
+            .collectLatest { covered ->
+                if (covered) {
+                    delay(BACKDROP_OFF_DELAY_MS)
+                    backdropOff = true
+                } else {
+                    backdropOff = false
+                }
+            }
     }
     // 进度每 100ms 变一次；派生状态只记录依赖，不在这里读取，当前行由歌词 leaf 消费
     val active = remember(lyrics, position) {
@@ -427,7 +435,7 @@ fun PlayerScreen(
         // 盖着的这层读屏也不该再读到
         val stageAlpha = animateFloatAsState(if (share != null) 0.2f else 1f, shareFade, label = "shareStageAlpha")
         val stageCover = if (share != null) Modifier.clearAndSetSemantics {} else Modifier
-        Box(Modifier.fillMaxSize().graphicsLayer { alpha = stageAlpha.value }.then(stageCover)) { CompositionLocalProvider(LocalLyricPickProbe provides pickProbe.takeIf { shareAllowed }, LocalStageBackdrop provides stageBackdrop) {
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = stageAlpha.value }.then(stageCover)) { CompositionLocalProvider(LocalLyricPickProbe provides pickProbe.takeIf { shareAllowed }, LocalStageBackdrop provides stageBackdrop, LocalStageLatent provides latentReport) {
             when {
                 window.isTv -> TvPlayer(
                     song = song,

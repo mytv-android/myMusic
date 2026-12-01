@@ -36,7 +36,8 @@ import com.mytv.mymusic.ui.player.coverBlobColors
 
 /**
  * 动画面板里的缩略图：用模式自己的 [LyricVisualizer.Stage] 按“减少动态效果”画一张静帧（没有帧循环、不开律动），
- * 歌词是一句示例；宿主背景换成封面主色的静态渐变。经典画成三行的小列表。整块不进读屏，也不接收点按。
+ * 歌词是一句示例；宿主背景是 Latent 的画 Latent 的第 0 帧，经典流光换成封面主色的静态渐变。经典画成三行的小列表。
+ * 整块不进读屏，也不接收点按。
  * 字号随卡片宽度走（手机上 13sp），电视上卡片窄一些，示例句也不会折行压到副行。
  * [big]：设置区顶上的大预览，字号上限放到 22sp、四周多留点边。
  */
@@ -90,7 +91,12 @@ internal fun StagePreview(mode: LyricVisualizer, song: Song?, prefs: LyricStageP
                     layout(placeable.width, placeable.height) { placeable.place(0, 0) }
                 },
         ) {
-            if (mode.hostBackground) PreviewBackdrop(colors) else mode.Background(ctx, Modifier.fillMaxSize())
+            when {
+                // Folia 的七个模组：宿主背景是 Latent，缩略图画它的第 0 帧
+                mode.paintsLatent -> LatentStill(song?.cover.orEmpty(), Modifier.fillMaxSize())
+                mode.hostBackground -> PreviewBackdrop(colors)
+                else -> mode.Background(ctx, Modifier.fillMaxSize())
+            }
             mode.Stage(ctx, Modifier.fillMaxSize())
             if (mode.hostSubtitles) HostSubtitle(ctx, mode)
         }

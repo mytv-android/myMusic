@@ -14,6 +14,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import com.mytv.mymusic.ui.player.stage.HostBackdrop
 import com.mytv.mymusic.ui.player.stage.LyricStageContext
 import com.mytv.mymusic.ui.player.stage.LyricVisualizer
 import com.mytv.mymusic.ui.player.stage.ModOrigin
@@ -35,6 +36,8 @@ object AuroraVisualizer : LyricVisualizer {
     override val label = "虹光"
     override val origin = ModOrigin("sample-aurora-visualizer", "1.0.1", "Folia", "AGPL-3.0")
     override val order = 10
+    // 上游没写 hostLayers：画在 Folia 的宿主背景上，默认是 Latent
+    override val hostBackdrop = HostBackdrop.Latent
 
     @Composable
     override fun Stage(ctx: LyricStageContext, modifier: Modifier) {

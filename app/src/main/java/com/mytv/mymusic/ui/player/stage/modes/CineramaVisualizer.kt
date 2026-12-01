@@ -11,6 +11,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.mytv.mymusic.ui.player.stage.HostBackdrop
 import com.mytv.mymusic.ui.player.stage.LyricSetting
 import com.mytv.mymusic.ui.player.stage.LyricStageContext
 import com.mytv.mymusic.ui.player.stage.LyricVisualizer
@@ -60,6 +61,8 @@ object CineramaVisualizer : LyricVisualizer {
     override val origin = ModOrigin("cinerama", "1.0.0", "tumuyan", "AGPL-3.0")
     override val order = 60
     override val hostBackground = true
+    // 上游没写 hostLayers：画在 Folia 的宿主背景上，默认是 Latent
+    override val hostBackdrop = HostBackdrop.Latent
     override val hostSubtitles = true
     override val wantsAudio = false
     override val drawsWithoutLyrics = false

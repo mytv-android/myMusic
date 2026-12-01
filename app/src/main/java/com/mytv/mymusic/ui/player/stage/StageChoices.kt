@@ -65,6 +65,7 @@ internal class PresetVisualizer(val base: LyricVisualizer, override val id: Stri
     override val settings: List<LyricSetting> get() = base.settings
     override val hiddenSettings: Int get() = base.hiddenSettings
     override val hostBackground: Boolean get() = base.hostBackground
+    override val hostBackdrop: HostBackdrop get() = base.hostBackdrop
     override val hostSubtitles: Boolean get() = base.hostSubtitles
     override val wantsAudio: Boolean get() = base.wantsAudio
     override fun wantsAudio(settings: SettingValues): Boolean = base.wantsAudio(settings)

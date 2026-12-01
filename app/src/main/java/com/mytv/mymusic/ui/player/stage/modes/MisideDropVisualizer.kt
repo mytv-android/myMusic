@@ -25,6 +25,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import com.mytv.mymusic.ui.player.stage.HostBackdrop
 import com.mytv.mymusic.ui.player.stage.LyricSetting
 import com.mytv.mymusic.ui.player.withLyricFont
 import com.mytv.mymusic.ui.player.stage.LyricStageContext
@@ -68,6 +69,8 @@ object MisideDropVisualizer : LyricVisualizer {
     override val origin = ModOrigin("miside-drop", "2.5.3", "baiyangmuzz", "MIT")
     override val order = 30
     override val hostBackground = true
+    // 上游 hostLayers.background 为 true：画在 Folia 的宿主背景上，默认是 Latent
+    override val hostBackdrop = HostBackdrop.Latent
     override val hostSubtitles = true
     override val wantsAudio = false
     override val drawsWithoutLyrics = false
