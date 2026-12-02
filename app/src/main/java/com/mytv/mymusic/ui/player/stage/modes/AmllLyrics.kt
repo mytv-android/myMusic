@@ -25,6 +25,7 @@ package com.mytv.mymusic.ui.player.stage.modes
 
 import androidx.compose.runtime.Immutable
 import com.mytv.mymusic.data.LyricSubline
+import com.mytv.mymusic.ui.UnicodeScriptCompat
 import com.mytv.mymusic.ui.player.stage.StageLine
 import com.mytv.mymusic.ui.player.stage.charTimings
 import com.mytv.mymusic.ui.player.stage.splitCodePoints
@@ -341,7 +342,7 @@ internal fun amllIsCjk(text: String): Boolean {
     var i = 0
     while (i < text.length) {
         val cp = text.codePointAt(i)
-        val ok = cp in 0x0800..0x9FFC || (Character.isIdeographic(cp) && Character.UnicodeScript.of(cp) == Character.UnicodeScript.HAN)
+        val ok = cp in 0x0800..0x9FFC || UnicodeScriptCompat.isHanIdeographic(cp)
         if (!ok) return false
         i += Character.charCount(cp)
     }

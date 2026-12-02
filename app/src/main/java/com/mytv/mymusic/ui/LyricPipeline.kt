@@ -164,20 +164,12 @@ object LyricPipeline {
         return if (roman.isBlank() || roman == text.trim()) line else line.copy(romanization = roman)
     }
 
-    internal fun isHan(c: Char): Boolean = Character.UnicodeScript.of(c.code) == Character.UnicodeScript.HAN
+    internal fun isHan(c: Char): Boolean = UnicodeScriptCompat.isHan(c.code)
 
-    internal fun hasKana(text: String): Boolean = text.any {
-        val script = Character.UnicodeScript.of(it.code)
-        script == Character.UnicodeScript.HIRAGANA || script == Character.UnicodeScript.KATAKANA
-    }
+    internal fun hasKana(text: String): Boolean = text.any { UnicodeScriptCompat.isKana(it.code) }
 
-    private fun needsRomanization(c: Char): Boolean = when (Character.UnicodeScript.of(c.code)) {
-        Character.UnicodeScript.HANGUL,
-        Character.UnicodeScript.HIRAGANA,
-        Character.UnicodeScript.KATAKANA,
-        Character.UnicodeScript.CYRILLIC -> true
-        else -> false
-    }
+    private fun needsRomanization(c: Char): Boolean =
+        UnicodeScriptCompat.isKana(c.code) || UnicodeScriptCompat.isHangul(c.code) || UnicodeScriptCompat.isCyrillic(c.code)
 
     private const val SPLIT_THRESHOLD = 0.8f
 }

@@ -89,6 +89,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.mytv.mymusic.data.ShareCardStyle
+import com.mytv.mymusic.ui.UnicodeScriptCompat
 import com.mytv.mymusic.ui.player.stage.modes.RushHypnoticShader
 import com.mytv.mymusic.ui.settings.QrEncoder
 import com.mytv.mymusic.ui.player.stage.modes.drawRushHypnoticStill
@@ -464,12 +465,9 @@ internal fun isCjkOnly(text: String): Boolean {
         val cp = text.codePointAt(i)
         i += Character.charCount(cp)
         if (Character.isWhitespace(cp) || isPunctuation(cp)) continue
-        when (Character.UnicodeScript.of(cp)) {
-            Character.UnicodeScript.HAN, Character.UnicodeScript.HIRAGANA, Character.UnicodeScript.KATAKANA,
-            Character.UnicodeScript.HANGUL,
-            -> any = true
-            else -> return false
-        }
+        val cjk = UnicodeScriptCompat.isHan(cp) || UnicodeScriptCompat.isKana(cp) || UnicodeScriptCompat.isHangul(cp)
+        if (!cjk) return false
+        any = true
     }
     return any
 }

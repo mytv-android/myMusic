@@ -59,6 +59,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.mytv.mymusic.ui.UnicodeScriptCompat
 import com.mytv.mymusic.ui.player.stage.StageClock
 import com.mytv.mymusic.ui.player.stage.StageLine
 import com.mytv.mymusic.ui.player.stage.charTimings
@@ -162,12 +163,12 @@ internal fun rushIsCjk(text: String): Boolean {
     if (text.isEmpty()) return false
     val cp = text.codePointAt(0)
     if (cp in 0x3000..0x303F || cp in 0xFF00..0xFFEF) return true
-    return when (Character.UnicodeScript.of(cp)) {
-        Character.UnicodeScript.HAN,
-        Character.UnicodeScript.HIRAGANA,
-        Character.UnicodeScript.KATAKANA,
-        Character.UnicodeScript.HANGUL,
-        Character.UnicodeScript.BOPOMOFO,
+    return when (UnicodeScriptCompat.scriptOf(cp)) {
+        UnicodeScriptCompat.Script.HAN,
+        UnicodeScriptCompat.Script.HIRAGANA,
+        UnicodeScriptCompat.Script.KATAKANA,
+        UnicodeScriptCompat.Script.HANGUL,
+        UnicodeScriptCompat.Script.BOPOMOFO,
         -> true
         else -> false
     }
