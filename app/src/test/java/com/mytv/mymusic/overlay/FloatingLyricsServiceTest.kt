@@ -80,7 +80,7 @@ class FloatingLyricsServiceTest {
     @Test
     fun normalDestructionImmediatelyDetachesTheActualOverlay() {
         val windowManager = app.getSystemService(android.view.WindowManager::class.java)
-        val windows = shadowOf(windowManager).views.toList()
+        val windows = (shadowOf(windowManager) as org.robolectric.shadows.ShadowWindowManagerImpl).views.toList()
         assertTrue(windows.any { it.isAttachedToWindow })
         destroyService()
         assertFalse(FloatingLyricsService.overlayAttached.value)
