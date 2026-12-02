@@ -33,6 +33,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
@@ -52,14 +53,23 @@ import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.layout.MeasureResult
 import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.layout.MultiContentMeasurePolicy
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -71,6 +81,7 @@ import com.mytv.mymusic.playback.SleepTimerState
 import com.mytv.mymusic.ui.LyricLine
 import com.mytv.mymusic.ui.MusicActions
 import com.mytv.mymusic.ui.ParsedLyrics
+import com.mytv.mymusic.ui.artist.artistNameRanges
 import com.mytv.mymusic.ui.components.LocalAppWindow
 import com.mytv.mymusic.ui.components.WavySeekBar
 import com.mytv.mymusic.ui.player.stage.AnimationSheetButton
@@ -353,6 +364,7 @@ private fun PhoneMeta(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         val fade = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+        val activeArtistSong by rememberUpdatedState(song.takeUnless { blocked })
         AnimatedContent(
             targetState = song,
             modifier = Modifier.weight(1f),
@@ -378,14 +390,10 @@ private fun PhoneMeta(
                         TextAutoSize.StepBased(minFontSize = 22.sp, maxFontSize = 30.sp, stepSize = 2.sp)
                     },
                 )
-                Text(
-                    shown.artist,
-                    Modifier.padding(top = 2.dp),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                val artistText = remember(shown, activeArtistSong, actions) {
+                    phoneArtistText(shown, { activeArtistSong }, actions::openArtistByName)
+                }
+                PhoneArtistLine(artistText)
             }
         }
         // 空闲时「加到歌单」、收藏和其他控件一起淡出，歌名留着；长按收藏也打开加到歌单面板
@@ -395,6 +403,52 @@ private fun PhoneMeta(
                 FavoriteToggle(song, favorite, actions, onLongClick = onAddToPlaylist)
             }
         }
+    }
+}
+
+private val ArtistLinkStyles = TextLinkStyles(
+    focusedStyle = SpanStyle(textDecoration = TextDecoration.Underline),
+    pressedStyle = SpanStyle(textDecoration = TextDecoration.Underline),
+)
+
+internal fun phoneArtistText(
+    shown: Song,
+    activeSong: () -> Song?,
+    onOpen: (String, Song) -> Unit,
+): AnnotatedString = buildAnnotatedString {
+    append(shown.artist)
+    // 淡出的旧歌手行只显示文字。点按若跨过切歌，也不能用旧歌的音源跳转。
+    if (shown.isLive || shown != activeSong()) return@buildAnnotatedString
+    artistNameRanges(shown.artist).forEach { range ->
+        val name = shown.artist.substring(range)
+        addLink(
+            LinkAnnotation.Clickable(name, ArtistLinkStyles) {
+                if (shown == activeSong()) onOpen(name, shown)
+            },
+            range.first,
+            range.last + 1,
+        )
+    }
+}
+
+@Composable
+private fun PhoneArtistLine(text: AnnotatedString) {
+    val viewConfiguration = LocalViewConfiguration.current
+    val inlineLinkConfiguration = remember(viewConfiguration) {
+        object : ViewConfiguration by viewConfiguration {
+            // 只限制这行的触区外扩，避免把紧邻名字的顿号、斜杠也当成链接。
+            override val minimumTouchTargetSize = DpSize.Zero
+        }
+    }
+    CompositionLocalProvider(LocalViewConfiguration provides inlineLinkConfiguration) {
+        Text(
+            text,
+            Modifier.padding(top = 2.dp),
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.primary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
