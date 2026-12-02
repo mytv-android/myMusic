@@ -37,6 +37,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
@@ -59,6 +61,7 @@ class FloatingLyricsService : Service() {
     private var controlsRow: View? = null
     private var controlsVisible = false
     private var hideControlsAt = Long.MAX_VALUE
+    private var nextPermissionCheckAt = 0L
     private var snapshot: PlaybackSnapshot? = null
     private var shown: FloatingLyricsContent? = null
     private var observersStarted = false
@@ -76,8 +79,12 @@ class FloatingLyricsService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (isTelevision() || !hasPermission(this)) {
+        if (isTelevision()) {
             stopSelf()
+            return START_NOT_STICKY
+        }
+        if (!hasPermission(this)) {
+            reconcileRevokedAccess()
             return START_NOT_STICKY
         }
         if (root == null && !showOverlay()) {
@@ -86,6 +93,10 @@ class FloatingLyricsService : Service() {
         }
         render()
         return START_STICKY
+    }
+
+    private fun reconcileRevokedAccess() {
+        stopAfterPermissionRevoked(this)
     }
 
     private fun startObservers() {
@@ -234,6 +245,16 @@ class FloatingLyricsService : Service() {
                 showControls()
             }
         }
+        // 系统接受 startService 仍可能挂窗失败，媒体卡片只根据实际挂载变化更新。
+        bar.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(view: View) {
+                _overlayAttached.value = true
+            }
+
+            override fun onViewDetachedFromWindow(view: View) {
+                _overlayAttached.value = false
+            }
+        })
         return runCatching {
             windowManager.addView(bar, params)
             root = bar
@@ -342,6 +363,14 @@ class FloatingLyricsService : Service() {
     private fun render() {
         if (root == null) return
         val now = SystemClock.elapsedRealtime()
+        // 撤销权限时系统可能只隐藏窗口；按秒检查，避免每次歌词换句都查权限。
+        if (now >= nextPermissionCheckAt) {
+            nextPermissionCheckAt = now + 1_000L
+            if (!hasPermission(this)) {
+                reconcileRevokedAccess()
+                return
+            }
+        }
         if (controlsVisible && now >= hideControlsAt) hideControls()
         val content = floatingLyricsContent(snapshot, now)
         if (content == shown) return
@@ -395,6 +424,7 @@ class FloatingLyricsService : Service() {
     }
 
     override fun onDestroy() {
+        _overlayAttached.value = false
         root?.let { runCatching { windowManager.removeView(it) } }
         root = null
         scope.cancel()
@@ -409,8 +439,27 @@ class FloatingLyricsService : Service() {
         private const val CONTROLS_VISIBLE_MS = 3_000L
         private const val CONTROL_ALPHA = 0.72f
         private val TEXT_SHADOW = 0xE6000000.toInt()
+        private val _overlayAttached = MutableStateFlow(false)
+        internal val overlayAttached = _overlayAttached.asStateFlow()
 
         fun hasPermission(context: Context): Boolean = Settings.canDrawOverlays(context)
+
+        /** 撤权由应用级作用域收尾，避免 stopService 销毁服务后取消设置回写。 */
+        private fun stopAfterPermissionRevoked(context: Context): Boolean {
+            _overlayAttached.value = false
+            context.stopService(Intent(context, FloatingLyricsService::class.java))
+            val app = (context as? MyMusicApp)
+                ?: context.applicationContext as? MyMusicApp ?: return false
+            // 关闭写入是幂等的；不能用进程级去重锁跳过新窗口的撤权收尾。
+            app.appScope.launch {
+                stopFloatingLyricsForRevokedPermission(
+                    hasPermission = false,
+                    overlayAttached = _overlayAttached,
+                    saveEnabled = { withContext(Dispatchers.IO) { app.settings.floatingLyricsEnabled(it) } },
+                )
+            }
+            return true
+        }
 
         fun permissionIntent(context: Context): Intent = Intent(
             Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
@@ -420,10 +469,11 @@ class FloatingLyricsService : Service() {
         /** 返回系统是否接受了启动 / 停止；后台启动受限时由下次回到应用再补一次。 */
         fun sync(context: Context, enabled: Boolean): Boolean {
             val intent = Intent(context, FloatingLyricsService::class.java)
-            if (!floatingLyricsServiceAllowed(context.isTelevision(), enabled, hasPermission(context))) {
+            if (context.isTelevision() || !enabled) {
                 context.stopService(intent)
                 return true
             }
+            if (!hasPermission(context)) return stopAfterPermissionRevoked(context)
             return runCatching { context.startService(intent); true }.getOrDefault(false)
         }
     }

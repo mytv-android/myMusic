@@ -1,6 +1,7 @@
 package com.mytv.mymusic.overlay
 
 import com.mytv.mymusic.widget.PlaybackSnapshot
+import kotlinx.coroutines.flow.MutableStateFlow
 import com.mytv.mymusic.widget.WidgetLyrics
 
 internal data class FloatingLyricsContent(
@@ -28,6 +29,18 @@ internal fun floatingLyricsContent(snapshot: PlaybackSnapshot?, now: Long): Floa
 
 internal fun floatingLyricsServiceAllowed(television: Boolean, enabled: Boolean, hasPermission: Boolean): Boolean =
     !television && enabled && hasPermission
+
+/** 权限失效时立即清除共享挂窗状态；调用方只需同步关闭持久开关并停止服务。 */
+internal suspend fun stopFloatingLyricsForRevokedPermission(
+    hasPermission: Boolean,
+    overlayAttached: MutableStateFlow<Boolean>,
+    saveEnabled: suspend (Boolean) -> Unit,
+): Boolean {
+    if (hasPermission) return false
+    overlayAttached.value = false
+    saveEnabled(false)
+    return true
+}
 
 internal data class FloatingLyricsPosition(val x: Int, val y: Int)
 

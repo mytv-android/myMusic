@@ -173,6 +173,8 @@ import com.mytv.mymusic.playback.PlaybackOrigin
 import com.mytv.mymusic.playback.SavedCursor
 import com.mytv.mymusic.playback.SavedPlayback
 import com.mytv.mymusic.playback.VolumeNormalization
+import com.mytv.mymusic.playback.applyMediaCardFavorite
+import com.mytv.mymusic.playback.applyMediaCardLyrics
 import com.mytv.mymusic.widget.PlaybackSnapshot
 import com.mytv.mymusic.widget.SearchRequest
 import com.mytv.mymusic.widget.WidgetHub
@@ -6896,6 +6898,33 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         withTimeoutOrNull(6_000) { change?.platformJob?.join() }
         return true
     }
+
+    internal val mediaCardFavoriteQueueChanges = base.map { it.queue }.distinctUntilChanged()
+
+    internal fun isMediaCardFavorite(mediaId: String?): Boolean {
+        val key = mediaCardFavoriteSong(base.value, mediaId)?.key ?: return false
+        return favorites.value.any { it.key == key }
+    }
+
+    /** 等队列恢复后再核对会话曲目，不能把旧卡片的点击应用到新歌。 */
+    internal suspend fun toggleFavoriteFromMediaSession(action: String, currentMediaId: () -> String?): Boolean {
+        awaitController() ?: return false
+        restoreJob?.await()
+        return applyMediaCardFavorite(action, currentMediaId()) { id ->
+            val song = mediaCardFavoriteSong(base.value, id) ?: return@applyMediaCardFavorite null
+            // 与播放页共用本地收藏事务；平台同步失败仍走现有提示，不撤销本地结果。
+            changeFavorite(song)
+        }
+    }
+
+    /** 沿用悬浮歌词设置和服务，只在系统实际挂上或移除窗口后确认成功。 */
+    internal suspend fun setFloatingLyricsFromMediaSession(value: Boolean): Boolean = applyMediaCardLyrics(
+        value = value,
+        overlayAttached = FloatingLyricsService.overlayAttached,
+        canEnable = { !app.isTelevision() && FloatingLyricsService.hasPermission(app) },
+        saveEnabled = { app.settings.floatingLyricsEnabled(it) },
+        sync = { FloatingLyricsService.sync(app, it) },
+    )
 
     /** 组件里点榜单 / 歌单的一行（[startKey]）或“播放全部”“随机播放”：放整份列表，不弹出播放页。 */
     suspend fun playListFromWidget(songs: List<Song>, startKey: String?, shuffle: Boolean = false): Boolean {
