@@ -80,6 +80,7 @@ import com.mytv.mymusic.data.CollectionView
 import com.mytv.mymusic.data.CoverShapeChoice
 import com.mytv.mymusic.data.LyricsBackgroundMode
 import com.mytv.mymusic.data.NotificationLyricsMode
+import com.mytv.mymusic.data.PlaybackIslandMode
 import com.mytv.mymusic.data.RhythmIntensity
 import com.mytv.mymusic.data.TabletopTop
 import com.mytv.mymusic.data.TvNowPlaying
@@ -126,6 +127,9 @@ import com.mytv.mymusic.data.metadata.CommunityMetadata
 import com.mytv.mymusic.ui.player.LyricFonts
 import com.mytv.mymusic.ui.player.LYRIC_FONT_PRIMARY
 import com.mytv.mymusic.overlay.FloatingLyricsService
+import com.mytv.mymusic.overlay.PlaybackIslandService
+import com.mytv.mymusic.overlay.PlaybackIslandSupport
+import com.mytv.mymusic.overlay.floatingIslandRequested
 import com.mytv.mymusic.overlay.clampFloatingLyricsFontScale
 import com.mytv.mymusic.data.FloatingLyricsStyle
 import com.mytv.mymusic.ExternalOpen
@@ -301,6 +305,7 @@ data class MusicUiState(
     val notificationLyricsMode: NotificationLyricsMode = NotificationLyricsMode.Off,
     val floatingLyricsEnabled: Boolean = false,
     val floatingLyricsStyle: FloatingLyricsStyle = FloatingLyricsStyle(),
+    val playbackIslandMode: PlaybackIslandMode = PlaybackIslandMode.Off,
     val lyriconProviderEnabled: Boolean = true,
     val lyriconSubscriberEnabled: Boolean = false,
     /** Apple Music 匿名歌词是否走第三方中转；见 [setThirdPartyLyrics]。 */
@@ -716,6 +721,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             notificationLyricsMode = settings.notificationLyricsMode,
             floatingLyricsEnabled = settings.floatingLyricsEnabled,
             floatingLyricsStyle = settings.floatingLyricsStyle,
+            playbackIslandMode = settings.playbackIslandMode,
             lyriconProviderEnabled = settings.lyriconProviderEnabled,
             lyriconSubscriberEnabled = settings.lyriconSubscriberEnabled,
             thirdPartyLyrics = settings.thirdPartyLyrics,
@@ -835,6 +841,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
         startLyricon()
         startFloatingLyrics()
+        startPlaybackIsland()
         viewModelScope.launch {
             // 冷启动先把上次存下来的账号资料铺上：等各平台用户信息接口返回之前，
             // 账号卡片已经有头像和昵称可看，不然每次开 App 都要空一会儿
@@ -5045,6 +5052,15 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun startPlaybackIsland() {
+        viewModelScope.launch {
+            _settingsReady.first { it }
+            settingsState.map { it.playbackIslandMode }.distinctUntilChanged().collect { mode ->
+                PlaybackIslandService.sync(app, mode)
+            }
+        }
+    }
+
     private fun startLyricon() {
         viewModelScope.launch {
             // 等本机真实设置落下一帧再注册，不能把用户已关闭的互通短暂打开。
@@ -7060,6 +7076,32 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
     }
+    fun syncPlaybackIsland() {
+        if (_settingsReady.value) PlaybackIslandService.sync(app, settingsState.value.playbackIslandMode)
+    }
+
+    fun setPlaybackIslandMode(value: PlaybackIslandMode) = viewModelScope.launch {
+        if (value != PlaybackIslandMode.Off && app.isTelevision()) {
+            message("电视不提供悬浮播放岛")
+            return@launch
+        }
+        val native = PlaybackIslandSupport.detect(app)
+        val requested = floatingIslandRequested(value, native.supported, television = false)
+        if (requested && !PlaybackIslandService.hasPermission(app)) {
+            message("还没有悬浮窗权限，请允许 myMusic 显示在其他应用上层")
+            return@launch
+        }
+        app.settings.playbackIslandMode(value)
+        val synced = PlaybackIslandService.sync(app, value)
+        message(
+            when {
+                value == PlaybackIslandMode.Off -> "悬浮播放岛已关闭，系统媒体通知不受影响"
+                value == PlaybackIslandMode.Auto && native.supported -> "已优先使用${native.kind.label}，悬浮岛自动让路"
+                synced -> "悬浮播放岛已开启，播放歌曲后显示在屏幕顶部"
+                else -> "系统暂时不允许启动悬浮岛，请回到应用后再试"
+            },
+        )
+    }
     /**
      * 桌面歌词的颜色和字号。只写设置：悬浮窗自己盯着设置变（FloatingLyricsService.startObservers），
      * 开着的时候立刻生效，不用重启服务；关着的时候下次打开就是新样子。
@@ -8024,6 +8066,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     fun onAppForeground() {
         app.sync.syncIfStaleOnForeground()
         if (_settingsReady.value) FloatingLyricsService.sync(app, settingsState.value.floatingLyricsEnabled)
+        if (_settingsReady.value) PlaybackIslandService.sync(app, settingsState.value.playbackIslandMode)
         val update = updateState.value
         if (pendingUpdateInstall) {
             // 从“安装未知来源”设置页返回：直接再试一次安装。不查 canRequestPackageInstalls，

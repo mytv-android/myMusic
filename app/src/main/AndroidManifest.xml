@@ -193,6 +193,10 @@
         <service
             android:name=".overlay.FloatingLyricsService"
             android:exported="false" />
+        <!-- 原生灵动岛不可用时的顶部悬浮播放岛；复用媒体播放前台状态，不另起前台服务。 -->
+        <service
+            android:name=".overlay.PlaybackIslandService"
+            android:exported="false" />
         <!-- 进程不在时蓝牙耳机的播放键、Android 11+ 媒体控件的“继续播放”：拉起 PlaybackService 接上存下来的队列 -->
         <receiver
             android:name=".playback.ResumeButtonReceiver"
