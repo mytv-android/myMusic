@@ -67,6 +67,12 @@ private fun String?.toLyricsBackgroundMode(): LyricsBackgroundMode =
 /** 系统媒体播放条歌词：关闭，或用当前歌词替换歌名 / 歌手名。 */
 enum class NotificationLyricsMode { Off, ReplaceTitle, ReplaceArtist }
 
+/** 悬浮播放岛：关闭、原生岛不可用时自动兜底，或始终显示。原生系统岛不受这个开关控制。 */
+enum class PlaybackIslandMode { Off, Auto, AlwaysFloating }
+
+private fun String?.toPlaybackIslandMode(): PlaybackIslandMode =
+    PlaybackIslandMode.entries.firstOrNull { it.name == this } ?: PlaybackIslandMode.Off
+
 private fun String?.toNotificationLyricsMode(): NotificationLyricsMode =
     NotificationLyricsMode.entries.firstOrNull { it.name == this } ?: NotificationLyricsMode.Off
 
@@ -381,6 +387,7 @@ class SettingsStore(private val context: Context) {
     private val notificationLyricsModeKey = stringPreferencesKey("notification_lyrics_mode")
     private val floatingLyricsEnabledKey = booleanPreferencesKey("floating_lyrics_enabled")
     private val floatingLyricsStyleKey = stringPreferencesKey("floating_lyrics_style")
+    private val playbackIslandModeKey = stringPreferencesKey("playback_island_mode")
     private val lyriconProviderEnabledKey = booleanPreferencesKey("lyricon_provider_enabled")
     private val lyriconSubscriberEnabledKey = booleanPreferencesKey("lyricon_subscriber_enabled")
     /** Apple Music 匿名歌词走第三方中转（zarz / paxsenix / AMLL）的总开关。 */
@@ -491,6 +498,7 @@ class SettingsStore(private val context: Context) {
             ),
             floatingLyricsEnabled = values[floatingLyricsEnabledKey] ?: false,
             floatingLyricsStyle = floatingLyricsStylePrefs(values),
+            playbackIslandMode = values[playbackIslandModeKey].toPlaybackIslandMode(),
             lyriconProviderEnabled = values[lyriconProviderEnabledKey] ?: true,
             lyriconSubscriberEnabled = values[lyriconSubscriberEnabledKey] ?: false,
             rhythmIntensity = values[rhythmIntensityKey].toRhythmIntensity(),
@@ -591,6 +599,8 @@ class SettingsStore(private val context: Context) {
         it.remove(notificationLyricsKey)
     }
     suspend fun floatingLyricsEnabled(value: Boolean) = context.dataStore.edit { it[floatingLyricsEnabledKey] = value }
+    suspend fun playbackIslandMode(value: PlaybackIslandMode) =
+        context.dataStore.edit { it[playbackIslandModeKey] = value.name }
 
     private fun floatingLyricsStylePrefs(values: Preferences) = runCatching {
         json.decodeFromString<FloatingLyricsStyle>(values[floatingLyricsStyleKey] ?: "")
@@ -1277,6 +1287,8 @@ data class AppSettings(
     /** 系统悬浮窗歌词；默认关，开启前还要取得系统悬浮窗权限。 */
     val floatingLyricsEnabled: Boolean = false,
     val floatingLyricsStyle: FloatingLyricsStyle = FloatingLyricsStyle(),
+    /** 原生岛优先、悬浮岛兜底；只控制悬浮岛，不关闭系统媒体通知。 */
+    val playbackIslandMode: PlaybackIslandMode = PlaybackIslandMode.Off,
     /** 词幕 Provider 默认开；Subscriber 只在用户主动打开后连接。两项都只存在本机。 */
     val lyriconProviderEnabled: Boolean = true,
     val lyriconSubscriberEnabled: Boolean = false,

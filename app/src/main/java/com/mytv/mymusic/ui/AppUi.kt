@@ -119,6 +119,7 @@ import com.mytv.mymusic.data.CrossfadeMode
 import com.mytv.mymusic.data.native.AudioQuality
 import com.mytv.mymusic.data.DownloadRecord
 import com.mytv.mymusic.data.MiniPlayerTarget
+import com.mytv.mymusic.data.PlaybackIslandMode
 import com.mytv.mymusic.data.SearchKind
 import com.mytv.mymusic.data.Playlist
 import com.mytv.mymusic.data.ProviderInfo
@@ -306,6 +307,7 @@ class MusicActions(private val model: MusicViewModel) {
     fun setNotificationLyricsMode(value: com.mytv.mymusic.data.NotificationLyricsMode) =
         model.setNotificationLyricsMode(value)
     fun setFloatingLyricsEnabled(value: Boolean) = model.setFloatingLyricsEnabled(value)
+    fun setPlaybackIslandMode(value: PlaybackIslandMode) = model.setPlaybackIslandMode(value)
     fun setFloatingLyricsColor(textColor: Int? = null, secondaryColor: Int? = null) =
         model.setFloatingLyricsColor(textColor, secondaryColor)
     fun setFloatingLyricsFontScale(value: Float) = model.setFloatingLyricsFontScale(value)

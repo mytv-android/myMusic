@@ -45,6 +45,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
 import com.mytv.mymusic.MyMusicApp
 import com.mytv.mymusic.R
+import com.mytv.mymusic.overlay.PlaybackIslandService
 import com.mytv.mymusic.data.native.YUNTING_LIVE_HOST
 import com.mytv.mymusic.widget.WidgetLinks
 import com.mytv.mymusic.widget.WidgetTarget
@@ -293,6 +294,9 @@ class PlaybackService : MediaSessionService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val result = super.onStartCommand(intent, flags, startId)
+        (application as? MyMusicApp)?.let { app ->
+            if (app.hasMusicViewModel) app.musicViewModel.syncPlaybackIsland()
+        }
         // 蓝牙耳机、系统媒体控件在 App 没运行时按播放：媒体按键接收器用 startForegroundService 拉起服务，
         // 系统要求几秒内进前台。继续播放要先解析地址，断网时可能放不起来，到时还没进前台就自己收场，不让系统崩掉进程
         if (intent?.action == Intent.ACTION_MEDIA_BUTTON && Build.VERSION.SDK_INT >= 26 && !isPlaybackOngoing()) {
@@ -340,6 +344,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        PlaybackIslandService.stop(this)
         AudioFormatStatus.publish(null)
         handler.removeCallbacks(foregroundGuard)
         crossfade?.release()
