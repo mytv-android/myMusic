@@ -51,11 +51,17 @@ internal fun aggregateSourceBatches(
 
 /** 多来源轮询时保留各自顺序，并只删除有充分证据确认相同的录音。 */
 object AggregateFeedMixer {
-    private val providers = listOf("netease", "soda", "migu")
+    /** 固定交错顺序；权重只改变每个来源每轮取几首，不改变平台先后。 */
+    private val providers = listOf("netease", "soda", "qq", "migu")
 
+    /**
+     * [weights] 与 [batches] 一一对应：权重 2 表示这一轮连续取 2 首。
+     * 去重跳过的候选不占配额，尽量凑够权重对应的首数。
+     */
     fun interleave(
         batches: List<List<Song>>,
         known: List<Song> = emptyList(),
+        weights: List<Int> = emptyList(),
     ): List<Song> {
         val accepted = mutableListOf<Song>()
         val seenKeys = known.mapTo(mutableSetOf()) { it.key }
@@ -64,15 +70,24 @@ object AggregateFeedMixer {
         fun normalized(song: Song) = song.takeIf { !it.isLive && it.name.isNotBlank() }?.let { TrackNormalizer.normalize(it) }
         fun remember(track: NormalizedTrack) { recordings.getOrPut(track.titleKey) { mutableListOf() }.add(track) }
         known.mapNotNull(::normalized).forEach(::remember)
-        val depth = batches.maxOfOrNull { it.size } ?: 0
-        for (index in 0 until depth) {
-            for (batch in batches) {
-                val song = batch.getOrNull(index) ?: continue
-                if (!seenKeys.add(song.key)) continue
-                val track = normalized(song)
-                if (track != null && recordings[track.titleKey].orEmpty().any { TrackMatcher.sameRecording(it, track) }) continue
-                accepted += song
-                track?.let(::remember)
+        val cursors = IntArray(batches.size)
+        var progressed = true
+        while (progressed) {
+            progressed = false
+            for (index in batches.indices) {
+                var taken = 0
+                val quota = (weights.getOrNull(index) ?: 1).coerceIn(1, 3)
+                while (taken < quota) {
+                    val song = batches[index].getOrNull(cursors[index]) ?: break
+                    cursors[index]++
+                    if (!seenKeys.add(song.key)) continue
+                    val track = normalized(song)
+                    if (track != null && recordings[track.titleKey].orEmpty().any { TrackMatcher.sameRecording(it, track) }) continue
+                    accepted += song
+                    track?.let(::remember)
+                    taken++
+                    progressed = true
+                }
             }
         }
         return accepted
@@ -94,12 +109,15 @@ object AggregateFeedMixer {
         }
     }
 
-    /** 默认只勾选网易云默认私人漫游和汽水的第一项推荐偏好。 */
+    /** 默认勾选网易云默认私人漫游、汽水第一条推荐偏好和 QQ 随心听。 */
     fun defaultSelection(modes: Map<String, List<ListeningMode>>): Map<String, String> = buildMap {
         modes["netease"].orEmpty().firstOrNull { it.id == "fm:DEFAULT" }
             ?.let { put("netease", it.id) }
         modes["soda"].orEmpty().firstOrNull { it.group == "推荐" }
             ?.let { put("soda", it.id) }
+        // QQ 电台目录没有固定 id；按名称找「随心听」，找不到时不默认启用 QQ。
+        modes["qq"].orEmpty().firstOrNull { it.name.contains("随心听") }
+            ?.let { put("qq", it.id) }
     }
 
     /** 固定平台顺序输出有效选择，空模式不参与启动。 */
@@ -108,4 +126,15 @@ object AggregateFeedMixer {
             selection[provider]?.takeIf { it.isNotBlank() }?.let { put(provider, it) }
         }
     }
+
+    /** 权重只保留已启用的来源，并限制在 1–3 档；旧配置没有权重时全部按普通处理。 */
+    fun cleanWeights(weights: Map<String, Int>, selection: Map<String, String>): Map<String, Int> = buildMap {
+        providers.forEach { provider ->
+            if (provider in selection) put(provider, (weights[provider] ?: 1).coerceIn(1, 3))
+        }
+    }
+
+    /** 按选择顺序展开权重，供交错时与各来源批次一一对应。 */
+    fun weightList(selection: Map<String, String>, weights: Map<String, Int>): List<Int> =
+        selection.keys.map { (weights[it] ?: 1).coerceIn(1, 3) }
 }

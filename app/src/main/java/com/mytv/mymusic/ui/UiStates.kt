@@ -55,6 +55,8 @@ data class ListenSourceUi(
 
 data class AggregateListenUi(
     val selectedModes: Map<String, String> = emptyMap(),
+    /** 每个来源的交错权重 1–3；未出现的来源按普通处理。 */
+    val weights: Map<String, Int> = emptyMap(),
     val settingsReady: Boolean = false,
     val active: Boolean = false,
     val starting: Boolean = false,

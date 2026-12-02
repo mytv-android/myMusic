@@ -152,6 +152,7 @@ class MusicActions(private val model: MusicViewModel) {
     fun retryListenSource(providerId: String) = model.retryListenSource(providerId)
     fun startAggregateListen() = model.startAggregateListen()
     fun setAggregateListenSelection(selection: Map<String, String>) = model.setAggregateListenSelection(selection)
+    fun setAggregateListenWeight(providerId: String, weight: Int) = model.setAggregateListenWeight(providerId, weight)
     fun retryAggregateListen() = model.retryAggregateListen()
     fun playListeningMode(mode: com.mytv.mymusic.data.ListeningMode) = model.playListeningMode(mode)
     fun quickListen() = model.quickListen()

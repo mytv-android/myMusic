@@ -345,6 +345,8 @@ class SettingsStore(private val context: Context) {
     private val playlistsModeKey = stringPreferencesKey("playlists_mode")
     private val listenGroupKey = stringPreferencesKey("listen_group")
     private val aggregateListenSourcesKey = stringPreferencesKey("aggregate_listen_sources")
+    // 权重单独存，旧版本读不到就默认全部「普通」，不影响原有来源选择。
+    private val aggregateListenWeightsKey = stringPreferencesKey("aggregate_listen_weights")
     private val themeKey = stringPreferencesKey("theme")
     private val layoutModeKey = stringPreferencesKey("layout_mode")
     private val cookiesKey = stringPreferencesKey("cookies")
@@ -471,6 +473,7 @@ class SettingsStore(private val context: Context) {
             playlistsMode = values[playlistsModeKey] ?: "",
             listenGroup = values[listenGroupKey] ?: "",
             aggregateListenSources = values[aggregateListenSourcesKey],
+            aggregateListenWeights = values[aggregateListenWeightsKey],
             theme = values[themeKey] ?: "system",
             layoutMode = values[layoutModeKey] ?: "Auto",
             cookies = runCatching { json.decodeFromString<Map<String, String>>(values[cookiesKey] ?: "{}") }
@@ -579,6 +582,7 @@ class SettingsStore(private val context: Context) {
     suspend fun playlistsMode(value: String) = context.dataStore.edit { it[playlistsModeKey] = value }
     suspend fun listenGroup(value: String) = context.dataStore.edit { it[listenGroupKey] = value }
     suspend fun aggregateListenSources(value: String) = context.dataStore.edit { it[aggregateListenSourcesKey] = value }
+    suspend fun aggregateListenWeights(value: String) = context.dataStore.edit { it[aggregateListenWeightsKey] = value }
     suspend fun theme(value: String) = context.dataStore.edit { it[themeKey] = value }
     suspend fun layoutMode(value: String) = context.dataStore.edit { it[layoutModeKey] = value }
     suspend fun dynamicColor(value: Boolean) = context.dataStore.edit { it[dynamicColorKey] = value }
@@ -1253,6 +1257,8 @@ data class AppSettings(
     val listenGroup: String = "",
     /** null 表示首次使用；JSON 空对象表示用户主动关闭全部来源。 */
     val aggregateListenSources: String? = null,
+    /** 每个来源的交错权重 JSON（1–3）；null 或缺失时按普通处理。 */
+    val aggregateListenWeights: String? = null,
     val theme: String = "system",
     /** 界面布局：Auto / Phone / Tablet / Tv。 */
     val layoutMode: String = "Auto",

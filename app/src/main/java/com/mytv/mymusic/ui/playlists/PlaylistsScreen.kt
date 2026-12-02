@@ -144,10 +144,16 @@ private fun playlistsSubtitle(playlists: PlaylistsUiState): String = listOf(
 @Composable
 private fun ModeToggle(playlists: PlaylistsUiState, onSelect: (PlaylistMode) -> Unit, modifier: Modifier = Modifier) {
     val options = buildList {
-        add(PlaylistMode.Recommend)
-        if (playlists.canCategorize) add(PlaylistMode.Category)
-        if (playlists.canListen) add(PlaylistMode.Listening)
+        if (playlists.allSources) {
+            // 全音源只保留听歌模式；推荐和分类入口不再显示。
+            if (playlists.canListen) add(PlaylistMode.Listening)
+        } else {
+            add(PlaylistMode.Recommend)
+            if (playlists.canCategorize) add(PlaylistMode.Category)
+            if (playlists.canListen) add(PlaylistMode.Listening)
+        }
     }
+    // 全音源只剩「听歌模式」一个页签时不必显示切换器，直接展示内容。
     if (options.size < 2) return
     ConnectedToggleGroup(
         options = options,

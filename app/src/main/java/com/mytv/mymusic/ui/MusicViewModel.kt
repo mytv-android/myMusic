@@ -574,8 +574,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         val cookie: String,
         var appending: Boolean = false,
     )
-    private class AggregateActiveFeed(initialSelection: Map<String, String>) {
+    private class AggregateActiveFeed(initialSelection: Map<String, String>, initialWeights: Map<String, Int>) {
         var selection: Map<String, String> = initialSelection
+        var weights: Map<String, Int> = initialWeights
         val id: String = java.util.UUID.randomUUID().toString()
         val playedTrackIds = mutableSetOf<String>()
         val manualTrackIds = mutableSetOf<String>()
@@ -585,6 +586,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private var aggregateActiveFeed: AggregateActiveFeed? = null
     private var aggregateFeedJob: Job? = null
     private var aggregatePreference: Map<String, String>? = null
+    private var aggregateWeights: Map<String, Int> = emptyMap()
+    /** 从单平台切到全音源前记住的页签；返回单平台时恢复。 */
+    private var singleSourcePlaylistMode: PlaylistMode? = null
     private var playbackStartGeneration = 0L
     private var failoverInProgress = false
 
@@ -855,6 +859,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             aggregatePreference = settings?.aggregateListenSources?.let { raw ->
                 runCatching { AggregateFeedMixer.cleanSelection(json.decodeFromString<Map<String, String>>(raw)) }.getOrNull()
             }
+            // 旧版本没有权重键：保留来源选择，权重全部按普通处理。
+            aggregateWeights = settings?.aggregateListenWeights?.let { raw ->
+                runCatching { json.decodeFromString<Map<String, Int>>(raw) }.getOrNull()
+            }.orEmpty()
             publishAggregateSelection()
             updateAggregateListen { it.copy(settingsReady = true) }
             AppleLyricsConfig.configure(settingsState.value.thirdPartyLyrics)
@@ -1111,13 +1119,16 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         // 虚拟的「全部音源」只切筛选，绝不能拿它去请求某个平台
         if (providerId == ALL_PLAYLIST_SOURCES) {
             if (_playlists.value.allSources) return
+            // 全音源只显示听歌模式；先记住单平台原来的页签，切回去时恢复。
+            singleSourcePlaylistMode = _playlists.value.mode
             viewModelScope.launch { app.settings.playlistsSource(ALL_PLAYLIST_SOURCES) }
             loadAllSourcePlaylists(force = false)
             return
         }
         if (_playlists.value.providerId == providerId) return
+        val leavingAllSources = _playlists.value.allSources
         viewModelScope.launch { app.settings.playlistsSource(providerId) }
-        loadPlaylists(providerId, force = false)
+        loadPlaylists(providerId, force = false, restoreMode = singleSourcePlaylistMode.takeIf { leavingAllSources })
     }
 
     fun refreshPlaylists() {
@@ -1219,18 +1230,35 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun publishAggregateSelection() {
         val modes = _playlists.value.listenSources.associate { it.providerId to it.modes }
-        updateAggregateListen { it.copy(selectedModes = aggregatePreference ?: AggregateFeedMixer.defaultSelection(modes)) }
+        val selected = aggregatePreference ?: AggregateFeedMixer.defaultSelection(modes)
+        updateAggregateListen {
+            it.copy(
+                selectedModes = selected,
+                weights = AggregateFeedMixer.cleanWeights(aggregateWeights, selected),
+            )
+        }
     }
 
     fun setAggregateListenSelection(selection: Map<String, String>) {
         if (!_settingsReady.value) return
         val clean = AggregateFeedMixer.cleanSelection(selection)
         if (clean == aggregatePreference) return
+        val cleanWeights = AggregateFeedMixer.cleanWeights(aggregateWeights, clean)
         aggregatePreference = clean
-        updateAggregateListen { it.copy(selectedModes = clean, sourceErrors = emptyMap(), message = "", retryable = false) }
+        aggregateWeights = cleanWeights
+        updateAggregateListen {
+            it.copy(
+                selectedModes = clean,
+                weights = cleanWeights,
+                sourceErrors = emptyMap(),
+                message = "",
+                retryable = false,
+            )
+        }
         viewModelScope.launch {
             try {
                 app.settings.aggregateListenSources(json.encodeToString(clean))
+                app.settings.aggregateListenWeights(json.encodeToString(cleanWeights))
             } catch (error: java.io.IOException) {
                 message("推荐来源暂未保存，下次打开可能需要重选", error = true)
             }
@@ -1241,12 +1269,37 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 stopAggregateListen()
                 updateAggregateListen { it.copy(message = "已停用推荐，保留当前队列") }
             }
-            feed != null -> extendAggregateFeed(feed, clean, replace = clean != feed.selection)
+            feed != null -> {
+                feed.weights = cleanWeights
+                extendAggregateFeed(feed, clean, replace = clean != feed.selection)
+            }
             _playlists.value.aggregateListen.starting -> {
                 stopAggregateListen()
                 startAggregateListen()
             }
         }
+    }
+
+    /** 播放中改权重也立即生效：只替换当前曲之后未播的聚合推荐。 */
+    fun setAggregateListenWeight(providerId: String, weight: Int) {
+        if (!_settingsReady.value) return
+        val selection = _playlists.value.aggregateListen.selectedModes
+        if (providerId !in selection) return
+        val next = aggregateWeights + (providerId to weight.coerceIn(1, 3))
+        if (next == aggregateWeights) return
+        val cleanWeights = AggregateFeedMixer.cleanWeights(next, selection)
+        aggregateWeights = cleanWeights
+        updateAggregateListen { it.copy(weights = cleanWeights) }
+        viewModelScope.launch {
+            try {
+                app.settings.aggregateListenWeights(json.encodeToString(cleanWeights))
+            } catch (error: java.io.IOException) {
+                message("推荐权重暂未保存", error = true)
+            }
+        }
+        val feed = aggregateActiveFeed ?: return
+        feed.weights = cleanWeights
+        extendAggregateFeed(feed, selection, replace = true)
     }
 
     fun startAggregateListen() {
@@ -1260,10 +1313,11 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             updateAggregateListen { it.copy(message = "请先启用一个推荐来源") }
             return
         }
+        val weights = AggregateFeedMixer.cleanWeights(_playlists.value.aggregateListen.weights, selection)
         directPlayJob?.cancel()
         _playlists.update { it.copy(listenStarting = "", quickListenStarting = false) }
         val generation = ++playbackStartGeneration
-        val feed = AggregateActiveFeed(selection)
+        val feed = AggregateActiveFeed(selection, weights)
         updateAggregateListen { it.copy(starting = true, sourceErrors = emptyMap(), message = "", retryable = false) }
         aggregateFeedJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
             val batches = mutableMapOf<String, AggregateSourceBatch>()
@@ -1300,7 +1354,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             val songs = selection.keys.map { batches[it]?.songs.orEmpty() }
             awaitAggregateQueueEdit()
             if (aggregateActiveFeed !== feed || base.value.queueId != startedQueue) return@launch
-            val appended = applyAggregateBatch(feed, songs, replace = false)
+            val appended = applyAggregateBatch(feed, selection, songs, replace = false)
             updateAggregateListen {
                 it.copy(
                     appending = false,
@@ -1325,7 +1379,13 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         aggregateFeedJob?.cancel()
         aggregateFeedJob = null
         aggregateActiveFeed = null
-        updateAggregateListen { AggregateListenUi(selectedModes = it.selectedModes, settingsReady = it.settingsReady) }
+        updateAggregateListen {
+            AggregateListenUi(
+                selectedModes = it.selectedModes,
+                weights = it.weights,
+                settingsReady = it.settingsReady,
+            )
+        }
         publishFeed()
     }
 
@@ -1367,8 +1427,11 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             fetchAggregateBatches(feed, selection) { batches[it.providerId] = it }
             awaitAggregateQueueEdit()
             if (aggregateActiveFeed !== feed || base.value.queueId != queueId) return@launch
-            val appended = applyAggregateBatch(feed, selection.keys.map { batches[it]?.songs.orEmpty() }, replace)
-            if (appended) feed.selection = selection
+            val appended = applyAggregateBatch(feed, selection, selection.keys.map { batches[it]?.songs.orEmpty() }, replace)
+            if (appended) {
+                feed.selection = selection
+                feed.weights = AggregateFeedMixer.cleanWeights(feed.weights, selection)
+            }
             updateAggregateListen { it.copy(
                 appending = false,
                 retryable = !appended,
@@ -1407,7 +1470,12 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         currentCoroutineContext().ensureActive()
     }
 
-    private fun applyAggregateBatch(feed: AggregateActiveFeed, batches: List<List<Song>>, replace: Boolean): Boolean {
+    private fun applyAggregateBatch(
+        feed: AggregateActiveFeed,
+        selection: Map<String, String>,
+        batches: List<List<Song>>,
+        replace: Boolean,
+    ): Boolean {
         val player = controller ?: return false
         val state = base.value
         val current = player.currentMediaItemIndex
@@ -1426,7 +1494,11 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         ).toSet()
         val kept = state.queue.indices.filterNot { it in removals }
         val known = kept.flatMap { listOf(state.queue[it]) + state.canonicalQueue[it].sources.map(TrackSource::song) }
-        val fresh = AggregateFeedMixer.interleave(batches, known).filterNot { it.key in feed.attemptedStartKeys }
+        val fresh = AggregateFeedMixer.interleave(
+            batches,
+            known,
+            weights = AggregateFeedMixer.weightList(selection, feed.weights),
+        ).filterNot { it.key in feed.attemptedStartKeys }
         if (fresh.isEmpty()) return false
         val tracks = fresh.map(::aggregateTrack)
         val queued = tracks.zip(fresh) { track, song -> AggregateFeedMetadata.preserve(song, preferredSong(track)) }
@@ -1618,7 +1690,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         loadCategory(current.selectedCategoryId, page)
     }
 
-    private fun loadPlaylists(providerId: String?, force: Boolean) {
+    private fun loadPlaylists(providerId: String?, force: Boolean, restoreMode: PlaylistMode? = null) {
         // 冷启动时从设置恢复「全部音源」也会走到这里
         if (providerId == ALL_PLAYLIST_SOURCES) {
             loadAllSourcePlaylists(force)
@@ -1637,7 +1709,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         // 进程刚起来时 _playlists 还是初始状态：这时候用上次记住的浏览方式和分组，
         // 之后换源、刷新都沿用当前状态（换源时目标平台不支持才回退）
         val resumed = sameProvider || _playlists.value.providerId.isNotBlank()
-        val mode = (if (resumed) _playlists.value.mode else settingsState.value.playlistsMode.toPlaylistMode())
+        val mode = (restoreMode ?: if (resumed) _playlists.value.mode else settingsState.value.playlistsMode.toPlaylistMode())
             .takeIf { it != PlaylistMode.Category || target.playlistCategories }
             ?.takeIf { it != PlaylistMode.Listening || target.listeningModes }
             ?: PlaylistMode.Recommend
@@ -1726,14 +1798,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         val listenProviders = providers.filter { it.listeningModes }.bySourceOrder()
         val generation = ++playlistsGeneration
         val current = _playlists.value
-        // 冷启动直接恢复「全部音源」时，浏览方式用设置里记住的那个；之后换筛选沿用当前状态
-        val resumed = current.allSources || current.providerId.isNotBlank()
-        val preferredMode = if (resumed) current.mode else settingsState.value.playlistsMode.toPlaylistMode()
-        // 当前浏览方式在这个筛选下还要有内容，否则回退到推荐（全音源推荐页会提示先选平台）
-        val mode = preferredMode
-            .takeIf { it != PlaylistMode.Category || categoryProviders.isNotEmpty() }
-            ?.takeIf { it != PlaylistMode.Listening || listenProviders.isNotEmpty() }
-            ?: PlaylistMode.Recommend
+        // 全音源筛选只保留听歌模式（推荐/分类页签隐藏）；没有可听平台时才回退推荐兜底。
+        val mode = if (listenProviders.isNotEmpty()) PlaylistMode.Listening else PlaylistMode.Recommend
         val loadListeningNow = listenProviders.isNotEmpty() &&
             (force || (current.listenSources.isEmpty() && mode == PlaylistMode.Listening))
         val hasCategories = categoryProviders.isNotEmpty()

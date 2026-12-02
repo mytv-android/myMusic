@@ -88,10 +88,10 @@ class AggregateFeedMixerTest {
             AggregateFeedMixer.defaultSelection(modes),
         )
         assertEquals(
-            linkedMapOf("netease" to "fm:DEFAULT", "soda" to "pref:first", "migu" to "daily"),
-            AggregateFeedMixer.cleanSelection(mapOf("migu" to "daily", "qq" to "ignored", "soda" to "pref:first", "netease" to "fm:DEFAULT")),
+            linkedMapOf("netease" to "fm:DEFAULT", "soda" to "pref:first", "qq" to "radio:1", "migu" to "daily"),
+            AggregateFeedMixer.cleanSelection(mapOf("migu" to "daily", "qq" to "radio:1", "soda" to "pref:first", "netease" to "fm:DEFAULT")),
         )
-        assertEquals(emptyMap<String, String>(), AggregateFeedMixer.cleanSelection(mapOf("netease" to "", "soda" to " ", "qq" to "mode")))
+        assertEquals(emptyMap<String, String>(), AggregateFeedMixer.cleanSelection(mapOf("netease" to "", "soda" to " ", "qq" to "")))
         assertEquals(emptyMap<String, String>(), AggregateFeedMixer.defaultSelection(mapOf("netease" to modes.getValue("netease").take(1), "soda" to listOf(modes.getValue("soda").first()))))
         assertEquals(emptyMap<String, String>(), AggregateFeedMixer.defaultSelection(mapOf("migu" to modes.getValue("migu"))))
     }
@@ -109,6 +109,67 @@ class AggregateFeedMixerTest {
         assertTrue(AggregateFeedMixer.tailRemovalIndices(queue, 0, replace = true, shuffled = true, playedKeys = emptySet(), feedId = "feed-1").isEmpty())
         assertTrue(AggregateFeedMixer.tailRemovalIndices(queue, -1, replace = true, shuffled = false, playedKeys = emptySet(), feedId = "feed-1").isEmpty())
         assertTrue(AggregateFeedMixer.tailRemovalIndices(queue, queue.lastIndex, replace = true, shuffled = false, playedKeys = emptySet(), feedId = "feed-1").isEmpty())
+    }
+
+    @Test
+    fun defaultsIncludeQqOnlyWhenItsDirectoryHasSuixinTing() {
+        val withShuixin = mapOf(
+            "netease" to listOf(ListeningMode(id = "fm:DEFAULT", group = "私人漫游")),
+            "soda" to listOf(ListeningMode(id = "pref:1", group = "推荐")),
+            "qq" to listOf(
+                ListeningMode(id = "radio:hot", name = "热歌", group = "热门"),
+                ListeningMode(id = "radio:suixin", name = "随心听", group = "主题"),
+            ),
+        )
+        assertEquals(
+            linkedMapOf("netease" to "fm:DEFAULT", "soda" to "pref:1", "qq" to "radio:suixin"),
+            AggregateFeedMixer.defaultSelection(withShuixin),
+        )
+        // QQ 目录没有「随心听」时保持两源默认，不阻塞其他平台。
+        val withoutShuixin = withShuixin + ("qq" to listOf(ListeningMode(id = "radio:hot", name = "热歌")))
+        assertEquals(
+            linkedMapOf("netease" to "fm:DEFAULT", "soda" to "pref:1"),
+            AggregateFeedMixer.defaultSelection(withoutShuixin),
+        )
+    }
+
+    @Test
+    fun weightsExpandQuotaPerRoundAndAreSanitized() {
+        val a1 = song("1", "A")
+        val a2 = song("2", "B")
+        val a3 = song("3", "C")
+        val b1 = song("1", "D", source = "soda")
+        val b2 = song("2", "E", source = "soda")
+        // 权重 2 表示这一轮连续取两首，再轮到汽水。
+        assertEquals(
+            listOf(a1, a2, b1, a3, b2),
+            AggregateFeedMixer.interleave(
+                listOf(listOf(a1, a2, a3), listOf(b1, b2)),
+                weights = listOf(2, 1),
+            ),
+        )
+        // 去重跳过的候选不占配额，来源耗尽时按实际可用的歌收尾。
+        assertEquals(
+            listOf(a1, b1),
+            AggregateFeedMixer.interleave(
+                listOf(listOf(a1, a1), listOf(b1)),
+                weights = listOf(2, 1),
+            ),
+        )
+        assertEquals(
+            mapOf("netease" to 3, "soda" to 1),
+            AggregateFeedMixer.cleanWeights(
+                mapOf("netease" to 5, "soda" to 0, "qq" to 2),
+                mapOf("netease" to "fm:DEFAULT", "soda" to "pref:1"),
+            ),
+        )
+        assertEquals(
+            listOf(2, 1),
+            AggregateFeedMixer.weightList(
+                linkedMapOf("netease" to "fm:DEFAULT", "soda" to "pref:1"),
+                mapOf("netease" to 2),
+            ),
+        )
     }
 
     @Test

@@ -33,6 +33,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,8 +64,14 @@ import com.mytv.mymusic.ui.components.tvFocusRing
 import com.mytv.mymusic.ui.player.rememberSystemAnimationsOff
 import com.mytv.mymusic.ui.theme.LocalAppearance
 
-/** 只混合这三个平台的推荐；QQ 电台继续使用下方的独立入口。 */
-private val aggregateProviders = setOf("netease", "soda", "migu")
+/** 可参与聚合的平台；QQ 的独立电台入口仍然保留。 */
+private val aggregateProviders = setOf("netease", "soda", "qq", "migu")
+
+private fun aggregateWeightLabel(weight: Int): String = when (weight) {
+    2 -> "较多"
+    3 -> "更多"
+    else -> "普通"
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -78,8 +85,9 @@ internal fun AggregateListenCard(
     val sources = playlists.listenSources.filter { it.providerId in aggregateProviders }.map { source ->
         source.copy(modes = source.modes.filter { mode ->
             when (source.providerId) {
-                "netease" -> mode.id in setOf("heartbeat", "fm:DEFAULT", "fm:FAMILIAR", "fm:EXPLORE")
-                "soda" -> mode.group == "推荐"
+                // 网易云：心动 + 私人漫游三种口味 + 场景电台（fm:SCENE_RCMD:*）。
+                "netease" -> mode.id == "heartbeat" || mode.id.startsWith("fm:")
+                // 汽水：推荐偏好和全部场景音乐都可作为来源。
                 else -> true
             }
         })
@@ -96,7 +104,9 @@ internal fun AggregateListenCard(
         val name = source?.providerName ?: state.providers.find { it.id == id }?.name ?: id
         // 配置保存的是精确 mode.id；同组模式不能互相冒充，也不在 UI 补默认值。
         val mode = source?.modes?.find { it.id == modeId }
-        "$name · ${mode?.name ?: "所选模式待确认"}"
+        val weight = listen.weights[id] ?: 1
+        val suffix = if (weight > 1) "（${aggregateWeightLabel(weight)}）" else ""
+        "$name · ${mode?.name ?: "所选模式待确认"}$suffix"
     }.ifBlank {
         if (catalogLoading) "正在读取推荐来源…" else "还没有启用推荐来源，选择一个或多个平台开始。"
     }
@@ -251,7 +261,7 @@ private fun AggregateListenSheet(
                 AggregateSourceOptions(state, playlists, source, configurationReady, actions)
             }
             Text(
-                "QQ 电台不参与聚合漫游，仍可从下方的 QQ 独立入口播放。",
+                "QQ 电台也可以作为聚合来源；原有 QQ 独立入口继续保留。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -271,6 +281,17 @@ private fun AggregateSourceOptions(
     val selection = playlists.aggregateListen.selectedModes
     val selectedId = selection[source.providerId]
     val selected = source.modes.find { it.id == selectedId }
+    val groupedModes = source.modes.groupBy { it.group }
+    val selectedGroup = selected?.group
+    // 场景模式很多，默认只展开已选模式所在组；之后由用户自己开合。
+    var expandedGroups by rememberSaveable(source.providerId) {
+        mutableStateOf(setOfNotNull(selectedGroup ?: groupedModes.keys.firstOrNull()))
+    }
+    LaunchedEffect(selectedGroup) {
+        if (selectedGroup != null && selectedGroup !in expandedGroups) {
+            expandedGroups = expandedGroups + selectedGroup
+        }
+    }
     val accountHint = when {
         source.providerId in state.loginExpiredProviders -> "登录已过期，请到设置重新登录"
         state.cookies[source.providerId].isNullOrBlank() -> "尚未配置账号，需有效账号提供推荐"
@@ -300,14 +321,26 @@ private fun AggregateSourceOptions(
                     MusicChip("关闭", selectedId == null, description = "关闭${source.providerName}聚合推荐") {
                         actions.setAggregateListenSelection(selection - source.providerId)
                     }
-                    source.modes.groupBy { it.group }.forEach { (group, modes) ->
-                        if (group.isNotBlank()) {
-                            Text(group, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    groupedModes.forEach { (group, modes) ->
+                        val expanded = group in expandedGroups
+                        TextButton(
+                            onClick = {
+                                expandedGroups = if (expanded) expandedGroups - group else expandedGroups + group
+                            },
+                            modifier = Modifier.heightIn(min = 48.dp).tvFocusRing(RoundedCornerShape(24.dp)),
+                        ) {
+                            Text(
+                                "${group.ifBlank { "其他" }}（${modes.size}）${if (expanded) " ▾" else " ▸"}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            modes.forEach { mode ->
-                                MusicChip(mode.name, selectedId == mode.id, description = "${source.providerName} · $group · ${mode.name}") {
-                                    actions.setAggregateListenSelection(selection + (source.providerId to mode.id))
+                        if (expanded) {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                modes.forEach { mode ->
+                                    MusicChip(mode.name, selectedId == mode.id, description = "${source.providerName} · ${group.ifBlank { "其他" }} · ${mode.name}") {
+                                        actions.setAggregateListenSelection(selection + (source.providerId to mode.id))
+                                    }
                                 }
                             }
                         }
@@ -316,6 +349,19 @@ private fun AggregateSourceOptions(
             }
             if (selected?.subtitle?.isNotBlank() == true) {
                 Text(selected.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (selectedId != null) {
+                val weight = playlists.aggregateListen.weights[source.providerId] ?: 1
+                Text("推荐频率", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf(1, 2, 3).forEach { value ->
+                        MusicChip(
+                            aggregateWeightLabel(value),
+                            weight == value,
+                            description = "${source.providerName} 推荐频率${aggregateWeightLabel(value)}",
+                        ) { actions.setAggregateListenWeight(source.providerId, value) }
+                    }
+                }
             }
             if (source.loading) {
                 Text("正在读取模式…", style = MaterialTheme.typography.bodyMedium)
