@@ -6899,6 +6899,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         return true
     }
 
+    // 设置页与媒体卡片共用锁，不能用旧命令的超时回滚覆盖较新的设置。
+    internal val floatingLyricsCommandMutex = Mutex()
     internal val mediaCardFavoriteQueueChanges = base.map { it.queue }.distinctUntilChanged()
 
     internal fun isMediaCardFavorite(mediaId: String?): Boolean {
@@ -7038,23 +7040,25 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     fun setNotificationLyricsMode(value: NotificationLyricsMode) =
         viewModelScope.launch { app.settings.notificationLyricsMode(value) }
     fun setFloatingLyricsEnabled(value: Boolean) = viewModelScope.launch {
-        if (value && app.isTelevision()) {
-            message("TV 不提供桌面歌词")
-            return@launch
+        floatingLyricsCommandMutex.withLock {
+            if (value && app.isTelevision()) {
+                message("TV 不提供桌面歌词")
+                return@launch
+            }
+            if (value && !FloatingLyricsService.hasPermission(app)) {
+                message("还没有悬浮窗权限，请在系统设置中允许 myMusic 显示在其他应用上层")
+                return@launch
+            }
+            app.settings.floatingLyricsEnabled(value)
+            val synced = FloatingLyricsService.sync(app, value)
+            message(
+                when {
+                    !value -> "悬浮歌词已关闭"
+                    synced -> "悬浮歌词已开启，可拖动位置；点歌词返回应用"
+                    else -> "系统暂时不允许启动悬浮歌词，请回到应用后再试"
+                },
+            )
         }
-        if (value && !FloatingLyricsService.hasPermission(app)) {
-            message("还没有悬浮窗权限，请在系统设置中允许 myMusic 显示在其他应用上层")
-            return@launch
-        }
-        app.settings.floatingLyricsEnabled(value)
-        val synced = FloatingLyricsService.sync(app, value)
-        message(
-            when {
-                !value -> "悬浮歌词已关闭"
-                synced -> "悬浮歌词已开启，可拖动位置；点歌词返回应用"
-                else -> "系统暂时不允许启动悬浮歌词，请回到应用后再试"
-            },
-        )
     }
     /**
      * 桌面歌词的颜色和字号。只写设置：悬浮窗自己盯着设置变（FloatingLyricsService.startObservers），

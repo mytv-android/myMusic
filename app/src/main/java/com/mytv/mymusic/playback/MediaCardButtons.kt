@@ -92,8 +92,10 @@ internal fun mediaCardButtons(
     favoriteCommand: SessionCommand?,
     favorite: Boolean,
     floatingLyrics: Boolean,
+    includeLyrics: Boolean = true,
 ): List<CommandButton> =
     mediaCardButtonSpecs(favorite, floatingLyrics).mapIndexedNotNull { index, spec ->
+        if (index == 1 && !includeLyrics) return@mapIndexedNotNull null
         val command = if (index == 0) favoriteCommand ?: return@mapIndexedNotNull null else mediaCardLyricsCommand
         CommandButton.Builder(CommandButton.ICON_UNDEFINED)
             .setCustomIconResId(spec.iconRes)

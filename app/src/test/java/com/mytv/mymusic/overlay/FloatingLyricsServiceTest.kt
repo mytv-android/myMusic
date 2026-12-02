@@ -78,6 +78,16 @@ class FloatingLyricsServiceTest {
     }
 
     @Test
+    fun normalDestructionImmediatelyDetachesTheActualOverlay() {
+        val windowManager = app.getSystemService(android.view.WindowManager::class.java)
+        val windows = shadowOf(windowManager).views.toList()
+        assertTrue(windows.any { it.isAttachedToWindow })
+        destroyService()
+        assertFalse(FloatingLyricsService.overlayAttached.value)
+        assertTrue(windows.none { it.isAttachedToWindow })
+    }
+
+    @Test
     fun foregroundSyncBeforePermissionPollSavesOffAfterServiceDestruction() {
         revokePermission()
         // 不推进轮询时钟，直接走 ViewModel 回前台时调用的入口。

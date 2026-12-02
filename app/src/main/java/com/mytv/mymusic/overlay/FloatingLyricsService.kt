@@ -424,8 +424,9 @@ class FloatingLyricsService : Service() {
     }
 
     override fun onDestroy() {
-        _overlayAttached.value = false
-        root?.let { runCatching { windowManager.removeView(it) } }
+        // 同步移除后再确认关闭，避免 removeView 的延迟消息让卡片先于实际窗口报成功。
+        root?.let { runCatching { windowManager.removeViewImmediate(it) } }
+        _overlayAttached.value = root?.isAttachedToWindow == true && hasPermission(this)
         root = null
         scope.cancel()
         super.onDestroy()

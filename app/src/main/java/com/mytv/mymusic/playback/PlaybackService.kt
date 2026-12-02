@@ -38,6 +38,8 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
+import androidx.media3.session.MediaNotification
+import com.google.common.collect.ImmutableList
 import androidx.media3.session.MediaButtonReceiver
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
@@ -60,7 +62,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 @androidx.annotation.OptIn(UnstableApi::class)
@@ -73,7 +74,7 @@ class PlaybackService : MediaSessionService() {
     private var crossfade: CrossfadeController? = null
     private var buttonStateJob: Job? = null
     private var advertisedFavoriteCommand: SessionCommand? = null
-    private val lyricsCommandMutex = Mutex()
+    private val notificationActions by lazy { MediaCardNotificationActions(this) }
     /** 两路播放器各自的过渡效果参数（低通 / 高通 / 回声），和音频线程共享。 */
     private val crossfadeParams = arrayOf(CrossfadeParams(), CrossfadeParams())
     private lateinit var mediaSourceFactory: MediaSource.Factory
@@ -84,7 +85,25 @@ class PlaybackService : MediaSessionService() {
         super.onCreate()
         // 不设置的话媒体通知会用 Media3 自带的小图标（一个圈里的播放键），和品牌图标对不上
         setMediaNotificationProvider(
-            DefaultMediaNotificationProvider(this).apply { setSmallIcon(R.drawable.ic_stat_mymusic) }
+            object : DefaultMediaNotificationProvider(this) {
+                override fun addNotificationActions(
+                    session: MediaSession,
+                    mediaButtons: ImmutableList<CommandButton>,
+                    builder: NotificationCompat.Builder,
+                    actionFactory: MediaNotification.ActionFactory,
+                ): IntArray = super.addNotificationActions(
+                    session, mediaButtons, builder,
+                    object : MediaNotification.ActionFactory by actionFactory {
+                        override fun createCustomActionFromCustomCommandButton(
+                            session: MediaSession, button: CommandButton,
+                        ): NotificationCompat.Action {
+                            val action = actionFactory.createCustomActionFromCustomCommandButton(session, button)
+                            return NotificationCompat.Action.Builder(action.iconCompat, action.title,
+                                notificationActions.pendingIntent(session.id, requireNotNull(button.sessionCommand))).build()
+                        }
+                    },
+                )
+            }.apply { setSmallIcon(R.drawable.ic_stat_mymusic) }
         )
         val app = application as? MyMusicApp
         val cache = app?.mediaCache
@@ -335,14 +354,14 @@ class PlaybackService : MediaSessionService() {
 
     private fun mediaCardCommands(favorite: SessionCommand?): SessionCommands =
         MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon().apply {
-            add(mediaCardLyricsCommand)
+            if (!isTelevision()) add(mediaCardLyricsCommand)
             favorite?.let { add(it) }
         }.build()
 
     private fun buttonsFor(mediaId: String?, favoriteCommand: SessionCommand?): List<CommandButton> {
         val app = application as? MyMusicApp
         val favorite = app?.musicViewModel?.isMediaCardFavorite(mediaId) == true
-        return mediaCardButtons(favoriteCommand, favorite, lyricsShowing())
+        return mediaCardButtons(favoriteCommand, favorite, lyricsShowing(), includeLyrics = !isTelevision())
     }
 
     private fun refreshMediaButtonPreferences() {
@@ -361,6 +380,8 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Media3 会把这个 Intent 伪装成内部通知控制器，不能只在 onCustomCommand 校验。
+        if (!notificationActions.accepts(intent)) return START_NOT_STICKY
         val result = super.onStartCommand(intent, flags, startId)
         // 蓝牙耳机、系统媒体控件在 App 没运行时按播放：媒体按键接收器用 startForegroundService 拉起服务，
         // 系统要求几秒内进前台。继续播放要先解析地址，断网时可能放不起来，到时还没进前台就自己收场，不让系统崩掉进程
@@ -467,11 +488,14 @@ class PlaybackService : MediaSessionService() {
                 val success = try {
                     if (isLyrics) {
                         // 等实际窗口挂载或移除，再接受下一次点击，切歌不会影响全局歌词开关。
-                        lyricsCommandMutex.withLock {
+                        app.musicViewModel.floatingLyricsCommandMutex.withLock {
                             applyMediaCardLyricsCommand(
                                 sessionActive = this@PlaybackService.session === session,
                                 television = app.isTelevision(),
                             ) {
+                                if (!FloatingLyricsService.hasPermission(app)) {
+                                    android.widget.Toast.makeText(app, "请先在应用内允许悬浮窗权限", android.widget.Toast.LENGTH_SHORT).show()
+                                }
                                 app.musicViewModel.setFloatingLyricsFromMediaSession(!lyricsShowing())
                             }
                         }
