@@ -203,6 +203,7 @@ import com.mytv.mymusic.recognize.RecognitionPhase
 import com.mytv.mymusic.recognize.RecognitionUiState
 import com.mytv.mymusic.recognize.RecordedAudio
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -601,6 +602,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private val pinnedProviders = mutableMapOf<String, String>()
     /** 本次队列实际解析出的来源；洛雪是组合源，不能只靠歌曲 key 反查原生平台。 */
     private val resolvedSources = mutableMapOf<String, TrackSource>()
+    /** 预解析得到的提示，等这首真正切到前台时再显示。 */
+    private val prefetchedNotices = mutableMapOf<String, String>()
     private val aggregateDao = app.database.aggregate()
     private val libraryDao = app.database.library()
 
@@ -5016,6 +5019,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         _playlists.update { it.copy(listenActive = listening?.mode?.id.orEmpty()) }
         dormant = null
         resolvedSources.clear()
+        prefetchedNotices.clear()
         resolvedSources[playableTrack.id] = source
         AppLog.d(
             "Player",
@@ -5794,6 +5798,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         stopAggregateListen()
         dormant = null
         resolvedSources.clear()
+        prefetchedNotices.clear()
         controller?.clearMediaItems()
         controller?.stop()
         _position.value = 0
@@ -6595,7 +6600,12 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             val source = track?.let { resolvedSources[it.id] } ?: track?.sources?.find { it.song.key == song.key }
-            base.value = base.value.copy(currentTrack = track, currentSource = source)
+            base.value = base.value.copy(
+                currentTrack = track,
+                currentSource = source,
+                // 预解析时的提示只在该曲真正切到前台时取用一次。
+                playbackNotice = track?.id?.let(prefetchedNotices::remove) ?: base.value.playbackNotice,
+            )
             staleErrorRetried = -1
             extendFeedIfNeeded(index)
             if (song.url.isNotBlank()) {
@@ -7045,6 +7055,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             val local = localFileFor(track)
             val playable: Song
             val resolvedSource: TrackSource
+            var notice = ""
             var resolvedTrack = track
             if (local != null) {
                 playable = local.first.song.copy(url = local.second)
@@ -7055,6 +7066,13 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 playable = ready.source.song.copy(url = ready.url)
                 resolvedSource = ready.source
                 resolvedTrack = result.track
+                // 预解析阶段就记住提示，切歌时直接取用，避免再次解析后才显示。
+                notice = listOfNotNull(
+                    result.notice.ifBlank {
+                        if (result.autoMatched) "原音源不可用，已自动匹配到${ready.source.providerName}" else ""
+                    }.takeIf { it.isNotBlank() },
+                    "当前为试听片段".takeIf { ready.isPreview },
+                ).joinToString(" · ")
             }
             currentCoroutineContext().ensureActive()
             val playerNow = controller ?: return@launch
@@ -7398,7 +7416,11 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         dormant = saved
         val current = saved.current
         saved.cursor.shapeChoice?.let { NowPlayingShape.restore(current.key, it) }
-        val tracks = saved.songs.map(::canonicalForSong)
+        val tracks = saved.songs.map { song ->
+            val track = canonicalForSong(song)
+            // 漫游队列用独立 id 区分同录音，恢复时不能退化成共享规范 id。
+            if (AggregateFeedMetadata.SESSION in song.extra) track.withAggregateQueueId(song) else track
+        }
         val track = tracks.getOrNull(saved.index)
         base.update {
             it.copy(
@@ -7422,19 +7444,6 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     private var persistenceStarted = false
 
-    private fun tracksFor(saved: SavedPlayback): List<CanonicalTrack> =
-        saved.songs.mapIndexed { index, song ->
-            val route = saved.routes.getOrNull(index)
-            val origin = route?.candidates?.firstOrNull()
-            val track = if (origin == null) canonicalForSong(song) else {
-                route.candidates.drop(1).fold(canonicalForSong(origin)) { track, candidate ->
-                    val source = canonicalForSong(candidate).primarySource
-                    if (source == null) track else TrackMatcher.withSource(track, source)
-                }.copy(playbackPlatform = route.platform)
-            }
-            // 漫游队列用独立 id 区分同录音，恢复时不能退化成共享规范 id。
-            if (AggregateFeedMetadata.SESSION in song.extra) track.withAggregateQueueId(origin ?: song) else track
-        }
     /** 队列一变（停 1 秒再写）就落盘；位置由 [persistCursor] 在切歌、暂停和播放中每 10 秒写一次。 */
     private fun startPersistence() {
         if (persistenceStarted) return
@@ -7572,6 +7581,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         val resumedSong = queue[found.index]
         val canonical = tracks.mapIndexed { i, track -> if (i == found.index) found.track else track }
         dormant = null
+        resolvedSources.clear()
+        prefetchedNotices.clear()
+        resolvedSources[found.track.id] = found.source
         base.update {
             it.copy(
                 queue = queue,
