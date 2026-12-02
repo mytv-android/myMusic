@@ -66,6 +66,7 @@ import com.mytv.mymusic.data.CoverShapeChoice
 import com.mytv.mymusic.data.LyricSubline
 import com.mytv.mymusic.data.LyricsBackgroundMode
 import com.mytv.mymusic.data.MiniPlayerTarget
+import com.mytv.mymusic.data.NotificationLyricsMode
 import com.mytv.mymusic.data.RHYTHM_OFFSET_MAX_MS
 import com.mytv.mymusic.data.RhythmIntensity
 import com.mytv.mymusic.data.TabletopTop
@@ -145,6 +146,13 @@ internal val MiniPlayerTarget.label: String
     get() = when (this) {
         MiniPlayerTarget.Player -> "播放页"
         MiniPlayerTarget.PosterWall -> "海报墙"
+    }
+
+internal val NotificationLyricsMode.label: String
+    get() = when (this) {
+        NotificationLyricsMode.Off -> "关闭"
+        NotificationLyricsMode.ReplaceTitle -> "替换歌名"
+        NotificationLyricsMode.ReplaceArtist -> "替换歌手名"
     }
 
 /**
@@ -362,15 +370,17 @@ internal fun LyricsSettingsScreen(
             SettingsNote("前三项对全屏歌词页、系统媒体播放条、桌面小组件、海报墙和词幕都生效；最后一项只影响播放页和词幕。歌词没有罗马音时，选“罗马音”显示翻译。")
         }
         item(key = "notificationHead", contentType = "sectionHeader") { SectionLabel("系统媒体播放条") }
-        item(key = "notification", contentType = "switch") {
-            SwitchRow(
-                title = "显示当前歌词",
-                checked = state.notificationLyrics,
-                onCheckedChange = actions::setNotificationLyrics,
-                index = 0,
-                count = 1,
-                summary = "把当前这句歌词放到系统通知、锁屏等媒体播放条的第二行，歌手名会被替换；歌词不同步时仍显示歌手。",
+        item(key = "notification", contentType = "toggleGroup") {
+            ConnectedToggleGroup(
+                options = NotificationLyricsMode.entries,
+                selected = state.notificationLyricsMode,
+                onSelect = actions::setNotificationLyricsMode,
+                label = { it.label },
+                modifier = Modifier.widthIn(max = 480.dp).fillMaxWidth(),
             )
+        }
+        item(key = "notificationNote", contentType = "note") {
+            SettingsNote("系统通知、锁屏和车载蓝牙媒体画面只显示歌名与歌手两行。选择把当前歌词替换到哪一行；歌词不同步时保留原始歌名和歌手。车载屏幕如果只显示歌名，选“替换歌名”即可。")
         }
         if (!television) {
             item(key = "floatingHead", contentType = "sectionHeader") { SectionLabel("桌面歌词（悬浮窗）") }

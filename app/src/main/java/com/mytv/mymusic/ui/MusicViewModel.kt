@@ -79,6 +79,7 @@ import com.mytv.mymusic.data.prependPlaylistEntries
 import com.mytv.mymusic.data.CollectionView
 import com.mytv.mymusic.data.CoverShapeChoice
 import com.mytv.mymusic.data.LyricsBackgroundMode
+import com.mytv.mymusic.data.NotificationLyricsMode
 import com.mytv.mymusic.data.RhythmIntensity
 import com.mytv.mymusic.data.TabletopTop
 import com.mytv.mymusic.data.TvNowPlaying
@@ -166,6 +167,7 @@ import com.mytv.mymusic.playback.MEDIA_EXTRA_DURATION_MS
 import com.mytv.mymusic.playback.MEDIA_EXTRA_TRACK
 import com.mytv.mymusic.playback.albumTrackNumber
 import com.mytv.mymusic.playback.NowPlayingShape
+import com.mytv.mymusic.playback.resolveNotificationLyricsMetadata
 import com.mytv.mymusic.playback.PlaybackService
 import com.mytv.mymusic.playback.PlaybackOrigin
 import com.mytv.mymusic.playback.SavedCursor
@@ -294,7 +296,7 @@ data class MusicUiState(
     val theme: String = "system",
     val appearance: Appearance = Appearance(),
     val lyricsBackground: LyricsBackgroundMode = LyricsBackgroundMode.Ambient,
-    val notificationLyrics: Boolean = false,
+    val notificationLyricsMode: NotificationLyricsMode = NotificationLyricsMode.Off,
     val floatingLyricsEnabled: Boolean = false,
     val floatingLyricsStyle: FloatingLyricsStyle = FloatingLyricsStyle(),
     val lyriconProviderEnabled: Boolean = true,
@@ -709,7 +711,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             theme = settings.theme,
             appearance = settings.toAppearance(),
             lyricsBackground = settings.lyricsBackground,
-            notificationLyrics = settings.notificationLyrics,
+            notificationLyricsMode = settings.notificationLyricsMode,
             floatingLyricsEnabled = settings.floatingLyricsEnabled,
             floatingLyricsStyle = settings.floatingLyricsStyle,
             lyriconProviderEnabled = settings.lyriconProviderEnabled,
@@ -5221,23 +5223,28 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private var notifLyricLines: List<LyricLine> = emptyList()
 
     /**
-     * 系统媒体条只有两行：歌名和歌手。开关打开时把第二行换成当前这句歌词。
-     * 每个进度 tick（100ms）比对一次当前曲目的 artist，只在需要时替换；关掉开关后把歌手名换回来。
+     * 系统媒体条只有歌名和歌手两行：按设置把其中一行换成当前这句歌词。
+     * 每个进度 tick（100ms）比对一次元数据，只在需要时替换；切换选择或关掉后会把另一行还原。
      */
     private fun syncNotificationLyrics(positionMs: Long) {
         val player = controller ?: return
         val song = base.value.current ?: return
         val item = player.currentMediaItem ?: return
         if (item.mediaId != song.key) return
-        if (!settingsState.value.notificationLyrics) {
-            setMediaArtist(item, song.artist)
+        val settings = settingsState.value
+        val mode = settings.notificationLyricsMode
+        if (mode == NotificationLyricsMode.Off) {
+            updateNotificationMetadata(item, song, null, mode)
             return
         }
-        // 歌词还是上一首的（新歌还没取回来）：先留着歌手名，免得显示串了的歌词
+        // 歌词还是上一首的（新歌还没取回来）：先还原歌名和歌手，免得显示串了的歌词
         val key = base.value.lyricsKey
-        if (key.isBlank() || key != song.key) return
-        // 按歌词文字设置拆双语、简转繁（罗马音这里用不上）；转换放后台，算好之前这一行先显示歌手名
-        val text = settingsState.value.lyricText.copy(autoRomanize = false)
+        if (key.isBlank() || key != song.key) {
+            updateNotificationMetadata(item, song, null, mode)
+            return
+        }
+        // 按歌词文字设置拆双语、简转繁（罗马音这里用不上）；转换放后台，算好之前这一行先显示原始歌名/歌手
+        val text = settings.lyricText.copy(autoRomanize = false)
         val cacheKey = key + "#" + text.hashCode()
         if (notifLyricsKey != cacheKey) {
             notifLyricsKey = cacheKey
@@ -5250,19 +5257,31 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
         val line = notifLyricLines.getOrNull(LyricsParser.activeLineIndex(notifLyricLines, positionMs))
             ?.text?.trim().orEmpty()
-        setMediaArtist(item, line.ifBlank { song.artist })
+        updateNotificationMetadata(item, song, line, mode)
     }
 
-    /** 只改当前曲目的 artist：地址和 mediaId 不变，ExoPlayer 走仅元数据更新，不会重新加载歌曲。 */
-    private fun setMediaArtist(item: MediaItem, artist: String) {
-        if (item.mediaMetadata.artist?.toString() == artist) return
-        // HLS / DASH / SmoothStreaming 源不支持仅更新元数据，替换会把整首歌重新加载，这类音源保持歌手名
+    /** 只改当前曲目的歌名和歌手：地址和 mediaId 不变，ExoPlayer 走仅元数据更新，不会重新加载歌曲。 */
+    private fun updateNotificationMetadata(
+        item: MediaItem,
+        song: Song,
+        line: String?,
+        mode: NotificationLyricsMode,
+    ) {
+        val metadata = resolveNotificationLyricsMetadata(mode, song.title, song.artist, line)
+        if (item.mediaMetadata.title?.toString() == metadata.title &&
+            item.mediaMetadata.artist?.toString() == metadata.artist
+        ) return
+        // HLS / DASH / SmoothStreaming 源不支持仅更新元数据，替换会把整首歌重新加载，这类音源保持原始歌名和歌手
         val path = item.localConfiguration?.uri?.path.orEmpty().lowercase()
         if (path.endsWith(".m3u8") || path.endsWith(".mpd") || path.endsWith(".ism") || path.endsWith(".sdp")) return
         val player = controller ?: return
+        val mediaMetadata = item.mediaMetadata.buildUpon()
+            .setTitle(metadata.title)
+            .setArtist(metadata.artist)
+            .build()
         player.replaceMediaItem(
             player.currentMediaItemIndex,
-            item.buildUpon().setMediaMetadata(item.mediaMetadata.buildUpon().setArtist(artist).build()).build(),
+            item.buildUpon().setMediaMetadata(mediaMetadata).build(),
         )
     }
 
@@ -6987,7 +7006,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
     fun setLyricsBackground(value: LyricsBackgroundMode) = viewModelScope.launch { app.settings.lyricsBackground(value) }
-    fun setNotificationLyrics(value: Boolean) = viewModelScope.launch { app.settings.notificationLyrics(value) }
+    fun setNotificationLyricsMode(value: NotificationLyricsMode) =
+        viewModelScope.launch { app.settings.notificationLyricsMode(value) }
     fun setFloatingLyricsEnabled(value: Boolean) = viewModelScope.launch {
         if (value && app.isTelevision()) {
             message("TV 不提供桌面歌词")

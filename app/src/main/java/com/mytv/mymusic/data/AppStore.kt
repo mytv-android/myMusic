@@ -64,6 +64,19 @@ enum class LyricsBackgroundMode { Off, Ambient, Reactive }
 private fun String?.toLyricsBackgroundMode(): LyricsBackgroundMode =
     LyricsBackgroundMode.entries.firstOrNull { it.name == this } ?: LyricsBackgroundMode.Ambient
 
+/** 系统媒体播放条歌词：关闭，或用当前歌词替换歌名 / 歌手名。 */
+enum class NotificationLyricsMode { Off, ReplaceTitle, ReplaceArtist }
+
+private fun String?.toNotificationLyricsMode(): NotificationLyricsMode =
+    NotificationLyricsMode.entries.firstOrNull { it.name == this } ?: NotificationLyricsMode.Off
+
+internal fun resolveNotificationLyricsMode(modeName: String?, legacyEnabled: Boolean?): NotificationLyricsMode =
+    when {
+        modeName != null -> modeName.toNotificationLyricsMode()
+        legacyEnabled == true -> NotificationLyricsMode.ReplaceArtist
+        else -> NotificationLyricsMode.Off
+    }
+
 /**
  * 歌词背景“律动”跟拍的幅度：柔和只有光晕和流光跟拍；标准再加上封面弹跳和小节首拍的光环；强烈弹得更明显、每拍都有光环。
  * 旧版存的 Soft / Standard 照常读出。
@@ -363,7 +376,9 @@ class SettingsStore(private val context: Context) {
     private val crossfadeModeKey = stringPreferencesKey("crossfade_mode")
     private val cacheLimitKey = intPreferencesKey("cache_limit_mb")
     private val lyricsBackgroundKey = stringPreferencesKey("lyrics_background")
+    // 旧版只存“是否替换歌手名”；新键存三选一，读到旧键时按原行为迁移。
     private val notificationLyricsKey = booleanPreferencesKey("notification_lyrics")
+    private val notificationLyricsModeKey = stringPreferencesKey("notification_lyrics_mode")
     private val floatingLyricsEnabledKey = booleanPreferencesKey("floating_lyrics_enabled")
     private val floatingLyricsStyleKey = stringPreferencesKey("floating_lyrics_style")
     private val lyriconProviderEnabledKey = booleanPreferencesKey("lyricon_provider_enabled")
@@ -470,7 +485,10 @@ class SettingsStore(private val context: Context) {
             audioQuality = values[audioQualityKey] ?: "auto",
             showBottomNav = values[showBottomNavKey] ?: true,
             lyricsBackground = values[lyricsBackgroundKey].toLyricsBackgroundMode(),
-            notificationLyrics = values[notificationLyricsKey] ?: false,
+            notificationLyricsMode = resolveNotificationLyricsMode(
+                values[notificationLyricsModeKey],
+                values[notificationLyricsKey],
+            ),
             floatingLyricsEnabled = values[floatingLyricsEnabledKey] ?: false,
             floatingLyricsStyle = floatingLyricsStylePrefs(values),
             lyriconProviderEnabled = values[lyriconProviderEnabledKey] ?: true,
@@ -568,7 +586,10 @@ class SettingsStore(private val context: Context) {
     suspend fun amoled(value: Boolean) = context.dataStore.edit { it[amoledKey] = value }
     suspend fun blurMode(value: String) = context.dataStore.edit { it[blurModeKey] = value }
     suspend fun lyricsBackground(value: LyricsBackgroundMode) = context.dataStore.edit { it[lyricsBackgroundKey] = value.name }
-    suspend fun notificationLyrics(value: Boolean) = context.dataStore.edit { it[notificationLyricsKey] = value }
+    suspend fun notificationLyricsMode(value: NotificationLyricsMode) = context.dataStore.edit {
+        it[notificationLyricsModeKey] = value.name
+        it.remove(notificationLyricsKey)
+    }
     suspend fun floatingLyricsEnabled(value: Boolean) = context.dataStore.edit { it[floatingLyricsEnabledKey] = value }
 
     private fun floatingLyricsStylePrefs(values: Preferences) = runCatching {
@@ -1251,8 +1272,8 @@ data class AppSettings(
     val audioQuality: String = "auto",
     val showBottomNav: Boolean = true,
     val lyricsBackground: LyricsBackgroundMode = LyricsBackgroundMode.Ambient,
-    /** 系统媒体播放条第二行显示当前歌词（顶掉歌手名）；默认关。 */
-    val notificationLyrics: Boolean = false,
+    /** 系统媒体播放条是否显示当前歌词，以及替换歌名还是歌手名；默认关。 */
+    val notificationLyricsMode: NotificationLyricsMode = NotificationLyricsMode.Off,
     /** 系统悬浮窗歌词；默认关，开启前还要取得系统悬浮窗权限。 */
     val floatingLyricsEnabled: Boolean = false,
     val floatingLyricsStyle: FloatingLyricsStyle = FloatingLyricsStyle(),

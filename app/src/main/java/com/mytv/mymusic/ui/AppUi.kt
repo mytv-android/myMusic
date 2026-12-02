@@ -303,7 +303,8 @@ class MusicActions(private val model: MusicViewModel) {
     fun setAmoled(value: Boolean) = model.setAmoled(value)
     fun setBlurMode(value: com.mytv.mymusic.ui.theme.BlurMode) = model.setBlurMode(value)
     fun setLyricsBackground(value: com.mytv.mymusic.data.LyricsBackgroundMode) = model.setLyricsBackground(value)
-    fun setNotificationLyrics(value: Boolean) = model.setNotificationLyrics(value)
+    fun setNotificationLyricsMode(value: com.mytv.mymusic.data.NotificationLyricsMode) =
+        model.setNotificationLyricsMode(value)
     fun setFloatingLyricsEnabled(value: Boolean) = model.setFloatingLyricsEnabled(value)
     fun setFloatingLyricsColor(textColor: Int? = null, secondaryColor: Int? = null) =
         model.setFloatingLyricsColor(textColor, secondaryColor)
