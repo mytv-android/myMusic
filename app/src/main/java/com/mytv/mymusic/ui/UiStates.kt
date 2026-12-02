@@ -1,5 +1,6 @@
 package com.mytv.mymusic.ui
 
+import com.mytv.mymusic.aggregate.AggregateFeedMetadata
 import com.mytv.mymusic.aggregate.CanonicalCollection
 import com.mytv.mymusic.aggregate.CanonicalTrack
 import com.mytv.mymusic.aggregate.ProviderSearchState
@@ -52,6 +53,17 @@ data class ListenSourceUi(
     val error: String = "",
 )
 
+data class AggregateListenUi(
+    val selectedModes: Map<String, String> = emptyMap(),
+    val settingsReady: Boolean = false,
+    val active: Boolean = false,
+    val starting: Boolean = false,
+    val appending: Boolean = false,
+    val sourceErrors: Map<String, String> = emptyMap(),
+    val message: String = "",
+    val retryable: Boolean = false,
+)
+
 data class ChartsUiState(
     val providerId: String = "",
     val providerName: String = "",
@@ -98,6 +110,7 @@ data class PlaylistsUiState(
     val aggregateCategory: AggregateCategoryUi? = null,
     /** 全音源听歌模式：按平台分组，各组独立加载与报错。 */
     val listenSources: List<ListenSourceUi> = emptyList(),
+    val aggregateListen: AggregateListenUi = AggregateListenUi(),
     val listenSourcesLoading: Boolean = false,
     val canListen: Boolean = false,
     val listenModes: List<ListeningMode> = emptyList(),
@@ -150,9 +163,10 @@ data class ListeningFeedUi(
     val providerId: String,
     val providerName: String,
     val appending: Boolean,
+    val aggregate: Boolean = false,
 ) {
     /** 这首歌是不是这条推荐流里的：正在放的歌属于它时，海报墙才按带子排。 */
-    fun owns(song: Song?): Boolean = song?.extra?.get(LISTENING_FEED_MARK) == modeId
+    fun owns(song: Song?): Boolean = song?.extra?.get(if (aggregate) AggregateFeedMetadata.SESSION else LISTENING_FEED_MARK) == modeId
 }
 
 enum class CollectionKind { Chart, Playlist, Album, Artist }

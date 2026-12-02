@@ -1,5 +1,6 @@
 package com.mytv.mymusic.ui.player
 
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -47,6 +48,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.mytv.mymusic.aggregate.AggregateFeedMetadata
 import com.mytv.mymusic.data.RepeatMode
 import com.mytv.mymusic.data.Song
 import com.mytv.mymusic.playback.CrossfadeStatus
@@ -65,6 +67,7 @@ import com.mytv.mymusic.ui.components.SwitchRow
 import com.mytv.mymusic.ui.components.distinctKeys
 import com.mytv.mymusic.ui.components.tvFocusRing
 import com.mytv.mymusic.ui.formatTime
+import com.mytv.mymusic.ui.theme.LocalAppearance
 import kotlinx.coroutines.delay
 import java.util.Locale
 import androidx.compose.foundation.layout.Box
@@ -111,6 +114,8 @@ fun formatClock(ms: Long): String {
 fun QueueSheet(state: MusicUiState, actions: MusicActions, onDismiss: () -> Unit) {
     val currentIndex = state.queue.indexOfFirst { it.key == state.current?.key }
     val queueKeys = remember(state.queue) { distinctKeys(state.queue) { it.key } }
+    val reduceMotion = LocalAppearance.current.reduceMotion || rememberSystemAnimationsOff()
+    val providerNames = remember(state.providers) { state.providers.associate { it.id to it.name } }
     val list = rememberLazyListState(initialFirstVisibleItemIndex = (currentIndex - 1).coerceAtLeast(0))
     // 本地歌标出会放哪份（本机 / 云端副本 / 平台版本）；哪里都放不了的点了打开“只在 X 上”面板
     val localCopies = rememberLocalCopies()
@@ -198,12 +203,21 @@ fun QueueSheet(state: MusicUiState, actions: MusicActions, onDismiss: () -> Unit
         val showMix = currentIndex >= 0
         val head = if (showMix) currentIndex + 1 else state.queue.size
         val rowCount = state.queue.size + if (showMix) 1 else 0
-        val queueEntry: @Composable (Int, Song) -> Unit = { index, song ->
+        val queueEntry: @Composable (Int, Song, Modifier) -> Unit = { index, song, rowModifier ->
             val playing = index == currentIndex
             val local = localCopies(song)
+            val recommendedBy = song.extra[AggregateFeedMetadata.PROVIDER]?.let { id ->
+                val provider = providerNames[id] ?: id
+                val mode = song.extra[AggregateFeedMetadata.NAME].orEmpty()
+                listOf(provider, mode).filter { it.isNotBlank() }.joinToString(" · ")
+            }
             SongRow(
                 title = song.title,
-                subtitle = if (local != null) localSubtitle(song, local) else song.artist,
+                subtitle = listOfNotNull(
+                    recommendedBy?.let { "推荐：$it" },
+                    (if (local != null) localSubtitle(song, local) else song.artist).takeIf { it.isNotBlank() },
+                ).joinToString(" · "),
+                modifier = rowModifier,
                 cover = song.cover,
                 index = if (showMix && index > currentIndex) index + 1 else index,
                 count = rowCount,
@@ -251,7 +265,7 @@ fun QueueSheet(state: MusicUiState, actions: MusicActions, onDismiss: () -> Unit
                 state.queue.subList(0, head),
                 key = { index, _ -> queueKeys[index] },
                 contentType = { _, _ -> "queue" },
-            ) { index, song -> queueEntry(index, song) }
+            ) { index, song -> queueEntry(index, song, Modifier) }
             if (showMix) {
                 item(key = QUEUE_CROSSFADE_KEY, contentType = "crossfade") {
                     // 电视上遥控器上下键停到这一行，确认键切换开关（整行可点，焦点描边和歌曲行一样）
@@ -270,7 +284,13 @@ fun QueueSheet(state: MusicUiState, actions: MusicActions, onDismiss: () -> Unit
                 state.queue.subList(head, state.queue.size),
                 key = { index, _ -> queueKeys[head + index] },
                 contentType = { _, _ -> "queue" },
-            ) { index, song -> queueEntry(head + index, song) }
+            ) { index, song ->
+                // 只让推荐尾部进出时淡变，不移动正在播放或手动排好的歌曲。
+                val animation = if (!reduceMotion && AggregateFeedMetadata.SESSION in song.extra) {
+                    Modifier.animateItem(fadeInSpec = tween(220), placementSpec = null, fadeOutSpec = tween(140))
+                } else Modifier
+                queueEntry(head + index, song, animation)
+            }
         }
         SnackbarHost(sheetSnackbar, Modifier.align(Alignment.BottomCenter))
         }

@@ -24,6 +24,19 @@ object TrackMatcher {
     fun score(source: Song, candidate: Song): MatchScore =
         score(source, source.source.ifBlank { "source" }, candidate, candidate.source.ifBlank { "candidate" })
 
+    /** 跨平台只合并录音室版且元数据完整一致的歌曲，避免时长或歌手信息不足时误删。 */
+    fun sameRecording(first: Song, second: Song): Boolean {
+        if (first.isLive || second.isLive || first.name.isBlank() || second.name.isBlank()) return false
+        return sameRecording(TrackNormalizer.normalize(first), TrackNormalizer.normalize(second))
+    }
+
+    internal fun sameRecording(a: NormalizedTrack, b: NormalizedTrack): Boolean {
+        if (a.providerId == b.providerId || a.titleKey.isBlank() || a.titleKey != b.titleKey) return false
+        if (a.version != VersionKind.Studio || b.version != VersionKind.Studio) return false
+        if (a.artistKeys.isEmpty() || a.artistKeys.toSet() != b.artistKeys.toSet()) return false
+        return a.durationReliable && b.durationReliable && abs(a.durationSec - b.durationSec) <= 5
+    }
+
     fun score(source: Song, sourceProvider: String, candidate: Song, candidateProvider: String): MatchScore =
         scoreNormalized(
             source,

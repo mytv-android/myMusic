@@ -120,9 +120,9 @@ fun PlaylistsScreen(
     // 来源条按设置里的音乐源顺序排（见 MusicUiState.sources）
     val sources = state.sources { it.recommendedPlaylists || it.playlistCategories || it.listeningModes }
     if (LocalAppWindow.current.isTv) {
-        TvPlaylists(playlists, sources, actions, onOpenSearch)
+        TvPlaylists(state, playlists, sources, actions, onOpenSearch)
     } else {
-        PhonePlaylists(playlists, sources, actions, onOpenSearch, categoryEnd)
+        PhonePlaylists(state, playlists, sources, actions, onOpenSearch, categoryEnd)
     }
 }
 
@@ -173,6 +173,7 @@ private fun ModeToggle(playlists: PlaylistsUiState, onSelect: (PlaylistMode) -> 
 
 @Composable
 private fun PhonePlaylists(
+    state: MusicUiState,
     playlists: PlaylistsUiState,
     sources: List<ProviderInfo>,
     actions: MusicActions,
@@ -237,7 +238,7 @@ private fun PhonePlaylists(
                             gutter,
                             aggregateCategoryGroups(playlists.aggregateCategories),
                         )
-                        listeningMode -> aggregateListeningContent(playlists, actions, columns, gutter)
+                        listeningMode -> aggregateListeningContent(state, playlists, actions, columns, gutter)
                         else -> allSourceRecommendContent(sources, actions)
                     }
                 } else if (categoryMode) {
@@ -655,15 +656,24 @@ private fun androidx.compose.foundation.lazy.LazyListScope.aggregateCategoryCont
 }
 
 /**
- * 全音源听歌模式：按平台分组展示真实模式。同名模式不合并，
- * 点卡片时 [MusicActions.playListeningMode] 用模式自己的 source 起播。
+ * 全音源听歌模式：顶部聚合漫游混合原生推荐，下方保留各平台独立入口（含 QQ 电台）。
+ * 同名模式不合并，独立卡片仍用模式自己的 source 起播。
  */
 private fun androidx.compose.foundation.lazy.LazyListScope.aggregateListeningContent(
+    state: MusicUiState,
     playlists: PlaylistsUiState,
     actions: MusicActions,
     columns: Int,
     gutter: Dp,
 ) {
+    item(key = "aggregateListenEntry", contentType = "aggregateListenEntry") {
+        AggregateListenCard(
+            state,
+            playlists,
+            actions,
+            Modifier.padding(horizontal = gutter).padding(top = 8.dp, bottom = 12.dp),
+        )
+    }
     val listenSources = playlists.listenSources
     when {
         listenSources.isEmpty() && playlists.listenSourcesLoading -> item(key = "aggListenSkeleton", contentType = "skeleton") {
@@ -1091,6 +1101,7 @@ private fun FeaturePlaylist(
 
 @Composable
 private fun TvPlaylists(
+    state: MusicUiState,
     playlists: PlaylistsUiState,
     sources: List<ProviderInfo>,
     actions: MusicActions,
@@ -1150,7 +1161,7 @@ private fun TvPlaylists(
                     Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(bottom = 48.dp),
                 ) {
-                    aggregateListeningContent(playlists, actions, 3, gutter)
+                    aggregateListeningContent(state, playlists, actions, 3, gutter)
                 }
                 playlists.allSources -> LazyColumn(
                     Modifier.fillMaxSize(),
