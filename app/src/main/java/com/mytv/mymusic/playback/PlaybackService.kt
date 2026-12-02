@@ -36,10 +36,17 @@ import android.os.Handler
 import android.os.Looper
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
+import androidx.media3.session.MediaNotification
+import com.google.common.collect.ImmutableList
 import androidx.media3.session.MediaButtonReceiver
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionCommands
+import androidx.media3.session.SessionResult
+import android.os.Bundle
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
@@ -47,9 +54,16 @@ import com.mytv.mymusic.MyMusicApp
 import com.mytv.mymusic.R
 import com.mytv.mymusic.overlay.PlaybackIslandService
 import com.mytv.mymusic.data.native.YUNTING_LIVE_HOST
+import com.mytv.mymusic.overlay.FloatingLyricsService
+import com.mytv.mymusic.ui.theme.isTelevision
 import com.mytv.mymusic.widget.WidgetLinks
 import com.mytv.mymusic.widget.WidgetTarget
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 
 @androidx.annotation.OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
@@ -59,6 +73,9 @@ class PlaybackService : MediaSessionService() {
     @Volatile
     private var player: ExoPlayer? = null
     private var crossfade: CrossfadeController? = null
+    private var buttonStateJob: Job? = null
+    private var advertisedFavoriteCommand: SessionCommand? = null
+    private val notificationActions by lazy { MediaCardNotificationActions(this) }
     /** 两路播放器各自的过渡效果参数（低通 / 高通 / 回声），和音频线程共享。 */
     private val crossfadeParams = arrayOf(CrossfadeParams(), CrossfadeParams())
     private lateinit var mediaSourceFactory: MediaSource.Factory
@@ -69,7 +86,25 @@ class PlaybackService : MediaSessionService() {
         super.onCreate()
         // 不设置的话媒体通知会用 Media3 自带的小图标（一个圈里的播放键），和品牌图标对不上
         setMediaNotificationProvider(
-            DefaultMediaNotificationProvider(this).apply { setSmallIcon(R.drawable.ic_stat_mymusic) }
+            object : DefaultMediaNotificationProvider(this) {
+                override fun addNotificationActions(
+                    session: MediaSession,
+                    mediaButtons: ImmutableList<CommandButton>,
+                    builder: NotificationCompat.Builder,
+                    actionFactory: MediaNotification.ActionFactory,
+                ): IntArray = super.addNotificationActions(
+                    session, mediaButtons, builder,
+                    object : MediaNotification.ActionFactory by actionFactory {
+                        override fun createCustomActionFromCustomCommandButton(
+                            session: MediaSession, button: CommandButton,
+                        ): NotificationCompat.Action {
+                            val action = actionFactory.createCustomActionFromCustomCommandButton(session, button)
+                            return NotificationCompat.Action.Builder(action.iconCompat, action.title,
+                                notificationActions.pendingIntent(session.id, requireNotNull(button.sessionCommand))).build()
+                        }
+                    },
+                )
+            }.apply { setSmallIcon(R.drawable.ic_stat_mymusic) }
         )
         val app = application as? MyMusicApp
         val cache = app?.mediaCache
@@ -190,6 +225,7 @@ class PlaybackService : MediaSessionService() {
             .setCallback(ResumptionCallback())
             .setSessionActivity(openPlayer)
             .build()
+        startButtonStateUpdates(app)
     }
 
     /**
@@ -264,6 +300,7 @@ class PlaybackService : MediaSessionService() {
      * 音频焦点也由它交接（先让尾巴放开、再让新播放器申请），这里不碰。
      */
     private fun promoteTo(next: ExoPlayer, slot: Int) {
+        player?.removeListener(mediaButtonStateListener)
         player = next
         session?.setPlayer(next)
         (application as? MyMusicApp)?.rhythmAnalyzer?.useSource(slot)
@@ -271,6 +308,13 @@ class PlaybackService : MediaSessionService() {
         (application as? MyMusicApp)?.sleepTimer?.attach(next)
         // 这一路的格式事件发生在它还不是会话播放器的时候，换主时补报一次
         publishActualAudio(next, next.audioFormat)
+        next.addListener(mediaButtonStateListener)
+        refreshMediaButtonPreferences()
+    }
+
+    private val mediaButtonStateListener = object : Player.Listener {
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = refreshMediaButtonPreferences()
+        override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) = refreshMediaButtonPreferences()
     }
 
     private fun publishActualAudio(exo: ExoPlayer, format: Format?) {
@@ -292,7 +336,53 @@ class PlaybackService : MediaSessionService() {
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = session
 
+    private fun startButtonStateUpdates(app: MyMusicApp?) {
+        if (app == null) return
+        player?.addListener(mediaButtonStateListener)
+        buttonStateJob = app.appScope.launch {
+            val model = app.musicViewModel
+            combine(model.favorites, model.mediaCardFavoriteQueueChanges, FloatingLyricsService.overlayAttached) { favorites, queue, attached ->
+                Triple(favorites.mapTo(HashSet()) { it.key }, queue, attached)
+            }.distinctUntilChanged().collect { refreshMediaButtonPreferences() }
+        }
+    }
+
+    private fun lyricsShowing(): Boolean = mediaCardLyricsState(
+        attached = FloatingLyricsService.overlayAttached.value,
+        hasPermission = FloatingLyricsService.hasPermission(this),
+        television = isTelevision(),
+    )
+
+    private fun mediaCardCommands(favorite: SessionCommand?): SessionCommands =
+        MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon().apply {
+            if (!isTelevision()) add(mediaCardLyricsCommand)
+            favorite?.let { add(it) }
+        }.build()
+
+    private fun buttonsFor(mediaId: String?, favoriteCommand: SessionCommand?): List<CommandButton> {
+        val app = application as? MyMusicApp
+        val favorite = app?.musicViewModel?.isMediaCardFavorite(mediaId) == true
+        return mediaCardButtons(favoriteCommand, favorite, lyricsShowing(), includeLyrics = !isTelevision())
+    }
+
+    private fun refreshMediaButtonPreferences() {
+        val currentSession = session ?: return
+        val controller = currentSession.mediaNotificationControllerInfo ?: return
+        val mediaId = currentSession.player.currentMediaItem?.mediaId
+        val favoriteCommand = mediaCardFavoriteCommand(mediaId)
+        // 平台会过滤未授权的按钮。先更新当前曲目的命令，再推送同一曲目的按钮。
+        if (favoriteCommand != advertisedFavoriteCommand) {
+            advertisedFavoriteCommand = favoriteCommand
+            currentSession.setAvailableCommands(
+                controller, mediaCardCommands(favoriteCommand), MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS,
+            )
+        }
+        currentSession.setMediaButtonPreferences(controller, buttonsFor(mediaId, favoriteCommand))
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Media3 会把这个 Intent 伪装成内部通知控制器，不能只在 onCustomCommand 校验。
+        if (!notificationActions.accepts(intent)) return START_NOT_STICKY
         val result = super.onStartCommand(intent, flags, startId)
         (application as? MyMusicApp)?.let { app ->
             if (app.hasMusicViewModel) app.musicViewModel.syncPlaybackIsland()
@@ -344,6 +434,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        buttonStateJob?.cancel()
         PlaybackIslandService.stop(this)
         AudioFormatStatus.publish(null)
         handler.removeCallbacks(foregroundGuard)
@@ -355,6 +446,7 @@ class PlaybackService : MediaSessionService() {
         (application as? MyMusicApp)?.rhythmAnalyzer?.setActive(false)
         session?.release()
         session = null
+        player?.removeListener(mediaButtonStateListener)
         player?.release()
         player = null
         super.onDestroy()
@@ -362,6 +454,74 @@ class PlaybackService : MediaSessionService() {
 
     /** 播放器是空的时候（进程刚起来）收到播放：从 ViewModel 取回上次的队列，当前这首解析好地址再交给 Media3 开播。 */
     private inner class ResumptionCallback : MediaSession.Callback {
+        private fun accepted(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
+            val mediaId = session.player.currentMediaItem?.mediaId
+            val favoriteCommand = mediaCardFavoriteCommand(mediaId)
+            advertisedFavoriteCommand = favoriteCommand
+            return MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
+                .setAvailableSessionCommands(mediaCardCommands(favoriteCommand))
+                .setMediaButtonPreferences(buttonsFor(mediaId, favoriteCommand))
+                .build()
+        }
+
+        override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult =
+            if (session.isMediaNotificationController(controller)) accepted(session, controller)
+            else super.onConnect(session, controller)
+
+        override fun onPostConnect(session: MediaSession, controller: MediaSession.ControllerInfo) {
+            if (session.isMediaNotificationController(controller)) refreshMediaButtonPreferences()
+        }
+
+        override fun onCustomCommand(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            customCommand: SessionCommand,
+            args: Bundle,
+        ): ListenableFuture<SessionResult> {
+            if (!session.isMediaNotificationController(controller)) {
+                // 自定义命令只对系统媒体通知开放，避免其他控制器更改收藏或启动浮窗。
+                return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_PERMISSION_DENIED))
+            }
+            val app = application as? MyMusicApp
+                ?: return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_NOT_SUPPORTED))
+            val isLyrics = customCommand == mediaCardLyricsCommand
+            if (!isLyrics && !isMediaCardFavoriteAction(customCommand.customAction)) {
+                return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_NOT_SUPPORTED))
+            }
+            val future = SettableFuture.create<SessionResult>()
+            app.appScope.launch {
+                val success = try {
+                    if (isLyrics) {
+                        // 等实际窗口挂载或移除，再接受下一次点击，切歌不会影响全局歌词开关。
+                        app.musicViewModel.floatingLyricsCommandMutex.withLock {
+                            applyMediaCardLyricsCommand(
+                                sessionActive = this@PlaybackService.session === session,
+                                television = app.isTelevision(),
+                            ) {
+                                if (!FloatingLyricsService.hasPermission(app)) {
+                                    android.widget.Toast.makeText(app, "请先在应用内允许悬浮窗权限", android.widget.Toast.LENGTH_SHORT).show()
+                                }
+                                app.musicViewModel.setFloatingLyricsFromMediaSession(!lyricsShowing())
+                            }
+                        }
+                    } else {
+                        app.musicViewModel.toggleFavoriteFromMediaSession(customCommand.customAction) {
+                            if (this@PlaybackService.session === session) session.player.currentMediaItem?.mediaId else null
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    future.cancel(false)
+                    throw e
+                } catch (e: Exception) {
+                    AppLog.w("PlaybackService", "媒体卡片命令失败: ${e.message}")
+                    false
+                }
+                refreshMediaButtonPreferences()
+                future.set(SessionResult(if (success) SessionResult.RESULT_SUCCESS else SessionResult.RESULT_ERROR_INVALID_STATE))
+            }
+            return future
+        }
+
         override fun onPlaybackResumption(
             mediaSession: MediaSession,
             controller: MediaSession.ControllerInfo,

@@ -2,6 +2,8 @@ package com.mytv.mymusic.overlay
 
 import com.mytv.mymusic.data.Song
 import com.mytv.mymusic.widget.PlaybackSnapshot
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -74,6 +76,21 @@ class FloatingLyricsRulesTest {
         assertTrue(floatingLyricsServiceAllowed(television = false, enabled = true, hasPermission = true))
         assertFalse(floatingLyricsServiceAllowed(television = false, enabled = true, hasPermission = false))
         assertFalse(floatingLyricsServiceAllowed(television = false, enabled = false, hasPermission = true))
+    }
+
+    @Test
+    fun permissionLossStopsServiceAndClearsAttachedStateAndSavedSwitch() = runTest {
+        val attached = MutableStateFlow(true)
+        var enabled = true
+        val stopped = stopFloatingLyricsForRevokedPermission(
+            hasPermission = false,
+            overlayAttached = attached,
+            saveEnabled = { enabled = it },
+        )
+
+        assertTrue(stopped)
+        assertFalse(attached.value)
+        assertFalse(enabled)
     }
 
     @Test
