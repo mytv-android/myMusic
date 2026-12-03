@@ -9,6 +9,10 @@
 
 The vendored Go source is retained as the reference for the Kotlin native port in `app/src/main/java/com/mytv/mymusic/data/native`. This includes the word-timing lyric conversions ported from `lyrics/lyrics.go` (`ParseLRC` / `ParseYRC` / `ParseQRC` / `ParseKRC` / `ConvertVerbatimLRC` → the verbatim-LRC output in `QQProvider.kt`, `KugouProvider.kt`, `NetEaseProvider.kt`), the `spotify/` package (anonymous Web Player search, the public-embed and chart-mirror fallbacks, the Web API credential/token flow → `SpotifyProvider.kt`), and the audio-quality ladders from `model/quality.go` plus each platform's `quality.go` (`AudioQuality` / `AudioQualityOption` / `NormalizeAudioQuality`, the per-platform candidate ladders, and the "never silently downgrade a requested tier" rule → `AudioQuality.kt` and the per-provider `availableQualityOptions` / `downloadUrlWithQuality`). The Kotlin port is a derivative work distributed under AGPL-3.0. Modifications must retain this notice and the AGPL-3.0 terms.
 
+### QQ Music authenticated vkey requests
+
+`QQProvider.kt` sends the Web `musicu.fcg` / `music.vkey.GetVkey` request with the account `uin` in both `comm` and `param`, plus `g_tk` / `g_tk_new_20200303` derived from `qm_keyst` (or `qqmusic_key`). A request body with `uin=0` is kept only for anonymous access; sending it alongside a logged-in cookie makes QQ treat the request as anonymous and caps playback at 128 kbps. This request contract follows SPlayer-Next's QQ Music authentication fixes (`electron/main/apis/qqmusic/modules/song_url.ts`, commits `e417cd42c48fd0f76e1fd41834973bd977d34817` and `485b9918c4bf38e12df68213294e129eafe6499e`) and the credential fields documented by `L-1124/QQMusicApi`. No source code from those projects is bundled here.
+
 ### Spotify additions beyond the vendored Go reference
 
 `SpotifyProvider.kt` carries two things the vendored `spotify/` package does not have, both recovered from Spotify's own web player rather than from music-lib:
