@@ -4,6 +4,7 @@ import com.mytv.mymusic.data.AlbumDetail
 import com.mytv.mymusic.data.CollectionResult
 import com.mytv.mymusic.data.Playlist
 import com.mytv.mymusic.data.ProviderInfo
+import com.mytv.mymusic.data.NetworkIo
 import com.mytv.mymusic.data.Song
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -491,7 +492,7 @@ class JamendoProvider : BaseNativeProvider(JAMENDO_INFO) {
             .build()
         suspendCancellableCoroutine<Unit> { continuation ->
             val call = JAMENDO_PROBE_CLIENT.newCall(request)
-            continuation.invokeOnCancellation { call.cancel() }
+            continuation.invokeOnCancellation { NetworkIo.cancel(call) }
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, error: IOException) {
                     if (continuation.isActive) continuation.resumeWithException(error)

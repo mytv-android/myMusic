@@ -1,6 +1,9 @@
 package com.mytv.mymusic.data.native
 
+import com.mytv.mymusic.data.NetworkIo
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.OkHttpClient
@@ -198,7 +201,7 @@ internal class SodaResumableDownloader(
         target: File,
         keyFingerprint: String,
         onProgress: (Long, Long) -> Unit = { _, _ -> },
-    ): SodaDownloadResult {
+    ): SodaDownloadResult = withContext(Dispatchers.IO) {
         val paths = SodaPartPaths(target)
         val record = paths.trustedRecord(keyFingerprint)
         var offset = record?.writtenBytes ?: 0L
@@ -253,7 +256,7 @@ internal class SodaResumableDownloader(
                 SodaResumeAction.Complete -> {
                     val bytes = paths.part.takeIf { it.isFile }?.readBytes() ?: ByteArray(0)
                     paths.discard()
-                    return SodaDownloadResult(
+                    return@withContext SodaDownloadResult(
                         SodaDownloadReport(
                             resumedFrom = offset,
                             transferred = 0L,
@@ -274,7 +277,7 @@ internal class SodaResumableDownloader(
             throw IOException("soda audio download incomplete: ${bytes.size}/$totalLen")
         }
         paths.discard()
-        return SodaDownloadResult(
+        return@withContext SodaDownloadResult(
             SodaDownloadReport(
                 resumedFrom = if (transferred > 0) offset - transferred else 0L,
                 transferred = transferred,
@@ -292,14 +295,18 @@ internal class SodaResumableDownloader(
         if (withRange) builder.header("Range", "bytes=$offset-")
         val call = client.newCall(builder.build())
         return suspendCancellableCoroutine { continuation ->
-            continuation.invokeOnCancellation { runCatching { call.cancel() } }
+            continuation.invokeOnCancellation { NetworkIo.cancel(call) }
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
                     if (continuation.isActive) continuation.resumeWithException(e)
                 }
 
                 override fun onResponse(call: Call, response: Response) {
-                    if (continuation.isActive) continuation.resume(response)
+                    if (continuation.isActive) {
+                        continuation.resume(response) { _, value, _ -> NetworkIo.close(value) }
+                    } else {
+                        response.close()
+                    }
                 }
             })
         }

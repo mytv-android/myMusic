@@ -68,6 +68,16 @@ class AudioFormatStatusTest {
     }
 
     @Test
+    fun `format keeps stream identity within the same media id`() {
+        val info = actualAudioFormat(
+            "song",
+            Format.Builder().setSampleMimeType(MimeTypes.AUDIO_AAC).build(),
+            "https://example.com/high.m4a",
+        )
+        assertEquals("https://example.com/high.m4a", info.streamUrl)
+    }
+
+    @Test
     fun `unknown format falls back to declared codec`() {
         val info = actualAudioFormat(
             "song",

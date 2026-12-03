@@ -36,7 +36,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -65,6 +64,7 @@ import com.mytv.mymusic.ui.components.SongRow
 import com.mytv.mymusic.ui.components.StatusGlyph
 import com.mytv.mymusic.ui.components.SwitchRow
 import com.mytv.mymusic.ui.components.segmentShape
+import com.mytv.mymusic.ui.components.requestFocusWithRetry
 import com.mytv.mymusic.ui.components.tvFocusRing
 
 /**
@@ -109,10 +109,7 @@ fun SourcePickerSheet(state: MusicUiState, actions: MusicActions) {
     ) {
         // 放在面板内容里：电视上面板是 Dialog，内容要等窗口显示、进场动画开始后才组合，在外面请求时行还没挂上
         LaunchedEffect(track.id, tv) {
-            if (tv && focusId != null) {
-                withFrameNanos { }
-                runCatching { focus.requestFocus() }
-            }
+            if (tv && focusId != null) focus.requestFocusWithRetry()
         }
         Column(
             Modifier

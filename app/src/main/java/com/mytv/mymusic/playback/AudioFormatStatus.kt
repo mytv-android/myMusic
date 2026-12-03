@@ -20,6 +20,8 @@ data class ActualAudioFormat(
     val bitrateKbps: Int,
     val sampleRateHz: Int,
     val channelCount: Int,
+    /** 同一 mediaId 内切档时用来区分旧、新 URL，避免旧解码器事件污染新档。 */
+    val streamUrl: String = "",
 ) {
     /** 音源胶囊上的一行，例如「320 kbps · AAC」「1411 kbps · FLAC」「FLAC · 96 kHz」。 */
     val label: String
@@ -56,7 +58,7 @@ object AudioFormatStatus {
 }
 
 /** 把 ExoPlayer 的 [Format] 翻成界面上认得的编码名；认不出来时退回格式串本身。 */
-internal fun actualAudioFormat(mediaId: String, format: Format): ActualAudioFormat {
+internal fun actualAudioFormat(mediaId: String, format: Format, streamUrl: String = ""): ActualAudioFormat {
     val codecs = format.codecs?.trim()?.lowercase(Locale.ROOT).orEmpty()
     val mime = format.sampleMimeType?.trim()?.lowercase(Locale.ROOT).orEmpty()
     val bitrate = (format.averageBitrate.takeIf { it > 0 } ?: format.bitrate).takeIf { it > 0 } ?: 0
@@ -66,6 +68,7 @@ internal fun actualAudioFormat(mediaId: String, format: Format): ActualAudioForm
         bitrateKbps = if (bitrate > 0) (bitrate + 500) / 1000 else 0,
         sampleRateHz = format.sampleRate.coerceAtLeast(0),
         channelCount = format.channelCount.coerceAtLeast(0),
+        streamUrl = streamUrl,
     )
 }
 

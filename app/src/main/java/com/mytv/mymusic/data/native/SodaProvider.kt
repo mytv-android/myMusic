@@ -7,6 +7,7 @@ import com.mytv.mymusic.data.ArtistAlbumPage
 import com.mytv.mymusic.data.ArtistDetail
 import com.mytv.mymusic.data.CollectionResult
 import com.mytv.mymusic.data.ListeningMode
+import com.mytv.mymusic.data.NetworkIo
 import com.mytv.mymusic.data.Playlist
 import com.mytv.mymusic.data.PlaylistCategory
 import com.mytv.mymusic.data.ProviderInfo
@@ -17,10 +18,12 @@ import com.mytv.mymusic.data.Song
 import com.mytv.mymusic.data.TopList
 import com.mytv.mymusic.data.playreport.PlayReportHub
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
@@ -190,6 +193,32 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
             bitrate = info.bitrate.takeIf { it > 0 }?.let(::normalizeSodaBitrate) ?: song.bitrate,
             level = sodaDownloadInfoQuality(info).id,
             // 会员曲拿到的可能只是片段：地址能用但时长对不上整曲，标记出来让解析器换源
+            preview = info.preview,
+        )
+    }
+
+    /** 面板探测只取这一档的地址和元数据，不下载、不解密；用户点中后 playableStream 才准备明文。 */
+    override suspend fun probeStream(
+        cookie: String,
+        song: Song,
+        workDir: File,
+        quality: AudioQuality,
+    ): PlayableStream {
+        if (song.source.isNotEmpty() && song.source != SODA_SOURCE) throw IllegalArgumentException("source mismatch")
+        val trackId = songTrackId(song)
+        if (trackId.isEmpty()) throw IllegalStateException("track id is empty")
+        val info = if (quality == AudioQuality.Auto) {
+            resolveDownloadInfo(cookie, trackId, null)
+        } else {
+            resolveDownloadInfoWithQuality(cookie, trackId, song, quality)
+        }
+        val url = downloadInfoUrl(info)
+        if (url.isBlank()) throw IllegalStateException("player info url not found")
+        return PlayableStream(
+            url = url,
+            ext = info.format.ifBlank { extensionFromUrl(url) }.ifBlank { song.ext },
+            bitrate = info.bitrate.takeIf { it > 0 }?.let(::normalizeSodaBitrate) ?: song.bitrate,
+            level = sodaDownloadInfoQuality(info).id,
             preview = info.preview,
         )
     }
@@ -891,7 +920,7 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
         headers.forEach { (key, value) -> builder.header(key, value) }
         if (cookie.isNotBlank()) builder.header("Cookie", cookie)
         val call = SODA_RAW_CLIENT.newCall(builder.build())
-        continuation.invokeOnCancellation { call.cancel() }
+        continuation.invokeOnCancellation { NetworkIo.cancel(call) }
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
                 if (continuation.isActive) continuation.resumeWithException(e)
@@ -2463,7 +2492,7 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
     // 加密流：下载后本地解密，播放器拿到的就是明文文件
     // ---------------------------------------------------------------------
 
-    private suspend fun decryptToCache(trackId: String, info: DownloadInfo, workDir: File): String {
+    private suspend fun decryptToCache(trackId: String, info: DownloadInfo, workDir: File): String = withContext(Dispatchers.IO) {
         val dir = File(workDir, SODA_CACHE_DIR).apply { mkdirs() }
         val format = info.format.trim().lowercase(Locale.ROOT)
         val extension = format.filter { it.isLetterOrDigit() }.ifEmpty { "m4a" }
@@ -2472,7 +2501,7 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
         val file = File(dir, name)
         if (file.isFile && file.length() > 0) {
             file.setLastModified(System.currentTimeMillis())
-            return Uri.fromFile(file).toString()
+            return@withContext Uri.fromFile(file).toString()
         }
 
         // 无损整曲几十 MB，180 秒的总超时一次下不完：加密字节先落 .part，断了接着要
@@ -2502,7 +2531,7 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
             throw IllegalStateException("soda 缓存写入失败")
         }
         pruneCache(dir)
-        return Uri.fromFile(file).toString()
+        return@withContext Uri.fromFile(file).toString()
     }
 
 

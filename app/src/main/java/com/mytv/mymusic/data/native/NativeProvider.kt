@@ -86,6 +86,17 @@ interface NativeProvider {
     }
 
     /**
+     * 当前曲面板逐档探测。默认与正式取流一致；会下载解密整曲或覆盖播放清单的平台必须覆盖，
+     * 只准备一份独立的探测结果，不能因为打开面板就改动正在播放的文件。
+     */
+    suspend fun probeStream(
+        cookie: String,
+        song: Song,
+        workDir: File,
+        quality: AudioQuality,
+    ): PlayableStream = playableStream(cookie, song, workDir, quality)
+
+    /**
      * 丢掉这个平台上缓存的取流地址。地址被 CDN 拒了（403/401/404）时要重新取一遍才可能有救，
      * 不然命中的还是同一条过期地址。默认没有缓存，什么都不做。
      */

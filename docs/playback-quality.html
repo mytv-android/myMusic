@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="myMusic 播放页当前歌曲音质临时切换方案：只列当前音源实际解析成功的档位，保留进度切档，不写全局设置，不触发跨平台换源。">
+<title>当前歌曲音质 · 临时切档设计方案 · myMusic</title>
+<style>
+:root{
+  --page:#f3f6f4;--paper:#fff;--ink:#17201d;--muted:#64716c;--line:#dce5e0;
+  --green:#176b5b;--green-soft:#dff1eb;--green-pale:#eef7f3;--amber:#8b5d14;
+  --amber-soft:#fff1d9;--red:#a43b3b;--red-soft:#fae9e7;--dark:#111715;
+  --body:"Roboto Flex","Noto Sans SC","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+  --mono:ui-monospace,"Cascadia Code","SFMono-Regular",Consolas,monospace;
+}
+*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:24px}
+body{margin:0;background:var(--page);color:var(--ink);font:15px/1.75 var(--body);-webkit-font-smoothing:antialiased}
+h1,h2,h3,h4,p{margin:0}a{color:inherit}button{font:inherit}code{font-family:var(--mono);font-size:.88em;background:#e9efeb;border-radius:5px;padding:1px 5px}
+.wrap{width:min(1180px,calc(100% - 40px));margin:auto}.hero{padding:62px 0 38px}.eyebrow{font-size:12px;font-weight:800;letter-spacing:.16em;color:var(--green)}
+h1{max-width:900px;margin-top:12px;font-size:clamp(40px,6vw,70px);line-height:1.1;letter-spacing:-.045em;font-weight:900}h1 em{font-style:normal;color:var(--green)}
+.lede{max-width:900px;margin-top:22px;color:var(--muted);font-size:17px;line-height:1.9}.lede strong{color:var(--ink)}
+.chips{display:flex;flex-wrap:wrap;gap:9px;margin-top:24px}.chip{border:1px solid var(--line);background:var(--paper);border-radius:999px;padding:7px 13px;color:var(--muted);font-size:13px}.chip b{color:var(--ink)}
+section{padding:44px 0;border-top:1px solid var(--line)}.sec-head{display:flex;gap:14px;align-items:baseline}.num{font:800 12px var(--mono);color:var(--green);letter-spacing:.12em}
+h2{font-size:clamp(25px,3vw,33px);line-height:1.25;letter-spacing:-.025em}.sub{max-width:950px;margin:10px 0 22px;color:var(--muted);font-size:14.5px}.sub strong{color:var(--ink)}
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:13px}.test-tiles{grid-template-columns:repeat(3,1fr)}.tile{background:var(--paper);border:1px solid var(--line);border-radius:18px;padding:18px}.tile b{display:block;font-size:21px;line-height:1.3}.tile span{display:block;margin-top:5px;color:var(--muted);font-size:13px;line-height:1.65}
+.note{margin-top:15px;border-left:3px solid var(--green);border-radius:0 14px 14px 0;background:var(--green-pale);padding:14px 17px;color:var(--muted);font-size:14px}.note strong{color:var(--ink)}
+.compare{display:grid;grid-template-columns:1fr 1fr;gap:16px}.card{background:var(--paper);border:1px solid var(--line);border-radius:18px;padding:19px}.card h3{font-size:17px;margin-bottom:8px}.card p,.card li{color:var(--muted);font-size:14px}.card ul{margin:8px 0 0;padding-left:20px}.card.good{border-top:4px solid var(--green)}.card.bad{border-top:4px solid #a9b3ae}
+.scroll{overflow:auto;border-radius:16px}table{width:100%;border-collapse:collapse;background:var(--paper);border:1px solid var(--line);font-size:13.5px}th,td{padding:11px 14px;border-top:1px solid var(--line);text-align:left;vertical-align:top}thead th{border-top:0;background:#f7faf8;color:var(--muted);font-size:12.5px}td b{color:var(--ink)}
+pre{margin:12px 0 0;padding:17px 18px;background:var(--dark);color:#dbe6e1;border-radius:16px;overflow:auto;font:12.5px/1.75 var(--mono)}pre .c{color:#85978f}pre .g{color:#8cddc8}pre .y{color:#eac888}
+.flow{display:grid;grid-template-columns:repeat(5,1fr);gap:10px}.step{position:relative;background:var(--paper);border:1px solid var(--line);border-radius:16px;padding:15px}.step:not(:last-child)::after{content:"→";position:absolute;right:-11px;top:38px;color:#8c9993;z-index:2}.step b{display:block;font-size:14px}.step span{display:block;margin-top:4px;color:var(--muted);font-size:12.5px;line-height:1.6}
+.state-tabs{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}.state-tabs button{border:1px solid var(--line);background:var(--paper);color:var(--muted);border-radius:999px;padding:8px 15px;cursor:pointer}.state-tabs button[aria-pressed="true"]{background:var(--green);border-color:var(--green);color:#fff}.state-copy{min-height:54px;margin:0 0 16px;color:var(--muted);font-size:14px}
+/* 原型使用当前代码的 M3 角色、SourcePill、AdaptiveSheet、segmentShape 和 tvFocusRing。 */
+.stage-grid{display:grid;grid-template-columns:390px minmax(0,1fr);gap:24px;align-items:start}.device-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;margin-top:22px}.device-card{background:#eaf0ec;border:1px solid var(--line);border-radius:22px;padding:16px;overflow:hidden}.device-card.wide{grid-column:1/-1}.device-card figcaption{margin-top:12px;color:var(--muted);font-size:13px;line-height:1.65}.device-card figcaption b{display:block;color:var(--ink);font-size:14px}
+.mock{--p:#176b5b;--onp:#fff;--pc:#bce9dc;--opc:#123e35;--sc:#cde4dc;--osc:#263f37;--sur:#f5faf7;--scl:#eef5f1;--sch:#e3ece7;--sch2:#d8e5df;--ons:#1a2521;--var:#5b6963;position:relative;overflow:hidden;background:var(--sur);color:var(--ons);font-family:var(--body);font-size:12px;line-height:1.35;isolation:isolate}.mock button{color:inherit}.icon{width:20px;height:20px;fill:currentColor;display:block}.phone-frame{width:100%;aspect-ratio:390/844;border:7px solid #17201d;border-radius:42px;background:#17201d;box-shadow:0 20px 45px -26px #24382f}.phone-frame .mock{width:100%;height:100%;border-radius:34px}.mock-bg{position:absolute;inset:0;background:radial-gradient(90% 55% at 45% 12%,#b8dace 0,transparent 62%),linear-gradient(#edf5f0,#f7faf8);z-index:-2}.mock-bg::after{content:"";position:absolute;inset:0;background:linear-gradient(transparent 45%,rgb(245 250 247/.8))}.status{height:28px;display:flex;align-items:center;justify-content:space-between;padding:0 20px;font-weight:700;font-size:10px}.status span:last-child{letter-spacing:2px}.topbar{height:50px;display:flex;align-items:center;padding:0 5px;gap:2px}.round-btn{width:40px;height:40px;border:0;background:transparent;border-radius:50%;display:grid;place-items:center;flex:none}.top-center{flex:1;display:flex;justify-content:center;min-width:0}.source-pill{height:32px;display:flex;align-items:stretch;border-radius:16px;background:rgb(26 37 33/.11);overflow:hidden;white-space:nowrap}.pill-part{display:flex;align-items:center;gap:5px;padding:0 9px;min-width:0}.pill-part.provider{font-weight:700}.pill-part.quality{border-left:1px solid rgb(26 37 33/.14);color:var(--var)}.provider-logo{width:17px;height:17px;border-radius:5px;background:#d93036;color:#fff;display:grid;place-items:center;font-size:9px;font-weight:900}.pill-part .icon{width:14px;height:14px}.cover-stage{height:280px;display:grid;place-items:center}.cover{width:230px;height:230px;border-radius:42% 58% 56% 44%/48% 44% 56% 52%;background:linear-gradient(145deg,#f4bc7b,#d57173 46%,#665a9e);position:relative;overflow:hidden;box-shadow:0 20px 40px -24px #5a4b54}.cover::before{content:"";position:absolute;inset:0;background:radial-gradient(circle at 28% 20%,rgb(255 255 255/.6),transparent 35%),linear-gradient(30deg,transparent 45%,rgb(255 255 255/.12) 46%,transparent 48%)}.cover b{position:absolute;left:24px;bottom:22px;color:#fff;font-size:32px;letter-spacing:-2px}.meta{padding:3px 22px 0}.meta h4{font-size:25px;line-height:1.2;letter-spacing:-.5px}.meta p{color:var(--p);font-weight:600;margin-top:3px}.lyrics{margin:17px 26px 0;font-size:13px;line-height:1.9;color:var(--var)}.lyrics b{color:var(--ons)}.seek{margin:17px 22px 0}.seek-line{height:3px;border-radius:2px;background:var(--sch2);position:relative}.seek-line::before{content:"";position:absolute;left:0;width:43%;height:100%;background:var(--ons);border-radius:2px}.seek-line::after{content:"";position:absolute;left:43%;top:-3px;width:9px;height:9px;background:var(--ons);border-radius:50%}.times{display:flex;justify-content:space-between;color:var(--var);font-size:9px;margin-top:5px}.transport{display:flex;justify-content:center;align-items:center;gap:23px;margin-top:13px}.transport .play{width:58px;height:58px;border-radius:29px;background:var(--p);color:var(--onp);display:grid;place-items:center}.transport .play .icon{width:28px;height:28px}.toolbar{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);height:51px;padding:0 10px;display:flex;align-items:center;gap:5px;border-radius:26px;background:#e1ebe6;box-shadow:0 8px 24px -14px #35473f}.toolbar i{width:35px;height:35px;display:grid;place-items:center;font-style:normal;color:var(--var)}
+/* AdaptiveSheet 手机形态 */
+.scrim{position:absolute;inset:0;background:rgb(0 0 0/.42);z-index:10}.sheet{position:absolute;z-index:11;background:var(--scl);color:var(--ons)}.phone-sheet{left:0;right:0;bottom:0;border-radius:28px 28px 0 0;padding:9px 0 14px;box-shadow:0 -10px 30px -20px #000}.grabber{width:32px;height:4px;border-radius:2px;background:#9daaa4;margin:0 auto 10px}.sheet-head{display:flex;align-items:center;padding:0 20px 11px}.sheet-head>div{flex:1;min-width:0}.sheet-head h3{font-size:19px;line-height:1.35}.sheet-head p{font-size:11px;color:var(--var);margin-top:2px}.close{border:0;background:transparent;width:38px;height:38px;border-radius:50%;display:grid;place-items:center}.source-context{display:flex;align-items:center;gap:11px;margin:0 14px 10px;padding:11px 13px;border-radius:16px;background:var(--sc);color:var(--osc)}.source-context .provider-logo{width:34px;height:34px;border-radius:10px;font-size:13px}.source-context b{display:block;font-size:13px}.source-context span{display:block;font-size:11px;margin-top:2px}.quality-list{margin:0 14px;display:grid;gap:2px}.quality-row{min-height:58px;display:flex;align-items:center;gap:10px;background:var(--sch);padding:9px 12px;text-align:left;border:0}.quality-row:first-child{border-radius:18px 18px 5px 5px}.quality-row:last-child{border-radius:5px 5px 18px 18px}.quality-row:only-child{border-radius:18px}.quality-row.current{background:var(--sc);color:var(--osc)}.quality-row .qtext{flex:1;min-width:0}.quality-row b{display:block;font-size:13px}.quality-row small{display:block;font-size:10.5px;color:var(--var);margin-top:3px}.quality-row.current small{color:color-mix(in srgb,var(--osc) 75%,transparent)}.qbadges{display:flex;gap:4px;margin-left:6px}.mini-badge{display:inline-block;padding:2px 6px;border-radius:6px;background:var(--pc);color:var(--opc);font-size:8px;font-weight:800;vertical-align:middle}.check{color:var(--p);flex:none}.switch-label{font-size:11px;font-weight:800;color:var(--p)}.spinner{width:20px;height:20px;border:2px solid #a7bbb2;border-top-color:var(--p);border-radius:50%;animation:spin .9s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}.sheet-status{display:flex;align-items:center;gap:9px;margin:10px 14px 0;padding:10px 12px;border-radius:14px;background:#e6eee9;color:var(--var);font-size:11px;line-height:1.5}.sheet-status.error{background:#f6dcd8;color:#7e2d28}.sheet-footer{display:flex;align-items:center;justify-content:space-between;margin:9px 17px 0;min-height:35px}.text-btn{border:0;background:transparent;color:var(--p);font-size:11px;font-weight:800;padding:7px}.phone-note{display:none}
+/* 宽屏、折叠屏、电视外框 */
+.screen-frame{position:relative;width:100%;aspect-ratio:4/3;border:7px solid #27332e;border-radius:20px;overflow:hidden;background:#111;box-shadow:0 18px 40px -28px #24382f}.screen-frame.landscape{aspect-ratio:800/360}.screen-frame.book{aspect-ratio:3/2}.screen-frame.tabletop{aspect-ratio:4/3}.screen-frame.tv{aspect-ratio:16/9;border-color:#0c0e0d;border-radius:12px}.screen-frame .mock{position:absolute;inset:0}.wide-bg{position:absolute;inset:0;background:radial-gradient(70% 80% at 22% 38%,#b5d4c8,transparent 70%),#eff5f1}.wide-cover{position:absolute;left:8%;top:19%;width:30%;aspect-ratio:1;border-radius:32% 68% 58% 42%/45% 40% 60% 55%;background:linear-gradient(145deg,#f4bc7b,#d57173 46%,#665a9e)}.wide-meta{position:absolute;left:6%;bottom:19%;width:37%}.wide-meta h4{font-size:22px}.wide-meta p{color:var(--p)}.wide-pill{position:absolute;left:8%;top:8%}.wide-lyrics{position:absolute;left:48%;right:5%;top:23%;font-size:17px;line-height:2.4;color:#7a8781}.wide-lyrics b{color:var(--ons);font-size:20px}.wide-controls{position:absolute;left:10%;bottom:6%;display:flex;gap:20px;align-items:center}.wide-controls .play{background:var(--p);color:white;border-radius:50%;padding:10px}.side-scrim{position:absolute;inset:0;background:rgb(0 0 0/.32)}.side-sheet{right:12px;top:12px;bottom:12px;width:43%;padding:15px 0 12px;border-radius:22px;box-shadow:-8px 0 24px -20px #000;overflow:hidden}.side-sheet .sheet-head{padding-top:2px}.side-sheet .quality-row{min-height:52px}.side-sheet .source-context{padding:8px 10px}.hinge-v{position:absolute;left:50%;top:0;bottom:0;width:5px;background:#202824;z-index:20;box-shadow:0 0 0 1px #52615a}.book-sheet{left:50%;width:calc(50% - 12px);border-radius:22px;top:12px;bottom:12px}.hinge-h{position:absolute;left:0;right:0;top:50%;height:8px;background:#202824;z-index:20}.table-sheet{left:auto;right:12px;top:12px;bottom:calc(50% + 4px);width:58%;border-radius:22px;padding-top:10px;overflow:auto}.table-sheet .quality-list{grid-template-columns:1fr}.table-sheet .quality-row{border-radius:14px!important;min-height:45px}.table-controls{position:absolute;left:0;right:0;bottom:0;height:47%;display:grid;place-items:center}.table-controls .transport{margin:0}.tv-bg{position:absolute;inset:0;background:radial-gradient(70% 100% at 18% 45%,#31453e,transparent 75%),#111714}.tv-cover{position:absolute;left:6%;top:14%;width:22%;aspect-ratio:1;border-radius:23% 77% 60% 40%/45% 40% 60% 55%;background:linear-gradient(145deg,#f4bc7b,#d57173 46%,#665a9e)}.tv-meta{position:absolute;left:33%;top:18%;color:#f3f7f5}.tv-meta h4{font-size:23px}.tv-meta p{color:#9fd5c5;margin-top:4px}.tv-pill{position:absolute;left:33%;top:42%;background:rgb(255 255 255/.12);color:#eef4f1}.tv-lyrics{position:absolute;left:33%;top:53%;color:#8d9d96;font-size:12px;line-height:1.8}.tv-lyrics b{color:#fff;font-size:15px}.tv-dock{position:absolute;left:4%;right:40%;bottom:5%;height:55px;border-radius:28px;background:rgb(37 48 43/.94);display:flex;align-items:center;justify-content:center;gap:12px;color:#dfe9e4}.dock-action{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;position:relative}.dock-action.play{background:var(--p);color:#fff}.dock-action.focused{outline:2px solid #8ce0ca;outline-offset:3px;transform:scale(1.05)}.dock-action small{position:absolute;bottom:-16px;font-size:8px;white-space:nowrap;color:#b7c5be}.phone-sheet .close{display:none}.tv-sheet{width:36%;right:0;top:0;bottom:0;border-radius:24px 0 0 24px;padding-top:36px;background:#202b26;color:#edf5f1}.tv-sheet .sheet-head p,.tv-sheet .quality-row small{color:#a9b9b1}.tv-sheet .quality-row{background:#2c3933;color:#edf5f1}.tv-sheet .quality-row.current{background:#314d42;color:#e4fff5}.tv-sheet .source-context{background:#314d42;color:#e4fff5}.tv-sheet .focused-row{outline:2px solid #8ce0ca;outline-offset:2px;transform:scale(1.015);z-index:2}.tv-sheet .sheet-footer{margin-bottom:4px}
+@media(max-width:1050px){.stage-grid{grid-template-columns:340px minmax(0,1fr)}.flow{grid-template-columns:1fr 1fr}.step::after{display:none!important}}
+@media(max-width:800px){.tiles{grid-template-columns:1fr 1fr}.compare,.stage-grid,.device-grid{grid-template-columns:1fr}.stage-grid .phone-frame{max-width:390px;margin:auto}.device-card.wide{grid-column:auto}.flow{grid-template-columns:1fr}.wrap{width:min(100% - 24px,1180px)}.hero{padding-top:38px}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.spinner{animation:none}}
+@media(max-width:520px){.tiles,.test-tiles{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<svg style="display:none" aria-hidden="true">
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M16.59 8.59 12 13.17 7.41 8.59 6 10l6 6 6-6z"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><path d="M12 8a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm0 2a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm0 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4z"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M18.3 5.71 12 12l6.3 6.29-1.41 1.42L10.59 13.4 4.29 19.71 2.88 18.3 9.17 12 2.88 5.71 4.29 4.29 10.59 10.6 16.89 4.3z"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></symbol>
+  <symbol id="i-prev" viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6z"/></symbol>
+  <symbol id="i-hq" viewBox="0 0 24 24"><path d="M19 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zM11 15H9.5v-2h-2v2H6V9h1.5v2.5h2V9H11v6zm7-1a1 1 0 0 1-1 1h-.75v1.5h-1.5V15H14a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v4zm-3.5-.5h2v-3h-2v3z"/></symbol>
+  <symbol id="i-swap" viewBox="0 0 24 24"><path d="m6.99 11-1.41 1.41L3 9.83 5.58 7.25 6.99 8.66 5.83 9.83H11v2H5.83L6.99 11zM21 14.17l-2.58 2.58-1.41-1.41 1.16-1.17H13v-2h5.17l-1.16-1.17 1.41-1.41L21 14.17z"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M17.65 6.35A7.95 7.95 0 0 0 12 4a8 8 0 1 0 7.75 10h-2.1A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></symbol>
+</svg>
+<header class="hero wrap">
+  <div class="eyebrow">设 计 方 案 · 2 0 2 6 - 1 2 - 0 3</div>
+  <h1>只给<em>这一首</em>换音质</h1>
+  <p class="lede">全局「播放音质」继续负责以后的选源策略；播放页新增的是<strong>当前平台、当前歌曲、当前这一次播放</strong>的临时切档。面板不摆固定七档，只把这次真正取到 URL 的流列出来，点选后从当前进度继续，不写 DataStore，也不因为某一档失败而跨平台换源。</p>
+  <div class="chips"><span class="chip">作用域：<b>当前 MediaItem</b></span><span class="chip">列表来源：<b>真实取流成功</b></span><span class="chip">切换：<b>保留位置与播放状态</b></span><span class="chip">失败：<b>回原地址，不自动换平台</b></span><span class="chip">全局设置：<b>不变</b></span></div>
+</header>
+<main class="wrap">
+<section id="decision">
+  <div class="sec-head"><span class="num">00</span><h2>结论：把「换平台」和「换音质」拆成两个动作</h2></div>
+  <p class="sub">现在音源胶囊把平台名和实际格式放在一起，但整个胶囊只打开 <code>SourcePickerSheet</code>。保留这一个人们已经认识的位置，在里面做两个独立热区：左边平台仍打开换源面板，右边档名打开新的 <code>QualityPickerSheet</code>。</p>
+  <div class="tiles">
+    <div class="tile"><b>不换平台</b><span>固定当前 <code>TrackSource</code> 和已经匹配的 <code>Song</code>，不跑自动匹配、洛雪兜底或平台优先级。</span></div>
+    <div class="tile"><b>不摆理论档</b><span>账号能力表只用于发起探测；空 URL、无权限、试听不符、返回降档都不进入最终列表。</span></div>
+    <div class="tile"><b>不打断当前歌</b><span>准备新流时旧流继续；真正替换前再读一次位置，保留暂停状态、队列、随机和歌词。</span></div>
+    <div class="tile"><b>不留下全局副作用</b><span>不写设置、不改后续队列、不改下载音质；离开当前歌或换来源即失效，进程重启也清空。</span></div>
+  </div>
+  <div class="note"><strong>面板里没有「自动」档。</strong>首次解析出来的那条流带「默认」标记；想撤销临时选择，就点「恢复本次默认」，直接回到最初那条流。这样既不需要解释全局 Auto 的跨平台含义，也不会把恢复默认变成一次全量换源。</div>
+</section>
+<section id="current">
+  <div class="sec-head"><span class="num">01</span><h2>为什么不能直接复用全局设置那组按钮</h2></div>
+  <div class="compare">
+    <article class="card bad"><h3>现状：一个偏好，一条最终地址</h3><ul>
+      <li><code>SettingsSubScreens.kt:678</code> 的全局面板是自动、标准、高品质、无损、Hi-Res、全景声、母带七档；<code>MusicViewModel.kt:7040</code> 写入设置并清后续队列 URL，当前歌故意不动。</li>
+      <li><code>Models.kt:79</code> 的 <code>Resolution.Ready</code> 只有最终 <code>source + url</code>；<code>SourceResolver.kt:24</code> 每个来源的缓存也只留一条地址。</li>
+      <li><code>SourceResolver.kt:280</code> 在锁档取不到时会退回 Auto；这是全局播放的保活策略，但临时面板若走这里，会把降档后的地址冒充所点档位。</li>
+      <li><code>NativeProvider.kt:98</code> 的 <code>availableQualityOptions</code> 是平台 / 账号能力，不等于这首歌每档都能取到，不能直接拿它画行。</li>
+    </ul></article>
+    <article class="card good"><h3>新增：当前音源的可播放流集合</h3><ul>
+      <li>当前流立即上屏，其余候选只针对这首 <code>Song</code> 取地址；每行保存实际档名、格式、码率、URL、附加响度信息和解析时间。</li>
+      <li>临时选择走独立的 <code>CurrentQualityController</code>，<strong>不塞进</strong> <code>SourceResolver.quality</code> 的全局 lambda，避免重试和下一首也继承临时档。</li>
+      <li>切换只 <code>replaceMediaItem(currentIndex)</code> 并 seek 回提交时位置；不用 <code>playTrack</code>、<code>setMediaItems</code>，不重新起播整个队列。</li>
+      <li>解析 / 加载失败只影响这次切档；原流继续或回退，绝不进入 <code>resolvePlayable</code> 的自动匹配链。</li>
+    </ul></article>
+  </div>
+</section>
+<section id="phone-ui">
+  <div class="sec-head"><span class="num">02</span><h2>手机：原胶囊分成两个入口，面板只列可用流</h2></div>
+  <p class="sub">视觉仍是 32dp 高的 <code>SourcePill</code>，平台和音质之间只有一道细分隔线。两个入口各自保留至少 48×48dp 的不重叠触摸热区，读屏分别读「音源：网易云音乐，点按换源」和「当前音质：无损音质，点按切换；仅当前歌曲」。右侧只放短档名，详细码率留在面板里。</p>
+  <div class="state-tabs" role="group" aria-label="切换原型状态">
+    <button data-state="ready" aria-pressed="true">可选择</button><button data-state="busy" aria-pressed="false">切换中</button><button data-state="single" aria-pressed="false">仅一档</button><button data-state="error" aria-pressed="false">失败已回退</button>
+  </div>
+  <p class="state-copy" id="state-copy">当前流先显示，不需要等所有档位探测完。探测结束后只有 4 条真实可用的流；没有上架或当前账号拿不到的档位不占行、不灰显。</p>
+  <div class="stage-grid">
+    <div class="phone-frame"><div class="mock" id="phone-demo">
+      <div class="mock-bg"></div><div class="status"><span>10:28</span><span>▰ ●</span></div>
+      <div class="topbar"><button class="round-btn" aria-label="收起"><svg class="icon"><use href="#i-down"/></svg></button><div class="top-center"><div class="source-pill"><div class="pill-part provider"><span class="provider-logo">网</span><span>网易云</span></div><div class="pill-part quality"><span id="pill-quality">无损</span><svg class="icon"><use href="#i-down"/></svg></div></div></div><button class="round-btn" aria-label="更多"><svg class="icon"><use href="#i-more"/></svg></button></div>
+      <div class="cover-stage"><div class="cover"><b>如常</b></div></div><div class="meta"><h4>陈逸伦的解放西</h4><p>柳爽</p></div><div class="lyrics"><b>为什么一定是你呢</b><br>我想我应该非常确定</div><div class="seek"><div class="seek-line"></div><div class="times"><span>1:42</span><span>3:58</span></div></div><div class="transport"><svg class="icon"><use href="#i-prev"/></svg><div class="play"><svg class="icon"><use href="#i-pause"/></svg></div><svg class="icon"><use href="#i-next"/></svg></div>
+      <div class="toolbar"><i>♫</i><i>✦</i><i>☷</i><i>◷</i><i>⇄</i></div>
+      <div class="scrim"></div><div class="sheet phone-sheet"><div class="grabber"></div><div class="sheet-head"><div><h3>播放音质</h3><p>柳爽 · 陈逸伦的解放西</p></div><button class="close" aria-label="关闭"><svg class="icon"><use href="#i-close"/></svg></button></div>
+        <div class="source-context"><span class="provider-logo">网</span><div><b>网易云音乐</b><span>仅当前歌曲 · 换平台请在左侧音源入口操作</span></div></div>
+        <div class="quality-list" id="quality-list"></div><div id="quality-status"></div>
+        <div class="sheet-footer"><button class="text-btn" id="restore-btn">恢复本次默认</button><button class="text-btn"><svg class="icon" style="display:inline-block;width:14px;height:14px;vertical-align:-3px"><use href="#i-refresh"/></svg> 重新解析</button></div>
+      </div>
+    </div></div>
+    <div>
+      <div class="card"><h3>面板行的内容规则</h3><table><thead><tr><th>元素</th><th>怎么写</th></tr></thead><tbody>
+        <tr><td><b>主标题</b></td><td>平台实际返回档名，如「Hi-Res 无损」「高品质 320k」；不是全局枚举的固定文案。</td></tr>
+        <tr><td><b>副标题</b></td><td>只放实际已有的元数据：FLAC、96 kHz、2188 kbps；缺哪项就省哪项，不补「未知」。</td></tr>
+        <tr><td><b>当前态</b></td><td>对勾 + secondaryContainer 底色。临时切到的行加「本首」，最初那条加「默认」；同一行可兼有两个标记。</td></tr>
+        <tr><td><b>切换中</b></td><td>目标行显示 LoadingIndicator，旧行仍是当前；其它行暂时不响应，当前播放不暂停。</td></tr>
+        <tr><td><b>试听</b></td><td>只有当前本来就是试听、或设置允许试听时才可出现，并带「试听」标签；不能伪装成整曲。</td></tr>
+      </tbody></table></div>
+      <div class="note"><strong>更多菜单保留兜底入口。</strong>矮窗口不显示顶部胶囊，宽屏紧凑布局也可能收起它，所以 <code>MoreMenu</code> 在「选择音源」后加「当前歌曲音质」。本地文件和直播没有多档概念，不显示这个入口；只有一档的在线源仍可打开并刷新。</div>
+    </div>
+  </div>
+</section>
+<section id="devices">
+  <div class="sec-head"><span class="num">03</span><h2>平板、横屏、折叠屏、电视：复用同一个 AdaptiveSheet</h2></div>
+  <p class="sub">内容和状态完全共用，只改变面板落点与入口。平板 / 横屏右侧 400dp，书本姿态只占右页，双横遮挡时落在上半屏，电视右侧整高 360dp。这里画的是代码当前的布局与控件，不引用旧截图。</p>
+  <div class="device-grid">
+    <figure class="device-card"><div class="screen-frame"><div class="mock"><div class="wide-bg"></div><div class="wide-cover"></div><div class="source-pill wide-pill"><div class="pill-part provider"><span class="provider-logo">网</span>网易云</div><div class="pill-part quality">无损<svg class="icon"><use href="#i-down"/></svg></div></div><div class="wide-meta"><h4>陈逸伦的解放西</h4><p>柳爽</p></div><div class="wide-lyrics">我见过你在夕阳下<br><b>为什么一定是你呢</b><br>我想我应该非常确定</div><div class="wide-controls"><svg class="icon"><use href="#i-prev"/></svg><span class="play"><svg class="icon"><use href="#i-pause"/></svg></span><svg class="icon"><use href="#i-next"/></svg></div><div class="side-scrim"></div><div class="sheet side-sheet"><div class="sheet-head"><div><h3>播放音质</h3><p>柳爽 · 陈逸伦的解放西</p></div><button class="close"><svg class="icon"><use href="#i-close"/></svg></button></div><div class="source-context"><span class="provider-logo">网</span><div><b>网易云音乐</b><span>仅当前歌曲 · 已解析 4 档</span></div></div><div class="quality-list"><div class="quality-row"><div class="qtext"><b>Hi-Res 无损</b><small>FLAC · 96 kHz · 2188 kbps</small></div><span class="switch-label">切换</span></div><div class="quality-row current"><div class="qtext"><b>无损音质 <span class="mini-badge">默认</span></b><small>FLAC · 44.1 kHz · 956 kbps</small></div><svg class="icon check"><use href="#i-check"/></svg></div><div class="quality-row"><div class="qtext"><b>高品质 320k</b><small>MP3 · 320 kbps</small></div><span class="switch-label">切换</span></div><div class="quality-row"><div class="qtext"><b>标准音质 128k</b><small>MP3 · 128 kbps</small></div><span class="switch-label">切换</span></div></div><div class="sheet-footer"><button class="text-btn" style="visibility:hidden">恢复本次默认</button><button class="text-btn">重新解析</button></div></div></div></div><figcaption><b>平板 · 右侧 400dp 浮动面板</b>沿用 <code>WidePlayer</code> 的封面 / 歌词双栏；背景保持可见，点外面或返回关闭。收起胶囊的紧凑布局从工具栏或更多菜单进。</figcaption></figure>
+    <figure class="device-card"><div class="screen-frame landscape"><div class="mock"><div class="wide-bg"></div><div class="wide-cover" style="left:5%;top:12%;width:25%"></div><div class="source-pill wide-pill" style="left:4%;top:4%"><div class="pill-part provider"><span class="provider-logo">网</span>网易云</div><div class="pill-part quality">无损<svg class="icon"><use href="#i-down"/></svg></div></div><div class="wide-meta" style="left:32%;bottom:12%;width:24%"><h4 style="font-size:17px">陈逸伦的解放西</h4><p>柳爽</p></div><div class="wide-controls" style="left:34%;bottom:5%"><svg class="icon"><use href="#i-prev"/></svg><span class="play"><svg class="icon"><use href="#i-pause"/></svg></span><svg class="icon"><use href="#i-next"/></svg></div><div class="side-scrim"></div><div class="sheet side-sheet" style="width:49%;padding-top:7px"><div class="sheet-head" style="padding-bottom:5px"><div><h3 style="font-size:16px">播放音质</h3><p>当前歌曲 · 网易云音乐</p></div><button class="close"><svg class="icon"><use href="#i-close"/></svg></button></div><div class="quality-list"><div class="quality-row"><div class="qtext"><b>Hi-Res 无损</b><small>FLAC · 96 kHz · 2188 kbps</small></div><span class="switch-label">切换</span></div><div class="quality-row current"><div class="qtext"><b>无损音质 <span class="mini-badge">默认</span></b><small>FLAC · 44.1 kHz · 956 kbps</small></div><svg class="icon check"><use href="#i-check"/></svg></div><div class="quality-row"><div class="qtext"><b>高品质 320k</b><small>MP3 · 320 kbps</small></div><span class="switch-label">切换</span></div><div class="quality-row"><div class="qtext"><b>标准音质 128k</b><small>MP3 · 128 kbps</small></div><span class="switch-label">切换</span></div></div><div class="sheet-footer"><button class="text-btn" style="visibility:hidden">恢复本次默认</button><button class="text-btn">重新解析</button></div></div></div></div><figcaption><b>手机横屏 · 同 WidePlayer 的紧凑形态</b>面板仍可纵向滚动；高度不足时收起 source-context，而不是缩小文字或让操作行出屏。</figcaption></figure>
+    <figure class="device-card"><div class="screen-frame book"><div class="mock"><div class="wide-bg"></div><div class="wide-cover" style="left:10%;top:22%;width:31%"></div><div class="wide-meta" style="left:7%;bottom:14%;width:39%"><h4>陈逸伦的解放西</h4><p>柳爽</p></div><div class="side-scrim"></div><div class="hinge-v"></div><div class="sheet side-sheet book-sheet"><div class="sheet-head"><div><h3>播放音质</h3><p>柳爽 · 陈逸伦的解放西</p></div><button class="close"><svg class="icon"><use href="#i-close"/></svg></button></div><div class="source-context"><span class="provider-logo">网</span><div><b>网易云音乐</b><span>仅当前歌曲 · 已解析 4 档</span></div></div><div class="quality-list"><div class="quality-row"><div class="qtext"><b>Hi-Res 无损</b><small>FLAC · 96 kHz · 2188 kbps</small></div><span class="switch-label">切换</span></div><div class="quality-row current"><div class="qtext"><b>无损音质 <span class="mini-badge">默认</span></b><small>FLAC · 44.1 kHz · 956 kbps</small></div><svg class="icon check"><use href="#i-check"/></svg></div><div class="quality-row"><div class="qtext"><b>高品质 320k</b><small>MP3 · 320 kbps</small></div><span class="switch-label">切换</span></div><div class="quality-row"><div class="qtext"><b>标准音质 128k</b><small>MP3 · 128 kbps</small></div><span class="switch-label">切换</span></div></div><div class="sheet-footer"><button class="text-btn" style="visibility:hidden">恢复本次默认</button><button class="text-btn">重新解析</button></div></div></div></div><figcaption><b>折叠屏 · 书本姿态</b>面板按 <code>AdaptiveSheet</code> 的折痕避让落在右页，不跨铰链；左页封面仍可看见。</figcaption></figure>
+    <figure class="device-card"><div class="screen-frame tabletop"><div class="mock"><div class="wide-bg"></div><div class="hinge-h"></div><div class="sheet table-sheet"><div class="sheet-head"><div><h3>播放音质</h3><p>上半屏面板 · 当前歌曲</p></div><button class="close"><svg class="icon"><use href="#i-close"/></svg></button></div><div class="quality-list"><div class="quality-row"><div class="qtext"><b>Hi-Res 无损</b><small>FLAC · 96 kHz</small></div><span class="switch-label">切换</span></div><div class="quality-row current"><div class="qtext"><b>无损音质</b><small>FLAC · 956 kbps</small></div><svg class="icon check"><use href="#i-check"/></svg></div><div class="quality-row"><div class="qtext"><b>高品质 320k</b><small>MP3 · 320 kbps</small></div><span class="switch-label">切换</span></div><div class="quality-row"><div class="qtext"><b>标准音质 128k</b><small>MP3 · 128 kbps</small></div><span class="switch-label">切换</span></div></div></div><div class="table-controls"><div><div class="transport"><svg class="icon"><use href="#i-prev"/></svg><div class="play"><svg class="icon"><use href="#i-pause"/></svg></div><svg class="icon"><use href="#i-next"/></svg></div><p style="margin-top:10px;text-align:center;color:var(--var)">下半屏播放控制保持可用</p></div></div></div></div><figcaption><b>折叠屏 · 桌面 / 双横姿态</b>有遮挡的水平铰链时，400dp 面板落在上屏右侧并留出 12dp 边距；下屏控制不被盖住。半折且无遮挡时仍按现有右侧浮层处理。</figcaption></figure>
+    <figure class="device-card wide"><div class="screen-frame tv"><div class="mock"><div class="tv-bg"></div><div class="tv-cover"></div><div class="tv-meta"><h4>陈逸伦的解放西</h4><p>柳爽</p></div><div class="source-pill tv-pill"><div class="pill-part provider"><span class="provider-logo">网</span>网易云</div><div class="pill-part quality">无损</div></div><div class="tv-lyrics">我见过你在夕阳下<br><b>为什么一定是你呢</b><br>我想我应该非常确定</div><div class="tv-dock"><span class="dock-action"><svg class="icon"><use href="#i-prev"/></svg></span><span class="dock-action play"><svg class="icon"><use href="#i-pause"/></svg></span><span class="dock-action"><svg class="icon"><use href="#i-next"/></svg></span><span class="dock-action"><svg class="icon"><use href="#i-swap"/></svg><small>换音源</small></span><span class="dock-action focused"><svg class="icon"><use href="#i-hq"/></svg><small>音质</small></span></div><div class="side-scrim"></div><div class="sheet side-sheet tv-sheet"><div class="sheet-head"><div><h3>播放音质</h3><p>柳爽 · 仅当前歌曲</p></div><button class="close"><svg class="icon"><use href="#i-close"/></svg></button></div><div class="source-context"><span class="provider-logo">网</span><div><b>网易云音乐</b><span>实际可用 4 档</span></div></div><div class="quality-list"><div class="quality-row focused-row"><div class="qtext"><b>Hi-Res 无损</b><small>FLAC · 96 kHz · 2188 kbps</small></div><span class="switch-label">切换</span></div><div class="quality-row current"><div class="qtext"><b>无损音质 <span class="mini-badge">默认</span></b><small>FLAC · 44.1 kHz · 956 kbps</small></div><svg class="icon check"><use href="#i-check"/></svg></div><div class="quality-row"><div class="qtext"><b>高品质 320k</b><small>MP3 · 320 kbps</small></div><span class="switch-label">切换</span></div><div class="quality-row"><div class="qtext"><b>标准音质 128k</b><small>MP3 · 128 kbps</small></div><span class="switch-label">切换</span></div></div><div class="sheet-footer"><button class="text-btn" style="visibility:hidden">恢复本次默认</button><button class="text-btn">重新解析</button></div></div></div></div><figcaption><b>电视 · 独立遥控器入口与右侧 360dp 面板</b>顶部胶囊仍只展示，不能抢焦点；控制条在「换音源」旁加 HQ「音质」按钮。打开面板默认聚焦第一个非当前可用档，焦点环沿用 <code>tvFocusRing</code>；返回关闭后焦点回到 HQ 按钮。</figcaption></figure>
+  </div>
+</section>
+<section id="data">
+  <div class="sec-head"><span class="num">04</span><h2>数据模型：把「档位声明」和「已解析的流」分开</h2></div>
+  <p class="sub"><code>AudioQualityOption</code> 继续描述平台能力；新增 <code>ResolvedStreamOption</code> 才作为播放页面板的数据源。它必须带 URL 和解析时间，避免面板只剩一个枚举值，点下去才临时走全局解析。</p>
+  <pre><span class="c">// 只存在于内存；key 同时绑定本次队列、歌曲和来源，防止异步结果串歌。</span>
+<span class="g">data class ResolvedStreamOption</span>(
+  val id: String,                 <span class="c">// sourceKey + actualLevel + url 指纹</span>
+  val requested: AudioQuality,    <span class="c">// 用于同档刷新；不是 UI 的唯一真相</span>
+  val actual: AudioQuality,       <span class="c">// 取流响应推断出的实际档</span>
+  val label: String,              <span class="c">// 平台实际档名</span>
+  val stream: PlayableStream,
+  val resolvedAt: Long,
+  val isDefault: Boolean = false,
+)
+
+<span class="g">data class QualityPickerState</span>(
+  val queueId: Long, val mediaId: String, val sourceKey: String,
+  val options: List&lt;ResolvedStreamOption&gt; = emptyList(),
+  val loading: Boolean = false, val switchingId: String? = null,
+  val error: String = &quot;&quot;, val notice: String = &quot;&quot;,
+)</pre>
+  <div class="scroll" style="margin-top:16px"><table><thead><tr><th>步骤</th><th>调用与约束</th><th>面板看到什么</th></tr></thead><tbody>
+    <tr><td><b>打开</b></td><td>快照 <code>queueId + mediaId + currentSource</code>，把正在播的流作为第一行；没有现成档名时按实际 level / 格式 / 码率推断。</td><td>立即可用，不整板转圈。</td></tr>
+    <tr><td><b>列候选</b></td><td><code>availableQualityOptions(cookie)</code> 只负责缩小候选；随后逐档对当前 <code>Song</code> 取流。平台能从一个响应拿多档时，新增原生批量方法优先，避免重复请求。</td><td>成功后逐行加入，按平台阶梯排序。</td></tr>
+    <tr><td><b>验收</b></td><td>URL 非空；实际档不得低于请求；实际高于请求时按真实更高档显示。过滤不允许的试听；同 URL + 实际档的重复结果合并。</td><td>没有 VIP 灰行、空行和重复档。</td></tr>
+    <tr><td><b>选中</b></td><td>3 分钟内复用；过期只对同来源、同请求档重签。需要解密 / 本地落盘的平台此时才 prepare，旧流继续播放。</td><td>目标行 busy，旧行保持对勾。</td></tr>
+    <tr><td><b>提交</b></td><td>再次核对歌曲和来源快照；此刻读取 position / playWhenReady，再替换当前 MediaItem。</td><td>新流 READY 后移动对勾并关闭；后台切歌则只保留当前歌状态。</td></tr>
+  </tbody></table></div>
+  <div class="note"><strong>探测有上限，结果可以先到先显示。</strong>候选请求并发 2、总窗口 8 秒；超时取消剩余请求，已经成功的行保留，用户可点「重新解析」。没有能力表的源不猜固定档，只显示当前流。当前来源是洛雪时，只在同一脚本集合内逐档取流，并把脚本 generation 纳入快照；脚本只能给一档时就显示一档。</div>
+  <div class="note"><strong>枚举不能下载整首。</strong>汽水的 <code>playableStream</code> 在 <code>SodaProvider.kt:140</code> 可能直接下载并 CENC 解密，<code>decryptToCache</code> 在 <code>SodaProvider.kt:2469</code>。所以列表探测必须停在「取地址 + 元数据」，解密、 Widevine 授权准备等重操作只在用户点中那一档后执行；否则打开一次面板就下载多份整曲。</div>
+</section>
+<section id="logic">
+  <div class="sec-head"><span class="num">05</span><h2>临时切换状态机：先准备，后替换，失败回退</h2></div>
+  <div class="flow">
+    <div class="step"><b>1 · 快照当前流</b><span>记录 queueId、mediaId、sourceKey、原 URL、档名和 extra。</span></div>
+    <div class="step"><b>2 · 准备目标流</b><span>旧流继续；过期则同档重签，重操作只执行目标这一份。</span></div>
+    <div class="step"><b>3 · 原子提交</b><span>确认没换歌 / 换源；读取当下位置与 playWhenReady。</span></div>
+    <div class="step"><b>4 · 替换当前项</b><span>replaceMediaItem + seek；暂停仍暂停，不重载歌词。</span></div>
+    <div class="step"><b>5 · READY 或回退</b><span>成功发布临时档；失败回原 URL，不进入跨平台 failover。</span></div>
+  </div>
+  <pre style="margin-top:16px"><span class="g">select(option)</span> {
+  if (switching != null || option.id == currentOption.id) return
+  val snapshot = currentPlaybackSnapshot()
+  pending = option.id
+  val target = prepareFreshSameSource(snapshot, option)  <span class="c">// 失败：只报错，不动播放器</span>
+  if (!snapshot.isStillCurrent()) return                 <span class="c">// 过期结果丢弃</span>
+
+  val position = player.currentPosition                  <span class="c">// 不是点击时的旧位置</span>
+  val resume = player.playWhenReady
+  qualitySwitchInFlight = Switch(snapshot, target, position, resume)
+  player.replaceMediaItem(snapshot.index, mediaItem(target.song))
+  player.seekTo(snapshot.index, position)
+  player.playWhenReady = resume
+  <span class="c">// 等新流 STATE_READY；8 秒超时或 onPlayerError 走 rollback(snapshot)</span>
+}</pre>
+  <div class="scroll" style="margin-top:16px"><table><thead><tr><th>情况</th><th>明确行为</th></tr></thead><tbody>
+    <tr><td><b>新 URL 401 / 403 / 404、解码失败或超时</b></td><td>消费本次 <code>qualitySwitchInFlight</code>，先按提交时位置回原 URL；本次错误不再累加 <code>failoverExcluded</code>，不自动匹配其他平台。原地址也失效则暂停并给「重新解析当前音源」。</td></tr>
+    <tr><td><b>准备或切换期间用户切歌、换源或清队列</b></td><td>旧任务取消；即使上游无法取消，发布前以及 READY / 错误回调里的快照校验失败也直接丢弃，绝不能把旧歌 URL 塞进新位置或回退到别的歌。</td></tr>
+    <tr><td><b>暂停时点切档</b></td><td>替换后仍暂停，位置不变；通知栏和播放页只更新音质，不自动出声。</td></tr>
+    <tr><td><b>单曲循环</b></td><td>同一 MediaItem 的 REPEAT 保留临时档；真正进入另一首才清。再次从列表点这首歌形成新播放会话时，回到全局策略。</td></tr>
+    <tr><td><b>修改全局音质</b></td><td>维持现有「当前歌不动、下一首生效」；若当前有临时档，继续保留到本首结束。恢复本次默认只回到最初那条流，不改全局值。</td></tr>
+    <tr><td><b>自动换源 / 手动换源</b></td><td>来源 key 一变就清掉临时选择和候选列表；新来源按全局档重新解析，之后可重新打开面板。</td></tr>
+    <tr><td><b>交叉淡化进行中</b></td><td>面板保留当前流，其它行暂不可选，并用正常正文状态卡说明「切歌过渡结束后可切换」。不在 Automix 双播放器交接中途换 URL。</td></tr>
+    <tr><td><b>下载、下一首预解析</b></td><td>完全不受临时档影响；仍读全局设置。只有当前队列项的 URL、格式、码率和响度 extra 被替换。</td></tr>
+  </tbody></table></div>
+</section>
+<section id="integration">
+  <div class="sec-head"><span class="num">06</span><h2>接入点与两个容易漏掉的播放器细节</h2></div>
+  <div class="scroll"><table><thead><tr><th>位置</th><th>方案改动</th></tr></thead><tbody>
+    <tr><td><code>PlayerScreen.kt:871</code><br><code>PhonePlayer.kt:269</code><br><code>WidePlayer.kt:230</code><br><code>TabletopPlayer.kt:229</code></td><td>把 <code>SourcePill</code> 改为视觉一体、动作分开的两段；新增 <code>onOpenQuality</code>，不改变原换源回调。</td></tr>
+    <tr><td><code>PlayerScreen.kt:674</code></td><td><code>MoreMenu</code> 加「当前歌曲音质」，服务矮窗口和紧凑宽屏；本地 / 直播隐藏。</td></tr>
+    <tr><td><code>TvPlayer.kt:239</code><br><code>TvPlayer.kt:557</code></td><td>顶部胶囊保持不可聚焦；<code>TvDock</code> 新增 HQ 按钮，侧栏焦点返回它。</td></tr>
+    <tr><td><code>PlayerSheets.kt</code><br><code>components/Sheets.kt:105</code></td><td>新增 <code>QualityPickerSheet</code>，复用 <code>AdaptiveSheet</code>、<code>segmentShape</code>、<code>LoadingIndicator</code>、<code>tvFocusRing</code>；不新造弹窗体系。</td></tr>
+    <tr><td><code>NativeProvider.kt:27</code><br><code>MusicRepository.kt:37</code></td><td>增加当前曲批量「地址 + 元数据」解析入口；默认实现可逐档探测，能原生批量返回的平台单独覆盖。</td></tr>
+    <tr><td><code>Models.kt:79</code><br><code>SourceResolver.kt:24</code></td><td>Ready / 缓存补实际 level 和完整流元数据；临时多档缓存单独按 source + quality 存，不能继续一条缓存互相覆盖。</td></tr>
+    <tr><td><code>MusicViewModel.kt:6035</code></td><td>抽出现有「替换当前项并续播」为可复用方法，同时区分故障换源与主动切档；前者保留原策略，后者禁止跨平台。</td></tr>
+  </tbody></table></div>
+  <div class="compare" style="margin-top:16px">
+    <article class="card"><h3>同一 mediaId 也会留下旧格式</h3><p><code>AudioFormatStatus.kt:16</code> 只用歌曲 key 判断实际格式是否属于当前歌。切档不换歌曲 key，如果继续沿用这个判断，新流缓冲期间会把上一档的码率 / 编码显示成新档。提交时先清旧 actualAudio，或给格式状态加 streamRevision；新 Format 到达前显示目标流的标称元数据。</p></article>
+    <article class="card"><h3>替换当前项不能算换歌</h3><p>现有 <code>onMediaItemTransition</code> 会更新来源、加载歌词并参与播放上报。主动切档要用 switch token 屏蔽这次 PLAYLIST_CHANGED 的「换歌」副作用：不记 ChangeQueue、不重新加载歌词、不清临时档、不改变收藏和队列位置。只更新当前流与来源上的音质元数据。</p></article>
+  </div>
+</section>
+<section id="tests">
+  <div class="sec-head"><span class="num">07</span><h2>验收清单</h2></div>
+  <div class="tiles test-tiles">
+    <div class="tile"><b>列表真实性</b><span>平台能力 6 档但当前歌只成功 3 档时只显示 3 行；空 URL、降档、重复 URL、无权限和不允许试听都有单测。</span></div>
+    <div class="tile"><b>作用域</b><span>切档前后 DataStore 的 audioQuality 不变；下一首、下载、预解析和另一首歌都不继承。</span></div>
+    <div class="tile"><b>播放连续性</b><span>位置按提交时刻恢复；playing 继续、paused 仍暂停；随机队列不跳项，单曲循环保留选择。</span></div>
+    <div class="tile"><b>竞争与失败</b><span>准备中切歌 / 换源不落地；目标流失败回原流，原流也失败时暂停，整个流程不调用自动匹配。</span></div>
+    <div class="tile"><b>显示正确性</b><span>旧 ActualAudioFormat 不污染新档；新 READY 后档名与真实格式一致，响度 extra 同步替换。</span></div>
+    <div class="tile"><b>设备可达性</b><span>手机双热区、矮窗口菜单、平板 / 横屏侧栏、两种折叠姿态和电视遥控器焦点均可达，返回焦点稳定。</span></div>
+  </div>
+  <div class="note"><strong>建议拆三个提交但一次做完：</strong>① 当前曲多档解析与真实结果单测；② 全设备入口和 AdaptiveSheet 状态；③ 保进度替换、失败回退及播放器竞争测试。全局设置页、SourcePicker 的「以后先放这个平台」和下载逻辑都不改。</div>
+</section>
+</main>
+<footer class="wrap" style="padding:30px 0 60px;color:var(--muted);font-size:12.5px">myMusic · 当前歌曲音质临时切档 · 界面与逻辑已实现</footer>
+<script>
+const rows = [
+  {id:'hires', title:'Hi-Res 无损', detail:'FLAC · 96 kHz · 2188 kbps'},
+  {id:'lossless', title:'无损音质', detail:'FLAC · 44.1 kHz · 956 kbps', current:true, def:true},
+  {id:'high', title:'高品质 320k', detail:'MP3 · 320 kbps'},
+  {id:'standard', title:'标准音质 128k', detail:'MP3 · 128 kbps'},
+];
+const copies = {
+  ready:'当前流先显示，不需要等所有档位探测完。探测结束后只有 4 条真实可用的流；没有上架或当前账号拿不到的档位不占行、不灰显。',
+  busy:'点 Hi-Res 后目标行转圈，旧的无损行仍保持对勾，声音和进度不中断。只有新流 READY 后才移动对勾；准备期间再次切歌会丢弃这次结果。',
+  single:'探测完成仍只有当前这一条时，保留一行和正常正文状态卡，不显示其余理论档位。可点「重新解析」，但没有伪造的可选项。',
+  error:'目标地址加载失败后自动回到最初的无损地址和提交时位置；错误卡在面板里说明结果，不触发跨平台换源，也不修改全局设置。'
+};
+const list = document.getElementById('quality-list');
+const status = document.getElementById('quality-status');
+const copy = document.getElementById('state-copy');
+const restore = document.getElementById('restore-btn');
+function rowHtml(r, mode){
+  if(mode === 'single' && r.id !== 'lossless') return '';
+  const current = r.id === 'lossless';
+  const badges = r.def ? '<span class="mini-badge">默认</span>' : '';
+  let tail = current ? '<svg class="icon check"><use href="#i-check"/></svg>' : '<span class="switch-label">切换</span>';
+  if(mode === 'busy' && r.id === 'hires') tail = '<span class="spinner"></span>';
+  return `<div class="quality-row ${current ? 'current' : ''}"><div class="qtext"><b>${r.title} ${badges}</b><small>${r.detail}</small></div>${tail}</div>`;
+}
+function render(mode){
+  list.innerHTML = rows.map(r => rowHtml(r, mode)).join('');
+  status.innerHTML = mode === 'single' ? '<div class="sheet-status">当前歌曲只解析到这一档。你的全局音质没有改变。</div>' : mode === 'error' ? '<div class="sheet-status error">Hi-Res 地址加载失败，已恢复无损音质，并从 1:42 继续。</div>' : mode === 'busy' ? '<div class="sheet-status">正在准备 Hi-Res，当前仍播放无损音质。</div>' : '';
+  restore.style.visibility = mode === 'ready' || mode === 'single' ? 'hidden' : 'visible';
+  copy.textContent = copies[mode];
+  document.getElementById('pill-quality').textContent = mode === 'busy' ? '无损' : '无损';
+  document.querySelectorAll('.state-tabs button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.state === mode)));
+}
+document.querySelector('.state-tabs').addEventListener('click', e => { const b = e.target.closest('button[data-state]'); if(b) render(b.dataset.state); });
+render('ready');
+</script>
+</body>
+</html>

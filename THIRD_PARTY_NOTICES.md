@@ -9,12 +9,27 @@
 
 The vendored Go source is retained as the reference for the Kotlin native port in `app/src/main/java/com/mytv/mymusic/data/native`. This includes the word-timing lyric conversions ported from `lyrics/lyrics.go` (`ParseLRC` / `ParseYRC` / `ParseQRC` / `ParseKRC` / `ConvertVerbatimLRC` → the verbatim-LRC output in `QQProvider.kt`, `KugouProvider.kt`, `NetEaseProvider.kt`), the `spotify/` package (anonymous Web Player search, the public-embed and chart-mirror fallbacks, the Web API credential/token flow → `SpotifyProvider.kt`), and the audio-quality ladders from `model/quality.go` plus each platform's `quality.go` (`AudioQuality` / `AudioQualityOption` / `NormalizeAudioQuality`, the per-platform candidate ladders, and the "never silently downgrade a requested tier" rule → `AudioQuality.kt` and the per-provider `availableQualityOptions` / `downloadUrlWithQuality`). The Kotlin port is a derivative work distributed under AGPL-3.0. Modifications must retain this notice and the AGPL-3.0 terms.
 
+### QQ Music authenticated vkey requests
+
+`QQProvider.kt` sends the Web `musicu.fcg` / `music.vkey.GetVkey` request with the account `uin` in both `comm` and `param`, plus `g_tk` / `g_tk_new_20200303` derived from `qm_keyst` (or `qqmusic_key`). A request body with `uin=0` is kept only for anonymous access; sending it alongside a logged-in cookie makes QQ treat the request as anonymous and caps playback at 128 kbps. This request contract follows SPlayer-Next's QQ Music authentication fixes (`electron/main/apis/qqmusic/modules/song_url.ts`, commits `e417cd42c48fd0f76e1fd41834973bd977d34817` and `485b9918c4bf38e12df68213294e129eafe6499e`) and the credential fields documented by `L-1124/QQMusicApi`. No source code from those projects is bundled here.
+
 ### Spotify additions beyond the vendored Go reference
 
 `SpotifyProvider.kt` carries two things the vendored `spotify/` package does not have, both recovered from Spotify's own web player rather than from music-lib:
 
 - The `fetchPlaylistMetadata` / `fetchPlaylistContents` persisted queries (sha256 `21ea11a6ac75a5f3e01fd365d29c18e0a4a8b7dc09f89bbb5d73910190c6acaf`, taken from `web-player.<hash>.js` on `open.spotifycdn.com`), which return a playlist's cover and owner plus one page of tracks with each track's own `albumOfTrack.coverArt`. Without them an anonymous playlist listing can only stamp the playlist's cover onto every track.
 - A `throwOnError` switch on `NativeHttp`, because a client that throws on every non-2xx response can never act on the status code — Spotify's 401 token refresh, 429 backoff and fall back to the public embed all need to read it.
+
+## MySpotify (Spotify full-track playback protocol)
+
+- Upstream: https://github.com/margbug01/MySpotify
+- License: GNU Affero General Public License v3.0
+- Usage: reference for the signed-in Spotify Web Player full-track path in `data/native/SpotifyProvider.kt`, `data/native/SpotifyDrmSession.kt` and `playback/SpotifyWidevineDrm.kt` (AGPL-3.0 derivative works):
+  - the `/api/token` account identity (`sp_dc` cookie jar, `productType=web_player`, TOTP, `clienttoken.spotify.com` client token) from `internal/spotify/account.go` and `totp.go`;
+  - `GET spclient.wg.spotify.com/track-playback/v1/media/spotify:track:<id>?manifestFileFormat=file_ids_mp4&manifestFileFormat=file_ids_mp4_dual`, the 128k/256k file selection, and `GET /sneaktables/v2/hls/1/<file_id>/audio.m3u8` from `internal/spotify/media.go` / `media_other.go`;
+  - the Widevine licence endpoint `POST spclient.wg.spotify.com/widevine-license/v1/audio/license` and `GET .../application-certificate`, with the `client-token` / `Authorization` / `Referer` request shape, from `internal/player/web.go` and `drm_other.go`;
+  - the cenc/cbcs determination from the init segment's `schm` box (MySpotify's `internal/player/cenc.go`), used to rewrite the HLS `METHOD` for Media3.
+  Decryption and key handling stay inside the device's own Widevine CDM in both projects; no keys or plaintext audio pass through the app.
 
 ## LX Music custom-source runtime / QuickJS
 

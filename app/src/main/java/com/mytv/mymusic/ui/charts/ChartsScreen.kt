@@ -64,7 +64,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -119,6 +118,7 @@ import com.mytv.mymusic.ui.components.selectionBackPreview
 import com.mytv.mymusic.ui.components.Skeleton
 import com.mytv.mymusic.ui.components.SkeletonRows
 import com.mytv.mymusic.ui.components.SongRow
+import com.mytv.mymusic.ui.components.requestFocusWithRetry
 import com.mytv.mymusic.ui.components.rememberRowSwipe
 import com.mytv.mymusic.ui.components.tvCardFocus
 import com.mytv.mymusic.ui.components.tvFocusRing
@@ -1220,14 +1220,11 @@ internal fun DiscoverErrorState(
     }
 }
 
-/** 电视默认焦点：等一帧让懒加载的项排好版再请求，未挂上时静默忽略。 */
+/** 电视默认焦点：等一帧让懒加载的项排好版再请求，未挂上时在 2 秒内继续重试。 */
 @Composable
 internal fun TvDefaultFocus(requester: FocusRequester, key: Any? = Unit) {
     if (!LocalAppWindow.current.isTv) return
-    LaunchedEffect(key) {
-        withFrameNanos { }
-        runCatching { requester.requestFocus() }
-    }
+    LaunchedEffect(key) { requester.requestFocusWithRetry() }
 }
 
 /**

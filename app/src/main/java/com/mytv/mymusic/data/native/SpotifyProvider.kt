@@ -1,6 +1,7 @@
 package com.mytv.mymusic.data.native
 
 import android.util.Base64
+import com.mytv.mymusic.AppLog
 import com.mytv.mymusic.data.CollectionResult
 import com.mytv.mymusic.data.Playlist
 import com.mytv.mymusic.data.PlaylistCategory
@@ -12,6 +13,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
@@ -24,6 +26,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.putJsonObject
 import kotlinx.serialization.json.put
+import com.mytv.mymusic.playback.SpotifyWidevineDrmCallback
 import java.io.File
 import java.net.URLEncoder
 import java.nio.ByteBuffer
@@ -52,7 +55,7 @@ private val SPOTIFY_INFO = ProviderInfo(
     topLists = true,
     topListSongs = true,
     hotSongs = true,
-    note = "整曲受 DRM 保护，仅能播放官方 30 秒试听；未配置凭据时用匿名 Web Player 检索、匿名歌单目录（带每首歌自己的专辑封面）、公开嵌入与榜单镜像兜底。",
+    note = "未登录时只能播放官方 30 秒试听；把含 sp_dc 的 Spotify 网页 Cookie 存进账号后，整曲经本机 Widevine 授权播放（128/256k AAC）。检索、歌单、专辑、榜单零配置可用。",
 )
 
 /** Spotify 的 HTTP 错误：能不能回退到公开嵌入，全看状态码。 */
@@ -64,9 +67,12 @@ private class SpotifyApiException(val status: Int, message: String) : Exception(
  * 两条链路并存：配了 Client ID/Secret 或 token 时走官方 Web API；没配（或官方接口 401/403/404/429）
  * 就退回匿名 Web Player 的持久化查询与公开嵌入页，所以搜索、歌单、专辑、榜单在零配置下都能用。
  * 官方接口的状态码必须能读出来才能降级，见 [NativeHttp.getResponse] 的 `throwOnError`。
- * 整曲始终拿不到——DRM 保护的资源不存在明文地址，只能给官方 preview。
  *
- * 移植自 music-lib 的 spotify 包（AGPL-3.0）。
+ * 整曲：官方 Web API 只给 preview_url，但网页播放器的 spclient 播放链路会给出 Widevine 加密的
+ * HLS（128k，会员还有 256k）。存了含 `sp_dc` 的网页 Cookie 后，用登录态 Web Player token 取
+ * 加密清单，交给设备自带的 CDM 解密播放——密钥和明文都不经过本应用，与浏览器网页播放同一条路。
+ * 未登录只能给官方 30 秒试听。协议与参数移植自 MySpotify 的 media.go / account.go（AGPL-3.0），
+ * 目录部分移植自 music-lib 的 spotify 包（AGPL-3.0）。
  */
 class SpotifyProvider : BaseNativeProvider(SPOTIFY_INFO) {
     private val json = NativeHttp.json
@@ -79,6 +85,8 @@ class SpotifyProvider : BaseNativeProvider(SPOTIFY_INFO) {
         val refreshToken: String = "",
         val accessToken: String = "",
         val market: String = DEFAULT_MARKET,
+        /** 网页登录 Cookie（`sp_dc` 等）；有它才能取整曲。 */
+        val sessionCookie: String = "",
     )
 
     private class TokenState(
@@ -100,8 +108,16 @@ class SpotifyProvider : BaseNativeProvider(SPOTIFY_INFO) {
             refreshToken = firstValue(values, "refresh_token", "refreshtoken", "spotify_refresh_token", "spotifyrefreshtoken"),
             accessToken = firstValue(values, "access_token", "accesstoken", "bearer_token", "bearertoken", "token"),
             market = if (market.length == 2) market else DEFAULT_MARKET,
+            sessionCookie = spotifySessionCookie(values),
         )
     }
+
+    private fun Config.hasUserSession(): Boolean = sessionCookie.contains("sp_dc=")
+
+    /** 设备有没有 Widevine CDM：车机、部分 AOSP 设备没有，整曲取回来也解不了，只能试听。 */
+    private fun spotifyWidevineSupported(): Boolean = runCatching {
+        android.media.MediaDrm.isCryptoSchemeSupported(java.util.UUID.fromString(WIDEVINE_UUID))
+    }.getOrDefault(false)
 
     /**
      * 按上游的别名表取第一个命中的键。键名只做小写与 `-`/空格 转 `_`，
@@ -313,12 +329,24 @@ class SpotifyProvider : BaseNativeProvider(SPOTIFY_INFO) {
     }
 
     @Serializable
-    private data class WebPlayerToken(val accessToken: String = "", val clientId: String = "")
+    private data class WebPlayerToken(
+        val accessToken: String = "",
+        val clientId: String = "",
+        /** 没带登录 Cookie（或登录已失效）时 Spotify 回访客 token，整曲放不了。 */
+        val isAnonymous: Boolean = false,
+        @kotlinx.serialization.SerialName("accessTokenExpirationTimestampMs") val expiresAtMs: Long = 0L,
+    )
 
-    private suspend fun fetchWebPlayerToken(bootstrap: Bootstrap, totpVersion: Int, totp: String): WebPlayerToken {
+    private suspend fun fetchWebPlayerToken(
+        bootstrap: Bootstrap,
+        totpVersion: Int,
+        totp: String,
+        // 网页播放器自己用下划线；现有匿名检索一直用连字符也能过，保持原样不动。
+        productType: String = "web-player",
+    ): WebPlayerToken {
         val url = "$OPEN_BASE/api/token?" + listOf(
             "reason" to "init",
-            "productType" to "web-player",
+            "productType" to productType,
             "totp" to totp,
             "totpVer" to totpVersion.toString(),
             "totpServer" to totp,
@@ -459,6 +487,165 @@ class SpotifyProvider : BaseNativeProvider(SPOTIFY_INFO) {
             }
             if (response.body.isBlank()) throw IllegalStateException("spotify $operation 响应为空")
             return json.parseToJsonElement(response.body).jsonObject
+        }
+    }
+
+    // ---- 整曲播放（登录态 Web Player + 设备 Widevine） ----
+
+    private class PlaybackAuth(
+        val accessToken: String,
+        val clientToken: String,
+        val expiresAt: Long,
+    )
+
+    private val playbackAuthCache = java.util.concurrent.ConcurrentHashMap<String, PlaybackAuth>()
+
+    private fun Config.playbackCacheKey(): String = "$key|${sessionCookie.hashCode()}"
+
+    private fun Config.invalidatePlaybackAuth() {
+        playbackAuthCache.remove(playbackCacheKey())
+    }
+
+    /**
+     * 登录态 Web Player 的 access token + client token。
+     *
+     * 请求带上网页登录 Cookie，Spotify 回的就是这个账号的 token（`isAnonymous=false`），
+     * 播放与授权都认它。匿名 token 只能浏览，整曲会被 401 拒掉。
+     */
+    private suspend fun Config.playbackAuthOrThrow(): PlaybackAuth {
+        if (!hasUserSession()) {
+            throw IllegalStateException("spotify 整曲播放需要登录：把含 sp_dc 的网页 Cookie 存进账号")
+        }
+        val cacheKey = playbackCacheKey()
+        playbackAuthCache[cacheKey]
+            ?.takeIf { System.currentTimeMillis() + TOKEN_SAFETY_MS < it.expiresAt }
+            ?.let { return it }
+        val bootstrap = fetchWebPlayerBootstrap()
+            ?: throw IllegalStateException("spotify Web Player 引导失败")
+        // 网页登录 Cookie 与本次引导的 sp_t 合在一起；token 请求会把新 Set-Cookie 继续并进来。
+        bootstrap.cookie = mergeSpotifyCookies(sessionCookie, mapOf("sp_t" to bootstrap.deviceId))
+        var lastError: Throwable? = null
+        for (secret in TOTP_SECRETS) {
+            val totp = generateTotp(secret.values)
+            val token = runCatching {
+                fetchWebPlayerToken(bootstrap, secret.version, totp, productType = "web_player")
+            }.getOrElse { error ->
+                lastError = error
+                null
+            } ?: continue
+            if (token.isAnonymous) {
+                throw IllegalStateException("spotify 登录已失效，请更新 Cookie（sp_dc）")
+            }
+            val clientToken = runCatching { fetchWebPlayerClientToken(bootstrap, token.clientId) }
+                .getOrElse { error ->
+                    lastError = error
+                    null
+                } ?: continue
+            val expiresAt = token.expiresAtMs.takeIf { it > 0 }
+                ?: (System.currentTimeMillis() + ANONYMOUS_TOKEN_TTL_MS)
+            return PlaybackAuth(token.accessToken, clientToken, expiresAt)
+                .also { playbackAuthCache[cacheKey] = it }
+        }
+        lastError?.let { throw it }
+        throw IllegalStateException("spotify 登录态取 token 失败；协议可能已更换")
+    }
+
+    /** spclient 认的网页播放器请求头；缺 client-token 时播放与授权都会被拒。 */
+    private fun PlaybackAuth.headers(): Map<String, String> = mapOf(
+        "Authorization" to "Bearer $accessToken",
+        "client-token" to clientToken,
+        "app-platform" to "WebPlayer",
+        "Accept-Language" to "en-US,en;q=0.9",
+        "Origin" to OPEN_BASE,
+        "Referer" to "$OPEN_BASE/",
+    )
+
+    private class SpotifyPlaybackMedia(val manifest: String, val bitrate: Int)
+
+    /**
+     * 取一首歌的加密 HLS 清单：`track-playback` 给文件表（128k；会员还有 256k），
+     * `sneaktables` 给清单。清单里是 CDN 签名绝对地址，落到本地文件给播放器读。
+     */
+    private suspend fun resolvePlaybackMedia(config: Config, trackId: String, high: Boolean): SpotifyPlaybackMedia {
+        val trackUri = "spotify:track:$trackId"
+        val mediaUrl = "$SPCLIENT_BASE/track-playback/v1/media/${urlEncode(trackUri)}" +
+            "?manifestFileFormat=file_ids_mp4&manifestFileFormat=file_ids_mp4_dual"
+        var auth = config.playbackAuthOrThrow()
+        var response = spClientGet(mediaUrl, auth, "application/json")
+        if (response.code == 401) {
+            config.invalidatePlaybackAuth()
+            auth = config.playbackAuthOrThrow()
+            response = spClientGet(mediaUrl, auth, "application/json")
+        }
+        if (response.code !in 200..299) {
+            throw IllegalStateException("spotify 整曲清单 ${response.code}: ${spotifyErrorMessage(response.body)}")
+        }
+        val root = runCatching { json.parseToJsonElement(response.body).jsonObject }.getOrNull()
+            ?: throw IllegalStateException("spotify 整曲清单不是 JSON")
+        val files = spotifyPlaybackFiles(root, trackUri)
+        if (files.isEmpty()) throw IllegalStateException("spotify 整曲没有可用的音频文件")
+        val sorted = files.sortedBy { it.bitrate }
+        val pick = if (high) sorted.last() else sorted.first()
+        val manifestUrl = "$SPCLIENT_BASE/sneaktables/v2/hls/1/${pick.fileId}/audio.m3u8"
+        val manifestResponse = spClientGet(manifestUrl, auth, "application/vnd.apple.mpegurl")
+        if (manifestResponse.code !in 200..299) {
+            throw IllegalStateException("spotify 整曲清单 ${manifestResponse.code}")
+        }
+        // 相对地址补绝对：清单要落成本地文件给播放器读，原相对路径会失效。
+        var manifest = AppleHlsRewrite.rewrite(manifestResponse.body, manifestUrl)
+        // Spotify 音频是 cenc，但清单的 METHOD 未必写成 SAMPLE-AES-CTR；Media3 按 METHOD
+        // 选 cenc/cbcs，写错整轨都解不出来，所以照 init 段的实际方案改写。
+        manifest = adaptSpotifyManifest(manifest, spotifyManifestScheme(manifest))
+        publishDrmAuth(config, auth)
+        return SpotifyPlaybackMedia(manifest, pick.bitrate)
+    }
+
+    private suspend fun spClientGet(url: String, auth: PlaybackAuth, accept: String): NativeResponse =
+        NativeHttp.getResponse(
+            url,
+            headers = auth.headers() + mapOf("Accept" to accept),
+            userAgent = WEB_PLAYER_USER_AGENT,
+            throwOnError = false,
+        )
+
+    /** 取 init 段开头几 KB，按 `schm` 盒读出实际加密方案（cenc / cbcs）；取不到交给自适应兜底。 */
+    private suspend fun spotifyManifestScheme(manifest: String): String? {
+        val mapLine = manifest.lineSequence().firstOrNull { it.startsWith("#EXT-X-MAP") } ?: return null
+        val uri = MAP_URI.find(mapLine)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() } ?: return null
+        val range = MAP_RANGE.find(mapLine)
+        val offset = range?.groupValues?.getOrNull(2)?.toLongOrNull() ?: 0L
+        val length = range?.groupValues?.getOrNull(1)?.toIntOrNull()
+            ?.coerceIn(1, INIT_PROBE_BYTES) ?: INIT_PROBE_BYTES
+        val response = runCatching {
+            NativeHttp.getResponse(
+                uri,
+                headers = mapOf("Range" to "bytes=$offset-${offset + length - 1}"),
+                userAgent = USER_AGENT,
+                binary = true,
+                throwOnError = false,
+            )
+        }.getOrNull() ?: return null
+        if (response.code !in 200..299) return null
+        return spotifyInitScheme(response.bytes)
+    }
+
+    /** 把登录态交给播放侧的 Widevine 回调，并预取 service certificate。 */
+    private suspend fun publishDrmAuth(config: Config, auth: PlaybackAuth) {
+        SpotifyDrmSession.publish(SpotifyDrmCredentials(auth.accessToken, auth.clientToken))
+        SpotifyDrmSession.refresher = {
+            runBlocking {
+                runCatching {
+                    config.invalidatePlaybackAuth()
+                    config.playbackAuthOrThrow()
+                }.getOrNull()?.let { fresh -> SpotifyDrmCredentials(fresh.accessToken, fresh.clientToken) }
+            }
+        }
+        if (SpotifyDrmSession.serviceCertificate == null) {
+            val certificate = runCatching {
+                spClientGet("$SPCLIENT_BASE/widevine-license/v1/application-certificate", auth, "*/*")
+                    .takeIf { it.code in 200..299 }?.bytes?.takeIf { it.isNotEmpty() }
+            }.getOrNull()
+            if (certificate != null) SpotifyDrmSession.serviceCertificate = certificate
         }
     }
 
@@ -672,10 +859,83 @@ class SpotifyProvider : BaseNativeProvider(SPOTIFY_INFO) {
         throw IllegalStateException("spotify 该曲目没有试听地址；整曲受 DRM 保护")
     }
 
+    /**
+     * 登录了就取整曲（Widevine 加密的 HLS，交给设备 CDM 解），没登录或只要求试听就给 preview。
+     *
+     * 锁了档位而 Spotify 给不了（比如无损）就报错，让换源层按规则退回自动档；
+     * 自动档整曲失败时退回 30 秒试听，并标 `preview = true`，聚合层会按试听规则处理。
+     */
     override suspend fun playableStream(cookie: String, song: Song, workDir: File, quality: AudioQuality): PlayableStream =
-        spotifyPreviewStream(downloadUrl(cookie, song, quality))
+        resolvePlayableStream(cookie, song, workDir, quality, probe = false)
+
+    /** 探测清单用独立文件，不能覆盖正在播放的 Standard / High 清单。 */
+    override suspend fun probeStream(
+        cookie: String,
+        song: Song,
+        workDir: File,
+        quality: AudioQuality,
+    ): PlayableStream = resolvePlayableStream(cookie, song, workDir, quality, probe = true)
+
+    private suspend fun resolvePlayableStream(
+        cookie: String,
+        song: Song,
+        workDir: File,
+        quality: AudioQuality,
+        probe: Boolean,
+    ): PlayableStream {
+        if (song.source.isNotBlank() && !song.source.equals("spotify", ignoreCase = true)) {
+            throw IllegalArgumentException("source mismatch")
+        }
+        val id = song.id.ifBlank { extractSpotifyId(song.link, "track") }
+        if (id.isBlank()) throw IllegalStateException("spotify 曲目 id 为空")
+        val config = configOf(cookie)
+        if (quality == AudioQuality.Preview) {
+            return spotifyPreviewStream(downloadUrl(cookie, song, AudioQuality.Preview))
+        }
+        // 车机、部分 AOSP 设备没有 Widevine CDM：整曲取回来也解不了，直接按试听处理。
+        if (!config.hasUserSession() || !spotifyWidevineSupported()) {
+            if (quality != AudioQuality.Auto) {
+                throw IllegalStateException(
+                    if (!config.hasUserSession()) {
+                        "spotify 整曲播放需要登录：把含 sp_dc 的网页 Cookie 存进账号"
+                    } else {
+                        "这台设备没有 Widevine，spotify 整曲解不了，只能试听"
+                    },
+                )
+            }
+            return spotifyPreviewStream(downloadUrl(cookie, song, AudioQuality.Preview))
+        }
+        val high = when (quality) {
+            AudioQuality.Auto, AudioQuality.Standard -> false
+            AudioQuality.High, AudioQuality.Higher -> true
+            else -> throw IllegalStateException("spotify 最高只有 AAC 256k（高品质档）")
+        }
+        val media = try {
+            resolvePlaybackMedia(config, id, high)
+        } catch (error: Throwable) {
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            if (quality != AudioQuality.Auto) throw error
+            AppLog.w(TAG, "spotify 整曲取流失败，退回试听: ${error.message}")
+            return spotifyPreviewStream(downloadUrl(cookie, song, AudioQuality.Preview))
+        }
+        val level = if (high) AudioQuality.High else AudioQuality.Standard
+        val prefix = if (probe) "spotify-probe" else "spotify"
+        val manifestFile = File(workDir, "$prefix-${id}-${level.id}.m3u8")
+        manifestFile.writeText(media.manifest)
+        return PlayableStream(
+            url = android.net.Uri.fromFile(manifestFile).toString(),
+            ext = "m4a",
+            bitrate = media.bitrate / 1000,
+            level = level.id,
+            extra = mapOf(SpotifyWidevineDrmCallback.EXTRA_DRM_SPOTIFY_TRACK to id),
+        )
+    }
 
     override suspend fun availableQualityOptions(cookie: String): List<AudioQualityOption> {
+        val config = configOf(cookie)
+        if (config.hasUserSession() && spotifyWidevineSupported()) {
+            return listOf(SPOTIFY_HIGH_QUALITY, SPOTIFY_STANDARD_QUALITY, SPOTIFY_PREVIEW_QUALITY)
+        }
         val probe = Song(id = SPOTIFY_PROBE_SONG_ID, source = "spotify")
         downloadUrl(cookie, probe, AudioQuality.Preview)
         return listOf(SPOTIFY_PREVIEW_QUALITY)
@@ -1744,12 +2004,16 @@ class SpotifyProvider : BaseNativeProvider(SPOTIFY_INFO) {
     }
 
     private companion object {
+        const val TAG = "Spotify"
         const val API_BASE = "https://api.spotify.com/v1"
         const val ACCOUNTS_BASE = "https://accounts.spotify.com"
         const val OPEN_BASE = "https://open.spotify.com"
         const val EMBED_BASE = "https://embed.spotify.com"
         const val CLIENT_TOKEN_BASE = "https://clienttoken.spotify.com"
         const val PARTNER_BASE = "https://api-partner.spotify.com"
+        const val SPCLIENT_BASE = "https://spclient.wg.spotify.com"
+        const val INIT_PROBE_BYTES = 4 * 1024
+        const val WIDEVINE_UUID = "edef8ba9-79d6-4ace-a3c8-27dcd51d21ed"
         const val TOKEN_API = "$ACCOUNTS_BASE/api/token"
         const val LRCLIB_API = "https://lrclib.net/api"
         const val KWORB_BASE = "https://kworb.net"
@@ -1780,6 +2044,25 @@ class SpotifyProvider : BaseNativeProvider(SPOTIFY_INFO) {
             label = "试听片段",
             format = "mp3",
         )
+
+        val SPOTIFY_STANDARD_QUALITY = AudioQualityOption(
+            value = AudioQuality.Standard,
+            label = "标准",
+            format = "aac",
+            bitrate = 128,
+        )
+
+        /** 网页播放器对免费账号拒绝 256k 授权（403）；账号有会员才拿得到。 */
+        val SPOTIFY_HIGH_QUALITY = AudioQualityOption(
+            value = AudioQuality.High,
+            label = "高品质",
+            format = "aac",
+            bitrate = 256,
+            vip = true,
+        )
+
+        private val MAP_URI = Regex("URI=\"([^\"]+)\"")
+        private val MAP_RANGE = Regex("BYTERANGE=\"(\\d+)@(\\d+)\"")
 
         val TOTP_SECRETS = listOf(
             TotpSecret(
@@ -1895,6 +2178,27 @@ internal fun parseSpotifyConfig(raw: String): Map<String, String> {
 
 internal fun normalizeSpotifyConfigKey(key: String): String =
     key.trim().lowercase().replace("-", "_").replace(" ", "_")
+
+/**
+ * 网页登录 Cookie：既接受 `sp_dc=..;sp_key=..` 这种整条 Cookie 串，也接受 `cookie=` 里塞的原始串。
+ * 只保留播放要用的几项，避免把无关 Cookie 带进每次请求。
+ */
+internal fun spotifySessionCookie(values: Map<String, String>): String {
+    val jar = linkedMapOf<String, String>()
+    fun absorb(raw: String) {
+        raw.split(';').map { it.trim() }.filter { it.isNotBlank() }.forEach { part ->
+            val index = part.indexOf('=')
+            if (index > 0) jar[part.substring(0, index).trim()] = part.substring(index + 1).trim()
+        }
+    }
+    values["cookie"]?.takeIf { it.isNotBlank() }?.let(::absorb)
+    values["cookies"]?.takeIf { it.isNotBlank() }?.let(::absorb)
+    values["web_cookie"]?.takeIf { it.isNotBlank() }?.let(::absorb)
+    listOf("sp_dc", "sp_key", "sp_t").forEach { name ->
+        values[name]?.takeIf { it.isNotBlank() }?.let { jar[name] = it }
+    }
+    return jar.entries.joinToString("; ") { "${it.key}=${it.value}" }
+}
 
 internal fun spotifyPreviewStream(url: String): PlayableStream {
     require(url.isNotBlank()) { "spotify preview url is blank" }

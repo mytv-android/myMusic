@@ -162,17 +162,24 @@ class QQProvider : BaseNativeProvider(QQ_INFO) {
     }
 
     /**
-     * 一次请求多个 filename 拿 purl。会员的档位（母带、全景声、无损）都在这里，
-     * 接口对没有权限的 filename 只是不给 purl，不会报错。返回时按 purl/filename 里实际的
-     * 档位归一化，不能把“请求了母带但地址其实是 128k”当成母带成功。
+     * vkey 的 Web 通道必须同时带上账号 uin 和由 qm_keyst 算出的 g_tk。
+     * 只发 Cookie、请求体仍写 uin=0 时，服务端会按匿名账号处理，会员也只能拿到 128k。
      */
-    private suspend fun requestQualityURLs(
+    internal fun qqVkeyBody(
         cookie: String,
         songMid: String,
         candidates: List<QQQualityCandidate>,
-    ): List<QQAudioInfo> {
+    ): JsonObject {
         val filenames = candidates.map { qqQualityFilename(songMid, it) }
-        val body = buildJsonObject {
+        val uin = normalizeQqUin(cookie).takeIf { it.isNotBlank() && it != "0" } ?: "0"
+        val musicKey = firstNonEmpty(
+            cookieValue(cookie, "qm_keyst"),
+            cookieValue(cookie, "qqmusic_key"),
+            cookieValue(cookie, "musickey"),
+            cookieValue(cookie, "music_key"),
+        )
+        val gtk = if (musicKey.isBlank()) 5381 else gtk33(musicKey)
+        return buildJsonObject {
             putJsonObject("comm") {
                 put("cv", 4747474)
                 put("ct", 24)
@@ -182,7 +189,10 @@ class QQProvider : BaseNativeProvider(QQ_INFO) {
                 put("notice", 0)
                 put("platform", "yqq.json")
                 put("needNewCode", 1)
-                put("uin", 0)
+                put("chid", "0")
+                put("uin", uin)
+                put("g_tk", gtk)
+                put("g_tk_new_20200303", gtk)
             }
             putJsonObject("req_1") {
                 put("module", "music.vkey.GetVkey")
@@ -191,20 +201,35 @@ class QQProvider : BaseNativeProvider(QQ_INFO) {
                     put("guid", randomGuid())
                     putJsonArray("songmid") { filenames.forEach { add(JsonPrimitive(songMid)) } }
                     putJsonArray("songtype") { filenames.forEach { add(JsonPrimitive(0)) } }
-                    put("uin", "0")
-                    put("loginflag", 1)
-                    put("platform", "20")
+                    put("uin", uin)
+                    put("ctx", 0)
                     putJsonArray("filename") { filenames.forEach { add(JsonPrimitive(it)) } }
                 }
             }
         }
+    }
+
+    /**
+     * 一次请求多个 filename 拿 purl。会员的档位（母带、全景声、无损）都在这里，
+     * 接口对没有权限的 filename 只是不给 purl，不会报错。返回时按 purl/filename 里实际的
+     * 档位归一化，不能把“请求了母带但地址其实是 128k”当成母带成功。
+     */
+    private suspend fun requestQualityURLs(
+        cookie: String,
+        songMid: String,
+        candidates: List<QQQualityCandidate>,
+    ): List<QQAudioInfo> {
+        val body = qqVkeyBody(cookie, songMid, candidates)
         val response = NativeHttp.postJson(
             QQ_MUSICU_API,
             body.toString(),
-            headers = mapOf("Referer" to QQ_DOWNLOAD_REFERER),
+            headers = mapOf(
+                "Referer" to "https://y.qq.com/",
+                "Origin" to "https://y.qq.com",
+            ),
             cookie = cookie,
             randomIp = true,
-            userAgent = QQ_USER_AGENT,
+            userAgent = QQ_CHROME_USER_AGENT,
         )
         val parsed = json.decodeFromString<QQVkeyResponse>(response.body)
         if (parsed.req1.code != 0) {
@@ -2893,6 +2918,7 @@ class QQProvider : BaseNativeProvider(QQ_INFO) {
 
     private fun normalizeQqUin(cookie: String): String {
         var uin = firstNonEmpty(
+            cookieValue(cookie, "qm_str_musicid"),
             cookieValue(cookie, "wxuin"),
             cookieValue(cookie, "uin"),
             cookieValue(cookie, "ptui_loginuin"),

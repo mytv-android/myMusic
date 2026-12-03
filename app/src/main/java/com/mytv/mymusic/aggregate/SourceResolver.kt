@@ -30,6 +30,7 @@ class SourceResolver(
         val extra: Map<String, String> = emptyMap(),
         /** 这条地址实际对应的档位；锁档失败回退 Auto 后不能继续记成用户请求的高档。 */
         val quality: String = AudioQuality.Auto.id,
+        val actualQuality: String = "",
         val generation: Long = 0,
         /** 洛雪实际命中的歌曲可能与列表展示用的锚点歌曲不同。 */
         val song: Song? = null,
@@ -249,8 +250,8 @@ class SourceResolver(
                 AppLog.d("SourceResolver", "跳过试听《${track.title}》：${source.providerName}（缓存）")
                 return Probe.Skipped("仅提供试听")
             }
-            val cachedSong = if (custom) cached.song ?: source.song else source.song
-            val cachedSource = source.copy(song = cachedSong).withQuality(cached.ext, cached.bitrate, cached.extra)
+            val cachedSource = source.copy(song = if (custom) cached.song ?: source.song else source.song, isPreview = cached.preview)
+                .withQuality(cached.ext, cached.bitrate, cached.extra, cached.actualQuality)
             return Probe.Ready(cachedSource, cached.url, cached.preview, cached.at)
         }
         if (cached != null) synchronized(lock) { urlCache.remove(cacheKey) }
@@ -320,10 +321,11 @@ class SourceResolver(
                 actualQuality.id
             else -> qualityId
         }
-        val resolvedSource = source.copy(song = resolvedSong).withQuality(
+        val resolvedSource = source.copy(song = resolvedSong, isPreview = preview).withQuality(
             stream?.ext.orEmpty(),
             stream?.bitrate ?: 0,
             stream?.extra.orEmpty(),
+            stream?.level.orEmpty().ifBlank { actualQuality?.id.orEmpty() },
         )
         synchronized(lock) {
             urlCache[cacheKey] = CachedUrl(
@@ -334,6 +336,7 @@ class SourceResolver(
                 bitrate = resolvedSource.song.bitrate,
                 extra = stream?.extra.orEmpty(),
                 quality = cachedQuality,
+                actualQuality = resolvedSource.actualQuality,
                 generation = customGeneration,
                 song = resolvedSong,
             )
@@ -354,7 +357,11 @@ class SourceResolver(
         ext: String,
         bitrate: Int,
         extra: Map<String, String> = emptyMap(),
-    ): TrackSource = copy(song = song.withQuality(ext, bitrate, extra))
+        actualQuality: String = "",
+    ): TrackSource = copy(
+        song = song.withQuality(ext, bitrate, extra),
+        actualQuality = actualQuality.ifBlank { this.actualQuality },
+    )
 
     private fun Song.withQuality(ext: String, bitrate: Int, extra: Map<String, String> = emptyMap()): Song {
         val resolvedExt = ext.ifBlank { this.ext }

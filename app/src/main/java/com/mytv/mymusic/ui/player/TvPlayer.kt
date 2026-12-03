@@ -29,7 +29,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.PlaylistAddCheck
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.FastForward
@@ -37,6 +36,7 @@ import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Person
 import com.mytv.mymusic.ui.artist.splitArtistNames
@@ -96,6 +96,7 @@ import com.mytv.mymusic.playback.SleepTimerState
 import com.mytv.mymusic.ui.MusicActions
 import com.mytv.mymusic.ui.ParsedLyrics
 import com.mytv.mymusic.ui.components.WavySeekBar
+import com.mytv.mymusic.ui.components.requestFocusWithRetry
 import com.mytv.mymusic.ui.player.stage.LyricStage
 import com.mytv.mymusic.ui.player.stage.StageBinding
 import com.mytv.mymusic.ui.player.stage.StageInsets
@@ -158,6 +159,7 @@ internal fun TvPlayer(
     onOpenSource: () -> Unit,
     addedToPlaylist: Boolean,
     playlistSheetOpen: Boolean,
+    overlayOpen: Boolean,
     onAddToPlaylist: () -> Unit,
     animationSheetOpen: Boolean = false,
 ) {
@@ -167,38 +169,26 @@ internal fun TvPlayer(
     val idleFocus = remember { FocusRequester() }
     val dockRow = remember { FocusRequester() }
     val addFocus = remember { FocusRequester() }
-    // 「加到歌单」面板关了（返回键或点遮罩）：焦点回到控制条上的这个按钮，接着能再按一次
-    val sheetWasOpen = remember { booleanArrayOf(false) }
-    LaunchedEffect(playlistSheetOpen) {
-        if (playlistSheetOpen) {
-            sheetWasOpen[0] = true
-        } else if (sheetWasOpen[0]) {
-            sheetWasOpen[0] = false
-            // 面板的窗口退场后主窗口才拿回焦点，晚一帧再要
-            withFrameNanos { }
-            runCatching { addFocus.requestFocus() }
-        }
-    }
-    // 歌词动画面板开着时播放页在环境模式里；面板关了退出环境模式，焦点回到控制条上的 ✦，接着能再按一次
     val sparkFocus = remember { FocusRequester() }
-    val animationWasOpen = remember { booleanArrayOf(false) }
-    if (animationSheetOpen) animationWasOpen[0] = true
+    val wasPlaylistOpen = remember { booleanArrayOf(false) }
+    val wasAnimationOpen = remember { booleanArrayOf(false) }
     val ambient = idle.idle
-    // 环境模式下焦点交给一个不可见的占位节点，保证第一下按键能被唤醒逻辑收到；唤醒后回到播放键
-    LaunchedEffect(ambient) {
+    // 浮层是独立窗口：主窗口这时不能抢焦点。关闭后优先回到触发浮层的按钮，其它情况才回播放键或环境占位。
+    LaunchedEffect(ambient, overlayOpen, playlistSheetOpen, animationSheetOpen) {
+        val playlistClosed = wasPlaylistOpen[0] && !playlistSheetOpen
+        val animationClosed = wasAnimationOpen[0] && !animationSheetOpen
+        wasPlaylistOpen[0] = playlistSheetOpen
+        wasAnimationOpen[0] = animationSheetOpen
+        if (overlayOpen) return@LaunchedEffect
         when {
-            ambient -> runCatching { idleFocus.requestFocus() }
-            animationWasOpen[0] && !animationSheetOpen -> {
-                animationWasOpen[0] = false
-                // 面板的窗口退场后主窗口才拿回焦点，晚一帧再要
-                withFrameNanos { }
-                runCatching { sparkFocus.requestFocus() }
-            }
-            else -> runCatching { playFocus.requestFocus() }
+            playlistClosed -> addFocus.requestFocusWithRetry()
+            animationClosed -> sparkFocus.requestFocusWithRetry()
+            ambient -> idleFocus.requestFocusWithRetry()
+            else -> playFocus.requestFocusWithRetry()
         }
     }
     // 只在环境模式下可聚焦，否则在最左侧控件或歌词上按左键，焦点会跳到这个看不见的节点
-    Box(Modifier.size(1.dp).focusRequester(idleFocus).focusProperties { canFocus = ambient }.focusable())
+    Box(Modifier.size(1.dp).focusRequester(idleFocus).focusProperties { canFocus = ambient && !overlayOpen }.focusable())
 
     // 位置和大小走慢速空间弹簧，淡入淡出走默认效果弹簧；减少动画时位置直接到位，只保留淡入淡出
     val progress = animateFloatAsState(if (ambient) 1f else 0f, if (reduceMotion) snap() else motion.slowSpatialSpec(), label = "tvStage")
@@ -514,6 +504,7 @@ private fun TvDock(
     onOpenSource: () -> Unit,
     onOpenSheet: () -> Unit,
 ) {
+    val quality = LocalPlayerQuality.current
     Column(
         Modifier
             .fillMaxWidth()
@@ -566,6 +557,7 @@ private fun TvDock(
                 DockAction(Icons.AutoMirrored.Filled.QueueMusic, "播放队列", onOpenQueue)
                 DockAction(Icons.Filled.GridView, "海报墙", actions::openPosterWall)
                 DockAction(Icons.Filled.SwapHoriz, "换音源", onOpenSource)
+                if (quality != null) DockAction(Icons.Filled.HighQuality, "当前歌曲音质", quality.open)
                 // 收起播放页，打开第一位歌手的歌手页（专辑在歌手页里点得到）
                 val artist = if (song.isLive) "" else splitArtistNames(song.artist).firstOrNull().orEmpty()
                 if (artist.isNotBlank()) {

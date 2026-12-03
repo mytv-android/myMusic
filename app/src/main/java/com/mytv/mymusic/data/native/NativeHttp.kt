@@ -1,5 +1,6 @@
 package com.mytv.mymusic.data.native
 
+import com.mytv.mymusic.data.NetworkIo
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.Json
 import okhttp3.Call
@@ -210,7 +211,7 @@ object NativeHttp {
     ): NativeResponse =
         suspendCancellableCoroutine { continuation ->
             val call = clientFor(request, followRedirects).newCall(request)
-            continuation.invokeOnCancellation { call.cancel() }
+            continuation.invokeOnCancellation { NetworkIo.cancel(call) }
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, error: IOException) {
                     if (continuation.isActive) continuation.resumeWithException(error)

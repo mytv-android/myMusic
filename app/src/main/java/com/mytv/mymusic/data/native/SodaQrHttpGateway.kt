@@ -1,6 +1,7 @@
 package com.mytv.mymusic.data.native
 
 import android.webkit.CookieManager
+import com.mytv.mymusic.data.NetworkIo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -110,18 +111,15 @@ internal class SodaQrHttpGateway : SodaQrGateway {
             verb == "POST" -> builder.method("POST", RequestBody.create(null, ByteArray(0)))
             else -> builder.method(verb, null)
         }
-        val response = await(client.newCall(builder.build()))
-        response.use { raw ->
-            val text = runCatching { raw.body?.string().orEmpty() }.getOrElse { "" }
-            return SodaPageResponse(
-                status = raw.code,
-                body = text,
-                // jar 里已经是这份响应收完之后的状态，交给上层合并进会话
-                cookieHeader = jar.headerFor(
-                    listOf(url, "https://api.qishui.com/", "https://www.qishui.com/"),
-                ),
-            )
-        }
+        val raw = await(client.newCall(builder.build()))
+        return SodaPageResponse(
+            status = raw.status,
+            body = raw.body,
+            // jar 里已经是这份响应收完之后的状态，交给上层合并进会话
+            cookieHeader = jar.headerFor(
+                listOf(url, "https://api.qishui.com/", "https://www.qishui.com/"),
+            ),
+        )
     }
 
     /** 从 cookie jar 里引登录态：确认后跟一跳 redirect_url 时用。 */
@@ -151,15 +149,25 @@ internal class SodaQrHttpGateway : SodaQrGateway {
         jar.clear()
     }
 
-    private suspend fun await(call: Call): Response = suspendCancellableCoroutine { continuation ->
-        continuation.invokeOnCancellation { runCatching { call.cancel() } }
+    private data class RawResponse(val status: Int, val body: String)
+
+    private suspend fun await(call: Call): RawResponse = suspendCancellableCoroutine { continuation ->
+        continuation.invokeOnCancellation { NetworkIo.cancel(call) }
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
                 if (continuation.isActive) continuation.resumeWithException(e)
             }
 
             override fun onResponse(call: Call, response: Response) {
-                if (continuation.isActive) continuation.resume(response)
+                if (!continuation.isActive) {
+                    response.close()
+                    return
+                }
+                // body.string() 会读网络并关闭连接，只允许在 OkHttp 回调线程执行。
+                val raw = response.use {
+                    RawResponse(it.code, runCatching { it.body?.string().orEmpty() }.getOrDefault(""))
+                }
+                if (continuation.isActive) continuation.resume(raw)
             }
         })
     }

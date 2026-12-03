@@ -5,8 +5,10 @@ import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusEventModifierNode
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.FocusState
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -22,6 +24,21 @@ import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * 等布局真正挂上焦点目标后再请求；电视窗口、懒加载列表和 Dialog 首次组合都可能比 effect 晚一帧。
+ * 最多重试 [timeoutMs]，避免条件内容始终没挂载时留下永久帧循环。
+ */
+internal suspend fun FocusRequester.requestFocusWithRetry(timeoutMs: Long = 2_000L) {
+    withFrameNanos { }
+    withTimeoutOrNull(timeoutMs) {
+        while (true) {
+            if (runCatching { requestFocus() }.getOrDefault(false)) return@withTimeoutOrNull
+            withFrameNanos { }
+        }
+    }
+}
 
 /**
  * 遥控器焦点：放大 4% 并画一圈 3dp 主色描边。只在电视上生效，放大用 draw 阶段的变换，不触发组合和布局。

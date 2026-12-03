@@ -18,6 +18,7 @@ import androidx.core.content.FileProvider
 import com.mytv.mymusic.data.GithubMirror
 import com.mytv.mymusic.data.GithubMirrors
 import com.mytv.mymusic.data.MirrorRoute
+import com.mytv.mymusic.data.NetworkIo
 import com.mytv.mymusic.data.SettingsStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -277,7 +278,7 @@ class UpdateRepository(
     /** 应用退出时终止仍在进行的下载，避免后台线程继续写缓存。 */
     fun cancelDownload() {
         downloadCancelled = true
-        activeCall?.cancel()
+        activeCall?.let { NetworkIo.cancel(it) }
         activeCall = null
     }
 

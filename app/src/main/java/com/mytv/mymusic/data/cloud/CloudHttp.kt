@@ -1,5 +1,6 @@
 package com.mytv.mymusic.data.cloud
 
+import com.mytv.mymusic.data.NetworkIo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
@@ -20,7 +21,7 @@ import kotlin.coroutines.resumeWithException
  */
 internal suspend fun OkHttpClient.await(request: Request): Response = suspendCancellableCoroutine { continuation ->
     val call = newCall(request)
-    continuation.invokeOnCancellation { call.cancel() }
+    continuation.invokeOnCancellation { NetworkIo.cancel(call) }
     call.enqueue(object : Callback {
         override fun onFailure(call: Call, e: IOException) {
             if (continuation.isActive) continuation.resumeWithException(e)
@@ -28,7 +29,7 @@ internal suspend fun OkHttpClient.await(request: Request): Response = suspendCan
 
         override fun onResponse(call: Call, response: Response) {
             // 回应到了但协程刚好被取消：关掉，免得连接泄漏
-            continuation.resume(response) { _, value, _ -> value.close() }
+            continuation.resume(response) { _, value, _ -> NetworkIo.close(value) }
         }
     })
 }
