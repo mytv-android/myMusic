@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -183,6 +184,19 @@ internal fun AggregateListenCard(
                     Icon(Icons.Filled.Tune, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("配置来源")
+                }
+                if (listen.active) {
+                    // 保持当前来源，只重新取一批替换未播部分。
+                    FilledTonalButton(
+                        onClick = { if (!busy) actions.refreshAggregateListen() },
+                        modifier = Modifier.heightIn(min = 48.dp).tvFocusRing(RoundedCornerShape(24.dp)).semantics {
+                            if (busy) disabled()
+                        },
+                    ) {
+                        Icon(Icons.Filled.Refresh, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("换一批")
+                    }
                 }
             }
             if (listen.message.isNotBlank()) {

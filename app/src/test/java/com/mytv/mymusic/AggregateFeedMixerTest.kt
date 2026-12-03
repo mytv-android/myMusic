@@ -14,6 +14,7 @@ import com.mytv.mymusic.data.ListeningMode
 import com.mytv.mymusic.data.Song
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -170,6 +171,16 @@ class AggregateFeedMixerTest {
                 mapOf("netease" to 2),
             ),
         )
+    }
+
+    @Test
+    fun findsAggregateFeedIdForRestore() {
+        val plain = song("plain")
+        val aggregate = song("agg", extra = mapOf(AggregateFeedMetadata.SESSION to "feed-9"))
+        assertEquals("feed-9", AggregateFeedMixer.feedIdIn(listOf(plain, aggregate)))
+        // 恢复队列里混着手动入队的歌时，只认带会话标记的那首。
+        assertNull(AggregateFeedMixer.feedIdIn(listOf(plain)))
+        assertNull(AggregateFeedMixer.feedIdIn(emptyList()))
     }
 
     @Test

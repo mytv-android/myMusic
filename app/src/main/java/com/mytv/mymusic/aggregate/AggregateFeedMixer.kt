@@ -137,4 +137,8 @@ object AggregateFeedMixer {
     /** 按选择顺序展开权重，供交错时与各来源批次一一对应。 */
     fun weightList(selection: Map<String, String>, weights: Map<String, Int>): List<Int> =
         selection.keys.map { (weights[it] ?: 1).coerceIn(1, 3) }
+
+    /** 从恢复的队列里找出聚合会话 id；复用原 id，旧尾部才能继续被识别和续取。 */
+    fun feedIdIn(songs: List<Song>): String? =
+        songs.firstNotNullOfOrNull { it.extra[AggregateFeedMetadata.SESSION]?.takeIf(String::isNotBlank) }
 }

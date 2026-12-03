@@ -574,10 +574,14 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         val cookie: String,
         var appending: Boolean = false,
     )
-    private class AggregateActiveFeed(initialSelection: Map<String, String>, initialWeights: Map<String, Int>) {
+    private class AggregateActiveFeed(
+        initialSelection: Map<String, String>,
+        initialWeights: Map<String, Int>,
+        // 恢复上次队列时复用原会话 id，旧尾部才能继续被识别。
+        val id: String = java.util.UUID.randomUUID().toString(),
+    ) {
         var selection: Map<String, String> = initialSelection
         var weights: Map<String, Int> = initialWeights
-        val id: String = java.util.UUID.randomUUID().toString()
         val playedTrackIds = mutableSetOf<String>()
         val manualTrackIds = mutableSetOf<String>()
         val attemptedStartKeys = mutableSetOf<String>()
@@ -585,6 +589,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
     private var aggregateActiveFeed: AggregateActiveFeed? = null
     private var aggregateFeedJob: Job? = null
+    /** 权重连点时只留最后一次请求，避免每按一档都重取全部来源。 */
+    private var aggregateWeightJob: Job? = null
+    /** 本进程内主动结束过漫游；队列里残留的聚合歌不再被目录刷新重新接上。 */
+    private var aggregateStopped = false
     private var aggregatePreference: Map<String, String>? = null
     private var aggregateWeights: Map<String, Int> = emptyMap()
     /** 从单平台切到全音源前记住的页签；返回单平台时恢复。 */
@@ -1231,16 +1239,44 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private fun publishAggregateSelection() {
         val modes = _playlists.value.listenSources.associate { it.providerId to it.modes }
         val selected = aggregatePreference ?: AggregateFeedMixer.defaultSelection(modes)
-        updateAggregateListen {
-            it.copy(
-                selectedModes = selected,
-                weights = AggregateFeedMixer.cleanWeights(aggregateWeights, selected),
-            )
+        val weights = AggregateFeedMixer.cleanWeights(aggregateWeights, selected)
+        updateAggregateListen { it.copy(selectedModes = selected, weights = weights) }
+        // 恢复队列或设置晚于会话创建时，把最新权重补进已存在的会话。
+        aggregateActiveFeed?.weights = weights
+        restoreAggregateFeedIfNeeded()
+    }
+
+    /**
+     * 进程重启后从恢复的队列重建聚合会话：复用原会话 id，播到队尾时才能继续续歌，
+     * 旧尾部也不会被当成手动入队的歌。
+     */
+    private fun restoreAggregateFeedIfNeeded() {
+        if (aggregateActiveFeed != null || aggregateStopped) return
+        val queue = base.value.queue
+        val feedId = AggregateFeedMixer.feedIdIn(queue) ?: return
+        val selection = _playlists.value.aggregateListen.selectedModes
+        if (selection.isEmpty()) return
+        val feed = AggregateActiveFeed(
+            selection,
+            AggregateFeedMixer.cleanWeights(aggregateWeights, selection),
+            id = feedId,
+        )
+        // 当前曲之前的聚合曲目算已播，续取时不会把它们再当成未播尾部。
+        val currentKey = base.value.current?.key
+        val currentIndex = queue.indexOfFirst { it.key == currentKey }.takeIf { it >= 0 } ?: 0
+        queue.take(currentIndex).forEach { song ->
+            if (song.extra[AggregateFeedMetadata.SESSION] == feedId) {
+                feed.playedTrackIds += "$AGGREGATE_QUEUE_ID_PREFIX${song.key}"
+            }
         }
+        aggregateActiveFeed = feed
+        updateAggregateListen { it.copy(active = true) }
     }
 
     fun setAggregateListenSelection(selection: Map<String, String>) {
         if (!_settingsReady.value) return
+        // 换来源会重取批次，之前攒着的权重请求随即作废。
+        aggregateWeightJob?.cancel()
         val clean = AggregateFeedMixer.cleanSelection(selection)
         if (clean == aggregatePreference) return
         val cleanWeights = AggregateFeedMixer.cleanWeights(aggregateWeights, clean)
@@ -1298,12 +1334,34 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         val feed = aggregateActiveFeed ?: return
-        feed.weights = cleanWeights
+        // 连点档位只跑最后一轮：每次都会重取全部来源，立刻发请求既慢又浪费额度。
+        aggregateWeightJob?.cancel()
+        aggregateWeightJob = viewModelScope.launch {
+            delay(AGGREGATE_WEIGHT_DEBOUNCE_MS)
+            val active = aggregateActiveFeed ?: return@launch
+            if (active !== feed) return@launch
+            active.weights = cleanWeights
+            extendAggregateFeed(active, selection, replace = true)
+        }
+    }
+
+    /** 保持当前来源，重新取一批并替换尚未播放的推荐。 */
+    fun refreshAggregateListen() {
+        val feed = aggregateActiveFeed
+        if (feed == null) {
+            startAggregateListen()
+            return
+        }
+        val selection = _playlists.value.aggregateListen.selectedModes
+        if (selection.isEmpty()) return
+        aggregateWeightJob?.cancel()
         extendAggregateFeed(feed, selection, replace = true)
     }
 
     fun startAggregateListen() {
         if (!_settingsReady.value || _playlists.value.aggregateListen.starting) return
+        // 用户主动开播即视为重新启用；之后目录刷新不会再被停止标记挡住。
+        aggregateStopped = false
         if (aggregateActiveFeed != null) {
             openPlayer(true)
             return
@@ -1376,8 +1434,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun stopAggregateListen() {
         if (aggregateActiveFeed == null && aggregateFeedJob == null) return
+        aggregateStopped = true
         aggregateFeedJob?.cancel()
         aggregateFeedJob = null
+        aggregateWeightJob?.cancel()
         aggregateActiveFeed = null
         updateAggregateListen {
             AggregateListenUi(
@@ -7506,6 +7566,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         _position.value = saved.cursor.positionMs
         anchor.value = PositionAnchor(current.key, saved.cursor.positionMs, SystemClock.elapsedRealtime())
         loadLyrics(current)
+        // 上次拨的是聚合推荐时，恢复会话本身，播到队尾仍会续歌。
+        restoreAggregateFeedIfNeeded()
     }
 
     private var persistenceStarted = false
@@ -9181,6 +9243,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
         /** 听歌模式队列剩这么多首时开始续取，避免放到最后一首才去请求。 */
         const val FEED_EXTEND_THRESHOLD = 3
+
+        /** 权重连点后等这么久再重取，只保留最后一次选择。 */
+        const val AGGREGATE_WEIGHT_DEBOUNCE_MS = 500L
 
         /** 「随便听听」最多试几个模式，避免一个都出不了歌时连打太多请求。 */
         const val QUICK_LISTEN_TRIES = 3
