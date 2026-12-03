@@ -1942,7 +1942,8 @@ private fun PasswordLoginDialog(
 private fun cookieHint(provider: ProviderInfo): String = when (provider.id) {
     // 整曲走网页播放器那条链路，登录态由 sp_dc 决定；没有它只能放 30 秒试听。
     "spotify" -> "粘贴 open.spotify.com 登录后的网页 Cookie（从浏览器开发者工具复制整条即可，至少要有 sp_dc）。" +
-        "不登录也能搜索、看歌单和播放 30 秒试听；登录后整曲经本机 Widevine 授权播放。"
+        "不登录也能搜索、看歌单和播放 30 秒试听；登录后整曲经本机 Widevine 授权播放。" +
+        "走的是网页播放器的非公开接口，只用自己的账号，存在被 Spotify 限制的风险。"
     // Apple 的歌词在 /songs/{id}/lyrics 子资源上，只有带 media-user-token 才返回；
     // 商店还要和歌曲所属目录一致，中国区账号需要显式声明 storefront。
     "apple" -> "粘贴 Apple Music 网页版的 Cookie，必须包含 media-user-token，否则拿不到歌词。" +
