@@ -154,7 +154,7 @@ private fun NowBody(view: NowView, bp: NowBp, w: Dp, h: Dp, palette: WidgetPalet
     val p = view.playback ?: return
     val interactive = view.interactive
     val open = if (interactive) WidgetActions.open(context, WidgetTarget.Player) else null
-    val actions = if (interactive) WidgetActions.transportActions(p.live, p.hasPrevious, p.hasNext) else TransportActions(null, null, null)
+    val actions = if (interactive) WidgetActions.transportActions(context, p.live, p.hasPrevious, p.hasNext) else TransportActions(null, null, null)
     val song = p.song
     val coverDescription = "${song.title}，${song.artist}，打开播放页"
     when (bp) {
@@ -353,7 +353,7 @@ private fun TimerChip(view: NowView, palette: WidgetPalette) {
 
 @Composable
 private fun FavoriteButton(view: NowView, palette: WidgetPalette, size: Dp = 40.dp) {
-    val action: Action? = if (view.interactive) WidgetActions.favorite else null
+    val action: Action? = if (view.interactive) WidgetActions.favorite(LocalContext.current) else null
     WIconButton(
         if (view.favorite) R.drawable.ic_w_fav else R.drawable.ic_w_fav_outline,
         size = size, iconSize = 20.dp, palette = palette, action = action,

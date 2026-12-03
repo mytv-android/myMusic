@@ -186,6 +186,7 @@ fun LyricsLayout(
 /** 海报和长卷顶上一行：音符、歌名 · 歌手，右边播放 / 暂停。 */
 @Composable
 private fun LyricsHead(playback: PlaybackSnapshot?, songLine: String, ink: LyricInk, palette: WidgetPalette, interactive: Boolean) {
+    val context = LocalContext.current
     Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         WIcon(R.drawable.ic_w_note, 14.dp, ink.dim)
         Spacer(GlanceModifier.width(6.dp))
@@ -198,7 +199,7 @@ private fun LyricsHead(playback: PlaybackSnapshot?, songLine: String, ink: Lyric
             WIconButton(
                 if (playing) R.drawable.ic_w_pause else R.drawable.ic_w_play,
                 size = 40.dp, iconSize = 22.dp, palette = palette,
-                action = if (interactive) WidgetActions.play else null,
+                action = if (interactive) WidgetActions.transport(context, "play") else null,
                 description = if (playing) "暂停，正在播放" else "播放，已暂停",
                 tonal = false, tint = ink.strong,
             )

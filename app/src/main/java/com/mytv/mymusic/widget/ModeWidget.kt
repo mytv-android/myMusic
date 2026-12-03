@@ -91,8 +91,8 @@ fun ModeLayout(view: ModeView?, palette: WidgetPalette, background: WidgetBackgr
     val login: Action? = if (interactive) WidgetActions.open(context, WidgetTarget.Login) else null
     val play: Action? = when {
         !interactive -> null
-        view?.state == ModeState.Roam -> WidgetActions.play
-        else -> WidgetActions.playMode(appWidgetId)
+        view?.state == ModeState.Roam -> WidgetActions.transport(context, "play")
+        else -> WidgetActions.playMode(context, appWidgetId)
     }
     Box(modifier = GlanceModifier.fillMaxSize().widgetBackground(palette, if (background == WidgetBackground.Clear) WidgetBackground.Glass else background)) {
         val mode = view?.mode
@@ -157,7 +157,7 @@ fun ModeLayout(view: ModeView?, palette: WidgetPalette, background: WidgetBackgr
                     ModeState.Login -> WPill(R.drawable.ic_w_login, "去登录", palette, login, GlanceModifier.fillMaxWidth())
                     ModeState.Roam -> Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Spacer(GlanceModifier.defaultWeight())
-                        WIconButton(R.drawable.ic_w_next, 44.dp, 22.dp, palette, if (interactive) WidgetActions.transport("next") else null, "下一首")
+                        WIconButton(R.drawable.ic_w_next, 44.dp, 22.dp, palette, if (interactive) WidgetActions.transport(context, "next") else null, "下一首")
                         Spacer(GlanceModifier.width(8.dp))
                         WPlayButton(view.playing, 48.dp, palette, play)
                     }

@@ -169,6 +169,16 @@
                 <data android:mimeType="audio/*" />
             </intent-filter>
         </activity>
+        <!-- 组件的非跳转点击（播放/切歌/收藏、榜单和歌单的行、听歌模式、刷新榜单）：透明 Activity 在后台执行后立即关闭。
+             HyperOS 下桌面只送达 Activity 类点击，Glance 广播式回调点了没反应（issue #75）。 -->
+        <activity
+            android:name=".widget.WidgetActionActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:finishOnTaskLaunch="true"
+            android:noHistory="true"
+            android:taskAffinity="${applicationId}.widgetaction"
+            android:theme="@style/Theme.MyMusic.WidgetAction" />
         <!-- 桌面小组件的配置页（背景、榜单、歌单、听歌模式、歌词翻译）：添加时可跳过，长按组件重新进来 -->
         <activity
             android:name=".widget.WidgetConfigActivity"

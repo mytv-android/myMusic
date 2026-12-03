@@ -1,4 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.MyMusic" parent="android:Theme.Material.Light.NoActionBar" />
+
+    <!-- 组件点击的透明跳板：无窗口背景、无动画、不弹启动预览，点组件时桌面上不闪界面 -->
+    <style name="Theme.MyMusic.WidgetAction" parent="@android:style/Theme.Translucent.NoTitleBar">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:windowDisablePreview">true</item>
+        <item name="android:backgroundDimEnabled">false</item>
+    </style>
 </resources>

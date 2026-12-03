@@ -85,7 +85,7 @@ fun ListLayout(view: ListView, currentKey: String?, palette: WidgetPalette, back
         },
     )
     fun play(song: Song?, shuffle: Boolean = false): Action? =
-        if (interactive) WidgetActions.playList(appWidgetId, chart = false, startKey = song?.key, shuffle = shuffle) else null
+        if (interactive) WidgetActions.playList(context, appWidgetId, chart = false, startKey = song?.key, shuffle = shuffle) else null
 
     Box(modifier = GlanceModifier.fillMaxSize().widgetBackground(palette, if (background == WidgetBackground.Clear) WidgetBackground.Glass else background)) {
         Column(modifier = GlanceModifier.fillMaxSize().padding(start = 14.dp, top = 14.dp, end = 14.dp, bottom = 4.dp)) {

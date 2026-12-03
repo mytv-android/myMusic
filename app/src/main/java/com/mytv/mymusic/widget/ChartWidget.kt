@@ -73,8 +73,8 @@ fun ChartLayout(
         target == null -> WidgetActions.open(context, WidgetTarget.Charts)
         else -> WidgetActions.open(context, WidgetTarget.Chart(target.source, target.id, name))
     }
-    val refresh: Action? = if (interactive) WidgetActions.refreshCharts else null
-    fun playRow(song: Song?): Action? = if (interactive) WidgetActions.playList(appWidgetId, chart = true, startKey = song?.key) else null
+    val refresh: Action? = if (interactive) WidgetActions.refreshCharts(context) else null
+    fun playRow(song: Song?): Action? = if (interactive) WidgetActions.playList(context, appWidgetId, chart = true, startKey = song?.key) else null
 
     Box(modifier = GlanceModifier.fillMaxSize().widgetBackground(palette, if (background == WidgetBackground.Clear) WidgetBackground.Glass else background)) {
         if (songs.isEmpty()) {
