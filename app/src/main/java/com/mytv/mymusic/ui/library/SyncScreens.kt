@@ -1,6 +1,5 @@
 package com.mytv.mymusic.ui.library
 
-import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -111,7 +110,6 @@ import com.mytv.mymusic.ui.components.SwitchRow
 import com.mytv.mymusic.ui.components.segmentShape
 import com.mytv.mymusic.ui.components.tvFocusRing
 import com.mytv.mymusic.ui.relativeTime
-import kotlin.coroutines.cancellation.CancellationException
 
 // ======================= 同步中心 =======================
 
@@ -688,6 +686,7 @@ internal fun InitialMergeDialog(
     sync: SyncUiState,
     actions: MusicActions,
     dismissible: Boolean = true,
+    onCancel: () -> Unit = actions::cancelInitial,
 ) {
     val extras = { favorites: Int, cookies: Int ->
         buildString {
@@ -703,7 +702,7 @@ internal fun InitialMergeDialog(
             extras(preview.remoteFavorites, preview.remoteCookies),
         onApply = actions::resolveInitial,
         // 大屏不可关闭时对话框不会调用它；手机面板收起后必须清掉 initialMerge
-        onCancel = actions::cancelInitial,
+        onCancel = onCancel,
         // 选择后 initialMerge 清空，对话框自然消失
         onClose = {},
         dismissLabel = "稍后",
@@ -755,14 +754,6 @@ fun SyncConnectScreen(
     val leave = {
         if (sync.initialMerge != null) actions.cancelInitial()
         onBack()
-    }
-    // 合并方式对话框盖在上面时返回 = 取消首次合并并离开；对话框窗口里没有可跟手的画面，手势只在完成后生效
-    PredictiveBackHandler(enabled = sync.initialMerge != null) { events ->
-        try {
-            events.collect { }
-            leave()
-        } catch (_: CancellationException) {
-        }
     }
     if (!useQrSetup) TvDefaultFocus(tokenFocus, provider)
 
@@ -1011,7 +1002,7 @@ fun SyncConnectScreen(
     }
 
     sync.initialMerge?.let { preview ->
-        InitialMergeDialog(preview, sync, actions, dismissible = false)
+        InitialMergeDialog(preview, sync, actions, dismissible = true, onCancel = leave)
     }
     if (exportPlaylistsOpen) {
         ExportSheet(null, actions, onDismiss = { exportPlaylistsOpen = false })

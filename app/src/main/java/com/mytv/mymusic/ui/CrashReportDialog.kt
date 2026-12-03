@@ -22,7 +22,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -37,6 +36,7 @@ import com.mytv.mymusic.CrashReporter
 import com.mytv.mymusic.ui.adaptive.DialogAvoidsFold
 import com.mytv.mymusic.ui.components.LocalAppSnackbar
 import com.mytv.mymusic.ui.components.LocalAppWindow
+import com.mytv.mymusic.ui.components.requestFocusWithRetry
 import com.mytv.mymusic.ui.components.tvFocusRing
 import kotlinx.coroutines.launch
 
@@ -59,10 +59,7 @@ fun CrashReportDialog(
     val buttonShape = RoundedCornerShape(20.dp)
 
     LaunchedEffect(tv) {
-        if (tv) {
-            withFrameNanos { }
-            runCatching { copyFocus.requestFocus() }
-        }
+        if (tv) copyFocus.requestFocusWithRetry()
     }
 
     AppAlertDialog(

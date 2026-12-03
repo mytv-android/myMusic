@@ -1,10 +1,18 @@
 package com.mytv.mymusic.data.native
 
+import kotlinx.coroutines.runBlocking
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
+import java.nio.file.Files
 
 /**
  * 续传判断的纯函数，逐条对齐 libresoda `resume.rs` 的用例集：
@@ -198,5 +206,30 @@ class SodaResumeDownloadTest {
         assertEquals(a, b)
         assertEquals(a.hashCode(), b.hashCode())
         assertFalse(a == c)
+    }
+
+    @Test
+    fun downloadPumpsOffCallerThread() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse(body = "audio"))
+            server.start()
+            val dir = Files.createTempDirectory("soda-download").toFile()
+            try {
+                val caller = Thread.currentThread()
+                var pumpThread: Thread? = null
+                val result = SodaResumableDownloader(OkHttpClient(), "test").download(
+                    url = server.url("/audio").toString(),
+                    target = File(dir, "song.m4a"),
+                    keyFingerprint = "fp",
+                    onProgress = { _, _ -> pumpThread = Thread.currentThread() },
+                )
+
+                assertEquals("audio", String(result.bytes))
+                assertNotNull(pumpThread)
+                assertNotEquals(caller, pumpThread)
+            } finally {
+                dir.deleteRecursively()
+            }
+        }
     }
 }

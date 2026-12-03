@@ -138,6 +138,7 @@ import com.mytv.mymusic.ui.components.LocalAppWindow
 import com.mytv.mymusic.ui.components.LocalOverlayPadding
 import com.mytv.mymusic.ui.components.PageScaffold
 import com.mytv.mymusic.ui.components.PlaylistGroupTabs
+import com.mytv.mymusic.ui.components.requestFocusWithRetry
 import com.mytv.mymusic.ui.components.SectionLabel
 import com.mytv.mymusic.ui.components.SegmentGap
 import com.mytv.mymusic.ui.components.Skeleton
@@ -1479,13 +1480,13 @@ internal fun rememberSettled(delayMs: Long = 300): Boolean {
     return settled
 }
 
-/** 电视：进入页面后把焦点放到默认元素上。等一帧布局，否则懒加载列表里的目标还没挂上。 */
+/** 电视：进入页面后把焦点放到默认元素上。等布局挂上，未就绪时在 2 秒内继续重试。 */
 @Composable
 internal fun TvDefaultFocus(requester: FocusRequester, key: Any? = Unit) {
     if (!LocalAppWindow.current.isTv) return
     LaunchedEffect(key) {
         delay(120)
-        runCatching { requester.requestFocus() }
+        requester.requestFocusWithRetry()
     }
 }
 

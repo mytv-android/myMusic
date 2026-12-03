@@ -194,8 +194,9 @@ fun PlayerScreen(
     var share by remember { mutableStateOf<ShareSession?>(null) }
     val pickProbe = remember { LyricPickProbe() }
     // 电视上开着歌词动画面板：直接进环境模式（舞台铺满，草稿画在上面）；其他设备开着面板时不进空闲
+    val overlayOpen = sheetOpen || playlistSong != null || state.sourcePickerTrack != null || animationOpen
     val idle = rememberIdleState(
-        holdAwake = sheetOpen || (animationOpen && !window.isTv) || playlistSong != null || state.sourcePickerTrack != null || tabletop,
+        holdAwake = overlayOpen || tabletop,
         forceIdle = animationOpen && window.isTv,
     )
     // 电视环境模式（全屏歌词页）里快退快进的浮层提示：按左右方向键时显示，1.2 秒淡出
@@ -463,6 +464,7 @@ fun PlayerScreen(
                     seekHint = seekHint,
                     addedToPlaylist = addedToPlaylist,
                     playlistSheetOpen = playlistSong != null,
+                    overlayOpen = overlayOpen,
                     animationSheetOpen = animationOpen,
                     onAddToPlaylist = onAddToPlaylist,
                     onOpenQueue = onOpenQueue,
