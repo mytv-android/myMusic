@@ -114,6 +114,11 @@ class SpotifyProvider : BaseNativeProvider(SPOTIFY_INFO) {
 
     private fun Config.hasUserSession(): Boolean = sessionCookie.contains("sp_dc=")
 
+    /** 设备有没有 Widevine CDM：车机、部分 AOSP 设备没有，整曲取回来也解不了，只能试听。 */
+    private fun spotifyWidevineSupported(): Boolean = runCatching {
+        android.media.MediaDrm.isCryptoSchemeSupported(java.util.UUID.fromString(WIDEVINE_UUID))
+    }.getOrDefault(false)
+
     /**
      * 按上游的别名表取第一个命中的键。键名只做小写与 `-`/空格 转 `_`，
      * 不拆驼峰，所以 `refreshToken` 归一成 `refreshtoken`，得在别名里列全。
@@ -870,9 +875,16 @@ class SpotifyProvider : BaseNativeProvider(SPOTIFY_INFO) {
         if (quality == AudioQuality.Preview) {
             return spotifyPreviewStream(downloadUrl(cookie, song, AudioQuality.Preview))
         }
-        if (!config.hasUserSession()) {
+        // 车机、部分 AOSP 设备没有 Widevine CDM：整曲取回来也解不了，直接按试听处理。
+        if (!config.hasUserSession() || !spotifyWidevineSupported()) {
             if (quality != AudioQuality.Auto) {
-                throw IllegalStateException("spotify 整曲播放需要登录：把含 sp_dc 的网页 Cookie 存进账号")
+                throw IllegalStateException(
+                    if (!config.hasUserSession()) {
+                        "spotify 整曲播放需要登录：把含 sp_dc 的网页 Cookie 存进账号"
+                    } else {
+                        "这台设备没有 Widevine，spotify 整曲解不了，只能试听"
+                    },
+                )
             }
             return spotifyPreviewStream(downloadUrl(cookie, song, AudioQuality.Preview))
         }
@@ -903,7 +915,7 @@ class SpotifyProvider : BaseNativeProvider(SPOTIFY_INFO) {
 
     override suspend fun availableQualityOptions(cookie: String): List<AudioQualityOption> {
         val config = configOf(cookie)
-        if (config.hasUserSession()) {
+        if (config.hasUserSession() && spotifyWidevineSupported()) {
             return listOf(SPOTIFY_HIGH_QUALITY, SPOTIFY_STANDARD_QUALITY, SPOTIFY_PREVIEW_QUALITY)
         }
         val probe = Song(id = SPOTIFY_PROBE_SONG_ID, source = "spotify")
@@ -1983,6 +1995,7 @@ class SpotifyProvider : BaseNativeProvider(SPOTIFY_INFO) {
         const val PARTNER_BASE = "https://api-partner.spotify.com"
         const val SPCLIENT_BASE = "https://spclient.wg.spotify.com"
         const val INIT_PROBE_BYTES = 4 * 1024
+        const val WIDEVINE_UUID = "edef8ba9-79d6-4ace-a3c8-27dcd51d21ed"
         const val TOKEN_API = "$ACCOUNTS_BASE/api/token"
         const val LRCLIB_API = "https://lrclib.net/api"
         const val KWORB_BASE = "https://kworb.net"
