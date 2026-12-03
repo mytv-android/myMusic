@@ -20,7 +20,6 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -140,10 +139,20 @@ internal fun AggregateListenCard(
                     Text("聚合漫游", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
                     Text(status, style = MaterialTheme.typography.bodyMedium)
                 }
+                // 换一批是整条队列的动作，放在标题行右端；和主按钮同一行会挤成孤立的第二行。
                 if (busy && !reduceMotion) {
                     CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimaryContainer)
                 } else if (listen.active) {
-                    Icon(Icons.Filled.GraphicEq, null, Modifier.size(24.dp))
+                    FilledTonalButton(
+                        onClick = { if (!busy) actions.refreshAggregateListen() },
+                        modifier = Modifier.heightIn(min = 48.dp).tvFocusRing(RoundedCornerShape(24.dp)).semantics {
+                            if (busy) disabled()
+                        },
+                    ) {
+                        Icon(Icons.Filled.Refresh, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("换一批")
+                    }
                 }
             }
             // 只淡入淡出非交互摘要，遥控器焦点不会跟着 AnimatedContent 被重建。
@@ -184,19 +193,6 @@ internal fun AggregateListenCard(
                     Icon(Icons.Filled.Tune, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("配置来源")
-                }
-                if (listen.active) {
-                    // 保持当前来源，只重新取一批替换未播部分。
-                    FilledTonalButton(
-                        onClick = { if (!busy) actions.refreshAggregateListen() },
-                        modifier = Modifier.heightIn(min = 48.dp).tvFocusRing(RoundedCornerShape(24.dp)).semantics {
-                            if (busy) disabled()
-                        },
-                    ) {
-                        Icon(Icons.Filled.Refresh, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("换一批")
-                    }
                 }
             }
             if (listen.message.isNotBlank()) {
