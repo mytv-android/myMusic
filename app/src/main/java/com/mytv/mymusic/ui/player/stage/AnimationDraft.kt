@@ -35,6 +35,7 @@ internal fun LyricStagePrefs.withDraft(draft: LyricStagePrefs): LyricStagePrefs 
         auto = draft.auto,
         tempoRules = draft.tempoRules,
         spectrum = draft.spectrum,
+        backdrop = draft.backdrop,
         pluginSettings = draft.pluginSettings,
         randomPool = pool,
         presets = presets.map { preset -> draft.presets.firstOrNull { it.id == preset.id }?.let { preset.copy(settings = it.settings) } ?: preset },
@@ -89,6 +90,7 @@ internal fun animationDiff(saved: LyricStagePrefs, draft: LyricStagePrefs): List
         }
     }
     if (saved.spectrum != draft.spectrum) out += "频谱：${onOff(saved.spectrum)} → ${onOff(draft.spectrum)}"
+    if (saved.backdrop != draft.backdrop) out += "背景：${saved.backdrop.backdropLabel} → ${draft.backdrop.backdropLabel}"
     // 预设只比已经存下来的（刚新建、还没写回来的那一下不算改动）
     val ids = (saved.pluginSettings.keys + draft.pluginSettings.keys) + saved.presets.map { it.id }
     val ordered = draft.cards().map { it.id }.filter { it in ids } + ids.filter { id -> draft.cards().none { it.id == id } }

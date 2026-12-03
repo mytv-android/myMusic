@@ -129,6 +129,7 @@ import androidx.compose.ui.unit.sp
 import com.mytv.mymusic.data.LyricAutoSwitch
 import com.mytv.mymusic.data.LyricStagePrefs
 import com.mytv.mymusic.data.Song
+import com.mytv.mymusic.data.StageBackdropStyle
 import com.mytv.mymusic.data.StagePreset
 import com.mytv.mymusic.data.TEMPO_RULE_OPEN_END
 import com.mytv.mymusic.data.TempoRule
@@ -371,6 +372,15 @@ internal fun AnimationSheet(
                     index = 0,
                     count = 1,
                     summary = "全屏歌词页左下角显示 48 段频谱、响度和峰值频率；经典模式不显示",
+                )
+
+                SectionLabel("背景")
+                ConnectedToggleGroup(
+                    options = StageBackdropStyle.entries,
+                    selected = d.backdrop,
+                    onSelect = { style -> draft.update { p -> p.copy(backdrop = style) } },
+                    label = { it.backdropLabel },
+                    modifier = Modifier.fillMaxWidth(),
                 )
 
                 ModeSettings(

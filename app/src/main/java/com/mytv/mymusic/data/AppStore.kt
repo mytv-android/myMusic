@@ -107,6 +107,14 @@ enum class LyricSubline { Translation, Romanization, Both }
 /** 全屏歌词每首歌换不换动画：固定、随机、按速度。 */
 enum class LyricAutoSwitch { Fixed, Random, Tempo }
 
+/**
+ * Folia 歌词模组铺在歌词下面的背景。上游的内置背景里挑了不晃的几样：
+ * [Latent] 隐现（MeshGradient 加抖动点阵，动态）；[LatentStill] 同一个隐现的第 0 帧，不动；
+ * [Cover] 通用背景的封面雾化层（模糊封面加对角渐变，静止）；[Geometric] 通用背景的几何图形（缓慢漂移的图形和粒子）；
+ * [Solid] 纯色底。经典、AMLL、Rush、动感波光这些自己画背景的动画不受影响。
+ */
+enum class StageBackdropStyle { Latent, LatentStill, Cover, Geometric, Solid }
+
 /** 按速度换动画的一档：每分钟拍数低于 [maxBpm]（左闭右开，上一档的上限是这一档的下限）时用 [mode]。 */
 @Serializable
 data class TempoRule(val maxBpm: Int, val mode: String)
@@ -162,6 +170,8 @@ data class LyricStagePrefs(
     val auto: LyricAutoSwitch = LyricAutoSwitch.Fixed,
     val tempoRules: List<TempoRule> = DefaultTempoRules,
     val spectrum: Boolean = false,
+    /** Folia 歌词模组的宿主背景，见 [StageBackdropStyle]。 */
+    val backdrop: StageBackdropStyle = StageBackdropStyle.Latent,
     val subline: LyricSubline = LyricSubline.Translation,
     val pluginSettings: Map<String, Map<String, String>> = emptyMap(),
     val pins: Map<String, String> = emptyMap(),
@@ -449,6 +459,7 @@ class SettingsStore(private val context: Context) {
     private val lyricVisualizerMemoryKey = stringPreferencesKey("lyric_visualizer_memory")
     private val lyricPluginSettingsKey = stringPreferencesKey("lyric_plugin_settings")
     private val lyricSpectrumKey = booleanPreferencesKey("lyric_spectrum")
+    private val lyricStageBackdropKey = stringPreferencesKey("lyric_stage_backdrop")
     private val lyricSublineKey = stringPreferencesKey("lyric_subline")
     private val lyricHintSeenKey = booleanPreferencesKey("lyric_visualizer_hint_seen")
     private val lyricRandomPoolKey = stringPreferencesKey("lyric_random_pool")
@@ -935,6 +946,7 @@ class SettingsStore(private val context: Context) {
         tempoRules = runCatching { json.decodeFromString<List<TempoRule>>(values[lyricTempoRulesKey] ?: "") }
             .getOrNull()?.takeIf { it.size == DefaultTempoRules.size } ?: DefaultTempoRules,
         spectrum = values[lyricSpectrumKey] ?: false,
+        backdrop = StageBackdropStyle.entries.firstOrNull { it.name == values[lyricStageBackdropKey] } ?: StageBackdropStyle.Latent,
         subline = LyricSubline.entries.firstOrNull { it.name == values[lyricSublineKey] } ?: LyricSubline.Translation,
         pluginSettings = runCatching {
             json.decodeFromString<Map<String, Map<String, String>>>(values[lyricPluginSettingsKey] ?: "{}")
@@ -954,6 +966,7 @@ class SettingsStore(private val context: Context) {
         it[lyricVisualizerAutoKey] = value.auto.name
         it[lyricTempoRulesKey] = json.encodeToString(value.tempoRules)
         it[lyricSpectrumKey] = value.spectrum
+        it[lyricStageBackdropKey] = value.backdrop.name
         it[lyricSublineKey] = value.subline.name
         it[lyricPluginSettingsKey] = json.encodeToString(value.pluginSettings)
         it[lyricVisualizerPinsKey] = json.encodeToString(value.pins)

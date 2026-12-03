@@ -4,6 +4,7 @@ import com.mytv.mymusic.data.DefaultTempoRules
 import com.mytv.mymusic.data.LyricAutoSwitch
 import com.mytv.mymusic.data.LyricStagePrefs
 import com.mytv.mymusic.data.LyricSubline
+import com.mytv.mymusic.data.StageBackdropStyle
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -157,6 +158,15 @@ class AnimationDraftTest {
         assertEquals("aurora", previewId(draft, saved, null, null, "rush", null, null))
         // 池空了：正在显示的
         assertEquals("rush", previewId(draft.copy(randomPool = emptySet()), saved, null, null, "rush", null, null))
+    }
+
+    @Test
+    fun backdropIsADraftField() {
+        val draft = draftOf(saved).copy(backdrop = StageBackdropStyle.Solid)
+        assertTrue(draft != saved)
+        assertTrue(isDirty(saved, draft))
+        assertEquals(StageBackdropStyle.Solid, saved.withDraft(draft).backdrop)
+        assertTrue(animationDiff(saved, draft).any { it.startsWith("背景：") })
     }
 
     @Test

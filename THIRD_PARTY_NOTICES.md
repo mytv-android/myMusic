@@ -267,6 +267,13 @@ These features were written from the mods' public descriptions only; none of the
 - Location: `app/src/main/java/com/mytv/mymusic/ui/player/stage/LatentBackground.kt`
 - Usage: under the seven Folia-derived lyric animations above, the player paints Folia's default host background "Latent" instead of myMusic's own flow backdrop, ported from `src/components/visualizer/backgrounds/latent/` (`LatentBackground.tsx`, `tuning.ts`, `entry.tsx`), `backgrounds/useBlendedColors.ts`, `src/utils/colorPalette.ts` (`extractRepresentativeColorsFromPixels`), `src/utils/colorExtractor.ts`, `src/utils/colorMix.ts`, the Midnight theme in `src/services/baseThemes.ts`, the defaults in `src/types.ts` and the colour blend timing in `styleTransition/softFocus.ts`. Both shader layers are evaluated on the CPU (the mesh on a coarse grid, the dither pattern per cell); the audio response maps myMusic's three bands onto Folia's five. This file is a derivative work distributed under AGPL-3.0; modifications must retain this notice and the AGPL-3.0 terms.
 
+### Folia "Common" host background (AGPL-3.0)
+
+- Upstream: https://github.com/chthollyphile/folia-major, revision a82d000d077e4731427bff895db5dc6b3c3c8c7b (2026-11-28)
+- License: GNU Affero General Public License v3.0
+- Location: `app/src/main/java/com/mytv/mymusic/ui/player/stage/StageBackdrops.kt`
+- Usage: the Folia lyric animations' host background option "封面渐变" and "几何" are ported from `src/components/visualizer/backgrounds/common/` (`entry.tsx`, `FluidBackground.tsx`, `GeometricBackground.tsx`, `GeometricBackground.css`): the cover-colour layer (blurred cover, diagonal primary/secondary gradient at 40% overlay, theme colour at 0.75) and the geometric layer (15 drifting/rotating shapes, 20 rising particles, vignette, per-band scale from myMusic's three bands). The blurred cover reuses myMusic's cached software-blurred cover sheet. This file is a derivative work distributed under AGPL-3.0; modifications must retain this notice and the AGPL-3.0 terms.
+
 ### Paper Shaders (Apache-2.0)
 
 - Upstream: https://github.com/paper-design/shaders (`@paper-design/shaders` 0.0.80, with the `@paper-design/shaders-react` 0.0.80 defaults Folia relies on)

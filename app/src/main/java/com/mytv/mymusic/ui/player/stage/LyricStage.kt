@@ -65,6 +65,7 @@ import androidx.compose.ui.unit.sp
 import com.mytv.mymusic.MyMusicApp
 import com.mytv.mymusic.data.LyricStagePrefs
 import com.mytv.mymusic.data.Song
+import com.mytv.mymusic.data.StageBackdropStyle
 import com.mytv.mymusic.playback.PlaybackClock
 import com.mytv.mymusic.playback.RhythmAnalyzer
 import com.mytv.mymusic.playback.RhythmTimeline
@@ -149,7 +150,7 @@ internal fun LyricStage(
         // 画 Latent 的模式等歌词时也留在模式里：不然每次换歌都要在 Latent 和经典流光之间闪一下
         val holdInMode = waiting && (!mode.hostBackground || mode.paintsLatent)
         val usesClassic = stageUsesClassic(mode, textHeight, noLyrics, lyrics.synced, holdInMode)
-        StageLatent(!usesClassic && mode.paintsLatent, song.cover, playing, edgeFade, fade)
+        StageLatent(!usesClassic && mode.paintsLatent, prefs.backdrop, song.cover, song.key, playing, edgeFade, fade)
         if (usesClassic) {
             classic(Modifier.fillMaxSize().stageSafePadding(adjusted))
         } else {
@@ -190,12 +191,20 @@ internal class StageLatentReport {
 internal val LocalStageLatent = compositionLocalOf<StageLatentReport?> { null }
 
 /**
- * Folia 七个模组的宿主背景 Latent。画在换模式的 Crossfade 外面：换成同样画 Latent 的模式时背景不重来（上游也是背景留着、
- * 只换样式）；和经典、自己画背景的模式之间按换模式的 [spec] 淡入淡出。不叠播放页遮罩（Latent 自己的 35% 底色就是遮罩），
- * 和自己画背景的模式一样往外铺到窗口边缘、在桌面姿态上下边渐隐。
+ * Folia 七个模组的宿主背景（[style] 选隐现、隐现静止、封面渐变、几何或纯色）。画在换模式的 Crossfade 外面：
+ * 换成同样用宿主背景的模式时背景不重来（上游也是背景留着、只换样式）；和经典、自己画背景的模式之间按换模式的 [spec]
+ * 淡入淡出。不叠播放页遮罩（背景自己带底色），和自己画背景的模式一样往外铺到窗口边缘、在桌面姿态上下边渐隐。
  */
 @Composable
-private fun StageLatent(show: Boolean, cover: String, playing: Boolean, edgeFade: Dp, spec: FiniteAnimationSpec<Float>) {
+private fun StageLatent(
+    show: Boolean,
+    style: StageBackdropStyle,
+    cover: String,
+    seed: String,
+    playing: Boolean,
+    edgeFade: Dp,
+    spec: FiniteAnimationSpec<Float>,
+) {
     val report = LocalStageLatent.current
     val owner = remember { Any() }
     SideEffect { report?.set(owner, show) }
@@ -203,10 +212,12 @@ private fun StageLatent(show: Boolean, cover: String, playing: Boolean, edgeFade
     val alpha = animateFloatAsState(if (show) 1f else 0f, spec, label = "stageLatent")
     val visible by remember { derivedStateOf { alpha.value > 0f } }
     if (!show && !visible) return
-    LatentBackground(
-        cover,
-        playing,
-        Modifier
+    FoliaBackdrop(
+        style = style,
+        cover = cover,
+        seed = seed,
+        playing = playing,
+        modifier = Modifier
             .fillMaxSize()
             // 只画一张图，逐次乘透明度就够，不用离屏（离屏会把铺到系统栏下面的那一截裁掉）
             .graphicsLayer {

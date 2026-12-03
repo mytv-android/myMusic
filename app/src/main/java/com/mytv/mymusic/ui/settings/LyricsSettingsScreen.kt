@@ -69,6 +69,7 @@ import com.mytv.mymusic.data.MiniPlayerTarget
 import com.mytv.mymusic.data.NotificationLyricsMode
 import com.mytv.mymusic.data.RHYTHM_OFFSET_MAX_MS
 import com.mytv.mymusic.data.RhythmIntensity
+import com.mytv.mymusic.data.StageBackdropStyle
 import com.mytv.mymusic.data.TabletopTop
 import com.mytv.mymusic.data.TvNowPlaying
 import com.mytv.mymusic.data.TvProgressStyle
@@ -93,6 +94,7 @@ import com.mytv.mymusic.ui.player.polygon
 import com.mytv.mymusic.ui.player.rhythmDebugAvailable
 import com.mytv.mymusic.ui.player.stage.AnimationSheet
 import com.mytv.mymusic.ui.player.stage.ColorPickerSheet
+import com.mytv.mymusic.ui.player.stage.backdropLabel
 import com.mytv.mymusic.ui.player.stage.label
 import com.mytv.mymusic.ui.player.stage.modeOf
 import com.mytv.mymusic.ui.player.stage.rememberAnimationDraft
@@ -294,6 +296,16 @@ internal fun LyricsSettingsScreen(
         }
         item(key = "stageNote", contentType = "note") {
             SettingsNote("全屏歌词页右上角的 ✦ 打开的是同一个面板。")
+        }
+        item(key = "stageBackdropHead", contentType = "sectionHeader") { SectionLabel("动画背景") }
+        item(key = "stageBackdrop", contentType = "toggleGroup") {
+            ConnectedToggleGroup(
+                options = StageBackdropStyle.entries,
+                selected = stage.backdrop,
+                onSelect = { style -> actions.setLyricStage { p -> p.copy(backdrop = style) } },
+                label = { it.backdropLabel },
+                modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth(),
+            )
         }
         item(key = "textHead", contentType = "sectionHeader") { SectionLabel("歌词文字") }
         item(key = "text", contentType = "lyricText") {

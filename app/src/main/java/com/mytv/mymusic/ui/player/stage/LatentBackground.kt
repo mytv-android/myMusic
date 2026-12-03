@@ -1125,23 +1125,24 @@ internal class LatentRenderer {
  * 电视限 30 帧（[TvFrameGate]）；减少动画时画第 0 帧、不跑循环、不开律动。每帧在后台线程算格子图，三张位图轮流写。
  */
 @Composable
-internal fun LatentBackground(cover: String, playing: Boolean, modifier: Modifier = Modifier) {
+internal fun LatentBackground(cover: String, playing: Boolean, modifier: Modifier = Modifier, animate: Boolean = true) {
     val context = LocalContext.current
     val density = LocalDensity.current.density
     val tv = LocalAppWindow.current.isTv
-    val reduceMotion = LocalAppearance.current.reduceMotion || rememberSystemAnimationsOff()
+    // [animate] 为 false 时画第 0 帧（“隐现·静止”背景和缩略图），和减少动画一样不跑循环
+    val still = !animate || LocalAppearance.current.reduceMotion || rememberSystemAnimationsOff()
     val analyzer = remember(context) { (context.applicationContext as? MyMusicApp)?.rhythmAnalyzer }
     val coverColors by produceState(cachedLatentColors(cover), cover) { value = latentCoverColors(context, cover) }
     val palette = remember(coverColors) { latentPalette(coverColors ?: IntArray(0)) }
     val host = remember { LatentHost(tv, palette) }
     val scope = rememberCoroutineScope()
-    val wantsAudio = analyzer != null && !reduceMotion
+    val wantsAudio = analyzer != null && !still
     val audio = remember(wantsAudio) { if (wantsAudio) StageAudio() else null }
     val feed = remember(analyzer, audio) { if (analyzer != null && audio != null) StageAudioFeed(analyzer, audio) else null }
     if (wantsAudio && analyzer != null) RhythmFeed(analyzer, playing)
     val paused by rememberUpdatedState(!playing)
 
-    if (reduceMotion) {
+    if (still) {
         LaunchedEffect(host, palette, host.size, density) { host.renderStill(palette, density) }
     } else {
         LaunchedEffect(host, palette) { host.retarget(palette, immediate = false) }

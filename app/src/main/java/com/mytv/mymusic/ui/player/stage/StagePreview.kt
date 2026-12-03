@@ -92,8 +92,13 @@ internal fun StagePreview(mode: LyricVisualizer, song: Song?, prefs: LyricStageP
                 },
         ) {
             when {
-                // Folia 的七个模组：宿主背景是 Latent，缩略图画它的第 0 帧
-                mode.paintsLatent -> LatentStill(song?.cover.orEmpty(), Modifier.fillMaxSize())
+                // Folia 的七个模组：宿主背景按设置选，缩略图画它的静帧
+                mode.paintsLatent -> FoliaBackdropStill(
+                    prefs.backdrop,
+                    song?.cover.orEmpty(),
+                    song?.key.orEmpty(),
+                    Modifier.fillMaxSize(),
+                )
                 mode.hostBackground -> PreviewBackdrop(colors)
                 else -> mode.Background(ctx, Modifier.fillMaxSize())
             }
