@@ -197,6 +197,32 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
         )
     }
 
+    /** 面板探测只取这一档的地址和元数据，不下载、不解密；用户点中后 playableStream 才准备明文。 */
+    override suspend fun probeStream(
+        cookie: String,
+        song: Song,
+        workDir: File,
+        quality: AudioQuality,
+    ): PlayableStream {
+        if (song.source.isNotEmpty() && song.source != SODA_SOURCE) throw IllegalArgumentException("source mismatch")
+        val trackId = songTrackId(song)
+        if (trackId.isEmpty()) throw IllegalStateException("track id is empty")
+        val info = if (quality == AudioQuality.Auto) {
+            resolveDownloadInfo(cookie, trackId, null)
+        } else {
+            resolveDownloadInfoWithQuality(cookie, trackId, song, quality)
+        }
+        val url = downloadInfoUrl(info)
+        if (url.isBlank()) throw IllegalStateException("player info url not found")
+        return PlayableStream(
+            url = url,
+            ext = info.format.ifBlank { extensionFromUrl(url) }.ifBlank { song.ext },
+            bitrate = info.bitrate.takeIf { it > 0 }?.let(::normalizeSodaBitrate) ?: song.bitrate,
+            level = sodaDownloadInfoQuality(info).id,
+            preview = info.preview,
+        )
+    }
+
     override suspend fun accountInfo(cookie: String): AccountInfo? {
         if (cookie.isBlank()) {
             AppLog.d(TAG, "账号资料：没有汽水 Cookie")

@@ -38,6 +38,25 @@ enum class AudioQuality(val id: String) {
             else -> id
         }
 
+    /** 当前曲面板拿不到平台私有档名时使用的完整标签。 */
+    val displayLabel: String
+        get() = when (this) {
+            Auto -> "当前音质"
+            Preview -> "试听片段"
+            Low -> "流畅音质"
+            Standard -> "标准音质"
+            Higher -> "较高品质"
+            High -> "高品质"
+            Lossless -> "无损音质"
+            HiRes -> "Hi-Res 无损"
+            Ultra -> "超高品质"
+            Spatial -> "沉浸环绕声"
+            Vivid -> "臻音全景声"
+            Atmos -> "杜比全景声"
+            Atmos51 -> "全景声 5.1"
+            Master -> "母带音质"
+        }
+
     companion object {
         /** 接受规范值与常见的码率别名；认不出来返回 null，由调用方按“不支持这个档”处理。 */
         fun normalize(value: String?): AudioQuality? = when (value?.trim()?.lowercase()) {

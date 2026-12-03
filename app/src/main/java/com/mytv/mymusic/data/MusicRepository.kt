@@ -41,6 +41,14 @@ open class MusicRepository(
         quality: AudioQuality = AudioQuality.Auto,
     ): PlayableStream = requireProvider(song.source).playableStream(cookie, song, workDir, quality)
 
+    /** 只确认当前曲这一档能取到；默认没有额外副作用，需要避免整曲准备的平台会覆盖。 */
+    open suspend fun probeStream(
+        song: Song,
+        cookie: String,
+        workDir: File,
+        quality: AudioQuality,
+    ): PlayableStream = requireProvider(song.source).probeStream(cookie, song, workDir, quality)
+
     suspend fun downloadUrl(song: Song, cookie: String, quality: AudioQuality = AudioQuality.Auto): String =
         requireProvider(song.source).downloadUrl(cookie, song, quality)
 
@@ -55,7 +63,7 @@ open class MusicRepository(
         lxPlayback.resolve(songs, quality.id)
 
     /** 当前账号在这个平台上实际能选的音质档，从高到低；空表表示只有“自动”。 */
-    suspend fun availableQualityOptions(provider: String, cookie: String) =
+    open suspend fun availableQualityOptions(provider: String, cookie: String) =
         requireProvider(provider).availableQualityOptions(cookie)
 
     open fun supportsCustomSource(provider: String): Boolean = lxPlayback.supports(provider)

@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Person
 import com.mytv.mymusic.ui.artist.splitArtistNames
@@ -503,6 +504,7 @@ private fun TvDock(
     onOpenSource: () -> Unit,
     onOpenSheet: () -> Unit,
 ) {
+    val quality = LocalPlayerQuality.current
     Column(
         Modifier
             .fillMaxWidth()
@@ -555,6 +557,7 @@ private fun TvDock(
                 DockAction(Icons.AutoMirrored.Filled.QueueMusic, "播放队列", onOpenQueue)
                 DockAction(Icons.Filled.GridView, "海报墙", actions::openPosterWall)
                 DockAction(Icons.Filled.SwapHoriz, "换音源", onOpenSource)
+                if (quality != null) DockAction(Icons.Filled.HighQuality, "当前歌曲音质", quality.open)
                 // 收起播放页，打开第一位歌手的歌手页（专辑在歌手页里点得到）
                 val artist = if (song.isLive) "" else splitArtistNames(song.artist).firstOrNull().orEmpty()
                 if (artist.isNotBlank()) {

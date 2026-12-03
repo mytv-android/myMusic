@@ -334,8 +334,9 @@ class PlaybackService : MediaSessionService() {
 
     private fun publishActualAudio(exo: ExoPlayer, format: Format?) {
         val mediaId = exo.currentMediaItem?.mediaId?.takeIf { it.isNotBlank() }
+        val streamUrl = exo.currentMediaItem?.localConfiguration?.uri?.toString().orEmpty()
         AudioFormatStatus.publish(
-            if (mediaId == null || format == null) null else actualAudioFormat(mediaId, format),
+            if (mediaId == null || format == null) null else actualAudioFormat(mediaId, format, streamUrl),
         )
     }
 

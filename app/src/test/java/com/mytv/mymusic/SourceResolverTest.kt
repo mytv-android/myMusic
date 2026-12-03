@@ -486,6 +486,7 @@ class SourceResolverTest {
         val ready = resolution as Resolution.Ready
         assertEquals("soda", ready.source.providerId)
         assertTrue(ready.isPreview)
+        assertTrue(ready.source.isPreview)
     }
 
     @Test
@@ -520,6 +521,25 @@ class SourceResolverTest {
         val ready = second as Resolution.Ready
         assertEquals("netease", ready.source.providerId)
         assertFalse(ready.isPreview)
+    }
+
+    @Test
+    fun actualQualitySurvivesUrlCache() = runBlocking {
+        var calls = 0
+        val repository = object : MusicRepository() {
+            override suspend fun playableStream(song: Song, cookie: String, workDir: File, quality: AudioQuality): PlayableStream {
+                calls++
+                return PlayableStream("https://example.com/cached.flac", ext = "flac", bitrate = 1411, level = "lossless")
+            }
+        }
+        val resolver = SourceResolver(repository, { emptyMap() }, { AggregationSettings() }, { File(".") })
+        val target = track(listOf(neteaseSource()))
+        val first = resolver.resolve(target) as Resolution.Ready
+        val second = resolver.resolve(target) as Resolution.Ready
+
+        assertEquals("lossless", first.source.actualQuality)
+        assertEquals("lossless", second.source.actualQuality)
+        assertEquals(1, calls)
     }
 
     // ---------- buildPolicy：自动播放只走已启用的音乐源 ----------

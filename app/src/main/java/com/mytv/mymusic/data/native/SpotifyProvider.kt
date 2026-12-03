@@ -865,7 +865,24 @@ class SpotifyProvider : BaseNativeProvider(SPOTIFY_INFO) {
      * 锁了档位而 Spotify 给不了（比如无损）就报错，让换源层按规则退回自动档；
      * 自动档整曲失败时退回 30 秒试听，并标 `preview = true`，聚合层会按试听规则处理。
      */
-    override suspend fun playableStream(cookie: String, song: Song, workDir: File, quality: AudioQuality): PlayableStream {
+    override suspend fun playableStream(cookie: String, song: Song, workDir: File, quality: AudioQuality): PlayableStream =
+        resolvePlayableStream(cookie, song, workDir, quality, probe = false)
+
+    /** 探测清单用独立文件，不能覆盖正在播放的 Standard / High 清单。 */
+    override suspend fun probeStream(
+        cookie: String,
+        song: Song,
+        workDir: File,
+        quality: AudioQuality,
+    ): PlayableStream = resolvePlayableStream(cookie, song, workDir, quality, probe = true)
+
+    private suspend fun resolvePlayableStream(
+        cookie: String,
+        song: Song,
+        workDir: File,
+        quality: AudioQuality,
+        probe: Boolean,
+    ): PlayableStream {
         if (song.source.isNotBlank() && !song.source.equals("spotify", ignoreCase = true)) {
             throw IllegalArgumentException("source mismatch")
         }
@@ -901,9 +918,10 @@ class SpotifyProvider : BaseNativeProvider(SPOTIFY_INFO) {
             AppLog.w(TAG, "spotify 整曲取流失败，退回试听: ${error.message}")
             return spotifyPreviewStream(downloadUrl(cookie, song, AudioQuality.Preview))
         }
-        val manifestFile = File(workDir, "spotify-${id}.m3u8")
-        manifestFile.writeText(media.manifest)
         val level = if (high) AudioQuality.High else AudioQuality.Standard
+        val prefix = if (probe) "spotify-probe" else "spotify"
+        val manifestFile = File(workDir, "$prefix-${id}-${level.id}.m3u8")
+        manifestFile.writeText(media.manifest)
         return PlayableStream(
             url = android.net.Uri.fromFile(manifestFile).toString(),
             ext = "m4a",

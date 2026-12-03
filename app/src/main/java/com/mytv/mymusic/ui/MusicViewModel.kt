@@ -48,6 +48,9 @@ import com.mytv.mymusic.aggregate.SearchUpdate
 import com.mytv.mymusic.aggregate.SourcePolicy
 import com.mytv.mymusic.aggregate.SourceResolver
 import com.mytv.mymusic.aggregate.TrackMatcher
+import com.mytv.mymusic.aggregate.CurrentQualityResolver
+import com.mytv.mymusic.aggregate.QualityPickerState
+import com.mytv.mymusic.aggregate.ResolvedStreamOption
 import com.mytv.mymusic.aggregate.TrackSource
 import com.mytv.mymusic.aggregate.availabilityOf
 import com.mytv.mymusic.data.AppSettings
@@ -165,6 +168,7 @@ import com.mytv.mymusic.playback.AppleWidevineDrmCallback
 import com.mytv.mymusic.playback.SpotifyWidevineDrmCallback
 import com.mytv.mymusic.playback.AudioFormatStatus
 import com.mytv.mymusic.playback.CrossfadeHandoff
+import com.mytv.mymusic.playback.CrossfadeStatus
 import com.mytv.mymusic.playback.CrossfadeLyrics
 import com.mytv.mymusic.playback.MEDIA_EXTRA_ALBUM_KEY
 import com.mytv.mymusic.playback.MEDIA_EXTRA_DISC
@@ -412,6 +416,8 @@ data class MusicUiState(
     val sourcePickerBusy: String = "",
     val sourcePickerError: String = "",
     val sourcePickerInfo: String = "",
+    /** 当前歌曲的临时音质；不进入设置、数据库或同步。 */
+    val qualityPicker: QualityPickerState = QualityPickerState(),
     val mergeTrack: CanonicalTrack? = null,
     val playbackNotice: String = "",
     val deepLink: String = "",
@@ -421,8 +427,31 @@ data class MusicUiState(
      * 还没开始（或刚换歌、格式没到时）先用来源元数据里的标称值。
      */
     val playbackQualityLabel: String
-        get() = actualAudio?.takeIf { it.mediaId == current?.key }?.label
-            ?: currentSource?.qualityLabel?.takeUnless { it == "音质未知" }.orEmpty()
+        get() {
+            val song = current
+            val actual = actualAudio?.takeIf {
+                qualityPicker.switchingId.isBlank() && it.mediaId == song?.key &&
+                    (it.streamUrl.isBlank() || song?.url?.isBlank() == true || it.streamUrl == song?.url)
+            }
+            return actual?.label ?: currentSource?.qualityLabel?.takeUnless { it == "音质未知" }.orEmpty()
+        }
+
+    /** 在线、已起播且不是直播时，才能在当前来源里临时切档。 */
+    val canSwitchQuality: Boolean
+        get() {
+            val song = current ?: return false
+            val source = currentSource ?: return false
+            return song.url.isNotBlank() && currentTrack != null && source.providerId != LOCAL_SOURCE && !song.isLive
+        }
+
+    /** 胶囊右侧用短档名；还没打开过面板时沿用真实格式摘要。 */
+    val currentQualityTierLabel: String
+        get() {
+            val source = currentSource ?: return ""
+            val key = CurrentQualityResolver.qualitySourceKey(source)
+            return qualityPicker.takeIf { it.matches(queueId, current?.key.orEmpty(), key) }
+                ?.currentOption?.label.orEmpty()
+        }
 
     /**
      * 来源胶囊用的平台：先按 [filter] 筛能力，再按设置里的音乐源顺序排（见 [AggregationSettings.priorityFor]）。
@@ -555,6 +584,33 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         val cookie: String,
         var appending: Boolean = false,
     )
+    private data class QualitySwitch(
+        val player: MediaController,
+        val queueId: Int,
+        val index: Int,
+        val mediaId: String,
+        val sourceKey: String,
+        val previous: ResolvedStreamOption,
+        val target: ResolvedStreamOption,
+        val previousSource: TrackSource,
+        val targetSource: TrackSource,
+        val previousSong: Song,
+        val targetSong: Song,
+        val positionMs: Long,
+        var rollingBack: Boolean = false,
+    )
+
+    private data class QualityReplacement(
+        val queueId: Int,
+        val index: Int,
+        val mediaId: String,
+        val expiresAt: Long,
+    )
+
+    private var qualityReplacement: QualityReplacement? = null
+    private var qualityResolveJob: Job? = null
+    private var qualitySwitchJob: Job? = null
+    private var qualitySwitchInFlight: QualitySwitch? = null
     private var failoverInProgress = false
 
     /** 本轮播放里已经试过并失败的平台（按曲目）：换源重试要累积排除，不然会在两个源之间来回切。 */
@@ -789,6 +845,11 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         settings = { settingsState.value.aggregation },
         workDir = { app.cacheDir },
         quality = { AudioQuality.normalize(settingsState.value.audioQuality) ?: AudioQuality.Auto },
+    )
+    private val qualityResolver = CurrentQualityResolver(
+        repository = app.repository,
+        cookies = { settingsState.value.cookies },
+        workDir = { app.cacheDir },
     )
     private val matchJob = MatchJob(
         repository = app.repository,
@@ -4210,6 +4271,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 base.value.queue.isEmpty() && player.mediaItemCount == 0
             )
         if (!canStart()) return false
+        resetQualitySession()
         // 队列里已经有这首就照队列给的顺序放（newQueue 已把起点轮转过），从它的位置起播；不在就排到最前面
         val startIndex = queue.indexOfFirst { it.id == track.id }
         val ordered = if (startIndex < 0) (listOf(track) + queue).distinctBy { it.id } else queue.distinctBy { it.id }
@@ -4322,7 +4384,356 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun openQuality() {
+        val state = base.value
+        if (!state.canSwitchQuality) return
+        val track = state.currentTrack ?: return
+        val source = state.currentSource ?: return
+        val song = state.current ?: return
+        val player = controller ?: return
+        val index = player.currentMediaItemIndex
+        if (index !in state.queue.indices || player.currentMediaItem?.mediaId != song.key) return
+        val sourceKey = CurrentQualityResolver.qualitySourceKey(source)
+        val existing = state.qualityPicker
+        if (existing.matches(state.queueId, song.key, sourceKey) && existing.defaultOption != null) {
+            base.value = base.value.copy(
+                sourcePickerTrack = null,
+                sourcePickerQueue = emptyList(),
+                qualityPicker = existing.copy(open = true, index = index, error = ""),
+            )
+            if (!existing.resolved && !existing.loading) refreshQuality()
+            return
+        }
+        resetQualitySession()
+        val requested = AudioQuality.normalize(settingsState.value.audioQuality) ?: AudioQuality.Auto
+        val default = qualityResolver.defaultOption(source, song, requested, source.isPreview)
+        base.value = base.value.copy(
+            sourcePickerTrack = null,
+            sourcePickerQueue = emptyList(),
+            qualityPicker = QualityPickerState(
+                open = true,
+                queueId = state.queueId,
+                index = index,
+                mediaId = song.key,
+                sourceKey = sourceKey,
+                track = track,
+                source = source,
+                defaultOption = default,
+                options = listOf(default),
+                currentId = default.id,
+            ),
+        )
+        refreshQuality()
+    }
+
+    fun closeQuality() {
+        qualityResolveJob?.cancel()
+        base.update {
+            it.copy(qualityPicker = it.qualityPicker.copy(open = false, loading = false, error = ""))
+        }
+    }
+
+    fun refreshQuality() {
+        val picker = base.value.qualityPicker
+        val track = picker.track ?: return
+        val source = picker.source ?: return
+        val default = picker.defaultOption ?: return
+        if (picker.switchingId.isNotBlank()) return
+        qualityResolveJob?.cancel()
+        val generation = picker.generation + 1
+        base.update {
+            it.copy(qualityPicker = it.qualityPicker.copy(open = true, loading = true, error = "", generation = generation))
+        }
+        qualityResolveJob = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val options = qualityResolver.resolve(
+                    track,
+                    source,
+                    default,
+                    settingsState.value.aggregation.allowPreview,
+                )
+                if (!qualitySnapshotValid(picker) || base.value.qualityPicker.generation != generation) return@launch
+                base.update {
+                    it.copy(qualityPicker = it.qualityPicker.copy(options = options, loading = false, resolved = true))
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                if (!qualitySnapshotValid(picker) || base.value.qualityPicker.generation != generation) return@launch
+                base.update {
+                    it.copy(qualityPicker = it.qualityPicker.copy(loading = false, resolved = true, error = "可用音质解析失败，请重试"))
+                }
+                AppLog.w("Quality", "当前曲音质解析失败《${track.title}》：${error.message}")
+            }
+        }
+    }
+
+    fun restoreDefaultQuality() {
+        base.value.qualityPicker.defaultOption?.id?.let(::selectQuality)
+    }
+
+    fun selectQuality(optionId: String) {
+        val picker = base.value.qualityPicker
+        val track = picker.track ?: return
+        val source = picker.source ?: return
+        val target = picker.options.firstOrNull { it.id == optionId } ?: return
+        val previous = picker.currentOption ?: return
+        if (picker.switchingId.isNotBlank() || previous.id == target.id) return
+        if (CrossfadeStatus.transition.value != null) {
+            base.update { it.copy(qualityPicker = it.qualityPicker.copy(error = "切歌过渡结束后可切换音质")) }
+            return
+        }
+        if (!qualitySnapshotValid(picker)) {
+            resetQualitySession()
+            return
+        }
+        qualityResolveJob?.cancel()
+        base.update { it.copy(qualityPicker = it.qualityPicker.copy(loading = false, switchingId = target.id, error = "")) }
+        qualitySwitchJob = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val prepared = if (target.isDefault && System.currentTimeMillis() - target.resolvedAt < QUALITY_URL_TTL_MS) {
+                    target
+                } else {
+                    qualityResolver.prepare(track, source, target)
+                }
+                withContext(Dispatchers.Main) {
+                    val player = controller
+                    if (CrossfadeStatus.transition.value != null) {
+                        base.update { it.copy(qualityPicker = it.qualityPicker.copy(switchingId = "", error = "切歌过渡结束后可切换音质")) }
+                        return@withContext
+                    }
+                    if (player == null || !qualitySnapshotValid(picker) || base.value.qualityPicker.switchingId != target.id) {
+                        if (!qualitySnapshotValid(picker)) resetQualitySession()
+                        else base.update { it.copy(qualityPicker = it.qualityPicker.copy(switchingId = "")) }
+                        return@withContext
+                    }
+                    val index = player.currentMediaItemIndex
+                    if (index != picker.index || player.currentMediaItem?.mediaId != picker.mediaId) {
+                        base.update { it.copy(qualityPicker = it.qualityPicker.copy(switchingId = "", error = "播放位置已经改变，请重新打开音质面板")) }
+                        return@withContext
+                    }
+                    val position = player.currentPosition.coerceAtLeast(0L)
+                    val resume = player.playWhenReady
+                    val previousSong = base.value.queue.getOrNull(index) ?: base.value.current ?: return@withContext
+                    val previousSource = base.value.currentSource ?: source
+                    val targetSong = songForQuality(prepared)
+                    val targetSource = source.copy(song = targetSong, isPreview = prepared.stream.preview, actualQuality = prepared.actual.id)
+                    val pending = QualitySwitch(
+                        player = player,
+                        queueId = picker.queueId,
+                        index = index,
+                        mediaId = picker.mediaId,
+                        sourceKey = picker.sourceKey,
+                        previous = previous,
+                        target = prepared.copy(song = targetSong),
+                        previousSource = previousSource,
+                        targetSource = targetSource,
+                        previousSong = previousSong,
+                        targetSong = targetSong,
+                        positionMs = position,
+                    )
+                    qualitySwitchInFlight = pending
+                    qualityReplacement = QualityReplacement(
+                        pending.queueId, pending.index, pending.mediaId,
+                        SystemClock.elapsedRealtime() + QUALITY_READY_TIMEOUT_MS,
+                    )
+                    AudioFormatStatus.publish(null)
+                    base.update { it.copy(actualAudio = null) }
+                    player.replaceMediaItem(index, mediaItem(targetSong))
+                    player.seekTo(index, position)
+                    player.playWhenReady = resume
+                    if (player.playbackState == Player.STATE_IDLE) player.prepare()
+                    awaitQualitySwitch(pending)
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                if (!qualitySnapshotValid(picker)) return@launch
+                base.update {
+                    it.copy(qualityPicker = it.qualityPicker.copy(switchingId = "", error = "${target.label}暂时不可用，仍播放${previous.label}"))
+                }
+                AppLog.w("Quality", "准备音质失败《${track.title}》${target.requested.id}：${error.message}")
+            }
+        }
+    }
+
+    private fun songForQuality(option: ResolvedStreamOption): Song {
+        val stream = option.stream
+        return option.song.copy(
+            url = stream.url,
+            ext = stream.ext.ifBlank { option.song.ext },
+            bitrate = stream.bitrate.takeIf { it > 0 } ?: option.song.bitrate,
+            extra = option.song.extra + stream.extra,
+        )
+    }
+
+    private fun qualitySnapshotValid(picker: QualityPickerState): Boolean {
+        val state = base.value
+        val source = state.currentSource ?: return false
+        return state.queueId == picker.queueId && state.current?.key == picker.mediaId &&
+            state.queue.getOrNull(picker.index)?.key == picker.mediaId &&
+            CurrentQualityResolver.qualitySourceKey(source) == picker.sourceKey
+    }
+
+    private suspend fun awaitQualitySwitch(pending: QualitySwitch) {
+        val deadline = SystemClock.elapsedRealtime() + QUALITY_READY_TIMEOUT_MS
+        while (qualitySwitchInFlight === pending && !pending.rollingBack) {
+            currentCoroutineContext().ensureActive()
+            val player = controller
+            if (player !== pending.player || base.value.queueId != pending.queueId ||
+                player?.currentMediaItemIndex != pending.index || player.currentMediaItem?.mediaId != pending.mediaId
+            ) {
+                if (qualitySwitchInFlight === pending) resetQualitySession()
+                return
+            }
+            val actualUri = player.currentMediaItem?.localConfiguration?.uri?.toString().orEmpty()
+            if (qualityReplacement == null && player.playbackState == Player.STATE_READY &&
+                (actualUri.isBlank() || actualUri == pending.targetSong.url)
+            ) {
+                completeQualitySwitch(pending)
+                return
+            }
+            if (SystemClock.elapsedRealtime() >= deadline) {
+                requestQualityRollback(pending, "新地址加载超时")
+                return
+            }
+            delay(100)
+        }
+    }
+
+    private fun completeQualitySwitch(pending: QualitySwitch) {
+        if (qualitySwitchInFlight !== pending) return
+        qualitySwitchInFlight = null
+        base.value.currentTrack?.let { resolvedSources[it.id] = pending.targetSource }
+        val resume = pending.player.playWhenReady
+        base.update { state ->
+            if (state.queueId != pending.queueId || state.queue.getOrNull(pending.index)?.key != pending.mediaId) return@update state
+            val options = state.qualityPicker.options.map { option ->
+                if (option.id == pending.target.id) pending.target else option
+            }
+            state.copy(
+                queue = state.queue.mapIndexed { index, song -> if (index == pending.index) pending.targetSong else song },
+                current = pending.targetSong,
+                currentSource = pending.targetSource,
+                playbackNotice = if (resume) {
+                    "已切换到${pending.target.label}，从 ${formatPosition(pending.positionMs)} 继续"
+                } else {
+                    "已切换到${pending.target.label}，保持暂停"
+                },
+                qualityPicker = state.qualityPicker.copy(
+                    open = false,
+                    options = options,
+                    currentId = pending.target.id,
+                    switchingId = "",
+                    error = "",
+                ),
+            )
+        }
+    }
+
+    /** 主动切档的错误只回到旧地址，不能进入原有的跨平台 failover。 */
+    private fun handleQualityPlaybackError(): Boolean {
+        val pending = qualitySwitchInFlight ?: return false
+        if (pending.rollingBack) {
+            failQualityRollback(pending, "原地址也未能恢复")
+        } else {
+            requestQualityRollback(pending, "新地址无法播放")
+        }
+        return true
+    }
+
+    private fun requestQualityRollback(pending: QualitySwitch, reason: String) {
+        if (qualitySwitchInFlight !== pending) return
+        if (pending.rollingBack) {
+            failQualityRollback(pending, reason)
+            return
+        }
+        pending.rollingBack = true
+        qualitySwitchJob = viewModelScope.launch(Dispatchers.Main) {
+            val player = pending.player
+            if (controller !== player || base.value.queueId != pending.queueId ||
+                player.currentMediaItemIndex != pending.index || player.currentMediaItem?.mediaId != pending.mediaId
+            ) {
+                if (qualitySwitchInFlight === pending) resetQualitySession()
+                return@launch
+            }
+            val resume = player.playWhenReady
+            AudioFormatStatus.publish(null)
+            qualityReplacement = QualityReplacement(
+                pending.queueId, pending.index, pending.mediaId,
+                SystemClock.elapsedRealtime() + QUALITY_READY_TIMEOUT_MS,
+            )
+            player.replaceMediaItem(pending.index, mediaItem(pending.previousSong))
+            player.seekTo(pending.index, pending.positionMs)
+            player.playWhenReady = resume
+            if (player.playbackState == Player.STATE_IDLE) player.prepare()
+            val deadline = SystemClock.elapsedRealtime() + QUALITY_READY_TIMEOUT_MS
+            while (qualitySwitchInFlight === pending && pending.rollingBack) {
+                currentCoroutineContext().ensureActive()
+                val actualUri = player.currentMediaItem?.localConfiguration?.uri?.toString().orEmpty()
+                if (qualityReplacement == null && player.playbackState == Player.STATE_READY &&
+                    (actualUri.isBlank() || actualUri == pending.previousSong.url)
+                ) {
+                    qualitySwitchInFlight = null
+                    base.value.currentTrack?.let { resolvedSources[it.id] = pending.previousSource }
+                    base.update { state ->
+                        state.copy(
+                            queue = state.queue.mapIndexed { index, song -> if (index == pending.index) pending.previousSong else song },
+                            current = pending.previousSong,
+                            currentSource = pending.previousSource,
+                            playbackNotice = "${pending.target.label}切换失败，已恢复${pending.previous.label}",
+                            qualityPicker = state.qualityPicker.copy(
+                                currentId = pending.previous.id,
+                                switchingId = "",
+                                error = "$reason，已恢复${pending.previous.label}",
+                            ),
+                        )
+                    }
+                    return@launch
+                }
+                if (SystemClock.elapsedRealtime() >= deadline) {
+                    failQualityRollback(pending, "原地址恢复超时")
+                    return@launch
+                }
+                delay(100)
+            }
+        }
+    }
+
+    private fun failQualityRollback(pending: QualitySwitch, reason: String) {
+        if (qualitySwitchInFlight !== pending) return
+        qualitySwitchInFlight = null
+        pending.player.pause()
+        base.value.currentTrack?.let { resolvedSources[it.id] = pending.previousSource }
+        base.update { state ->
+            state.copy(
+                queue = state.queue.mapIndexed { index, song -> if (index == pending.index) pending.previousSong else song },
+                current = pending.previousSong,
+                currentSource = pending.previousSource,
+                playbackNotice = "音质切换失败，已暂停",
+                qualityPicker = state.qualityPicker.copy(
+                    currentId = pending.previous.id,
+                    switchingId = "",
+                    error = "$reason。请重新解析当前音源",
+                ),
+            )
+        }
+    }
+
+    private fun resetQualitySession() {
+        qualityResolveJob?.cancel()
+        qualitySwitchJob?.cancel()
+        qualityResolveJob = null
+        qualitySwitchJob = null
+        qualityReplacement = null
+        qualitySwitchInFlight = null
+        if (base.value.qualityPicker.mediaId.isNotBlank() || base.value.qualityPicker.open) {
+            base.update { it.copy(qualityPicker = QualityPickerState()) }
+        }
+    }
+
     fun openSource(track: CanonicalTrack, queue: List<CanonicalTrack> = _search.value.aggregateGroups) {
+        if (base.value.qualityPicker.open) closeQuality()
         val ordered = queue.ifEmpty { listOf(track) }.let { list ->
             if (list.any { it.id == track.id }) list else listOf(track) + list
         }
@@ -5026,6 +5437,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearQueue() {
+        resetQualitySession()
         dormant = null
         resolvedSources.clear()
         controller?.clearMediaItems()
@@ -5810,6 +6222,21 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
+            val transitionIndex = controller?.currentMediaItemIndex ?: -1
+            val now = SystemClock.elapsedRealtime()
+            val replacement = qualityReplacement?.takeIf { it.expiresAt >= now }
+            if (qualityReplacement != null && replacement == null) qualityReplacement = null
+            if (replacement != null && reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED &&
+                replacement.queueId == base.value.queueId && replacement.index == transitionIndex && replacement.mediaId == item?.mediaId
+            ) {
+                qualityReplacement = null
+                staleErrorRetried = -1
+                return
+            }
+            val picker = base.value.qualityPicker
+            if (picker.mediaId.isNotBlank() && (item?.mediaId != picker.mediaId || transitionIndex != picker.index)) {
+                resetQualitySession()
+            }
             // 交叉淡化换主播放器时控制器报的是 REPEAT，实际是自然播完：按换主前记下的那首认出来
             val crossfaded = CrossfadeHandoff.consume(base.value.current?.key)
             val effectiveReason =
@@ -5995,7 +6422,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 "播放错误 ${error.errorCodeName}(${error.errorCode}) 《${base.value.queue.getOrNull(errorIndex)?.name.orEmpty()}》: " +
                     "${error.message?.take(160)} ← ${error.cause?.javaClass?.simpleName}: ${error.cause?.message?.take(120)}",
             )
+            if (handleQualityPlaybackError()) return
             if (failoverInProgress) return
+            resetQualitySession()
             val index = controller?.currentMediaItemIndex ?: return
             val track = base.value.canonicalQueue.getOrNull(index) ?: return
             // 还没解析的歌在播放器里是空地址，打开 "" 只会报“文件不存在”：这不是音源坏了，不能走换源、把它的音源排除掉。
@@ -6560,6 +6989,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
      * 队列和位置留在 [dormant] 里，界面再打开、组件再按播放都从这里接上。
      */
     fun releasePlayer() {
+        resetQualitySession()
         persistCursor()
         val player = controller ?: return
         sleepQueue(player.currentMediaItemIndex, player.currentPosition)
@@ -8262,6 +8692,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private data class CachedCategory(val at: Long, val items: List<Playlist>)
 
     private companion object {
+        const val QUALITY_URL_TTL_MS = 3 * 60_000L
+        const val QUALITY_READY_TIMEOUT_MS = 8_000L
         const val BROWSE_CACHE_MS = 10L * 60 * 1000
 
         /**
