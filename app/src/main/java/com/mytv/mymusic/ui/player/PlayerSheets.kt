@@ -44,6 +44,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -55,6 +57,7 @@ import com.mytv.mymusic.playback.CrossfadeStatus
 import com.mytv.mymusic.playback.SleepTimerState
 import com.mytv.mymusic.ui.MusicActions
 import com.mytv.mymusic.ui.MusicUiState
+import com.mytv.mymusic.ui.charts.TvDefaultFocus
 import com.mytv.mymusic.ui.components.AdaptiveSheet
 import com.mytv.mymusic.ui.local.LocalSongBadge
 import com.mytv.mymusic.ui.local.LocalUnplayableSheets
@@ -117,6 +120,8 @@ fun QueueSheet(state: MusicUiState, actions: MusicActions, onDismiss: () -> Unit
     val reduceMotion = LocalAppearance.current.reduceMotion || rememberSystemAnimationsOff()
     val providerNames = remember(state.providers) { state.providers.associate { it.id to it.name } }
     val list = rememberLazyListState(initialFirstVisibleItemIndex = (currentIndex - 1).coerceAtLeast(0))
+    val currentFocus = remember { FocusRequester() }
+    if (currentIndex >= 0) TvDefaultFocus(currentFocus)
     // 本地歌标出会放哪份（本机 / 云端副本 / 平台版本）；哪里都放不了的点了打开“只在 X 上”面板
     val localCopies = rememberLocalCopies()
     val unplayable = rememberLocalUnplayableHost()
@@ -219,6 +224,7 @@ fun QueueSheet(state: MusicUiState, actions: MusicActions, onDismiss: () -> Unit
                 ).joinToString(" · "),
                 modifier = rowModifier,
                 cover = song.cover,
+                modifier = if (playing) Modifier.focusRequester(currentFocus) else Modifier,
                 index = if (showMix && index > currentIndex) index + 1 else index,
                 count = rowCount,
                 onClick = { if (!unplayable.intercept(song, local)) actions.playQueueIndex(index) },

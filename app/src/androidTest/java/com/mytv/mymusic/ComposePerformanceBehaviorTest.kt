@@ -62,6 +62,7 @@ import com.mytv.mymusic.ui.components.DeviceKind
 import com.mytv.mymusic.ui.components.LocalAppSnackbar
 import com.mytv.mymusic.ui.components.LocalAppWindow
 import com.mytv.mymusic.ui.components.SelectionBar
+import com.mytv.mymusic.ui.components.SelectionState
 import com.mytv.mymusic.ui.components.WavySeekBar
 import com.mytv.mymusic.data.CoverShapeChoice
 import com.mytv.mymusic.ui.player.CoverStage
@@ -124,28 +125,36 @@ class ComposePerformanceBehaviorTest {
     }
 
     @Test
-    fun playNextClosesSelectionAndRemainsReachableInANarrowBar() {
-        val count = mutableIntStateOf(0)
+    fun playNextClosesSelectionAndRemainsReachableInANarrowPanel() {
+        val selection = SelectionState().apply { start() }
+        val keys = listOf("song-0", "song-1")
         var scheduled = 0
-        var exited = false
         compose.setContent {
             TestTheme {
-                Box(Modifier.size(width = 290.dp, height = 240.dp)) {
+                Box(Modifier.size(width = 290.dp, height = 480.dp)) {
                     SelectionBar(
-                        count.intValue, allSelected = false, onToggleAll = {}, onPlay = {},
-                        onPlayNext = { scheduled = count.intValue }, onAddTo = {}, onExit = { exited = true },
+                        selection = selection,
+                        orderedKeys = keys,
+                        onPlay = {},
+                        onPlayNext = { scheduled = selection.selected.size },
+                        onAddTo = {},
+                        onExit = {},
                         onUpload = {},
+                        sidePanel = true,
                     )
                 }
             }
         }
-        val next = compose.onNodeWithText("下一首播放")
+        val next = compose.onNodeWithText("下一首")
         next.assertIsDisplayed().assertIsNotEnabled()
-        compose.runOnIdle { count.intValue = 2 }
+        compose.runOnIdle {
+            selection.enter(keys[0])
+            selection.toggle(keys[1])
+        }
         next.assertIsDisplayed().performClick()
         compose.runOnIdle {
             assertEquals(2, scheduled)
-            assertTrue(exited)
+            assertTrue(!selection.active)
         }
     }
 
@@ -173,30 +182,37 @@ class ComposePerformanceBehaviorTest {
     @OptIn(ExperimentalTestApi::class)
     @Test
     fun tvSelectionBarSchedulesNextWithTheConfirmKey() {
+        val selection = SelectionState().apply {
+            enter("song-0")
+            toggle("song-1")
+        }
         var scheduled = 0
-        var exited = false
         lateinit var inputMode: androidx.compose.ui.input.InputModeManager
         compose.setContent {
             TestTheme(kind = DeviceKind.Tv) {
                 inputMode = androidx.compose.ui.platform.LocalInputModeManager.current
-                Box(Modifier.size(width = 900.dp, height = 240.dp)) {
+                Box(Modifier.size(width = 900.dp, height = 480.dp)) {
                     SelectionBar(
-                        count = 2, allSelected = false, onToggleAll = {}, onPlay = {},
-                        onPlayNext = { scheduled = 2 }, onAddTo = {}, onExit = { exited = true },
+                        selection = selection,
+                        orderedKeys = listOf("song-0", "song-1"),
+                        onPlay = {},
+                        onPlayNext = { scheduled = selection.selected.size },
+                        onAddTo = {},
+                        onExit = {},
                     )
                 }
             }
         }
         compose.runOnIdle { inputMode.requestInputMode(androidx.compose.ui.input.InputMode.Keyboard) }
-        val next = compose.onNodeWithText("下一首播放")
+        val next = compose.onNodeWithText("下一首")
         compose.waitUntil(3_000) {
             runCatching { next.performSemanticsAction(SemanticsActions.RequestFocus) { it() } }
-            compose.onAllNodes(hasText("下一首播放") and isFocused()).fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodes(hasText("下一首") and isFocused()).fetchSemanticsNodes().isNotEmpty()
         }
         next.performKeyInput { pressKey(Key.DirectionCenter) }
         compose.runOnIdle {
             assertEquals(2, scheduled)
-            assertTrue(exited)
+            assertTrue(!selection.active)
         }
     }
 

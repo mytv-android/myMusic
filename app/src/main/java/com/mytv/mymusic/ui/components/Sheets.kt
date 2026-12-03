@@ -11,7 +11,6 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -157,7 +156,8 @@ fun AdaptiveSheet(
     val panelFocus = remember { FocusRequester() }
     LaunchedEffect(window.isTv) {
         if (!window.isTv) return@LaunchedEffect
-        // 内容里的 TvDefaultFocus 先拿它指定的目标；300ms 后仍无焦点才落到面板根节点，保证方向键有入口。
+        // 内容里的 TvDefaultFocus 先拿它指定的目标；300ms 后仍无焦点才落到关闭按钮。
+        // 面板根节点不能做焦点目标：焦点停在外壳时方向键进不了里面的列表。
         delay(300)
         if (!panelHasFocus) panelFocus.requestFocusWithRetry()
     }
@@ -240,9 +240,7 @@ fun AdaptiveSheet(
                 val panelModifier = if (tv) {
                     Modifier
                         .onFocusChanged { panelHasFocus = it.hasFocus }
-                        .focusRequester(panelFocus)
                         .focusGroup()
-                        .focusable()
                 } else {
                     Modifier
                 }
@@ -267,7 +265,13 @@ fun AdaptiveSheet(
                     shadowElevation = 6.dp,
                 ) {
                     Column(Modifier.fillMaxSize().padding(top = if (tv) 36.dp else 16.dp, bottom = 16.dp)) {
-                        SheetHeader(title, subtitle, subtitleProvider, requestDismiss)
+                        SheetHeader(
+                            title,
+                            subtitle,
+                            subtitleProvider,
+                            requestDismiss,
+                            if (tv) Modifier.focusRequester(panelFocus) else Modifier,
+                        )
                         CompositionLocalProvider(LocalSheetClose provides close) { content() }
                     }
                 }
@@ -277,7 +281,13 @@ fun AdaptiveSheet(
 }
 
 @Composable
-private fun SheetHeader(title: String, subtitle: String, subtitleProvider: (() -> String)?, onClose: (() -> Unit)?) {
+private fun SheetHeader(
+    title: String,
+    subtitle: String,
+    subtitleProvider: (() -> String)?,
+    onClose: (() -> Unit)?,
+    closeModifier: Modifier = Modifier,
+) {
     Row(
         Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -291,7 +301,7 @@ private fun SheetHeader(title: String, subtitle: String, subtitleProvider: (() -
             }
         }
         if (onClose != null) {
-            IconButton(onClick = onClose, modifier = Modifier.tvFocusRing(CircleShape)) { Icon(Icons.Filled.Close, "关闭") }
+            IconButton(onClick = onClose, modifier = closeModifier.tvFocusRing(CircleShape)) { Icon(Icons.Filled.Close, "关闭") }
         }
     }
 }
