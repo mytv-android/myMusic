@@ -274,11 +274,18 @@ These features were written from the mods' public descriptions only; none of the
 - Location: `app/src/main/java/com/mytv/mymusic/ui/player/stage/StageBackdrops.kt`
 - Usage: the Folia lyric animations' host background option "封面渐变" and "几何" are ported from `src/components/visualizer/backgrounds/common/` (`entry.tsx`, `FluidBackground.tsx`, `GeometricBackground.tsx`, `GeometricBackground.css`): the cover-colour layer (blurred cover, diagonal primary/secondary gradient at 40% overlay, theme colour at 0.75) and the geometric layer (15 drifting/rotating shapes, 20 rising particles, vignette, per-band scale from myMusic's three bands). The blurred cover reuses myMusic's cached software-blurred cover sheet. This file is a derivative work distributed under AGPL-3.0; modifications must retain this notice and the AGPL-3.0 terms.
 
+### Folia "Nomand" host background (AGPL-3.0)
+
+- Upstream: https://github.com/chthollyphile/folia-major, revision a82d000d077e4731427bff895db5dc6b3c3c8c7b (2026-11-28)
+- License: GNU Affero General Public License v3.0
+- Location: `app/src/main/java/com/mytv/mymusic/ui/player/stage/NomandBackground.kt`
+- Usage: the Folia lyric animations' host background option "漫游" is ported from `src/components/visualizer/backgrounds/nomand/` (`NomandBackgroundLayer.tsx`, `nomandShaderAdjustments.ts`, `tuning.ts`, `entry.tsx`) with its default effect (image dithering, 8×8 Bayer, 3dp cells, 4 colour steps, 35% overlay). The other four effects (fluted glass, paper texture, halftone dots, lens distortion) are not ported. The dithering shader itself is Paper Shaders' `imageDitheringFragmentShader` and `shader-sizing.js` cover-fit mapping, evaluated on the CPU. This file is a derivative work distributed under AGPL-3.0; modifications must retain this notice and the AGPL-3.0 terms.
+
 ### Paper Shaders (Apache-2.0)
 
 - Upstream: https://github.com/paper-design/shaders (`@paper-design/shaders` 0.0.80, with the `@paper-design/shaders-react` 0.0.80 defaults Folia relies on)
 - License: Apache License 2.0
-- Usage: `LatentBackground.kt` reimplements in Kotlin the `meshGradient` and `dithering` fragment shaders (with the shared vertex shader's sizing and fit logic) that Latent draws with. No Paper Shaders code is bundled. The upstream NOTICE reads:
+- Usage: `LatentBackground.kt` reimplements in Kotlin the `meshGradient` and `dithering` fragment shaders (with the shared vertex shader's sizing and fit logic) that Latent draws with; `NomandBackground.kt` reimplements `imageDitheringFragmentShader` and the cover-fit part of `shader-sizing.js`. No Paper Shaders code is bundled. The upstream NOTICE reads:
 
   > Paper Shaders
   > Copyright 2026 Paper

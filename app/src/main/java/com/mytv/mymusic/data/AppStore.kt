@@ -110,10 +110,11 @@ enum class LyricAutoSwitch { Fixed, Random, Tempo }
 /**
  * Folia 歌词模组铺在歌词下面的背景。上游的内置背景里挑了不晃的几样：
  * [Latent] 隐现（MeshGradient 加抖动点阵，动态）；[LatentStill] 同一个隐现的第 0 帧，不动；
- * [Cover] 通用背景的封面雾化层（模糊封面加对角渐变，静止）；[Geometric] 通用背景的几何图形（缓慢漂移的图形和粒子）；
- * [Solid] 纯色底。经典、AMLL、Rush、动感波光这些自己画背景的动画不受影响。
+ * [Cover] 通用背景的封面雾化层（模糊封面加对角渐变，静止）；[Nomand] 漫游（封面像素画，静止）；
+ * [Geometric] 通用背景的几何图形（缓慢漂移的图形和粒子）；[Solid] 纯色底。
+ * 经典、AMLL、Rush、动感波光这些自己画背景的动画不受影响。
  */
-enum class StageBackdropStyle { Latent, LatentStill, Cover, Geometric, Solid }
+enum class StageBackdropStyle { Latent, LatentStill, Cover, Nomand, Geometric, Solid }
 
 /** 按速度换动画的一档：每分钟拍数低于 [maxBpm]（左闭右开，上一档的上限是这一档的下限）时用 [mode]。 */
 @Serializable

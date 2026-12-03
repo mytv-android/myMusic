@@ -81,6 +81,7 @@ internal val StageBackdropStyle.backdropLabel: String
         StageBackdropStyle.Latent -> "隐现"
         StageBackdropStyle.LatentStill -> "隐现·静止"
         StageBackdropStyle.Cover -> "封面渐变"
+        StageBackdropStyle.Nomand -> "漫游"
         StageBackdropStyle.Geometric -> "几何"
         StageBackdropStyle.Solid -> "纯色"
     }
@@ -102,6 +103,7 @@ internal fun FoliaBackdrop(
         StageBackdropStyle.Latent -> LatentBackground(cover, playing, modifier, animate = animate)
         StageBackdropStyle.LatentStill -> LatentBackground(cover, playing, modifier, animate = false)
         StageBackdropStyle.Cover -> CoverFluidBackdrop(cover, modifier)
+        StageBackdropStyle.Nomand -> NomandBackdrop(cover, modifier)
         StageBackdropStyle.Geometric -> GeometricBackdrop(seed, playing, modifier, animate = animate)
         StageBackdropStyle.Solid -> Box(modifier.background(Color(LatentTuning.BACKGROUND)))
     }
@@ -281,7 +283,7 @@ internal fun GeometricBackdrop(seed: String, playing: Boolean, modifier: Modifie
     val wantsAudio = analyzer != null && !still
     val audio = remember(wantsAudio) { if (wantsAudio) StageAudio() else null }
     val feed = remember(analyzer, audio) { if (analyzer != null && audio != null) StageAudioFeed(analyzer, audio) else null }
-    if (wantsAudio && analyzer != null) RhythmFeed(analyzer, playing)
+    analyzer?.let { if (wantsAudio) RhythmFeed(it, playing) }
     val paused by rememberUpdatedState(!playing)
     var elapsed by remember(seed) { mutableFloatStateOf(0f) }
     val tick = remember { mutableIntStateOf(0) }
