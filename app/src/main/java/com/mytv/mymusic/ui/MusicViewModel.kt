@@ -26,6 +26,10 @@ import com.mytv.mymusic.AppLog
 import com.mytv.mymusic.ForegroundActivity
 import com.mytv.mymusic.MyMusicApp
 import com.mytv.mymusic.aggregate.AggregateSearchEngine
+import com.mytv.mymusic.aggregate.AggregateFeedMixer
+import com.mytv.mymusic.aggregate.AggregateFeedMetadata
+import com.mytv.mymusic.aggregate.AggregateSourceBatch
+import com.mytv.mymusic.aggregate.aggregateSourceBatches
 import com.mytv.mymusic.aggregate.Attempt
 import com.mytv.mymusic.aggregate.Availability
 import com.mytv.mymusic.aggregate.MatchMethod
@@ -105,6 +109,12 @@ import com.mytv.mymusic.ui.artist.parseCollectionKey
 import com.mytv.mymusic.ui.artist.pickAlbum
 import com.mytv.mymusic.ui.artist.pickArtist
 import com.mytv.mymusic.ui.artist.splitArtistNames
+import com.mytv.mymusic.ui.playlists.ALL_PLAYLIST_SOURCES
+import com.mytv.mymusic.ui.playlists.AggregateCategory
+import com.mytv.mymusic.ui.playlists.ProviderCategories
+import com.mytv.mymusic.ui.playlists.aggregateCategories
+import com.mytv.mymusic.ui.playlists.aggregateCategoryGroups
+import com.mytv.mymusic.ui.playlists.listeningModesForSource
 import com.mytv.mymusic.data.PlaylistCategory
 import com.mytv.mymusic.data.PlaylistEntity
 import com.mytv.mymusic.data.PlaylistEntryEntity
@@ -197,6 +207,7 @@ import com.mytv.mymusic.recognize.RecognitionPhase
 import com.mytv.mymusic.recognize.RecognitionUiState
 import com.mytv.mymusic.recognize.RecordedAudio
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -512,6 +523,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private var prefetchAt = 0L
     /** 正在跑的预解析任务：洛雪慢的时候解析要十几秒，别每 4 秒再叠一个并发请求上去。 */
     private var prefetchJob: Job? = null
+    private var prefetchQueueRevision = 0L
     /** 已经交给离线分析的下一首，别每 100ms 重复请求。 */
     private var analysisRequested = ""
     /** 当前这首也要分析：第一首的接法同样需要它。 */
@@ -571,6 +583,13 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private var categoryGeneration = 0
     private var listenGeneration = 0
 
+    /** 全音源分类列表：按来源缓存成功结果，单个来源重试后只重算汇总，已成功的来源不重复请求。 */
+    private val crossCategorySources = mutableMapOf<String, ProviderCategories>()
+    /** 全音源聚合分类的分页/刷新代次；换分类或重拉分类列表时加一，旧来源请求回来直接丢弃。 */
+    private var aggregateCategoryGeneration = 0
+    /** 全音源听歌模式的加载代次。 */
+    private var crossListenGeneration = 0
+
     /** 正在播放的听歌模式；非空时播放器在队列尾部自动续一批。换了就同步给界面（海报墙的带状排法）。 */
     private var activeFeed: ActiveFeed? = null
         set(value) {
@@ -584,6 +603,31 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         val cookie: String,
         var appending: Boolean = false,
     )
+    private class AggregateActiveFeed(
+        initialSelection: Map<String, String>,
+        initialWeights: Map<String, Int>,
+        // 恢复上次队列时复用原会话 id，旧尾部才能继续被识别。
+        val id: String = java.util.UUID.randomUUID().toString(),
+    ) {
+        var selection: Map<String, String> = initialSelection
+        var weights: Map<String, Int> = initialWeights
+        val playedTrackIds = mutableSetOf<String>()
+        val manualTrackIds = mutableSetOf<String>()
+        val attemptedStartKeys = mutableSetOf<String>()
+        var lastExtensionTrackId: String? = null
+    }
+    private var aggregateActiveFeed: AggregateActiveFeed? = null
+    private var aggregateFeedJob: Job? = null
+    /** 权重连点时只留最后一次请求，避免每按一档都重取全部来源。 */
+    private var aggregateWeightJob: Job? = null
+    /** 本进程内主动结束过漫游；队列里残留的聚合歌不再被目录刷新重新接上。 */
+    private var aggregateStopped = false
+    private var aggregatePreference: Map<String, String>? = null
+    private var aggregateWeights: Map<String, Int> = emptyMap()
+    /** 从单平台切到全音源前记住的页签；返回单平台时恢复。 */
+    private var singleSourcePlaylistMode: PlaylistMode? = null
+    private var playbackStartGeneration = 0L
+
     private data class QualitySwitch(
         val player: MediaController,
         val queueId: Int,
@@ -627,6 +671,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private val pinnedProviders = mutableMapOf<String, String>()
     /** 本次队列实际解析出的来源；洛雪是组合源，不能只靠歌曲 key 反查原生平台。 */
     private val resolvedSources = mutableMapOf<String, TrackSource>()
+    /** 预解析得到的提示，等这首真正切到前台时再显示。 */
+    private val prefetchedNotices = mutableMapOf<String, String>()
     private val aggregateDao = app.database.aggregate()
     private val libraryDao = app.database.library()
 
@@ -878,7 +924,17 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             // 等磁盘上真正那一帧设置：失败也要放行，不能把界面关在门外
-            runCatching { app.settings.state.first() }
+            val settings = runCatching { app.settings.state.first() }.getOrNull()
+            // null 才用动态默认值，空对象是用户已经关掉全部来源。
+            aggregatePreference = settings?.aggregateListenSources?.let { raw ->
+                runCatching { AggregateFeedMixer.cleanSelection(json.decodeFromString<Map<String, String>>(raw)) }.getOrNull()
+            }
+            // 旧版本没有权重键：保留来源选择，权重全部按普通处理。
+            aggregateWeights = settings?.aggregateListenWeights?.let { raw ->
+                runCatching { json.decodeFromString<Map<String, Int>>(raw) }.getOrNull()
+            }.orEmpty()
+            publishAggregateSelection()
+            updateAggregateListen { it.copy(settingsReady = true) }
             AppleLyricsConfig.configure(settingsState.value.thirdPartyLyrics)
             _settingsReady.value = true
         }
@@ -1130,13 +1186,28 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     // ---------- playlists ----------
 
     fun selectPlaylistSource(providerId: String) {
+        // 虚拟的「全部音源」只切筛选，绝不能拿它去请求某个平台
+        if (providerId == ALL_PLAYLIST_SOURCES) {
+            if (_playlists.value.allSources) return
+            // 全音源只显示听歌模式；先记住单平台原来的页签，切回去时恢复。
+            singleSourcePlaylistMode = _playlists.value.mode
+            viewModelScope.launch { app.settings.playlistsSource(ALL_PLAYLIST_SOURCES) }
+            loadAllSourcePlaylists(force = false)
+            return
+        }
         if (_playlists.value.providerId == providerId) return
+        val leavingAllSources = _playlists.value.allSources
         viewModelScope.launch { app.settings.playlistsSource(providerId) }
-        loadPlaylists(providerId, force = false)
+        loadPlaylists(providerId, force = false, restoreMode = singleSourcePlaylistMode.takeIf { leavingAllSources })
     }
 
     fun refreshPlaylists() {
-        loadPlaylists(_playlists.value.providerId.ifBlank { null }, force = true)
+        val current = _playlists.value
+        if (current.allSources) {
+            loadAllSourcePlaylists(force = true)
+            return
+        }
+        loadPlaylists(current.providerId.ifBlank { null }, force = true)
     }
 
     fun setPlaylistMode(mode: PlaylistMode) {
@@ -1146,6 +1217,22 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         _playlists.value = current.copy(mode = mode)
         // 记住上次选的浏览方式：下次打开歌单页还停在这儿，不用每次重新切
         viewModelScope.launch { app.settings.playlistsMode(mode.name) }
+        if (current.allSources) {
+            // 全音源：分类和听歌模式都按平台分别加载，不能落到任何单平台的请求上
+            if (mode == PlaylistMode.Category &&
+                current.aggregateCategories.isEmpty() &&
+                !current.aggregateCategoriesLoading
+            ) {
+                loadCrossCategories()
+            }
+            if (mode == PlaylistMode.Listening &&
+                current.listenSources.isEmpty() &&
+                !current.listenSourcesLoading
+            ) {
+                loadAllListeningModes()
+            }
+            return
+        }
         if (mode == PlaylistMode.Category && current.categoryPlaylists.isEmpty() && !current.categoryLoading) {
             loadCategory(current.selectedCategoryId, page = 1)
         }
@@ -1160,10 +1247,18 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { app.settings.listenGroup(group) }
     }
 
-    fun refreshListeningModes() = loadListeningModes()
+    fun refreshListeningModes() {
+        if (_playlists.value.allSources) {
+            loadAllListeningModes()
+            return
+        }
+        loadListeningModes()
+    }
 
     private fun loadListeningModes() {
         val current = _playlists.value
+        // 全音源的模式由 loadAllListeningModes 按平台分别加载，这里不能把虚拟 id 交给 Repository
+        if (current.allSources) return
         val providerId = current.providerId.ifBlank { settingsState.value.provider }
         if (!current.canListen) return
         val generation = ++listenGeneration
@@ -1199,9 +1294,366 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun updateAggregateListen(transform: (AggregateListenUi) -> AggregateListenUi) {
+        _playlists.update { it.copy(aggregateListen = transform(it.aggregateListen)) }
+    }
+
+    private fun publishAggregateSelection() {
+        val modes = _playlists.value.listenSources.associate { it.providerId to it.modes }
+        val selected = aggregatePreference ?: AggregateFeedMixer.defaultSelection(modes)
+        val weights = AggregateFeedMixer.cleanWeights(aggregateWeights, selected)
+        updateAggregateListen { it.copy(selectedModes = selected, weights = weights) }
+        // 恢复队列或设置晚于会话创建时，把最新权重补进已存在的会话。
+        aggregateActiveFeed?.weights = weights
+        restoreAggregateFeedIfNeeded()
+    }
+
+    /**
+     * 进程重启后从恢复的队列重建聚合会话：复用原会话 id，播到队尾时才能继续续歌，
+     * 旧尾部也不会被当成手动入队的歌。
+     */
+    private fun restoreAggregateFeedIfNeeded() {
+        if (aggregateActiveFeed != null || aggregateStopped) return
+        val queue = base.value.queue
+        val feedId = AggregateFeedMixer.feedIdIn(queue) ?: return
+        val selection = _playlists.value.aggregateListen.selectedModes
+        if (selection.isEmpty()) return
+        val feed = AggregateActiveFeed(
+            selection,
+            AggregateFeedMixer.cleanWeights(aggregateWeights, selection),
+            id = feedId,
+        )
+        // 当前曲之前的聚合曲目算已播，续取时不会把它们再当成未播尾部。
+        val currentKey = base.value.current?.key
+        val currentIndex = queue.indexOfFirst { it.key == currentKey }.takeIf { it >= 0 } ?: 0
+        queue.take(currentIndex).forEach { song ->
+            if (song.extra[AggregateFeedMetadata.SESSION] == feedId) {
+                feed.playedTrackIds += "$AGGREGATE_QUEUE_ID_PREFIX${song.key}"
+            }
+        }
+        aggregateActiveFeed = feed
+        updateAggregateListen { it.copy(active = true) }
+    }
+
+    fun setAggregateListenSelection(selection: Map<String, String>) {
+        if (!_settingsReady.value) return
+        // 换来源会重取批次，之前攒着的权重请求随即作废。
+        aggregateWeightJob?.cancel()
+        val clean = AggregateFeedMixer.cleanSelection(selection)
+        if (clean == aggregatePreference) return
+        val cleanWeights = AggregateFeedMixer.cleanWeights(aggregateWeights, clean)
+        aggregatePreference = clean
+        aggregateWeights = cleanWeights
+        updateAggregateListen {
+            it.copy(
+                selectedModes = clean,
+                weights = cleanWeights,
+                sourceErrors = emptyMap(),
+                message = "",
+                retryable = false,
+            )
+        }
+        viewModelScope.launch {
+            try {
+                app.settings.aggregateListenSources(json.encodeToString(clean))
+                app.settings.aggregateListenWeights(json.encodeToString(cleanWeights))
+            } catch (error: java.io.IOException) {
+                message("推荐来源暂未保存，下次打开可能需要重选", error = true)
+            }
+        }
+        val feed = aggregateActiveFeed
+        when {
+            clean.isEmpty() -> {
+                stopAggregateListen()
+                updateAggregateListen { it.copy(message = "已停用推荐，保留当前队列") }
+            }
+            feed != null -> {
+                feed.weights = cleanWeights
+                extendAggregateFeed(feed, clean, replace = clean != feed.selection)
+            }
+            _playlists.value.aggregateListen.starting -> {
+                stopAggregateListen()
+                startAggregateListen()
+            }
+        }
+    }
+
+    /** 播放中改权重也立即生效：只替换当前曲之后未播的聚合推荐。 */
+    fun setAggregateListenWeight(providerId: String, weight: Int) {
+        if (!_settingsReady.value) return
+        val selection = _playlists.value.aggregateListen.selectedModes
+        if (providerId !in selection) return
+        val next = aggregateWeights + (providerId to weight.coerceIn(1, 3))
+        if (next == aggregateWeights) return
+        val cleanWeights = AggregateFeedMixer.cleanWeights(next, selection)
+        aggregateWeights = cleanWeights
+        updateAggregateListen { it.copy(weights = cleanWeights) }
+        viewModelScope.launch {
+            try {
+                app.settings.aggregateListenWeights(json.encodeToString(cleanWeights))
+            } catch (error: java.io.IOException) {
+                message("推荐权重暂未保存", error = true)
+            }
+        }
+        val feed = aggregateActiveFeed ?: return
+        // 连点档位只跑最后一轮：每次都会重取全部来源，立刻发请求既慢又浪费额度。
+        aggregateWeightJob?.cancel()
+        aggregateWeightJob = viewModelScope.launch {
+            delay(AGGREGATE_WEIGHT_DEBOUNCE_MS)
+            val active = aggregateActiveFeed ?: return@launch
+            if (active !== feed) return@launch
+            active.weights = cleanWeights
+            extendAggregateFeed(active, selection, replace = true)
+        }
+    }
+
+    /** 保持当前来源，重新取一批并替换尚未播放的推荐。 */
+    fun refreshAggregateListen() {
+        val feed = aggregateActiveFeed
+        if (feed == null) {
+            startAggregateListen()
+            return
+        }
+        val selection = _playlists.value.aggregateListen.selectedModes
+        if (selection.isEmpty()) return
+        aggregateWeightJob?.cancel()
+        extendAggregateFeed(feed, selection, replace = true)
+    }
+
+    fun startAggregateListen() {
+        if (!_settingsReady.value || _playlists.value.aggregateListen.starting) return
+        // 用户主动开播即视为重新启用；之后目录刷新不会再被停止标记挡住。
+        aggregateStopped = false
+        if (aggregateActiveFeed != null) {
+            openPlayer(true)
+            return
+        }
+        val selection = _playlists.value.aggregateListen.selectedModes
+        if (selection.isEmpty()) {
+            updateAggregateListen { it.copy(message = "请先启用一个推荐来源") }
+            return
+        }
+        val weights = AggregateFeedMixer.cleanWeights(_playlists.value.aggregateListen.weights, selection)
+        directPlayJob?.cancel()
+        _playlists.update { it.copy(listenStarting = "", quickListenStarting = false) }
+        val generation = ++playbackStartGeneration
+        val feed = AggregateActiveFeed(selection, weights)
+        updateAggregateListen { it.copy(starting = true, sourceErrors = emptyMap(), message = "", retryable = false) }
+        aggregateFeedJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            val batches = mutableMapOf<String, AggregateSourceBatch>()
+            var queueId: Int? = null
+            var tried = 0
+            fetchAggregateBatches(feed, selection) { batch ->
+                batches[batch.providerId] = batch
+                if (queueId == null && generation == playbackStartGeneration) {
+                    // 首个可用来源先起播；各源都有独立尝试额度，不因先来的歌没版权而挡住其他平台。
+                    for (song in AggregateFeedMixer.interleave(listOf(batch.songs)).take(3)) {
+                        tried++
+                        feed.attemptedStartKeys += song.key
+                        val track = aggregateTrack(song)
+                        val started = withTimeoutOrNull(4_000L) {
+                            startTrack(track, listOf(track), null, openPlayer = true, generation = generation, aggregate = feed)
+                        }
+                        if (started == true || aggregateActiveFeed === feed) {
+                            queueId = base.value.queueId
+                            break
+                        }
+                    }
+                }
+            }
+            currentCoroutineContext().ensureActive()
+            val startedQueue = queueId
+            if (startedQueue == null && generation != playbackStartGeneration) return@launch
+            if (startedQueue != null && (aggregateActiveFeed !== feed || base.value.queueId != startedQueue)) return@launch
+            val errors = batches.values.filter { it.error.isNotBlank() }.associate { it.providerId to it.error }
+            if (startedQueue == null) {
+                val notice = if (tried > 0) "暂时没有能播放的推荐歌曲" else "暂时没有来源能提供歌曲"
+                updateAggregateListen { it.copy(starting = false, sourceErrors = errors, message = notice, retryable = true) }
+                return@launch
+            }
+            val songs = selection.keys.map { batches[it]?.songs.orEmpty() }
+            awaitAggregateQueueEdit()
+            if (aggregateActiveFeed !== feed || base.value.queueId != startedQueue) return@launch
+            val appended = applyAggregateBatch(feed, selection, songs, replace = false)
+            updateAggregateListen {
+                it.copy(
+                    appending = false,
+                    sourceErrors = errors,
+                    message = if (appended || songs.sumOf { batch -> batch.size } <= 1) "" else "暂未接入更多歌曲，可重试",
+                    retryable = !appended,
+                )
+            }
+            publishFeed()
+        }.also { it.start() }
+    }
+
+    fun retryAggregateListen() {
+        val feed = aggregateActiveFeed
+        val selection = _playlists.value.aggregateListen.selectedModes
+        if (feed == null) startAggregateListen()
+        else if (selection.isNotEmpty()) extendAggregateFeed(feed, selection, replace = selection != feed.selection)
+    }
+
+    private fun stopAggregateListen() {
+        if (aggregateActiveFeed == null && aggregateFeedJob == null) return
+        aggregateStopped = true
+        aggregateFeedJob?.cancel()
+        aggregateFeedJob = null
+        aggregateWeightJob?.cancel()
+        aggregateActiveFeed = null
+        updateAggregateListen {
+            AggregateListenUi(
+                selectedModes = it.selectedModes,
+                weights = it.weights,
+                settingsReady = it.settingsReady,
+            )
+        }
+        publishFeed()
+    }
+
+    private suspend fun fetchAggregateBatches(
+        feed: AggregateActiveFeed,
+        selection: Map<String, String>,
+        onBatch: suspend (AggregateSourceBatch) -> Unit,
+    ) {
+        val directory = _playlists.value.listenSources.associateBy { it.providerId }
+        aggregateSourceBatches(selection) { providerId, modeId ->
+            val source = directory[providerId]
+            val cookie = cookieFor(providerId)
+            check(cookie.isNotBlank()) { "请先登录${providerName(providerId)}" }
+            check(providerId !in _loginExpired.value) { "登录已过期，请重新登录" }
+            val mode = source?.modes?.firstOrNull { it.id == modeId } ?: error(when {
+                source?.loading == true -> "还在加载模式，请稍后重试"
+                source?.error?.isNotBlank() == true -> source.error
+                else -> "所选模式暂不可用，请重新选择或刷新"
+            })
+            val markers = mapOf(
+                AggregateFeedMetadata.SESSION to feed.id,
+                AggregateFeedMetadata.PROVIDER to providerId,
+                AggregateFeedMetadata.MODE to mode.id,
+                AggregateFeedMetadata.NAME to mode.name,
+            )
+            app.repository.listeningModeSongs(providerId, cookie, mode).map { song ->
+                song.copy(extra = song.extra + markers)
+            }
+        }.collect { onBatch(it) }
+    }
+
+    private fun extendAggregateFeed(feed: AggregateActiveFeed, selection: Map<String, String>, replace: Boolean) {
+        aggregateFeedJob?.cancel()
+        val queueId = base.value.queueId
+        updateAggregateListen { it.copy(appending = true, message = "", retryable = false) }
+        publishFeed()
+        aggregateFeedJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            val batches = mutableMapOf<String, AggregateSourceBatch>()
+            fetchAggregateBatches(feed, selection) { batches[it.providerId] = it }
+            awaitAggregateQueueEdit()
+            if (aggregateActiveFeed !== feed || base.value.queueId != queueId) return@launch
+            val appended = applyAggregateBatch(feed, selection, selection.keys.map { batches[it]?.songs.orEmpty() }, replace)
+            if (appended) {
+                feed.selection = selection
+                feed.weights = AggregateFeedMixer.cleanWeights(feed.weights, selection)
+            }
+            updateAggregateListen { it.copy(
+                appending = false,
+                retryable = !appended,
+                sourceErrors = batches.values.filter { batch -> batch.error.isNotBlank() }.associate { batch -> batch.providerId to batch.error },
+                message = when {
+                    !appended && replace -> "新来源暂未接入，保留原队列"
+                    !appended -> "暂时没有接上新歌，可重试"
+                    replace -> "推荐来源已更新"
+                    else -> ""
+                },
+            ) }
+            publishFeed()
+        }.also { it.start() }
+    }
+
+    private fun maybeExtendAggregateFeed(player: Player, index: Int) {
+        val feed = aggregateActiveFeed ?: return
+        val trackId = base.value.canonicalQueue.getOrNull(index)?.id ?: return
+        if (index !in 0 until player.currentTimeline.windowCount || aggregateFeedJob?.isActive == true || feed.lastExtensionTrackId == trackId) return
+        // 随机播放的剩余长度看真实播放顺序，而不是队列里的物理位置。
+        var at = index
+        repeat(FEED_EXTEND_THRESHOLD) {
+            at = player.currentTimeline.getNextWindowIndex(at, Player.REPEAT_MODE_OFF, player.shuffleModeEnabled)
+            if (at == C.INDEX_UNSET) {
+                feed.lastExtensionTrackId = trackId
+                val selection = _playlists.value.aggregateListen.selectedModes
+                if (selection.isNotEmpty()) extendAggregateFeed(feed, selection, replace = selection != feed.selection)
+                return
+            }
+        }
+    }
+
+    private suspend fun awaitAggregateQueueEdit() {
+        // 播放器正在两首之间混音时改时间线会取消淡化，等它自然接完再提交。
+        CrossfadeStatus.transition.first { it == null }
+        currentCoroutineContext().ensureActive()
+    }
+
+    private fun applyAggregateBatch(
+        feed: AggregateActiveFeed,
+        selection: Map<String, String>,
+        batches: List<List<Song>>,
+        replace: Boolean,
+    ): Boolean {
+        val player = controller ?: return false
+        val state = base.value
+        val current = player.currentMediaItemIndex
+        if (CrossfadeStatus.transition.value != null || !player.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS) || current !in state.queue.indices ||
+            player.mediaItemCount != state.queue.size || state.canonicalQueue.size != state.queue.size ||
+            state.queue.indices.any { player.getMediaItemAt(it).mediaId != state.queue[it].key }
+        ) return false
+        val playedKeys = state.queue.indices.filter {
+            val id = state.canonicalQueue[it].id
+            id in feed.playedTrackIds || id in feed.manualTrackIds
+        }.mapTo(mutableSetOf()) { state.queue[it].key }
+        val removals = AggregateFeedMixer.tailRemovalIndices(
+            state.queue, current, replace,
+            player.shuffleModeEnabled,
+            playedKeys, feed.id,
+        ).toSet()
+        val kept = state.queue.indices.filterNot { it in removals }
+        val known = kept.flatMap { listOf(state.queue[it]) + state.canonicalQueue[it].sources.map(TrackSource::song) }
+        val fresh = AggregateFeedMixer.interleave(
+            batches,
+            known,
+            weights = AggregateFeedMixer.weightList(selection, feed.weights),
+        ).filterNot { it.key in feed.attemptedStartKeys }
+        if (fresh.isEmpty()) return false
+        val tracks = fresh.map(::aggregateTrack)
+        val queued = tracks.zip(fresh) { track, song -> AggregateFeedMetadata.preserve(song, preferredSong(track)) }
+        val items = queued.map(::mediaItem)
+        if (removals.isNotEmpty()) {
+            // 旧的异步预解析不能写进换过的尾部；再用原下标倒序删，手动入队的歌原样保留。
+            prefetchJob?.cancel()
+            ++prefetchQueueRevision
+            prefetchIndex = -1
+            removals.forEach { index ->
+                val id = state.canonicalQueue[index].id
+                resolvedSources.remove(id)
+                prefetchedNotices.remove(id)
+            }
+        }
+        player.addMediaItems(items)
+        removals.sortedDescending().forEach { player.removeMediaItem(it) }
+        base.update { it.copy(queue = kept.map(state.queue::get) + queued, canonicalQueue = kept.map(state.canonicalQueue::get) + tracks) }
+        return true
+    }
+
+    private fun aggregateTrack(song: Song) = canonicalForSong(song).withAggregateQueueId(song)
+
+    // 规范 id 可能相同（例如两段不同的现场录音）；漫游队列按推荐原曲保留独立身份。
+    private fun CanonicalTrack.withAggregateQueueId(original: Song) = copy(id = "$AGGREGATE_QUEUE_ID_PREFIX${original.key}")
+
     /** 点一个听歌模式：取一批歌直接开播，队列末尾由播放器自动续取。 */
+
     fun playListeningMode(mode: ListeningMode) {
-        val providerId = mode.source.ifBlank { _playlists.value.providerId.ifBlank { settingsState.value.provider } }
+        // 模式自带真实来源；全音源只是筛选，起播仍落到具体平台
+        val providerId = mode.source.takeIf { it.isNotBlank() && it != ALL_PLAYLIST_SOURCES }
+            ?: _playlists.value.providerId.takeIf { it.isNotBlank() && it != ALL_PLAYLIST_SOURCES }
+            ?: settingsState.value.provider
         // 会取消掉正在跑的「随便听听」，把它的转圈一起收掉
         _playlists.update { it.copy(listenStarting = mode.id, quickListenStarting = false) }
         directPlayJob?.cancel()
@@ -1217,7 +1669,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     fun quickListen() {
         val current = _playlists.value
         if (!current.canListen) return
-        val providerId = current.providerId.ifBlank { settingsState.value.provider }
+        // 全音源下推荐页不展示快捷入口；万一被组件等入口走到，也回退到具体平台，避免把 "all" 传给 Repository
+        val providerId = current.providerId.takeIf { it.isNotBlank() && it != ALL_PLAYLIST_SOURCES }
+            ?: settingsState.value.provider
         _playlists.update { it.copy(quickListenStarting = true) }
         directPlayJob?.cancel()
         directPlayJob = viewModelScope.launch {
@@ -1277,29 +1731,40 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         cookie: String,
         openPlayer: Boolean = true,
     ): String? {
+        val generation = beginPlaybackStart()
         val songs = runCatching { app.repository.listeningModeSongs(providerId, cookie, mode) }.getOrElse {
             if (it is CancellationException) throw it
             return it.message ?: "听歌模式读取失败"
         }
+        currentCoroutineContext().ensureActive()
+        if (generation != playbackStartGeneration) return null
         if (songs.isEmpty()) return "「${mode.name}」暂时没有歌曲"
-        // 给队列里的歌打上模式标记：换队列后靠它判断还要不要继续续流
+        // 给队列里的歌打上模式标记：换队列后靠它判断还要不要继续续流。
         val marked = songs.map { it.copy(extra = it.extra + (FEED_MARK to mode.id)) }
         val feed = ActiveFeed(providerId, mode, cookie)
-        if (openPlayer) {
-            play(marked.first(), marked)
-            activeFeed = feed
-        } else if (!playNow(marked.first(), marked, openPlayer = false, feed = feed)) {
+        val (selected, ordered) = newQueue(marked.first(), marked)
+        if (!startTrack(selected, ordered, null, openPlayer, generation = generation, listening = feed)) {
+            if (generation != playbackStartGeneration) return null
             return base.value.playbackNotice.ifBlank { "「${mode.name}」暂时放不了" }
         }
-        _playlists.update { it.copy(listenActive = mode.id) }
         message("已开启「${mode.name}」")
         return null
     }
 
     /** 把 activeFeed（含正在续取的状态）同步到 [MusicUiState.listeningFeed]；activeFeed 换了、appending 变了都要调。 */
     private fun publishFeed() {
+        val aggregate = aggregateActiveFeed
         val feed = activeFeed
-        val ui = feed?.let {
+        val ui = if (aggregate != null) {
+            ListeningFeedUi(
+                modeId = aggregate.id,
+                name = "聚合漫游",
+                providerId = "",
+                providerName = "",
+                appending = _playlists.value.aggregateListen.appending,
+                aggregate = true,
+            )
+        } else feed?.let {
             ListeningFeedUi(
                 modeId = it.mode.id,
                 name = it.mode.name,
@@ -1347,7 +1812,12 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         loadCategory(current.selectedCategoryId, page)
     }
 
-    private fun loadPlaylists(providerId: String?, force: Boolean) {
+    private fun loadPlaylists(providerId: String?, force: Boolean, restoreMode: PlaylistMode? = null) {
+        // 冷启动时从设置恢复「全部音源」也会走到这里
+        if (providerId == ALL_PLAYLIST_SOURCES) {
+            loadAllSourcePlaylists(force)
+            return
+        }
         val providers = base.value.providers
         if (providers.isEmpty()) return
         val candidates = providers.filter { it.recommendedPlaylists || it.playlistCategories }.bySourceOrder()
@@ -1361,7 +1831,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         // 进程刚起来时 _playlists 还是初始状态：这时候用上次记住的浏览方式和分组，
         // 之后换源、刷新都沿用当前状态（换源时目标平台不支持才回退）
         val resumed = sameProvider || _playlists.value.providerId.isNotBlank()
-        val mode = (if (resumed) _playlists.value.mode else settingsState.value.playlistsMode.toPlaylistMode())
+        val mode = (restoreMode ?: if (resumed) _playlists.value.mode else settingsState.value.playlistsMode.toPlaylistMode())
             .takeIf { it != PlaylistMode.Category || target.playlistCategories }
             ?.takeIf { it != PlaylistMode.Listening || target.listeningModes }
             ?: PlaylistMode.Recommend
@@ -1379,6 +1849,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 settingsState.value.listenGroup.ifBlank { "全部" }
             },
             listenActive = _playlists.value.listenActive.takeIf { sameProvider }.orEmpty(),
+            listenSources = _playlists.value.listenSources,
+            aggregateListen = _playlists.value.aggregateListen,
             mode = mode,
             recommendationsLoading = target.recommendedPlaylists,
             categoriesLoading = target.playlistCategories,
@@ -1435,8 +1907,405 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // ---------- 全音源歌单 ----------
+
+    /**
+     * 切到「全部音源」或刷新：按能力挑出可分类 / 可听歌模式的平台，
+     * 再把虚拟筛选和真实平台拆开——虚拟 id 不会出现在任何 Repository 调用里。
+     */
+    private fun loadAllSourcePlaylists(force: Boolean) {
+        val providers = base.value.providers
+        if (providers.isEmpty()) return
+        val categoryProviders = providers.filter { it.playlistCategories }.bySourceOrder()
+        val listenProviders = providers.filter { it.listeningModes }.bySourceOrder()
+        val generation = ++playlistsGeneration
+        val current = _playlists.value
+        // 全音源筛选只保留听歌模式（推荐/分类页签隐藏）；没有可听平台时才回退推荐兜底。
+        val mode = if (listenProviders.isNotEmpty()) PlaylistMode.Listening else PlaylistMode.Recommend
+        val loadListeningNow = listenProviders.isNotEmpty() &&
+            (force || (current.listenSources.isEmpty() && mode == PlaylistMode.Listening))
+        val hasCategories = categoryProviders.isNotEmpty()
+        _playlists.value = PlaylistsUiState(
+            providerId = ALL_PLAYLIST_SOURCES,
+            providerName = "全部音源",
+            allSources = true,
+            canRecommend = true,
+            canCategorize = hasCategories,
+            canListen = listenProviders.isNotEmpty(),
+            mode = mode,
+            aggregateGroup = current.aggregateGroup,
+            // 没有平台支持分类时，之前选中的聚合分类不能继续挂在界面上
+            aggregateSelectedKey = current.aggregateSelectedKey.takeIf { hasCategories }.orEmpty(),
+            aggregateCategory = current.aggregateCategory.takeIf { hasCategories },
+            aggregateCategoriesLoading = hasCategories,
+            aggregateSourceErrors = emptyMap(),
+            listenSources = current.listenSources,
+            aggregateListen = current.aggregateListen,
+            listenSourcesLoading = loadListeningNow,
+            listenActive = current.listenActive,
+            listenStarting = current.listenStarting,
+        )
+        viewModelScope.launch {
+            if (categoryProviders.isNotEmpty()) loadCrossCategories(categoryProviders, force, generation)
+            // 听歌模式等切到这个页签时再拉；刷新时一起更新
+            if (loadListeningNow) loadAllListeningModes()
+        }
+    }
+
+    /** 只重拉分类列表（从推荐切到分类时用），不打扰已经加载好的听歌模式。 */
+    private fun loadCrossCategories() {
+        val providers = base.value.providers.filter { it.playlistCategories }.bySourceOrder()
+        if (providers.isEmpty()) return
+        val generation = ++playlistsGeneration
+        viewModelScope.launch { loadCrossCategories(providers, force = false, generation) }
+    }
+
+    /**
+     * 各平台分类各自请求：失败只记在来源级错误里，成功来源照常汇总展示。
+     * [force] 为 true 时重算当前选中聚合分类的第一页。
+     */
+    private suspend fun loadCrossCategories(
+        providers: List<ProviderInfo>,
+        force: Boolean,
+        generation: Int,
+    ) {
+        val results = providers.map { provider ->
+            provider to runCatching { app.repository.categories(provider.id, cookieFor(provider.id)) }
+        }
+        if (generation != playlistsGeneration || !_playlists.value.allSources) return
+        val ok = linkedMapOf<String, ProviderCategories>()
+        val errors = linkedMapOf<String, String>()
+        results.forEach { (provider, result) ->
+            result.onSuccess { categories ->
+                ok[provider.id] = ProviderCategories(provider.id, provider.name, categories)
+            }.onFailure { error ->
+                errors[provider.id] = error.message ?: "分类加载失败"
+            }
+        }
+        crossCategorySources.clear()
+        crossCategorySources.putAll(ok)
+        val aggregated = aggregateCategories(ok.values.toList())
+        val groups = aggregateCategoryGroups(aggregated)
+        _playlists.update { state ->
+            if (!state.allSources) state
+            else state.copy(
+                aggregateCategories = aggregated,
+                aggregateCategoriesLoading = false,
+                // 之前记下的分组在新分类里不存在时回到「全部」，避免分类 chip 区空白
+                aggregateGroup = state.aggregateGroup.takeIf { it in groups } ?: "全部",
+                // 整体错误只在所有来源都失败时给；部分失败由来源级错误块逐项展示
+                aggregateCategoriesError = if (aggregated.isEmpty() && errors.isNotEmpty()) "分类列表没有加载出来" else "",
+                aggregateSourceErrors = errors,
+            )
+        }
+        val selected = _playlists.value.aggregateCategory
+        if (selected != null) {
+            val fresh = aggregated.find { it.key == selected.category.key }
+            if (fresh == null) {
+                _playlists.update { it.copy(aggregateCategory = null, aggregateSelectedKey = "") }
+            } else if (force) {
+                // 刷新时保留当前分类，但按最新分支重新从第一页取数
+                openAggregateCategory(fresh, force = true)
+            }
+        }
+    }
+
+    /** 单独重试一个平台的分类列表；其他平台已经成功的分类继续保留。 */
+    fun retryAggregateCategoriesSource(providerId: String) {
+        if (!_playlists.value.allSources) return
+        val provider = base.value.providers.find { it.id == providerId } ?: return
+        _playlists.update { state ->
+            if (!state.allSources) state
+            else state.copy(
+                aggregateCategoriesLoading = true,
+                aggregateSourceErrors = state.aggregateSourceErrors - providerId,
+            )
+        }
+        viewModelScope.launch {
+            val result = runCatching { app.repository.categories(providerId, cookieFor(providerId)) }
+            if (!_playlists.value.allSources) return@launch
+            result.onSuccess { categories ->
+                crossCategorySources[providerId] = ProviderCategories(providerId, provider.name, categories)
+                val aggregated = aggregateCategories(crossCategorySources.values.toList())
+                val groups = aggregateCategoryGroups(aggregated)
+                _playlists.update { state ->
+                    if (!state.allSources) state
+                    else state.copy(
+                        aggregateCategories = aggregated,
+                        aggregateCategoriesLoading = false,
+                        aggregateGroup = state.aggregateGroup.takeIf { it in groups } ?: "全部",
+                        aggregateSourceErrors = state.aggregateSourceErrors - providerId,
+                    )
+                }
+            }.onFailure { error ->
+                _playlists.update { state ->
+                    if (!state.allSources) state
+                    else state.copy(
+                        aggregateCategoriesLoading = false,
+                        aggregateSourceErrors = state.aggregateSourceErrors +
+                            (providerId to (error.message ?: "分类加载失败")),
+                    )
+                }
+            }
+        }
+    }
+
+    fun setAggregateGroup(group: String) {
+        _playlists.update { it.copy(aggregateGroup = group) }
+    }
+
+    fun selectAggregateCategory(category: AggregateCategory) {
+        openAggregateCategory(category, force = false)
+    }
+
+    /** 回到聚合分类总览；在途的来源请求靠代次丢弃。 */
+    fun clearAggregateCategory() {
+        ++aggregateCategoryGeneration
+        _playlists.update { it.copy(aggregateSelectedKey = "", aggregateCategory = null) }
+    }
+
+    /** 选中一个聚合分类：按它的每个平台分支分别重新加载第一页。 */
+    private fun openAggregateCategory(category: AggregateCategory, force: Boolean) {
+        val current = _playlists.value
+        if (!current.allSources) return
+        if (!force && current.aggregateCategory?.category?.key == category.key) return
+        // 新选分类作废上一个分类的在途请求；之后同一分类的翻页/重试共享这个代次
+        ++aggregateCategoryGeneration
+        val ui = AggregateCategoryUi(
+            category = category,
+            sources = category.branches.map { AggregateCategorySourceUi(branch = it) },
+        )
+        _playlists.update {
+            it.copy(
+                aggregateSelectedKey = category.key,
+                aggregateGroup = category.group,
+                aggregateCategory = ui,
+            )
+        }
+        loadAggregateCategorySources(
+            categoryKey = category.key,
+            targets = category.branches.associate { it.providerId to 1 },
+            force = force,
+        )
+    }
+
+    /** 只给一个来源翻下一页；点某个平台分组下的「加载更多」时不影响其他平台。 */
+    fun loadMoreAggregateSource(providerId: String) {
+        val ui = _playlists.value.aggregateCategory ?: return
+        val source = ui.sources.find { it.branch.providerId == providerId } ?: return
+        if (!source.hasMore || source.loading || source.error.isNotBlank()) return
+        loadAggregateCategorySources(
+            categoryKey = ui.category.key,
+            targets = mapOf(providerId to source.page + 1),
+            force = false,
+        )
+    }
+
+    /** 重试聚合分类里失败的一个来源：按它自己的页码重试，其他来源不动。 */
+    fun retryAggregateCategorySource(providerId: String) {
+        val ui = _playlists.value.aggregateCategory ?: return
+        val source = ui.sources.find { it.branch.providerId == providerId } ?: return
+        loadAggregateCategorySources(
+            categoryKey = ui.category.key,
+            targets = mapOf(providerId to source.page.coerceAtLeast(1)),
+            force = true,
+        )
+    }
+
+    /**
+     * 每个来源单独请求各自的原生分类页。页码、缓存 key 和重试都带 providerId + categoryId，
+     * 这样分页和刷新不会把 A 平台的第 N 页接到 B 平台后面。
+     */
+    private fun loadAggregateCategorySources(
+        categoryKey: String,
+        targets: Map<String, Int>,
+        force: Boolean,
+    ) {
+        if (targets.isEmpty()) return
+        val generation = aggregateCategoryGeneration
+        _playlists.update { state ->
+            if (!state.allSources || state.aggregateSelectedKey != categoryKey) return@update state
+            val ui = state.aggregateCategory ?: return@update state
+            state.copy(
+                aggregateCategory = ui.copy(
+                    sources = ui.sources.map { source ->
+                        if (source.branch.providerId in targets) source.copy(loading = true, error = "")
+                        else source
+                    },
+                ),
+            )
+        }
+        viewModelScope.launch {
+            targets.forEach { (providerId, page) ->
+                launch {
+                    val branch = _playlists.value.aggregateCategory
+                        ?.sources?.find { it.branch.providerId == providerId }?.branch ?: return@launch
+                    val cacheKey = "$providerId|${branch.categoryId}|$page"
+                    val cached = categoryCache[cacheKey]
+                        ?.takeIf { !force && System.currentTimeMillis() - it.at < BROWSE_CACHE_MS }
+                    val result = if (cached != null) {
+                        Result.success(cached.items)
+                    } else {
+                        runCatching {
+                            // 只带真实 providerId 和原生 categoryId；「全部音源」不会走到这里
+                            app.repository.categoryPlaylists(
+                                providerId,
+                                cookieFor(providerId),
+                                branch.categoryId,
+                                page,
+                                AGGREGATE_CATEGORY_PAGE_SIZE,
+                            )
+                        }
+                    }
+                    if (generation != aggregateCategoryGeneration) return@launch
+                    if (cached == null) {
+                        result.getOrNull()?.let {
+                            categoryCache[cacheKey] = CachedCategory(System.currentTimeMillis(), it)
+                        }
+                    }
+                    result.onSuccess { items ->
+                        // 平台没填 source 时用所属来源兜底；只补平台自己的身份，不改平台与歌单 id
+                        val safeItems = items.map { item ->
+                            if (item.source.isBlank()) item.copy(source = providerId) else item
+                        }
+                        _playlists.update { state ->
+                            if (!state.allSources || state.aggregateSelectedKey != categoryKey) return@update state
+                            val ui = state.aggregateCategory ?: return@update state
+                            state.copy(
+                                aggregateCategory = ui.copy(
+                                    sources = ui.sources.map { source ->
+                                        if (source.branch.providerId != providerId) source
+                                        else source.copy(
+                                            playlists = (if (page <= 1) safeItems else source.playlists + safeItems)
+                                                .distinctBy { "${it.source}:${it.id}" },
+                                            page = page,
+                                            loading = false,
+                                            error = "",
+                                            hasMore = safeItems.size >= AGGREGATE_CATEGORY_PAGE_SIZE,
+                                        )
+                                    },
+                                ),
+                            )
+                        }
+                    }.onFailure { error ->
+                        _playlists.update { state ->
+                            if (!state.allSources || state.aggregateSelectedKey != categoryKey) return@update state
+                            val ui = state.aggregateCategory ?: return@update state
+                            state.copy(
+                                aggregateCategory = ui.copy(
+                                    sources = ui.sources.map { source ->
+                                        if (source.branch.providerId != providerId) source
+                                        else source.copy(loading = false, error = error.message ?: "分类加载失败")
+                                    },
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------- 全音源听歌模式 ----------
+
+    /** 各平台真实模式按平台展示；同名模式不合并，启动时仍用模式自己的 source。 */
+    private fun loadAllListeningModes() {
+        val providers = base.value.providers.filter { it.listeningModes }.bySourceOrder()
+        if (!_playlists.value.allSources) return
+        if (providers.isEmpty()) {
+            _playlists.update { it.copy(listenSources = emptyList(), listenSourcesLoading = false) }
+            return
+        }
+        val generation = ++crossListenGeneration
+        val existing = _playlists.value.listenSources.associateBy { it.providerId }
+        _playlists.update { state ->
+            if (!state.allSources) state
+            else state.copy(
+                // 刷新时保留旧模式先显示，加载中的平台单独转圈
+                listenSources = providers.map { provider ->
+                    val old = existing[provider.id]
+                    ListenSourceUi(
+                        providerId = provider.id,
+                        providerName = provider.name,
+                        modes = old?.modes.orEmpty(),
+                        loading = true,
+                    )
+                },
+                listenSourcesLoading = true,
+            )
+        }
+        viewModelScope.launch {
+            providers.forEach { provider ->
+                launch {
+                    val result = runCatching { app.repository.listeningModes(provider.id, cookieFor(provider.id)) }
+                    if (generation != crossListenGeneration) return@launch
+                    _playlists.update { state ->
+                        if (!state.allSources) return@update state
+                        val next = state.listenSources.map { source ->
+                            if (source.providerId != provider.id) source
+                            else result.fold(
+                                onSuccess = { modes ->
+                                    source.copy(
+                                        modes = listeningModesForSource(provider.id, provider.name, modes).modes,
+                                        loading = false,
+                                        error = "",
+                                    )
+                                },
+                                onFailure = { error ->
+                                    source.copy(loading = false, error = error.message ?: "听歌模式加载失败")
+                                },
+                            )
+                        }
+                        state.copy(listenSources = next, listenSourcesLoading = next.any { it.loading })
+                    }
+                    publishAggregateSelection()
+                }
+            }
+        }
+    }
+
+    /** 单独重试一个平台的听歌模式；其他平台的成功结果不受影响。 */
+    fun retryListenSource(providerId: String) {
+        if (!_playlists.value.allSources) return
+        val provider = base.value.providers.find { it.id == providerId } ?: return
+        _playlists.update { state ->
+            if (!state.allSources) state
+            else state.copy(
+                listenSources = state.listenSources.map {
+                    if (it.providerId == providerId) it.copy(loading = true, error = "") else it
+                },
+                listenSourcesLoading = true,
+            )
+        }
+        viewModelScope.launch {
+            val result = runCatching { app.repository.listeningModes(providerId, cookieFor(providerId)) }
+            _playlists.update { state ->
+                if (!state.allSources) return@update state
+                val next = state.listenSources.map { source ->
+                    if (source.providerId != providerId) source
+                    else result.fold(
+                        onSuccess = { modes ->
+                            source.copy(
+                                modes = listeningModesForSource(providerId, provider.name, modes).modes,
+                                loading = false,
+                                error = "",
+                            )
+                        },
+                        onFailure = { error ->
+                            source.copy(loading = false, error = error.message ?: "听歌模式加载失败")
+                        },
+                    )
+                }
+                state.copy(listenSources = next, listenSourcesLoading = next.any { it.loading })
+            }
+            publishAggregateSelection()
+        }
+    }
+
     private fun loadCategory(categoryId: String, page: Int) {
         val current = _playlists.value
+        // 全音源没有单平台 categoryId；分类页走聚合分类，各自按真实来源取数
+        if (current.allSources || current.providerId == ALL_PLAYLIST_SOURCES) return
         val providerId = current.providerId.ifBlank { settingsState.value.provider }
         val safePage = page.coerceAtLeast(1)
         val generation = ++categoryGeneration
@@ -1913,6 +2782,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     /** 手机和平板滚到底时把下一页接在后面；电视仍用 categoryPage() 整页翻。失败时页码不前进，再调一次就是重试。 */
     fun loadMoreCategory() {
         val current = _playlists.value
+        if (current.allSources) return
         if (current.categoryLoading) return
         if (current.categoryPlaylists.isEmpty()) {
             loadCategory(current.selectedCategoryId, page = 1)
@@ -1960,6 +2830,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     /** 重新读取当前页（电视翻页失败后的重试；categoryPage() 遇到同一页会直接返回）。 */
     fun retryCategory() {
         val current = _playlists.value
+        if (current.allSources) return
         loadCategory(current.selectedCategoryId, current.categoryPage)
     }
 
@@ -2026,7 +2897,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
         materializeDormant(player)
         val known = base.value.canonicalQueue.map { it.id }.toSet()
-        val tracks = songs.map { canonicalForSong(it) }.distinctBy { it.id }.filter { it.id !in known }
+        val alreadyQueued = base.value.queue.mapTo(mutableSetOf()) { it.key }
+        base.value.canonicalQueue.forEach { track -> track.sources.forEach { alreadyQueued += it.song.key } }
+        val tracks = songs.filterNot { it.key in alreadyQueued }.map(::canonicalForSong).distinctBy { it.id }.filter { it.id !in known }
         if (tracks.isEmpty()) {
             message("这些歌已经在播放队列里")
             return
@@ -4218,19 +5091,22 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         play(song, queue, openPlayer, PlaybackOrigin("local", playlistId, title))
 
     /** 和 [play] 一样，但等到装进播放器（或失败）才返回；组件后台起播用。[feed] 是这份队列所属的听歌模式。 */
-    private suspend fun playNow(song: Song, queue: List<Song>, openPlayer: Boolean, feed: ActiveFeed? = null): Boolean {
+    private suspend fun playNow(song: Song, queue: List<Song>, openPlayer: Boolean): Boolean {
+        val generation = beginPlaybackStart()
         val (selected, ordered) = newQueue(song, queue)
-        activeFeed = feed
-        return startTrack(selected, ordered, null, openPlayer)
+        return startTrack(selected, ordered, null, openPlayer, generation = generation)
+    }
+
+    /** 取消尚未装入播放器的聚合起播；已经在播的队列等新队列成功装入才结束。 */
+    private fun beginPlaybackStart(): Long {
+        if (aggregateActiveFeed == null && aggregateFeedJob?.isActive == true) stopAggregateListen()
+        return ++playbackStartGeneration
     }
 
     /**
-     * 换一份新队列：听歌模式到此结束（否则会在普通歌单尾部继续续推荐流），点中的这首起播。
      * 队列从点中的这首开始排：点第 5 首就 5、6、7……放完再绕回 1、2、3、4，别一上来就跳回第一首。
      */
     private fun newQueue(song: Song, queue: List<Song>): Pair<CanonicalTrack, List<CanonicalTrack>> {
-        activeFeed = null
-        _playlists.update { if (it.listenActive.isEmpty()) it else it.copy(listenActive = "") }
         val selected = canonicalForSong(song)
         val tracks = queue.map { canonicalForSong(it) }.ifEmpty { listOf(selected) }
         val at = tracks.indexOfFirst { it.id == selected.id }
@@ -4249,7 +5125,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         openPlayer: Boolean = true,
         playbackOrigin: PlaybackOrigin? = null,
     ) {
-        viewModelScope.launch { startTrack(track, queue, pinnedProvider, openPlayer, playbackOrigin) }
+        val generation = beginPlaybackStart()
+        viewModelScope.launch { startTrack(track, queue, pinnedProvider, openPlayer, playbackOrigin, generation = generation) }
     }
 
     /** 解析 [track] 并把整份队列装进播放器开播；装上了返回 true。 */
@@ -4260,21 +5137,28 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         openPlayer: Boolean,
         origin: PlaybackOrigin? = null,
         emptyQueueId: Int? = null,
+        generation: Long,
+        aggregate: AggregateActiveFeed? = null,
+        listening: ActiveFeed? = null,
     ): Boolean {
         val player = awaitController()
+        restoreJob?.await()
+        currentCoroutineContext().ensureActive()
+        if (generation != playbackStartGeneration) return false
         if (player == null) {
             base.value = base.value.copy(error = "播放器尚未就绪")
             return false
         }
-        fun canStart() = emptyQueueId == null || (
+        // 普通点播只看代次；队列恢复（emptyQueueId 非空）还要求原队列仍为空，避免盖掉解析期间的点歌或清空。
+        fun canStart() = generation == playbackStartGeneration && (emptyQueueId == null || (
             controller === player && base.value.queueId == emptyQueueId &&
                 base.value.queue.isEmpty() && player.mediaItemCount == 0
-            )
-        if (!canStart()) return false
+        ))
+        if (!canStart() || !player.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS)) return false
         resetQualitySession()
         // 队列里已经有这首就照队列给的顺序放（newQueue 已把起点轮转过），从它的位置起播；不在就排到最前面
-        val startIndex = queue.indexOfFirst { it.id == track.id }
-        val ordered = if (startIndex < 0) (listOf(track) + queue).distinctBy { it.id } else queue.distinctBy { it.id }
+        val ordered = (if (queue.any { it.id == track.id }) queue else listOf(track) + queue).distinctBy { it.id }
+        val startIndex = ordered.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
         val local = localFileFor(track)
         var playableTrack = track
         var ready: Resolution.Ready? = null
@@ -4282,8 +5166,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         var autoNotice = ""
         if (local == null) {
             val result = resolvePlayable(track, pinnedProvider)
-            // 排队触发的起播只在原队列仍为空时生效，不能盖掉解析期间的点歌或清空。
-            if (!canStart()) return false
+            // 不让解析较慢的旧点播覆盖后来选中的队列，或清空后重新起播。
+            currentCoroutineContext().ensureActive()
+            if (!canStart() || !player.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS)) return false
             playableTrack = result.track
             ready = result.resolution as? Resolution.Ready
             autoMatched = result.autoMatched
@@ -4298,11 +5183,11 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (pinnedProvider != null) pinnedProviders[playableTrack.id] = pinnedProvider
         val source = local?.first ?: ready!!.source
-        val resolvedSong = if (local != null) {
-            source.song.copy(url = local.second)
-        } else {
-            source.song.copy(url = ready!!.url)
-        }
+        // 聚合推荐起播时保留推荐来源元数据；本地文件替换只改播放地址。
+        val resolvedSong = AggregateFeedMetadata.preserve(
+            track.sources.first().song,
+            source.song.copy(url = if (local != null) local.second else ready!!.url),
+        )
         val canonicalQueue = ordered.map { if (it.id == track.id) playableTrack else it }
         val queueSongs = canonicalQueue.map { item ->
             if (item.id == playableTrack.id) resolvedSong else preferredSong(item)
@@ -4315,20 +5200,24 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 "所选平台没有返回可播放地址，已切换到${ready.source.providerName}"
             else -> ""
         }
-        if (emptyQueueId != null) {
-            activeFeed = null
-            _playlists.update { if (it.listenActive.isEmpty()) it else it.copy(listenActive = "") }
-            publishFeed()
+        if (aggregate == null) stopAggregateListen()
+        aggregateActiveFeed = aggregate
+        aggregate?.let {
+            it.playedTrackIds += playableTrack.id
+            updateAggregateListen { ui -> ui.copy(active = true, starting = false, appending = true) }
         }
+        activeFeed = listening
+        _playlists.update { it.copy(listenActive = listening?.mode?.id.orEmpty()) }
         dormant = null
         resolvedSources.clear()
+        prefetchedNotices.clear()
         resolvedSources[playableTrack.id] = source
         AppLog.d(
             "Player",
             "起播《${resolvedSong.title}》${source.providerName}${if (local != null) "（本机文件）" else ""}" +
                 "，队列 ${queueSongs.size} 首，从第 ${startIndex.coerceAtLeast(0) + 1} 首",
         )
-        player.setMediaItems(queueSongs.map(::mediaItem), startIndex.coerceAtLeast(0), 0)
+        player.setMediaItems(queueSongs.map(::mediaItem), startIndex, 0)
         player.prepare()
         player.play()
         val requestId = base.value.queueId + 1
@@ -4347,7 +5236,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         )
         verifyQueueApplied(player, requestId)
         rememberCanonical(playableTrack)
-        remember("history", historySong(resolvedSong))
+        // 起播的取流限时只约束播放器准备，历史写盘随后独立完成。
+        if (aggregate == null) remember("history", historySong(resolvedSong))
+        else viewModelScope.launch { remember("history", historySong(resolvedSong)) }
         loadLyrics(resolvedSong)
         return true
     }
@@ -5300,7 +6191,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 val started = state.queue.isEmpty() && player.mediaItemCount == 0
                 if (started) {
                     val first = tracks.first()
-                    if (!startTrack(first, listOf(first), null, openPlayer = false, origin = origin, emptyQueueId = state.queueId)) {
+                    val generation = beginPlaybackStart()
+                    if (!startTrack(first, listOf(first), null, openPlayer = false, origin = origin, emptyQueueId = state.queueId, generation = generation)) {
                         return@withLock
                     }
                 }
@@ -5336,6 +6228,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
         val edits = playNextEdits(picks, state.queue.size, current, player.shuffleModeEnabled)
         if (edits.isNotEmpty()) {
+            // 用户把推荐移到「下一首」就是手动安排了，之后切推荐来源也不能删掉它。
+            aggregateActiveFeed?.let { feed -> picks.forEach { feed.manualTrackIds += it.track.id } }
             val songs = state.queue.toMutableList()
             val tracks = state.canonicalQueue.toMutableList()
             for (edit in edits) {
@@ -5437,9 +6331,15 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearQueue() {
+        ++playbackStartGeneration
+        directPlayJob?.cancel()
+        _playlists.update { it.copy(listenActive = "", listenStarting = "", quickListenStarting = false) }
+        activeFeed = null
+        stopAggregateListen()
         resetQualitySession()
         dormant = null
         resolvedSources.clear()
+        prefetchedNotices.clear()
         controller?.clearMediaItems()
         controller?.stop()
         _position.value = 0
@@ -6061,6 +6961,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
 
     private fun rememberCanonical(track: CanonicalTrack) {
+        // 漫游 id 只用于区分队列项；入库会按来源曲目键覆盖已有的跨平台关联。
+        if (track.id.startsWith(AGGREGATE_QUEUE_ID_PREFIX)) return
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 aggregateDao.saveTrack(
@@ -6259,8 +7161,18 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             val index = controller?.currentMediaItemIndex ?: return
             val song = base.value.queue.getOrNull(index) ?: return
             val track = base.value.canonicalQueue.getOrNull(index)
+            aggregateActiveFeed?.let { feed ->
+                if (item?.mediaId == song.key && song.extra[AggregateFeedMetadata.SESSION] == feed.id && track != null) {
+                    feed.playedTrackIds += track.id
+                }
+            }
             val source = track?.let { resolvedSources[it.id] } ?: track?.sources?.find { it.song.key == song.key }
-            base.value = base.value.copy(currentTrack = track, currentSource = source)
+            base.value = base.value.copy(
+                currentTrack = track,
+                currentSource = source,
+                // 预解析时的提示只在该曲真正切到前台时取用一次。
+                playbackNotice = track?.id?.let(prefetchedNotices::remove) ?: base.value.playbackNotice,
+            )
             staleErrorRetried = -1
             extendFeedIfNeeded(index)
             if (song.url.isNotBlank()) {
@@ -6280,10 +7192,13 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         private fun resolveQueueItem(index: Int, track: CanonicalTrack) {
             if (resolvingIndex == index && resolving?.isActive == true) return
             resolvingIndex = index
+            // 记下解析开始时的队列项与代次，避免旧解析结果改到新队列。
+            val queued = base.value.queue.getOrNull(index) ?: return
+            val queueId = base.value.queueId
             resolving = viewModelScope.launch {
                 val local = localFileFor(track)
                 if (local != null) {
-                    val resolved = local.first.song.copy(url = local.second)
+                    val resolved = AggregateFeedMetadata.preserve(queued, local.first.song.copy(url = local.second))
                     controller?.replaceMediaItem(index, mediaItem(resolved))
                     prepareIfStopped()
                     unplayableSkips = 0
@@ -6306,10 +7221,11 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     skipUnplayable(index, track.title, noSourceMessage(result.track, result.resolution))
                     return@launch
                 }
-                val resolved = resolution.source.song.copy(url = resolution.url)
+                // 队列代次或播放位置变了，旧解析结果就不能再覆盖当前队列。
                 val at = queueIndexOf(track, index)
                 val currentIndex = controller?.currentMediaItemIndex ?: return@launch
-                if (currentIndex != at) return@launch
+                if (base.value.queueId != queueId || currentIndex != at || at < 0) return@launch
+                val resolved = AggregateFeedMetadata.preserve(queued, resolution.source.song.copy(url = resolution.url))
                 controller?.replaceMediaItem(at, mediaItem(resolved))
                 AppLog.d("Player", "解析换入 index=$at 《${resolved.title}》${resolution.source.providerName}")
                 prepareIfStopped()
@@ -6339,6 +7255,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
          * 续取失败就让队列自然结束，不弹错——用户下次点模式会重新开始。
          */
         private fun extendFeedIfNeeded(index: Int) {
+            if (aggregateActiveFeed != null) {
+                controller?.let { maybeExtendAggregateFeed(it, index) }
+                return
+            }
             val feed = activeFeed ?: return
             val queue = base.value.queue
             // 只有当前这首确实是这个流里的，才继续续；用户换成别的队列就停
@@ -6469,7 +7389,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 if (local != null && local.second != queued?.url) {
                     val player = controller
                     if (player != null) {
-                        val resolved = local.first.song.copy(url = local.second)
+                        val resolved = AggregateFeedMetadata.preserve(queued ?: local.first.song, local.first.song.copy(url = local.second))
                         player.replaceMediaItem(index, mediaItem(resolved))
                         player.seekTo(position)
                         player.play()
@@ -6515,7 +7435,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                         failoverInProgress = false
                         return@launch
                     }
-                    val resolved = resolution.source.song.copy(url = resolution.url)
+                    val resolved = AggregateFeedMetadata.preserve(base.value.queue[at], resolution.source.song.copy(url = resolution.url))
                     player.replaceMediaItem(at, mediaItem(resolved))
                     // 直播没有可续的位置，重连后从直播点接着放
                     if (!live) player.seekTo(position)
@@ -6616,7 +7536,13 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     val bounded = if (duration != C.TIME_UNSET && duration > 0) position.coerceAtMost(duration) else position
                     // 在线 Progressive 流没有 Content-Length 时播放器给不出时长，用歌曲信息里的时长算还差几秒
                     val effectiveDuration = if (duration != C.TIME_UNSET && duration > 0) duration else base.value.duration
-                    if (it.isPlaying) maybePrefetchNextForCrossfade(it, bounded, effectiveDuration)
+                    if (it.isPlaying) {
+                        maybePrefetchNextForCrossfade(it, bounded, effectiveDuration)
+                        if (aggregateActiveFeed != null && ticks % 10 == 0) {
+                            val index = it.currentMediaItemIndex
+                            if (itemKey == base.value.queue.getOrNull(index)?.key) maybeExtendAggregateFeed(it, index)
+                        }
+                    }
                     _position.value = bounded
                     syncNotificationLyrics(bounded)
                     if (duration != C.TIME_UNSET && base.value.duration != duration.coerceAtLeast(0)) {
@@ -6690,28 +7616,44 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         prefetchIndex = nextIndex
         prefetchKey = track.id
         prefetchAt = now
+        // 聚合队列扩充会改写尾部，预解析结果要按队列代次和修订号失效。
+        val queueId = base.value.queueId
+        val revision = prefetchQueueRevision
         AppLog.i("Crossfade", "提前解析下一首 index=$nextIndex ${track.title}")
         prefetchJob = viewModelScope.launch {
             val local = localFileFor(track)
-            val resolved: Song
+            val playable: Song
             val resolvedSource: TrackSource
+            var notice = ""
             var resolvedTrack = track
             if (local != null) {
-                resolved = local.first.song.copy(url = local.second)
+                playable = local.first.song.copy(url = local.second)
                 resolvedSource = local.first
             } else {
                 val result = resolvePlayable(track, pinnedProviders[track.id])
                 val ready = result.resolution as? Resolution.Ready ?: return@launch
-                resolved = ready.source.song.copy(url = ready.url)
+                playable = ready.source.song.copy(url = ready.url)
                 resolvedSource = ready.source
                 resolvedTrack = result.track
+                // 预解析阶段就记住提示，切歌时直接取用，避免再次解析后才显示。
+                notice = listOfNotNull(
+                    result.notice.ifBlank {
+                        if (result.autoMatched) "原音源不可用，已自动匹配到${ready.source.providerName}" else ""
+                    }.takeIf { it.isNotBlank() },
+                    "当前为试听片段".takeIf { ready.isPreview },
+                ).joinToString(" · ")
             }
+            currentCoroutineContext().ensureActive()
             val playerNow = controller ?: return@launch
             // 解析期间队列变了或已经切走：别把别的歌覆盖掉
+            if (base.value.queueId != queueId || revision != prefetchQueueRevision) return@launch
             if (playerNow.nextMediaItemIndex != nextIndex) return@launch
             if (base.value.queue.getOrNull(nextIndex)?.key != song.key) return@launch
             // 前台已经先解析出来了（手动切过去走的 resolveQueueItem）：别用这份旧结果覆盖
             if (base.value.queue.getOrNull(nextIndex)?.url?.isNotBlank() == true) return@launch
+            val resolved = AggregateFeedMetadata.preserve(song, playable)
+            resolvedSources[resolvedTrack.id] = resolvedSource
+            prefetchedNotices[resolvedTrack.id] = notice
             playerNow.replaceMediaItem(nextIndex, mediaItem(resolved))
             AppLog.d("Crossfade", "预解析换入 index=$nextIndex 《${resolved.title}》${resolvedSource.providerName}")
             // 记下实际来源：后面播放 302 换源时要排除/上报的是真正在播的那个源（比如洛雪脚本），
@@ -7026,12 +7968,13 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     /** 进程刚起来：从磁盘接上上次的队列。只放进界面状态，不碰播放器。 */
     private suspend fun restoreDormant() {
+        val queueId = base.value.queueId
         try {
             if (base.value.queue.isNotEmpty()) return
             // 先等设置读出来：音源的 Cookie 要用
             app.settings.state.first()
             val saved = app.queueStore.load() ?: return
-            if (base.value.queue.isNotEmpty() || (controller?.mediaItemCount ?: 0) > 0) return
+            if (base.value.queue.isNotEmpty() || base.value.queueId != queueId || (controller?.mediaItemCount ?: 0) > 0) return
             applyDormant(saved)
         } finally {
             WidgetHub.authoritative.value = true
@@ -7043,7 +7986,11 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         dormant = saved
         val current = saved.current
         saved.cursor.shapeChoice?.let { NowPlayingShape.restore(current.key, it) }
-        val tracks = saved.songs.map(::canonicalForSong)
+        val tracks = saved.songs.map { song ->
+            val track = canonicalForSong(song)
+            // 漫游队列用独立 id 区分同录音，恢复时不能退化成共享规范 id。
+            if (AggregateFeedMetadata.SESSION in song.extra) track.withAggregateQueueId(song) else track
+        }
         val track = tracks.getOrNull(saved.index)
         base.update {
             it.copy(
@@ -7063,6 +8010,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         _position.value = saved.cursor.positionMs
         anchor.value = PositionAnchor(current.key, saved.cursor.positionMs, SystemClock.elapsedRealtime())
         loadLyrics(current)
+        // 上次拨的是聚合推荐时，恢复会话本身，播到队尾仍会续歌。
+        restoreAggregateFeedIfNeeded()
     }
 
     private var persistenceStarted = false
@@ -7197,14 +8146,21 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
         // 解析期间用户在 App 里放了别的：这份队列已经不是当前的了
         if (dormant !== saved) return null
-        val queue = songs.mapIndexed { i, song -> if (i == found.index) found.song else song }
+        // 恢复队列时保留聚合推荐元数据，预览提示和来源标签才能继续工作。
+        val queue = tracks.mapIndexed { at, track ->
+            AggregateFeedMetadata.preserve(songs[at], if (at == found.index) found.song else preferredSong(track))
+        }
+        val resumedSong = queue[found.index]
         val canonical = tracks.mapIndexed { i, track -> if (i == found.index) found.track else track }
         dormant = null
+        resolvedSources.clear()
+        prefetchedNotices.clear()
+        resolvedSources[found.track.id] = found.source
         base.update {
             it.copy(
                 queue = queue,
                 canonicalQueue = canonical,
-                current = found.song,
+                current = resumedSong,
                 currentTrack = found.track,
                 currentSource = found.source,
                 playbackNotice = if (found.index != first) "已跳过《${songs[first].title}》：$notice" else "",
@@ -7212,8 +8168,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         rememberCanonical(found.track)
-        remember("history", historySong(found.song))
-        if (base.value.lyricsKey != found.song.key) loadLyrics(found.song)
+        remember("history", historySong(resumedSong))
+        if (base.value.lyricsKey != resumedSong.key) loadLyrics(resumedSong)
         return MediaSession.MediaItemsWithStartPosition(
             queue.map(::mediaItem),
             found.index,
@@ -7270,7 +8226,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             seed = ui.coverSeed,
             sourceName = ui.currentSource?.actualProviderName ?: providerName(song.source),
             quality = ui.playbackQualityLabel,
-            feedModeId = ui.listeningFeed?.modeId.orEmpty(),
+            feedModeId = ui.listeningFeed?.takeUnless { it.aggregate }?.modeId.orEmpty(),
             hasPrevious = ui.queue.size > 1,
             hasNext = index < ui.queue.lastIndex || looping || ui.listeningFeed != null,
             lyricText = ui.lyricText,
@@ -8696,6 +9652,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         const val QUALITY_READY_TIMEOUT_MS = 8_000L
         const val BROWSE_CACHE_MS = 10L * 60 * 1000
 
+        /** 聚合分类按来源分页时每页条数，与单源分类页保持一致。 */
+        const val AGGREGATE_CATEGORY_PAGE_SIZE = 30
+
         /**
          * 云听电台。直播和当天回听只存在于云听自己，别的平台没有对应录音：
          * 播放、换源、续播、下载都只许走它，不自动匹配、不洛雪兜底。
@@ -8732,11 +9691,15 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         /** 听歌模式队列剩这么多首时开始续取，避免放到最后一首才去请求。 */
         const val FEED_EXTEND_THRESHOLD = 3
 
+        /** 权重连点后等这么久再重取，只保留最后一次选择。 */
+        const val AGGREGATE_WEIGHT_DEBOUNCE_MS = 500L
+
         /** 「随便听听」最多试几个模式，避免一个都出不了歌时连打太多请求。 */
         const val QUICK_LISTEN_TRIES = 3
 
         /** 听歌模式队列的标记，写在 Song.extra 里。 */
         const val FEED_MARK = LISTENING_FEED_MARK
+        private const val AGGREGATE_QUEUE_ID_PREFIX = "roam:"
 
         const val CONTROLLER_TIMEOUT_MS = 5_000L
 

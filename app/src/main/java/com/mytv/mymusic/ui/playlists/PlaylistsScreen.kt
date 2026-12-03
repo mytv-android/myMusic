@@ -120,9 +120,9 @@ fun PlaylistsScreen(
     // 来源条按设置里的音乐源顺序排（见 MusicUiState.sources）
     val sources = state.sources { it.recommendedPlaylists || it.playlistCategories || it.listeningModes }
     if (LocalAppWindow.current.isTv) {
-        TvPlaylists(playlists, sources, actions, onOpenSearch)
+        TvPlaylists(state, playlists, sources, actions, onOpenSearch)
     } else {
-        PhonePlaylists(playlists, sources, actions, onOpenSearch, categoryEnd)
+        PhonePlaylists(state, playlists, sources, actions, onOpenSearch, categoryEnd)
     }
 }
 
@@ -133,8 +133,10 @@ private fun PlaylistsUiState.listeningMode() = mode == PlaylistMode.Listening &&
 private fun playlistsSubtitle(playlists: PlaylistsUiState): String = listOf(
     playlists.providerName,
     when {
-        playlists.categoryMode() -> playlists.selectedCategoryName.ifBlank { "分类" }
+        playlists.categoryMode() -> playlists.aggregateCategory?.category?.name
+            ?: playlists.selectedCategoryName.ifBlank { "分类" }
         playlists.listeningMode() -> "听歌模式"
+        playlists.allSources -> "选择平台"
         else -> "为你推荐"
     },
 ).filter { it.isNotBlank() }.joinToString(" · ")
@@ -142,10 +144,16 @@ private fun playlistsSubtitle(playlists: PlaylistsUiState): String = listOf(
 @Composable
 private fun ModeToggle(playlists: PlaylistsUiState, onSelect: (PlaylistMode) -> Unit, modifier: Modifier = Modifier) {
     val options = buildList {
-        add(PlaylistMode.Recommend)
-        if (playlists.canCategorize) add(PlaylistMode.Category)
-        if (playlists.canListen) add(PlaylistMode.Listening)
+        if (playlists.allSources) {
+            // 全音源只保留听歌模式；推荐和分类入口不再显示。
+            if (playlists.canListen) add(PlaylistMode.Listening)
+        } else {
+            add(PlaylistMode.Recommend)
+            if (playlists.canCategorize) add(PlaylistMode.Category)
+            if (playlists.canListen) add(PlaylistMode.Listening)
+        }
     }
+    // 全音源只剩「听歌模式」一个页签时不必显示切换器，直接展示内容。
     if (options.size < 2) return
     ConnectedToggleGroup(
         options = options,
@@ -171,6 +179,7 @@ private fun ModeToggle(playlists: PlaylistsUiState, onSelect: (PlaylistMode) -> 
 
 @Composable
 private fun PhonePlaylists(
+    state: MusicUiState,
     playlists: PlaylistsUiState,
     sources: List<ProviderInfo>,
     actions: MusicActions,
@@ -206,7 +215,16 @@ private fun PhonePlaylists(
             }
             val groups = remember(playlists.categories) { categoryGroups(playlists.categories) }
             LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = padding) {
-                item(key = "sources", contentType = "sources") { ProviderChips(sources, playlists.providerId, actions::selectPlaylistSource) }
+                item(key = "sources", contentType = "sources") {
+                    ProviderChips(
+                        sources,
+                        playlists.providerId,
+                        actions::selectPlaylistSource,
+                        allLabel = "全部音源",
+                        allSelected = playlists.allSources,
+                        onSelectAll = { actions.selectPlaylistSource(ALL_PLAYLIST_SOURCES) },
+                    )
+                }
                 if (!window.isTablet && (playlists.canCategorize || playlists.canListen)) {
                     item(key = "mode", contentType = "mode") {
                         ModeToggle(
@@ -216,7 +234,20 @@ private fun PhonePlaylists(
                         )
                     }
                 }
-                if (categoryMode) {
+                if (playlists.allSources) {
+                    when {
+                        categoryMode -> aggregateCategoryContent(
+                            playlists,
+                            sources,
+                            actions,
+                            columns,
+                            gutter,
+                            aggregateCategoryGroups(playlists.aggregateCategories),
+                        )
+                        listeningMode -> aggregateListeningContent(state, playlists, actions, columns, gutter)
+                        else -> allSourceRecommendContent(sources, actions)
+                    }
+                } else if (categoryMode) {
                     categoryContent(playlists, actions, columns, gutter, categoryEnd, categoryRows, groups)
                 } else if (listeningMode) {
                     listeningContent(playlists, actions, columns, gutter)
@@ -226,7 +257,7 @@ private fun PhonePlaylists(
             }
         }
     }
-    if (categoryMode) {
+    if (categoryMode && !playlists.allSources) {
         AutoLoadMore(listState, playlists, categoryEnd, actions)
     }
 }
@@ -386,8 +417,10 @@ private fun androidx.compose.foundation.lazy.LazyListScope.categoryContent(
     item(key = "categoryHead", contentType = "head") {
         val selected = playlists.categories.find { it.id == playlists.selectedCategoryId }
         SectionLabel(playlists.selectedCategoryName.ifBlank { "全部歌单" }, Modifier.padding(horizontal = gutter)) {
-            if (selected != null && selected.count > 0) {
-                Text("共 ${selected.count} 个歌单", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            // 平台没给数量时什么都不显示：0 是“平台说有 0 个”，和“未提供”不是一回事
+            val count = selected?.count?.takeIf { it > 0 }
+            if (count != null) {
+                Text("共 $count 个歌单", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
@@ -440,6 +473,284 @@ private fun androidx.compose.foundation.lazy.LazyListScope.categoryContent(
 }
 
 /** 分类 chip：手机上默认只展示前 12 个，避免把网格挤到第二屏。 */
+// ---------------- 全部音源 ----------------
+
+/** 全音源推荐页只提示先选平台：推荐歌单本身仍按平台展示，不在这里拼成一份假歌单。 */
+private fun androidx.compose.foundation.lazy.LazyListScope.allSourceRecommendContent(
+    sources: List<ProviderInfo>,
+    actions: MusicActions,
+) {
+    item(key = "allSourceRecommend", contentType = "empty") {
+        EmptyState(
+            icon = Icons.AutoMirrored.Filled.QueueMusic,
+            title = "推荐歌单按平台提供",
+            message = "选择上方的一个平台查看该平台的推荐歌单；全部音源下可以按分类或听歌模式浏览。",
+            actionLabel = sources.firstOrNull()?.let { first -> "选择${first.name}" },
+            onAction = sources.firstOrNull()?.let { first -> { actions.selectPlaylistSource(first.id) } },
+        )
+    }
+}
+
+/**
+ * 全音源分类：先看跨平台汇总的分类，选中后按来源分组展示各平台自己的原生歌单。
+ * 每个来源独立加载、独立报错、独立分页；计数只用平台实际给的值，未提供就明说。
+ */
+@OptIn(ExperimentalLayoutApi::class)
+private fun androidx.compose.foundation.lazy.LazyListScope.aggregateCategoryContent(
+    playlists: PlaylistsUiState,
+    sources: List<ProviderInfo>,
+    actions: MusicActions,
+    columns: Int,
+    gutter: Dp,
+    groups: List<String>,
+) {
+    val categories = playlists.aggregateCategories
+    if (categories.isEmpty() && playlists.aggregateCategoriesLoading) {
+        item(key = "aggCategorySkeleton", contentType = "skeleton") {
+            Column(Modifier.padding(horizontal = gutter)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    repeat(5) { Skeleton(Modifier.width(64.dp).height(32.dp), RoundedCornerShape(8.dp)) }
+                }
+                SkeletonCardGrid(columns, rows = 2)
+            }
+        }
+    }
+    // 来源级错误：失败平台单独重试，其他平台已经取回的分类继续展示
+    if (playlists.aggregateSourceErrors.isNotEmpty()) {
+        item(key = "aggSourceErrors", contentType = "error") {
+            Column(
+                Modifier.padding(horizontal = gutter, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                playlists.aggregateSourceErrors.forEach { (providerId, message) ->
+                    val name = sources.find { it.id == providerId }?.name ?: providerId
+                    ErrorBlock("$name 分类没有加载出来：$message") {
+                        actions.retryAggregateCategoriesSource(providerId)
+                    }
+                }
+            }
+        }
+    } else if (playlists.aggregateCategoriesError.isNotBlank()) {
+        item(key = "aggCategoriesError", contentType = "error") {
+            Box(Modifier.padding(horizontal = gutter, vertical = 8.dp)) {
+                ErrorBlock(playlists.aggregateCategoriesError, actions::refreshPlaylists)
+            }
+        }
+    }
+    if (categories.isNotEmpty()) {
+        item(key = "aggGroups", contentType = "groups") {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = gutter, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(groups, key = { it }, contentType = { "group" }) { group ->
+                    MusicChip(group, playlists.aggregateGroup == group) { actions.setAggregateGroup(group) }
+                }
+            }
+        }
+        item(key = "aggCategories", contentType = "categories") {
+            val visible = visibleAggregateCategories(categories, playlists.aggregateGroup)
+            FlowRow(
+                Modifier.fillMaxWidth().padding(horizontal = gutter).padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                visible.forEach { category ->
+                    MusicChip(category.name, playlists.aggregateSelectedKey == category.key) {
+                        actions.selectAggregateCategory(category)
+                    }
+                }
+            }
+        }
+    }
+    val selected = playlists.aggregateCategory
+    if (selected != null) {
+        item(key = "aggSelectedHead", contentType = "label") {
+            SectionLabel("${selected.category.name} · 各平台歌单", Modifier.padding(horizontal = gutter)) {
+                // 刷新会重拉分类列表，再按每个来源的原生分类重新从第一页取数
+                TextButton(onClick = actions::refreshPlaylists, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("刷新")
+                }
+                TextButton(onClick = actions::clearAggregateCategory, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("返回分类")
+                }
+            }
+        }
+        selected.sources.forEach { source ->
+            item(key = "aggSource:${source.branch.providerId}", contentType = "label") {
+                SectionLabel(source.branch.providerName, Modifier.padding(horizontal = gutter)) {
+                    // 平台没给数量时显示“未提供数量”，不能按页数推算或把多个来源相加
+                    Text(
+                        categoryCountLabel(source.branch.count) ?: "未提供数量",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            if (source.error.isNotBlank()) {
+                item(key = "aggSourceError:${source.branch.providerId}", contentType = "error") {
+                    Box(Modifier.padding(horizontal = gutter, vertical = 8.dp)) {
+                        ErrorBlock("${source.branch.providerName}：${source.error}") {
+                            actions.retryAggregateCategorySource(source.branch.providerId)
+                        }
+                    }
+                }
+            }
+            if (source.playlists.isNotEmpty()) {
+                items(
+                    source.playlists.chunked(columns),
+                    key = { row ->
+                        "agg:${source.branch.providerId}:${source.branch.categoryId}:" +
+                            "${row.first().source}:${row.first().id}"
+                    },
+                    contentType = { "playlistRow" },
+                ) { row ->
+                    PlaylistGridRow(row, columns, actions, Modifier.padding(horizontal = gutter).padding(bottom = 16.dp))
+                }
+            }
+            when {
+                source.loading -> item(key = "aggSourceLoading:${source.branch.providerId}", contentType = "loading") {
+                    Box(Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = 8.dp), contentAlignment = Alignment.Center) {
+                        AppLoading(contained = true, text = "正在加载 ${source.branch.providerName} 的歌单")
+                    }
+                }
+                source.playlists.isEmpty() && source.error.isBlank() -> item(
+                    key = "aggSourceEmpty:${source.branch.providerId}",
+                    contentType = "empty",
+                ) {
+                    Text(
+                        "这个平台在这个分类下还没有歌单",
+                        Modifier.padding(horizontal = gutter, vertical = 8.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            if (source.hasMore && source.error.isBlank()) {
+                item(key = "aggSourceMore:${source.branch.providerId}", contentType = "footer") {
+                    TextButton(
+                        onClick = { actions.loadMoreAggregateSource(source.branch.providerId) },
+                        enabled = !source.loading,
+                        modifier = Modifier.padding(horizontal = gutter).heightIn(min = 48.dp),
+                    ) {
+                        Text(if (source.loading) "正在加载…" else "加载更多 ${source.branch.providerName} 歌单")
+                    }
+                }
+            }
+        }
+    } else if (categories.isNotEmpty()) {
+        item(key = "aggPick", contentType = "empty") {
+            EmptyState(
+                icon = Icons.Filled.Category,
+                title = "选择一个分类",
+                message = "点上方分类，按平台查看各自的原生歌单。",
+                actionLabel = "刷新分类",
+                onAction = actions::refreshPlaylists,
+            )
+        }
+    } else if (!playlists.aggregateCategoriesLoading && playlists.aggregateSourceErrors.isEmpty()) {
+        item(key = "aggEmpty", contentType = "empty") {
+            EmptyState(
+                icon = Icons.Filled.Category,
+                title = "暂时没有可浏览的分类",
+                message = "换一个来源，或稍后刷新。",
+                actionLabel = "刷新",
+                onAction = actions::refreshPlaylists,
+            )
+        }
+    }
+}
+
+/**
+ * 全音源听歌模式：顶部聚合漫游混合原生推荐，下方保留各平台独立入口（含 QQ 电台）。
+ * 同名模式不合并，独立卡片仍用模式自己的 source 起播。
+ */
+private fun androidx.compose.foundation.lazy.LazyListScope.aggregateListeningContent(
+    state: MusicUiState,
+    playlists: PlaylistsUiState,
+    actions: MusicActions,
+    columns: Int,
+    gutter: Dp,
+) {
+    item(key = "aggregateListenEntry", contentType = "aggregateListenEntry") {
+        AggregateListenCard(
+            state,
+            playlists,
+            actions,
+            Modifier.padding(horizontal = gutter).padding(top = 8.dp, bottom = 12.dp),
+        )
+    }
+    val listenSources = playlists.listenSources
+    when {
+        listenSources.isEmpty() && playlists.listenSourcesLoading -> item(key = "aggListenSkeleton", contentType = "skeleton") {
+            SkeletonCardGrid(columns, rows = 2, modifier = Modifier.padding(horizontal = gutter, vertical = 12.dp))
+        }
+        listenSources.isEmpty() -> item(key = "aggListenEmpty", contentType = "empty") {
+            EmptyState(
+                icon = Icons.Filled.Headphones,
+                title = "暂时没有听歌模式",
+                message = "换一个来源，或稍后刷新。",
+                actionLabel = "刷新",
+                onAction = actions::refreshListeningModes,
+            )
+        }
+        else -> listenSources.forEach { source ->
+            item(key = "aggListenSource:${source.providerId}", contentType = "label") {
+                SectionLabel(source.providerName, Modifier.padding(horizontal = gutter)) {
+                    if (source.loading) {
+                        LoadingIndicator(Modifier.size(28.dp))
+                    } else if (source.modes.isNotEmpty()) {
+                        Text(
+                            "${source.modes.size} 个模式",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            // 刷新失败时保留上一次已经取回的模式，错误块单独给出重试入口
+            if (source.error.isNotBlank()) {
+                item(key = "aggListenError:${source.providerId}", contentType = "error") {
+                    Box(Modifier.padding(horizontal = gutter, vertical = 8.dp)) {
+                        ErrorBlock("${source.providerName}：${source.error}") {
+                            actions.retryListenSource(source.providerId)
+                        }
+                    }
+                }
+            }
+            if (source.modes.isNotEmpty()) {
+                items(
+                    source.modes.chunked(columns),
+                    key = { row -> "aggListen:${source.providerId}:${row.first().group}|${row.first().id}" },
+                    contentType = { "listenRow" },
+                ) { row ->
+                    ListeningModeRow(
+                        row = row,
+                        columns = columns,
+                        activeId = playlists.listenActive,
+                        startingId = playlists.listenStarting,
+                        actions = actions,
+                        modifier = Modifier.padding(horizontal = gutter).padding(bottom = 16.dp),
+                    )
+                }
+            } else if (source.loading) {
+                item(key = "aggListenLoading:${source.providerId}", contentType = "skeleton") {
+                    SkeletonCardGrid(columns, rows = 1, modifier = Modifier.padding(horizontal = gutter, vertical = 8.dp))
+                }
+            } else if (source.error.isBlank()) {
+                item(key = "aggListenEmptySource:${source.providerId}", contentType = "empty") {
+                    Text(
+                        "这个平台暂时没有听歌模式",
+                        Modifier.padding(horizontal = gutter, vertical = 8.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
 // ---------------- 听歌模式 ----------------
 
 /**
@@ -796,6 +1107,7 @@ private fun FeaturePlaylist(
 
 @Composable
 private fun TvPlaylists(
+    state: MusicUiState,
     playlists: PlaylistsUiState,
     sources: List<ProviderInfo>,
     actions: MusicActions,
@@ -830,10 +1142,39 @@ private fun TvPlaylists(
                 playlists.providerId,
                 actions::selectPlaylistSource,
                 Modifier.weight(1f).padding(start = 16.dp),
+                allLabel = "全部音源",
+                allSelected = playlists.allSources,
+                onSelectAll = { actions.selectPlaylistSource(ALL_PLAYLIST_SOURCES) },
             )
         }
         Box(Modifier.weight(1f)) {
             when {
+                // 全音源：分类按平台分别取数、听歌模式按平台分组；推荐页只提示先选平台
+                playlists.allSources && playlists.categoryMode() -> LazyColumn(
+                    Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = 48.dp),
+                ) {
+                    aggregateCategoryContent(
+                        playlists,
+                        sources,
+                        actions,
+                        4,
+                        gutter,
+                        aggregateCategoryGroups(playlists.aggregateCategories),
+                    )
+                }
+                playlists.allSources && playlists.listeningMode() -> LazyColumn(
+                    Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = 48.dp),
+                ) {
+                    aggregateListeningContent(state, playlists, actions, 3, gutter)
+                }
+                playlists.allSources -> LazyColumn(
+                    Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = 48.dp),
+                ) {
+                    allSourceRecommendContent(sources, actions)
+                }
                 playlists.categoryMode() -> TvCategories(playlists, actions)
                 playlists.listeningMode() -> TvListening(playlists, actions)
                 else -> TvRecommendations(playlists, sources, actions)
