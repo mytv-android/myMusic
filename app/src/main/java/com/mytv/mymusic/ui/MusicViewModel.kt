@@ -162,6 +162,7 @@ import com.mytv.mymusic.lyricon.LyriconMapper
 import com.mytv.mymusic.lyricon.LyriconTrackInput
 import com.mytv.mymusic.playback.ActualAudioFormat
 import com.mytv.mymusic.playback.AppleWidevineDrmCallback
+import com.mytv.mymusic.playback.SpotifyWidevineDrmCallback
 import com.mytv.mymusic.playback.AudioFormatStatus
 import com.mytv.mymusic.playback.CrossfadeHandoff
 import com.mytv.mymusic.playback.CrossfadeLyrics
@@ -5736,6 +5737,17 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     .setMultiSession(true)
                     .build(),
             )
+        } else if (song.extra[SpotifyWidevineDrmCallback.EXTRA_DRM_SPOTIFY_TRACK].orEmpty().isNotBlank()) {
+            // Spotify 整曲：PSSH 在 HLS 清单的 EXT-X-KEY 里，Media3 自己解析；
+            // 这里只把曲目 id 搭在 licenseUri 上，让 PlaybackService 选对授权回调。
+            val trackId = song.extra[SpotifyWidevineDrmCallback.EXTRA_DRM_SPOTIFY_TRACK].orEmpty()
+            AppLog.i("MediaItem", "挂 Spotify Widevine ${song.name} track=$trackId")
+            builder.setDrmConfiguration(
+                MediaItem.DrmConfiguration.Builder(C.WIDEVINE_UUID)
+                    .setLicenseUri(SpotifyWidevineDrmCallback.licenseUri(trackId))
+                    .setMultiSession(true)
+                    .build(),
+            )
         } else if (song.source == "apple" && song.url.contains(".m3u8", ignoreCase = true)) {
             // 整曲清单却没有 DRM 三件套，放出去必然解不开。这条路以前是哑的——日志里只看到
             // "整曲就绪"，然后播放没动静，中间发生了什么完全看不出来。
@@ -8281,8 +8293,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
          * 见 [preferredSong]——不清掉 url，onMediaItemTransition 会把它当成已有地址直接放。
          * 汽水可能要签名/解密，Apple 列表 url 是试听片段，酷狗/酷我要按账号权益重新选档；
          * 云听的直播/回听地址带签发时刻的令牌，队列里放久了会失效，同样要现取现放。
+         * Spotify 整曲的清单和 Widevine 凭据都只在内存里，应用重启后必须重新取。
          */
-        val NEEDS_RESOLVE_ON_SWITCH = setOf("soda", "apple", "kugou", "kuwo", YUNTING_SOURCE)
+        val NEEDS_RESOLVE_ON_SWITCH = setOf("soda", "apple", "spotify", "kugou", "kuwo", YUNTING_SOURCE)
 
         /** 听歌模式队列剩这么多首时开始续取，避免放到最后一首才去请求。 */
         const val FEED_EXTEND_THRESHOLD = 3

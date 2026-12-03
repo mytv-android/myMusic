@@ -291,7 +291,7 @@ class AppleWidevineDrmCallback(
 
 /** 包住 `FrameworkMediaDrm`：设备上有安全解码器就要求用它，其余行为原样透传。 */
 @UnstableApi
-private class SecurePreferringMediaDrm(private val delegate: ExoMediaDrm) : ExoMediaDrm by delegate {
+internal class SecurePreferringMediaDrm(private val delegate: ExoMediaDrm) : ExoMediaDrm by delegate {
     private var logged = false
 
     override fun requiresSecureDecoder(initData: ByteArray, mimeType: String): Boolean {

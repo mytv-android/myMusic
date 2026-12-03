@@ -156,50 +156,45 @@ class PlaybackService : MediaSessionService() {
                 val drm = mediaItem.localConfiguration?.drmConfiguration
                 if (drm?.scheme != C.WIDEVINE_UUID) return@setDrmSessionManagerProvider DrmSessionManager.DRM_UNSUPPORTED
                 val uri = drm.licenseUri?.toString().orEmpty()
-                val params = AppleWidevineDrmCallback.parseQuery(uri)
-                AppLog.i(
-                    "PlaybackDrm",
-                    "建 Widevine session manager adamId=${params["adamId"]} pssh=${params["pssh"]?.length ?: 0}B",
-                )
-                if (drmInfoLogged.compareAndSet(false, true)) {
-                    // 真机上 4003 的排查线索：L1 设备会要求硬件安全解码器。
-                    // 每个属性单独取，某个属性不支持不影响其它几项。
-                    val secureAac = AppleWidevineDrmCallback.hasSecureDecoder("audio/mp4a-latm")
-                    runCatching {
-                        val md = androidx.media3.exoplayer.drm.FrameworkMediaDrm.newInstance(C.WIDEVINE_UUID)
-                        try {
-                            fun prop(name: String) = runCatching {
-                                md.getPropertyString(name)
-                            }.getOrElse { "<${it.message?.take(40)}>" }
-                            AppLog.i(
-                                "PlaybackDrm",
-                                "CDM vendor=${prop("vendor")} version=${prop("version")} level=${prop("securityLevel")} " +
-                                    "安全AAC解码器=$secureAac",
-                            )
-                        } finally {
-                            md.release()
-                        }
-                    }.onFailure { AppLog.w("PlaybackDrm", "CDM 信息读取失败: ${it.message}") }
-                }
+                if (drmInfoLogged.compareAndSet(false, true)) logDrmInfo()
                 synchronized(drmLock) {
                     drmManagers.getOrPut(uri) {
-                        DefaultDrmSessionManager.Builder()
-                            // 清单里两把 key 各保各的段：默认 key 保开头 30s 左右，轮换 key
-                            // 保正片。过界时两把 key 要同时在，所以开多会话。
-                            .setMultiSession(true)
-                            // L1 设备的明文只交给安全解码器，详见 provider 的注释
-                            .setUuidAndExoMediaDrmProvider(
-                                C.WIDEVINE_UUID,
-                                AppleWidevineDrmCallback.SECURE_IF_AVAILABLE_PROVIDER,
+                        if (SpotifyWidevineDrmCallback.isSpotifyLicenseUri(uri)) {
+                            // Spotify 整曲：凭据由 provider 取流时写进 SpotifyDrmSession，
+                            // 这里只按曲目建会话管理器（同一首重放不重复建）。
+                            val trackId = SpotifyWidevineDrmCallback.trackIdFrom(uri)
+                            AppLog.i("PlaybackDrm", "建 Spotify Widevine session manager track=$trackId")
+                            DefaultDrmSessionManager.Builder()
+                                .setMultiSession(true)
+                                .setUuidAndExoMediaDrmProvider(
+                                    C.WIDEVINE_UUID,
+                                    SpotifyWidevineDrmCallback.MEDIA_DRM_PROVIDER,
+                                )
+                                .build(SpotifyWidevineDrmCallback(trackId))
+                        } else {
+                            val params = AppleWidevineDrmCallback.parseQuery(uri)
+                            AppLog.i(
+                                "PlaybackDrm",
+                                "建 Widevine session manager adamId=${params["adamId"]} pssh=${params["pssh"]?.length ?: 0}B",
                             )
-                            .build(
-                            AppleWidevineDrmCallback(
-                                cookieProvider = { AppleSession.cookie },
-                                adamId = params["adamId"].orEmpty(),
-                                pssh = params["pssh"].orEmpty(),
-                                isLibrary = params["library"] == "1",
-                            ),
-                        )
+                            DefaultDrmSessionManager.Builder()
+                                // 清单里两把 key 各保各的段：默认 key 保开头 30s 左右，轮换 key
+                                // 保正片。过界时两把 key 要同时在，所以开多会话。
+                                .setMultiSession(true)
+                                // L1 设备的明文只交给安全解码器，详见 provider 的注释
+                                .setUuidAndExoMediaDrmProvider(
+                                    C.WIDEVINE_UUID,
+                                    AppleWidevineDrmCallback.SECURE_IF_AVAILABLE_PROVIDER,
+                                )
+                                .build(
+                                    AppleWidevineDrmCallback(
+                                        cookieProvider = { AppleSession.cookie },
+                                        adamId = params["adamId"].orEmpty(),
+                                        pssh = params["pssh"].orEmpty(),
+                                        isLibrary = params["library"] == "1",
+                                    ),
+                                )
+                        }
                     }
                 }
             }
@@ -226,6 +221,26 @@ class PlaybackService : MediaSessionService() {
             .setSessionActivity(openPlayer)
             .build()
         startButtonStateUpdates(app)
+    }
+
+    /** 真机上 4003 的排查线索：L1 设备会要求硬件安全解码器。每个属性单独取，某个不支持不影响其它几项。 */
+    private fun logDrmInfo() {
+        val secureAac = AppleWidevineDrmCallback.hasSecureDecoder("audio/mp4a-latm")
+        runCatching {
+            val md = androidx.media3.exoplayer.drm.FrameworkMediaDrm.newInstance(C.WIDEVINE_UUID)
+            try {
+                fun prop(name: String) = runCatching {
+                    md.getPropertyString(name)
+                }.getOrElse { "<${it.message?.take(40)}>" }
+                AppLog.i(
+                    "PlaybackDrm",
+                    "CDM vendor=${prop("vendor")} version=${prop("version")} level=${prop("securityLevel")} " +
+                        "安全AAC解码器=$secureAac",
+                )
+            } finally {
+                md.release()
+            }
+        }.onFailure { AppLog.w("PlaybackDrm", "CDM 信息读取失败: ${it.message}") }
     }
 
     /**
