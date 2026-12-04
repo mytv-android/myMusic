@@ -36,6 +36,7 @@ internal fun LyricStagePrefs.withDraft(draft: LyricStagePrefs): LyricStagePrefs 
         tempoRules = draft.tempoRules,
         spectrum = draft.spectrum,
         backdrop = draft.backdrop,
+        nomand = draft.nomand,
         pluginSettings = draft.pluginSettings,
         randomPool = pool,
         presets = presets.map { preset -> draft.presets.firstOrNull { it.id == preset.id }?.let { preset.copy(settings = it.settings) } ?: preset },
@@ -91,6 +92,13 @@ internal fun animationDiff(saved: LyricStagePrefs, draft: LyricStagePrefs): List
     }
     if (saved.spectrum != draft.spectrum) out += "频谱：${onOff(saved.spectrum)} → ${onOff(draft.spectrum)}"
     if (saved.backdrop != draft.backdrop) out += "背景：${saved.backdrop.backdropLabel} → ${draft.backdrop.backdropLabel}"
+    if (saved.nomand != draft.nomand) {
+        val before = saved.nomand
+        val after = draft.nomand
+        val n = listOf(before.effect != after.effect, before.ditherType != after.ditherType, before.cellSize != after.cellSize, before.colorSteps != after.colorSteps)
+            .count { it }
+        out += "漫游设置：改了 $n 项"
+    }
     // 预设只比已经存下来的（刚新建、还没写回来的那一下不算改动）
     val ids = (saved.pluginSettings.keys + draft.pluginSettings.keys) + saved.presets.map { it.id }
     val ordered = draft.cards().map { it.id }.filter { it in ids } + ids.filter { id -> draft.cards().none { it.id == id } }

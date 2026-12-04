@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.mytv.mymusic.MyMusicApp
+import com.mytv.mymusic.data.NomandBackdropPrefs
 import com.mytv.mymusic.data.StageBackdropStyle
 import com.mytv.mymusic.ui.components.LocalAppWindow
 import com.mytv.mymusic.ui.player.RhythmFeed
@@ -98,12 +99,13 @@ internal fun FoliaBackdrop(
     playing: Boolean,
     modifier: Modifier = Modifier,
     animate: Boolean = true,
+    nomand: NomandBackdropPrefs = NomandBackdropPrefs(),
 ) {
     when (style) {
         StageBackdropStyle.Latent -> LatentBackground(cover, playing, modifier, animate = animate)
         StageBackdropStyle.LatentStill -> LatentBackground(cover, playing, modifier, animate = false)
         StageBackdropStyle.Cover -> CoverFluidBackdrop(cover, modifier)
-        StageBackdropStyle.Nomand -> NomandBackdrop(cover, modifier)
+        StageBackdropStyle.Nomand -> NomandBackdrop(cover, nomand, modifier)
         StageBackdropStyle.Geometric -> GeometricBackdrop(seed, playing, modifier, animate = animate)
         StageBackdropStyle.Solid -> Box(modifier.background(Color(LatentTuning.BACKGROUND)))
     }
@@ -410,9 +412,15 @@ private object CrossPath {
 
 /** 舞台缩略图里的静帧：隐现与隐现静止都画第 0 帧，封面层和几何层原样画一次。 */
 @Composable
-internal fun FoliaBackdropStill(style: StageBackdropStyle, cover: String, seed: String, modifier: Modifier = Modifier) {
+internal fun FoliaBackdropStill(
+    style: StageBackdropStyle,
+    cover: String,
+    seed: String,
+    nomand: NomandBackdropPrefs = NomandBackdropPrefs(),
+    modifier: Modifier = Modifier,
+) {
     when (style) {
         StageBackdropStyle.Latent, StageBackdropStyle.LatentStill -> LatentStill(cover, modifier)
-        else -> FoliaBackdrop(style, cover, seed, playing = false, modifier = modifier, animate = false)
+        else -> FoliaBackdrop(style, cover, seed, playing = false, modifier = modifier, animate = false, nomand = nomand)
     }
 }

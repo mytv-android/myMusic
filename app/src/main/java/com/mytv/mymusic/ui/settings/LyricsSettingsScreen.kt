@@ -94,6 +94,7 @@ import com.mytv.mymusic.ui.player.polygon
 import com.mytv.mymusic.ui.player.rhythmDebugAvailable
 import com.mytv.mymusic.ui.player.stage.AnimationSheet
 import com.mytv.mymusic.ui.player.stage.ColorPickerSheet
+import com.mytv.mymusic.ui.player.stage.NomandBackdropSettings
 import com.mytv.mymusic.ui.player.stage.backdropLabel
 import com.mytv.mymusic.ui.player.stage.label
 import com.mytv.mymusic.ui.player.stage.modeOf
@@ -306,6 +307,15 @@ internal fun LyricsSettingsScreen(
                 label = { it.backdropLabel },
                 modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth(),
             )
+        }
+        if (stage.backdrop == StageBackdropStyle.Nomand) {
+            item(key = "nomandSettings", contentType = "toggleGroup") {
+                NomandBackdropSettings(
+                    prefs = stage.nomand,
+                    onChange = { prefs -> actions.setLyricStage { p -> p.copy(nomand = prefs) } },
+                    modifier = Modifier.widthIn(max = 560.dp),
+                )
+            }
         }
         item(key = "textHead", contentType = "sectionHeader") { SectionLabel("歌词文字") }
         item(key = "text", contentType = "lyricText") {

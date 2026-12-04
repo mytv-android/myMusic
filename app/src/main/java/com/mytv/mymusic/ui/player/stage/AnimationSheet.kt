@@ -382,6 +382,12 @@ internal fun AnimationSheet(
                     label = { it.backdropLabel },
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (d.backdrop == StageBackdropStyle.Nomand) {
+                    NomandBackdropSettings(
+                        prefs = d.nomand,
+                        onChange = { prefs -> draft.update { p -> p.copy(nomand = prefs) } },
+                    )
+                }
 
                 ModeSettings(
                     target = target,

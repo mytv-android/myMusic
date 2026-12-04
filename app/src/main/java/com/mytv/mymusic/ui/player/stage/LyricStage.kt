@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mytv.mymusic.MyMusicApp
 import com.mytv.mymusic.data.LyricStagePrefs
+import com.mytv.mymusic.data.NomandBackdropPrefs
 import com.mytv.mymusic.data.Song
 import com.mytv.mymusic.data.StageBackdropStyle
 import com.mytv.mymusic.playback.PlaybackClock
@@ -150,7 +151,7 @@ internal fun LyricStage(
         // 画 Latent 的模式等歌词时也留在模式里：不然每次换歌都要在 Latent 和经典流光之间闪一下
         val holdInMode = waiting && (!mode.hostBackground || mode.paintsLatent)
         val usesClassic = stageUsesClassic(mode, textHeight, noLyrics, lyrics.synced, holdInMode)
-        StageLatent(!usesClassic && mode.paintsLatent, prefs.backdrop, song.cover, song.key, playing, edgeFade, fade)
+        StageLatent(!usesClassic && mode.paintsLatent, prefs.backdrop, prefs.nomand, song.cover, song.key, playing, edgeFade, fade)
         if (usesClassic) {
             classic(Modifier.fillMaxSize().stageSafePadding(adjusted))
         } else {
@@ -199,6 +200,7 @@ internal val LocalStageLatent = compositionLocalOf<StageLatentReport?> { null }
 private fun StageLatent(
     show: Boolean,
     style: StageBackdropStyle,
+    nomand: NomandBackdropPrefs,
     cover: String,
     seed: String,
     playing: Boolean,
@@ -217,6 +219,7 @@ private fun StageLatent(
         cover = cover,
         seed = seed,
         playing = playing,
+        nomand = nomand,
         modifier = Modifier
             .fillMaxSize()
             // 只画一张图，逐次乘透明度就够，不用离屏（离屏会把铺到系统栏下面的那一截裁掉）

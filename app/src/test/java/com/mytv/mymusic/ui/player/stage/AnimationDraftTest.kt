@@ -170,6 +170,21 @@ class AnimationDraftTest {
     }
 
     @Test
+    fun nomandTuningIsADraftField() {
+        val draft = draftOf(saved).copy(
+            nomand = com.mytv.mymusic.data.NomandBackdropPrefs(
+                effect = com.mytv.mymusic.data.NomandEffect.HalftoneDots,
+                ditherType = 4,
+                cellSize = 6f,
+                colorSteps = 5,
+            ),
+        )
+        assertTrue(isDirty(saved, draft))
+        assertEquals(com.mytv.mymusic.data.NomandEffect.HalftoneDots, saved.withDraft(draft).nomand.effect)
+        assertTrue(animationDiff(saved, draft).any { it.startsWith("漫游设置：") })
+    }
+
+    @Test
     fun tempoPreviewMapsBpmToTheDraftTiers() {
         val draft = draftOf(saved).copy(
             auto = LyricAutoSwitch.Tempo,

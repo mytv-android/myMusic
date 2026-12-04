@@ -97,6 +97,7 @@ internal fun StagePreview(mode: LyricVisualizer, song: Song?, prefs: LyricStageP
                     prefs.backdrop,
                     song?.cover.orEmpty(),
                     song?.key.orEmpty(),
+                    prefs.nomand,
                     Modifier.fillMaxSize(),
                 )
                 mode.hostBackground -> PreviewBackdrop(colors)

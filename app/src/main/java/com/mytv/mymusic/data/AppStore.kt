@@ -116,6 +116,25 @@ enum class LyricAutoSwitch { Fixed, Random, Tempo }
  */
 enum class StageBackdropStyle { Latent, LatentStill, Cover, Nomand, Geometric, Solid }
 
+/** Nomand 的图片效果，顺序照上游的设置卡。 */
+@Serializable
+enum class NomandEffect { Dithering, FlutedGlass, PaperTexture, HalftoneDots, LensDistortion }
+
+/** Nomand 背景的可调项：效果、抖动点阵（2/4/8）、格大小（dp）、色阶数。 */
+@Serializable
+data class NomandBackdropPrefs(
+    val effect: NomandEffect = NomandEffect.Dithering,
+    val ditherType: Int = 8,
+    val cellSize: Float = 3f,
+    val colorSteps: Int = 4,
+)
+
+internal fun NomandBackdropPrefs.sanitized(): NomandBackdropPrefs = copy(
+    ditherType = if (ditherType == 2 || ditherType == 4 || ditherType == 8) ditherType else 8,
+    cellSize = cellSize.coerceIn(0.5f, 20f),
+    colorSteps = colorSteps.coerceIn(1, 7),
+)
+
 /** 按速度换动画的一档：每分钟拍数低于 [maxBpm]（左闭右开，上一档的上限是这一档的下限）时用 [mode]。 */
 @Serializable
 data class TempoRule(val maxBpm: Int, val mode: String)
@@ -173,6 +192,8 @@ data class LyricStagePrefs(
     val spectrum: Boolean = false,
     /** Folia 歌词模组的宿主背景，见 [StageBackdropStyle]。 */
     val backdrop: StageBackdropStyle = StageBackdropStyle.Latent,
+    /** 漫游背景的效果与调参，见 [NomandBackdropPrefs]。 */
+    val nomand: NomandBackdropPrefs = NomandBackdropPrefs(),
     val subline: LyricSubline = LyricSubline.Translation,
     val pluginSettings: Map<String, Map<String, String>> = emptyMap(),
     val pins: Map<String, String> = emptyMap(),
@@ -461,6 +482,7 @@ class SettingsStore(private val context: Context) {
     private val lyricPluginSettingsKey = stringPreferencesKey("lyric_plugin_settings")
     private val lyricSpectrumKey = booleanPreferencesKey("lyric_spectrum")
     private val lyricStageBackdropKey = stringPreferencesKey("lyric_stage_backdrop")
+    private val lyricNomandKey = stringPreferencesKey("lyric_nomand")
     private val lyricSublineKey = stringPreferencesKey("lyric_subline")
     private val lyricHintSeenKey = booleanPreferencesKey("lyric_visualizer_hint_seen")
     private val lyricRandomPoolKey = stringPreferencesKey("lyric_random_pool")
@@ -948,6 +970,8 @@ class SettingsStore(private val context: Context) {
             .getOrNull()?.takeIf { it.size == DefaultTempoRules.size } ?: DefaultTempoRules,
         spectrum = values[lyricSpectrumKey] ?: false,
         backdrop = StageBackdropStyle.entries.firstOrNull { it.name == values[lyricStageBackdropKey] } ?: StageBackdropStyle.Latent,
+        nomand = runCatching { json.decodeFromString<NomandBackdropPrefs>(values[lyricNomandKey].orEmpty()) }
+            .getOrNull()?.sanitized() ?: NomandBackdropPrefs(),
         subline = LyricSubline.entries.firstOrNull { it.name == values[lyricSublineKey] } ?: LyricSubline.Translation,
         pluginSettings = runCatching {
             json.decodeFromString<Map<String, Map<String, String>>>(values[lyricPluginSettingsKey] ?: "{}")
@@ -968,6 +992,7 @@ class SettingsStore(private val context: Context) {
         it[lyricTempoRulesKey] = json.encodeToString(value.tempoRules)
         it[lyricSpectrumKey] = value.spectrum
         it[lyricStageBackdropKey] = value.backdrop.name
+        it[lyricNomandKey] = json.encodeToString(value.nomand.sanitized())
         it[lyricSublineKey] = value.subline.name
         it[lyricPluginSettingsKey] = json.encodeToString(value.pluginSettings)
         it[lyricVisualizerPinsKey] = json.encodeToString(value.pins)
