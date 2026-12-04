@@ -72,6 +72,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
+import androidx.navigation.NavOptionsBuilder
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
@@ -148,10 +149,26 @@ class AppNav(
     val actions: MusicActions,
     val openTab: (String) -> Unit,
     val openSettings: (String) -> Unit,
+    private val navigateQueued: (String, NavOptionsBuilder.() -> Unit) -> Unit,
+    private val openDetailQueued: (String, String) -> Unit,
 ) {
     fun back() {
         nav.popBackStack()
     }
+
+    /** 和 [NavHostController.navigate] 一样，只是转场动画期间会排队，结束后再执行（见 MyMusicApp 里的说明）。 */
+    fun navigate(route: String, options: NavOptionsBuilder.() -> Unit = {}) = navigateQueued(route, options)
+
+    /** 压一层详情页，同样会排队；栈顶已经是同一页时不重复压。 */
+    fun openDetail(base: String, key: String) = openDetailQueued(base, key)
+}
+
+/** 转场动画期间记下、结束后补做的那一次导航；只保留最后一次请求。 */
+private sealed interface PendingNav {
+    data class Tab(val tab: String) : PendingNav
+    data class Settings(val route: String) : PendingNav
+    data class Route(val route: String, val options: NavOptionsBuilder.() -> Unit) : PendingNav
+    data class Detail(val base: String, val key: String) : PendingNav
 }
 
 /** 设置里存的启动页路由 → 顶层入口；空或认不出来就回默认「榜单」。 */
@@ -231,13 +248,29 @@ fun MyMusicApp(model: MusicViewModel) {
 
     // NavHost 的转场动画还没跑完时再导航，会去组合一个已经销毁的 entry，抛
     // "You cannot access the NavBackStackEntry's ViewModels after the NavBackStackEntry is destroyed"
-    // （issuetracker.google.com/566503950，navigation 2.9 / 2.10 都有）。平板导航栏上连点「设置」、
-    // 连点底部 tab 恰好都是「转场中再导航」：动画期间只记下最后一次请求，等可见 entry 只剩一个再执行。
-    var pendingTab by remember { mutableStateOf<String?>(null) }
-    var pendingSettings by remember { mutableStateOf<String?>(null) }
+    // （issuetracker.google.com/566503950，navigation 2.9 / 2.10 都有）。连点导航项、连点卡片
+    // 都可能在动画中途再发起一次导航：动画期间只记下最后一次请求，等可见 entry 只剩一个再执行。
+    var pendingNav by remember { mutableStateOf<PendingNav?>(null) }
     // 正在转场时 visibleEntries 是「退出的 + 进来的」两条；停下来只剩当前这一条
     val visibleEntries by nav.visibleEntries.collectAsState()
     fun navigating() = nav.visibleEntries.value.size > 1
+
+    fun navigateRoute(route: String, options: NavOptionsBuilder.() -> Unit = {}) {
+        if (navigating()) {
+            pendingNav = PendingNav.Route(route, options)
+        } else {
+            nav.navigate(route, builder = options)
+        }
+    }
+
+    fun openDetailRoute(base: String, key: String) {
+        if (key.isBlank()) return
+        if (navigating()) {
+            pendingNav = PendingNav.Detail(base, key)
+        } else {
+            nav.openDetail(base, key)
+        }
+    }
 
     fun navigateTab(tab: String) {
         selectionChrome.current?.state?.exit()
@@ -267,36 +300,29 @@ fun MyMusicApp(model: MusicViewModel) {
     }
 
     fun openTab(tab: String) {
-        if (navigating()) {
-            pendingSettings = null
-            pendingTab = tab
-        } else {
-            navigateTab(tab)
-        }
+        if (navigating()) pendingNav = PendingNav.Tab(tab) else navigateTab(tab)
     }
 
     fun openSettings(route: String) {
-        if (navigating()) {
-            pendingTab = null
-            pendingSettings = route
-        } else {
-            navigateSettings(route)
-        }
+        if (navigating()) pendingNav = PendingNav.Settings(route) else navigateSettings(route)
     }
 
     // 转场结束（或者本来就不在转场）：把最后记下的那次导航补上
     LaunchedEffect(visibleEntries.size) {
         if (visibleEntries.size > 1) return@LaunchedEffect
-        pendingTab?.let { tab ->
-            pendingTab = null
-            navigateTab(tab)
-        } ?: pendingSettings?.let { route ->
-            pendingSettings = null
-            navigateSettings(route)
+        val pending = pendingNav ?: return@LaunchedEffect
+        pendingNav = null
+        when (pending) {
+            is PendingNav.Tab -> navigateTab(pending.tab)
+            is PendingNav.Settings -> navigateSettings(pending.route)
+            is PendingNav.Route -> nav.navigate(pending.route, builder = pending.options)
+            is PendingNav.Detail -> nav.openDetail(pending.base, pending.key)
         }
     }
 
-    val app = remember(nav, model, actions) { AppNav(nav, model, actions, ::openTab, ::openSettings) }
+    val app = remember(nav, model, actions) {
+        AppNav(nav, model, actions, ::openTab, ::openSettings, ::navigateRoute, ::openDetailRoute)
+    }
     LaunchedEffect(window.showNowPlayingPane) { model.setAutoOpenPlayer(!window.showNowPlayingPane) }
 
     // 桌面小组件点进来要去的页面：冷启动和已在前台都从这里走（MainActivity 把 Intent 里的目标交给 ViewModel）
@@ -330,8 +356,8 @@ fun MyMusicApp(model: MusicViewModel) {
                 model.requestSearch(SearchRequest.Recognize)
             }
             WidgetTarget.Login -> openSettings("settings/accounts")
-            WidgetTarget.Favorites -> nav.navigate("favorites") { launchSingleTop = true }
-            WidgetTarget.History -> nav.navigate("history") { launchSingleTop = true }
+            WidgetTarget.Favorites -> navigateRoute("favorites") { launchSingleTop = true }
+            WidgetTarget.History -> navigateRoute("history") { launchSingleTop = true }
             WidgetTarget.Modes -> {
                 openTab(TopTab.Playlists.route)
                 actions.setPlaylistMode(PlaylistMode.Listening)
@@ -341,8 +367,8 @@ fun MyMusicApp(model: MusicViewModel) {
                 openTab(TopTab.Charts.route)
                 actions.openChart(TopList(id = target.id, name = target.name, source = target.source))
             }
-            is WidgetTarget.LocalPlaylist -> nav.navigate("localPlaylist/${target.id}") { launchSingleTop = true }
-            WidgetTarget.LocalMusic -> nav.navigate(com.mytv.mymusic.ui.local.LOCAL_MUSIC_ROUTE) { launchSingleTop = true }
+            is WidgetTarget.LocalPlaylist -> navigateRoute("localPlaylist/${target.id}") { launchSingleTop = true }
+            WidgetTarget.LocalMusic -> navigateRoute(com.mytv.mymusic.ui.local.LOCAL_MUSIC_ROUTE) { launchSingleTop = true }
         }
     }
 
@@ -364,9 +390,9 @@ fun MyMusicApp(model: MusicViewModel) {
         model.events.collect { event ->
             when (event) {
                 // 详情页按 key 入栈：专辑页里点“更多专辑”、歌手页点专辑都是压一层，返回回到上一层
-                is UiEvent.OpenCollection -> nav.openDetail(COLLECTION_ROUTE, event.key)
-                is UiEvent.OpenLocalPlaylist -> nav.navigate("localPlaylist/${event.id}") { launchSingleTop = true }
-                is UiEvent.OpenArtist -> nav.openDetail(com.mytv.mymusic.ui.artist.ARTIST_ROUTE, event.key)
+                is UiEvent.OpenCollection -> openDetailRoute(COLLECTION_ROUTE, event.key)
+                is UiEvent.OpenLocalPlaylist -> navigateRoute("localPlaylist/${event.id}") { launchSingleTop = true }
+                is UiEvent.OpenArtist -> openDetailRoute(com.mytv.mymusic.ui.artist.ARTIST_ROUTE, event.key)
                 // showSnackbar 会挂起到提示消失，放在 collect 里会把后面的跳转事件卡住几秒
                 is UiEvent.Message -> launch { snackbar.showSnackbar(event.text) }
                 // 只在本机的本地歌加进了同步的歌单：给“上传”，点了打开上传面板；只提示，不自动传
@@ -647,7 +673,7 @@ fun MyMusicApp(model: MusicViewModel) {
         // 本地歌的上传面板（设计稿第 ⑥ 张）：本地音乐页、歌曲信息、加进歌单后的提示都从这里打开
         com.mytv.mymusic.ui.local.LocalUploadSheetHost(
             onOpenAccounts = { openSettings("settings/accounts") },
-            onConnectWebDav = { nav.navigate(com.mytv.mymusic.ui.local.localWebDavRoute(app)) { launchSingleTop = true } },
+            onConnectWebDav = { navigateRoute(com.mytv.mymusic.ui.local.localWebDavRoute(app)) { launchSingleTop = true } },
         )
         if (state.qualityPicker.open) {
             if (covered) PlayerTheme { QualityPickerSheet(state, actions) } else QualityPickerSheet(state, actions)

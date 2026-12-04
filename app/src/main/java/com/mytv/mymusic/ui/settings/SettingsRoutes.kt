@@ -131,7 +131,7 @@ private fun SectionContent(
         SettingsSection.Sync -> {
             val sync by app.model.syncState.collectAsState()
             SyncCenterScreen(sync, actions, onBack = onBack, embedded = embedded) { provider ->
-                app.nav.navigate("syncConnect/$provider")
+                app.navigate("syncConnect/$provider")
             }
         }
         SettingsSection.InputPanel -> TvInputPanelScreen(app, onBack, embedded)
@@ -139,7 +139,7 @@ private fun SectionContent(
             onBack = onBack,
             embedded = embedded,
             onOpenAccounts = { onOpen(SettingsSection.Accounts) },
-            onConnectWebDav = { app.nav.navigate(com.mytv.mymusic.ui.local.localWebDavRoute(app)) { launchSingleTop = true } },
+            onConnectWebDav = { app.navigate(com.mytv.mymusic.ui.local.localWebDavRoute(app)) { launchSingleTop = true } },
         )
         SettingsSection.Storage -> StorageContent(app, onBack, embedded, onCacheCleared)
         SettingsSection.About -> {
@@ -195,7 +195,7 @@ private fun StorageContent(app: AppNav, onBack: () -> Unit, embedded: Boolean, o
                 onCleared()
             }
         },
-        onOpenDownloads = { app.nav.navigate("downloads") { launchSingleTop = true } },
+        onOpenDownloads = { app.navigate("downloads") { launchSingleTop = true } },
         onBack = onBack,
         embedded = embedded,
     )
