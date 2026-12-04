@@ -13,8 +13,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 电视全屏歌词页（环境模式）用遥控器方向键直接控制播放：上下切歌、左右快退快进。
- * 控制条亮着时不接管，方向键照旧在按钮间走，所以这里只测按一步该出什么动作、快退快进落到哪里。
+ * 电视全屏歌词页（环境模式）的方向键短按语义：上下切歌、左右快退快进。
+ * 关闭长按快捷时保留按住连快进；开启后由 PlayerLongPressTest 覆盖短按 / 长按分流。
+ * 控制条亮着时不接管，方向键照旧在按钮间走。
  */
 class TvTransportTest {
     @Test

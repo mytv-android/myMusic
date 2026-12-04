@@ -334,6 +334,7 @@ class MusicActions(private val model: MusicViewModel) {
     fun setRhythmIntensity(value: com.mytv.mymusic.data.RhythmIntensity) = model.setRhythmIntensity(value)
     fun setCoverShape(value: com.mytv.mymusic.data.CoverShapeChoice) = model.setCoverShape(value)
     fun setTvAmbientClock(value: Boolean) = model.setTvAmbientClock(value)
+    fun setTvPlayerLongPressShortcuts(value: Boolean) = model.setTvPlayerLongPressShortcuts(value)
     fun setTabletopTop(value: com.mytv.mymusic.data.TabletopTop) = model.setTabletopTop(value)
     fun setTvProgressStyle(value: com.mytv.mymusic.data.TvProgressStyle) = model.setTvProgressStyle(value)
     fun setTvNowPlaying(value: com.mytv.mymusic.data.TvNowPlaying) = model.setTvNowPlaying(value)

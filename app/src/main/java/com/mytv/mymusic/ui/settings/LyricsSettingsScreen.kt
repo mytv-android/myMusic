@@ -604,6 +604,17 @@ internal fun LyricsSettingsScreen(
                     summary = "空闲 4 秒进入环境模式后，右上角显示时间（跟随系统 12/24 小时制）",
                 )
             }
+            item(key = "tvLongPressHead", contentType = "sectionHeader") { SectionLabel("遥控器快捷操作") }
+            item(key = "tvLongPress", contentType = "switch") {
+                SwitchRow(
+                    title = "长按方向键快捷操作",
+                    checked = state.tvPlayerLongPressShortcuts,
+                    onCheckedChange = actions::setTvPlayerLongPressShortcuts,
+                    index = 0,
+                    count = 1,
+                    summary = "上：播放列表 / 海报墙；下：音质；左：评论；右：音源。短按仍切歌或快进快退，焦点在按钮上时方向键优先导航",
+                )
+            }
             item(key = "tvProgressHead", contentType = "sectionHeader") { SectionLabel("环境模式进度条") }
             item(key = "tvProgress", contentType = "toggleGroup") {
                 ConnectedToggleGroup(
