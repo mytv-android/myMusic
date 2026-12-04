@@ -366,7 +366,7 @@ fun PlayerScreen(
         state.currentTrack?.let { track -> actions.openSource(track, state.canonicalQueue.ifEmpty { listOf(track) }) }
     }
     val qualityEntry = if (state.canSwitchQuality) {
-        PlayerQualityEntry(state.currentQualityTierLabel) { actions.openQuality() }
+        PlayerQualityEntry { actions.openQuality() }
     } else null
     val commentsEntry = if (!song.isLive && actions.supportsComments(song)) {
         PlayerCommentsEntry { commentsOpen = true }
@@ -711,7 +711,7 @@ internal fun rememberIdleAlpha(idle: IdleState, spec: AnimationSpec<Float> = spr
     return alpha.asState()
 }
 
-internal data class PlayerQualityEntry(val label: String, val open: () -> Unit)
+internal data class PlayerQualityEntry(val open: () -> Unit)
 
 /** 同一播放页里的胶囊、更多菜单和电视控制条共用一个当前曲音质入口。 */
 internal val LocalPlayerQuality = androidx.compose.runtime.staticCompositionLocalOf<PlayerQualityEntry?> { null }
@@ -973,7 +973,8 @@ internal fun SourcePill(
     val container = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.13f)
     val leftShape = RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp)
     val rightShape = RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp)
-    val qualityText = quality.label.ifBlank { sourceDetail }.ifBlank { "音质" }
+    // 只显示播放器实际解出的码率；档位名只出现在音质面板里
+    val qualityText = sourceDetail.ifBlank { "音质" }
     Row(modifier.height(48.dp), verticalAlignment = Alignment.CenterVertically) {
         Surface(
             onClick = onOpenSource,

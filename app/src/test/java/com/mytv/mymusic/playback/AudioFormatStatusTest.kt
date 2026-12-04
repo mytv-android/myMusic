@@ -2,6 +2,7 @@ package com.mytv.mymusic.playback
 
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
+import com.mytv.mymusic.data.native.AudioQuality
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -75,6 +76,20 @@ class AudioFormatStatusTest {
             "https://example.com/high.m4a",
         )
         assertEquals("https://example.com/high.m4a", info.streamUrl)
+    }
+
+    @Test
+    fun `lossless tier follows real sample rate`() {
+        // 44.1 kHz 的 FLAC 是 CD 级无损，96 kHz 才算 Hi-Res
+        assertEquals(AudioQuality.Lossless, ActualAudioFormat("song", "FLAC", 1411, 44_100, 2).inferQuality())
+        assertEquals(AudioQuality.HiRes, ActualAudioFormat("song", "FLAC", 1411, 96_000, 2).inferQuality())
+    }
+
+    @Test
+    fun `lossy tier follows real bitrate`() {
+        assertEquals(AudioQuality.Standard, ActualAudioFormat("song", "MP3", 128, 44_100, 2).inferQuality())
+        assertEquals(AudioQuality.High, ActualAudioFormat("song", "MP3", 320, 44_100, 2).inferQuality())
+        assertEquals(null, ActualAudioFormat("song", "MP3", 0, 44_100, 2).inferQuality())
     }
 
     @Test

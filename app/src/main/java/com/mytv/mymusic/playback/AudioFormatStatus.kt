@@ -2,6 +2,8 @@ package com.mytv.mymusic.playback
 
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
+import com.mytv.mymusic.data.native.AudioQuality
+import com.mytv.mymusic.data.native.inferAudioQuality
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -46,6 +48,32 @@ data class ActualAudioFormat(
         else -> "$channelCount 声道"
     }
 }
+
+/**
+ * 按播放器真正解出的编码、码率和采样率推断档位；还没解码或推不出来时返回 null。
+ * 无损按采样率区分普通无损和 Hi-Res：44.1/48 kHz 的 FLAC 是 CD 级无损，不能只看 flac 就判 Hi-Res。
+ */
+internal fun ActualAudioFormat.inferQuality(): AudioQuality? {
+    val lossless = codec == "FLAC" || codec == "ALAC" || codec == "PCM" || codec == "DSD"
+    if (lossless) {
+        return if (sampleRateHz > 48_000 || bitrateKbps >= 2_000) AudioQuality.HiRes else AudioQuality.Lossless
+    }
+    if (bitrateKbps <= 0) return null
+    return inferAudioQuality("", qualityExt, bitrateKbps, emptyMap())
+}
+
+/** [inferQuality] 用的容器格式名（只影响码率阈值分支）。 */
+internal val ActualAudioFormat.qualityExt: String
+    get() = when (codec) {
+        "FLAC" -> "flac"
+        "ALAC", "AAC", "HE-AAC" -> "m4a"
+        "MP3" -> "mp3"
+        "Opus" -> "opus"
+        "Vorbis" -> "ogg"
+        "PCM" -> "wav"
+        "DSD" -> "dsf"
+        else -> ""
+    }
 
 /** 播放服务写、界面读：当前正在播的那一路的真实格式；为 null 表示还没开始解或不知道。 */
 object AudioFormatStatus {

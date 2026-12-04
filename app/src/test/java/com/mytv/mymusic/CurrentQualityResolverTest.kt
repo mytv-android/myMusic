@@ -9,6 +9,7 @@ import com.mytv.mymusic.data.Song
 import com.mytv.mymusic.data.native.AudioQuality
 import com.mytv.mymusic.data.native.AudioQualityOption
 import com.mytv.mymusic.data.native.PlayableStream
+import com.mytv.mymusic.playback.ActualAudioFormat
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -111,6 +112,20 @@ class CurrentQualityResolverTest {
             .defaultOption(source, source.song, AudioQuality.Auto, preview = false)
         assertEquals(AudioQuality.Lossless, default.actual)
         assertEquals("无损音质", default.label)
+    }
+
+    @Test
+    fun decodedFormatWinsOverSongMetadata() {
+        // 洛雪源的歌曲元数据常标成 flac/高码率，真正在放的却是 128k MP3：
+        // 面板的“默认/当前”必须按播放器解出来的格式算，不能按元数据猜成 Hi-Res。
+        val source = source(song(bitrate = 1411, ext = "flac"))
+        val decoded = ActualAudioFormat("netease:song-1", "MP3", 128, 44_100, 2)
+        val default = resolver(FakeRepository(emptyList(), emptyMap()))
+            .defaultOption(source, source.song, AudioQuality.Auto, preview = false, decoded)
+        assertEquals(AudioQuality.Standard, default.actual)
+        assertEquals("标准音质", default.label)
+        assertEquals("mp3", default.stream.ext)
+        assertEquals(128, default.stream.bitrate)
     }
 
     @Test

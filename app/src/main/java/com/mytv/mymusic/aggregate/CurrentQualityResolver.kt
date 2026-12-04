@@ -7,6 +7,9 @@ import com.mytv.mymusic.data.native.AudioQuality
 import com.mytv.mymusic.data.native.AudioQualityOption
 import com.mytv.mymusic.data.native.PlayableStream
 import com.mytv.mymusic.data.native.inferAudioQuality
+import com.mytv.mymusic.playback.ActualAudioFormat
+import com.mytv.mymusic.playback.inferQuality
+import com.mytv.mymusic.playback.qualityExt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -70,12 +73,16 @@ class CurrentQualityResolver(
         currentSong: Song,
         requested: AudioQuality,
         preview: Boolean,
+        decoded: ActualAudioFormat? = null,
     ): ResolvedStreamOption {
         val hasMetadata = currentSong.bitrate > 0 || currentSong.ext.equals("flac", true) || currentSong.ext.equals("wav", true)
         val inferred = inferAudioQuality("", currentSong.ext, currentSong.bitrate, emptyMap())
         val declared = AudioQuality.normalize(source.actualQuality)?.takeUnless { it == AudioQuality.Auto }
+        // 播放器报上来的真实格式优先；歌曲元数据只是标称值，洛雪这类源经常标得比实际流高
+        val measured = decoded?.inferQuality()
         val actual = when {
             preview -> AudioQuality.Preview
+            measured != null -> measured
             declared != null -> declared
             hasMetadata -> inferred
             requested != AudioQuality.Auto -> requested
@@ -83,8 +90,8 @@ class CurrentQualityResolver(
         }
         val stream = PlayableStream(
             url = currentSong.url,
-            ext = currentSong.ext,
-            bitrate = currentSong.bitrate,
+            ext = decoded?.qualityExt.orEmpty().ifBlank { currentSong.ext },
+            bitrate = decoded?.bitrateKbps?.takeIf { it > 0 } ?: currentSong.bitrate,
             level = actual.id,
             preview = preview,
             extra = currentSong.extra,

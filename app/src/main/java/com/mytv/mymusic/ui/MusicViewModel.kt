@@ -436,18 +436,23 @@ data class MusicUiState(
     val deepLink: String = "",
 ) {
     /**
-     * 播放页、均衡器页和桌面组件写的音质：开始播放后按播放器实际解出的格式，
-     * 还没开始（或刚换歌、格式没到时）先用来源元数据里的标称值。
+     * 播放器真正解出来的那一路（对得上当前歌曲和当前地址）；刚换档、还没解码时为空。
+     */
+    internal val decodedAudio: ActualAudioFormat?
+        get() {
+            val song = current ?: return null
+            return actualAudio?.takeIf {
+                qualityPicker.switchingId.isBlank() && it.mediaId == song.key &&
+                    (it.streamUrl.isBlank() || song.url.isBlank() || it.streamUrl == song.url)
+            }
+        }
+
+    /**
+     * 播放页、均衡器页、桌面组件和媒体通知写的音质：只认播放器实际解出的码率。
+     * 不用歌曲元数据兜底——平台/洛雪源给的标称格式经常和真正在放的流不一致。
      */
     val playbackQualityLabel: String
-        get() {
-            val song = current
-            val actual = actualAudio?.takeIf {
-                qualityPicker.switchingId.isBlank() && it.mediaId == song?.key &&
-                    (it.streamUrl.isBlank() || song?.url?.isBlank() == true || it.streamUrl == song?.url)
-            }
-            return actual?.label ?: currentSource?.qualityLabel?.takeUnless { it == "音质未知" }.orEmpty()
-        }
+        get() = decodedAudio?.label.orEmpty()
 
     /** 在线、已起播且不是直播时，才能在当前来源里临时切档。 */
     val canSwitchQuality: Boolean
@@ -455,15 +460,6 @@ data class MusicUiState(
             val song = current ?: return false
             val source = currentSource ?: return false
             return song.url.isNotBlank() && currentTrack != null && source.providerId != LOCAL_SOURCE && !song.isLive
-        }
-
-    /** 胶囊右侧用短档名；还没打开过面板时沿用真实格式摘要。 */
-    val currentQualityTierLabel: String
-        get() {
-            val source = currentSource ?: return ""
-            val key = CurrentQualityResolver.qualitySourceKey(source)
-            return qualityPicker.takeIf { it.matches(queueId, current?.key.orEmpty(), key) }
-                ?.currentOption?.label.orEmpty()
         }
 
     /**
@@ -5300,7 +5296,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
         resetQualitySession()
         val requested = AudioQuality.normalize(settingsState.value.audioQuality) ?: AudioQuality.Auto
-        val default = qualityResolver.defaultOption(source, song, requested, source.isPreview)
+        val default = qualityResolver.defaultOption(source, song, requested, source.isPreview, state.decodedAudio)
         base.value = base.value.copy(
             sourcePickerTrack = null,
             sourcePickerQueue = emptyList(),
