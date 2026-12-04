@@ -236,14 +236,14 @@ internal fun TvPlayer(
                 },
                 { TvMeta(song, progress, ambient, coverAlpha, center = column?.centerMeta == true) },
                 {
-                    // 只展示：换源走控制条上的按钮，这里不能拿遥控器焦点，否则多出一个和右下角重复的焦点位
+                    // 左半换源、右半切当前曲音质，遥控器可以直接选中；环境模式下随控制条淡出，也就不再可聚焦
                     SourcePill(
                         song,
                         sourceProvider,
                         sourceDetail,
                         playbackMode,
                         onOpenSource,
-                        Modifier.graphicsLayer { alpha = chromeAlpha() }.focusProperties { canFocus = false },
+                        Modifier.graphicsLayer { alpha = chromeAlpha() }.focusProperties { canFocus = !ambient },
                     )
                 },
                 {

@@ -885,7 +885,8 @@ private fun Modifier.longPressFirst(onLongPress: () -> Unit): Modifier = pointer
 
 /**
  * 音源胶囊：视觉 32dp 高；有当前曲音质入口时左侧换源、右侧切音质，各有 48dp 高触摸热区。
- * 本地音乐 / 直播没有多档入口，保留原来的单一换源胶囊。电视上这个胶囊只展示，动作走控制条。
+ * 本地音乐 / 直播没有多档入口，保留原来的单一换源胶囊。电视上两半都是遥控器焦点位，
+ * 控制条上另有同样的「换音源」「当前歌曲音质」按钮。
  */
 @Composable
 internal fun SourcePill(
