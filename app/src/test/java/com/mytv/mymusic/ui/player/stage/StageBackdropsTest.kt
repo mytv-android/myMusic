@@ -1,5 +1,7 @@
 package com.mytv.mymusic.ui.player.stage
 
+import androidx.compose.ui.graphics.Color
+import com.materialkolor.ktx.toHct
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -79,6 +81,16 @@ class StageBackdropsTest {
         // reverse 把方向翻过来
         assertEquals(15f, geometricDrift(0f, reverse = true).x, 0f)
         assertEquals(-30f, geometricDrift(0f, reverse = true).y, 0f)
+    }
+
+    @Test
+    fun solidUsesTheCoverHueAtADarkTone() {
+        val cover = Color(0xFFD32F2F)
+        val solid = solidBackdropColor(cover)
+        assertEquals(20.0, solid.toHct().tone, 0.5)
+        assertEquals(cover.toHct().hue, solid.toHct().hue, 1.0)
+        // 没有封面色时回到主题底色
+        assertEquals(Color(LatentTuning.BACKGROUND), solidBackdropColor(null))
     }
 
     @Test

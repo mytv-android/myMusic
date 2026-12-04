@@ -31,6 +31,8 @@
 //   暂停时冻结时间。（没有图形的空屏在缩略图里看不出是什么背景，所以留一张静帧。）
 package com.mytv.mymusic.ui.player.stage
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
@@ -65,14 +67,19 @@ import com.mytv.mymusic.MyMusicApp
 import com.mytv.mymusic.data.NomandBackdropPrefs
 import com.mytv.mymusic.data.StageBackdropStyle
 import com.mytv.mymusic.ui.components.LocalAppWindow
+import com.materialkolor.hct.Hct
+import com.materialkolor.ktx.toColor
+import com.materialkolor.ktx.toHct
 import com.mytv.mymusic.ui.player.RhythmFeed
 import com.mytv.mymusic.ui.player.TvFrameGate
 import com.mytv.mymusic.ui.player.backdropSample
 import com.mytv.mymusic.ui.player.cachedBackdropSample
+import com.mytv.mymusic.ui.player.coverBlobColors
 import com.mytv.mymusic.ui.player.rememberSystemAnimationsOff
 import com.mytv.mymusic.ui.theme.LocalAppearance
 import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.random.Random
 
@@ -107,8 +114,33 @@ internal fun FoliaBackdrop(
         StageBackdropStyle.Cover -> CoverFluidBackdrop(cover, modifier)
         StageBackdropStyle.Nomand -> NomandBackdrop(cover, nomand, modifier)
         StageBackdropStyle.Geometric -> GeometricBackdrop(seed, playing, modifier, animate = animate)
-        StageBackdropStyle.Solid -> Box(modifier.background(Color(LatentTuning.BACKGROUND)))
+        StageBackdropStyle.Solid -> SolidBackdrop(cover, modifier)
     }
+}
+
+// ---------------------------------------------------------------- 纯色（取封面主色）
+
+/** 纯色的明度（HCT tone）：够暗，白字看得清；再亮就要像浅色主题了。 */
+private const val SOLID_TONE = 20.0
+
+/** 封面颜色太艳时压一点彩度，避免整页晃眼。 */
+private const val SOLID_MAX_CHROMA = 48.0
+
+/** 纯色背景：封面里得分最高的那个颜色，保留色相、压到深色明度；没有封面色时用主题底色。 */
+internal fun solidBackdropColor(dominant: Color?): Color {
+    if (dominant == null || dominant.alpha <= 0f) return Color(LatentTuning.BACKGROUND)
+    val hct = dominant.toHct()
+    return Hct.from(hct.hue, min(hct.chroma, SOLID_MAX_CHROMA), SOLID_TONE).toColor()
+}
+
+@Composable
+private fun SolidBackdrop(cover: String, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val target by produceState(Color(LatentTuning.BACKGROUND), cover) {
+        value = solidBackdropColor(if (cover.isBlank()) null else coverBlobColors(context, cover).firstOrNull())
+    }
+    val color by animateColorAsState(target, tween(600), label = "solidBackdrop")
+    Box(modifier.background(color))
 }
 
 // ---------------------------------------------------------------- 通用背景的封面层
