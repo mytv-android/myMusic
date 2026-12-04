@@ -243,7 +243,14 @@ class SeekHint {
 }
 
 /**
- * 任意按键唤醒控件。电视上额外：
+ * 音量键交给系统直接调节：播放页不唤醒控件（电视全屏歌词页里按一下不该退出环境模式），
+ * 也不当成第一下按键吃掉——否则第一下只唤醒、第二下才调音量。
+ */
+internal fun isVolumeKey(key: Key): Boolean =
+    key == Key.VolumeUp || key == Key.VolumeDown || key == Key.VolumeMute
+
+/**
+ * 除音量键（见 [isVolumeKey]）外任意按键唤醒控件。电视上额外：
  * - 唤醒的那一下吃掉（[consumeKeyWhenIdle]），否则焦点会被方向键带走、进度条会把它当成快进；
  * - 全屏歌词页（控制条已淡出）方向键直接控制播放：上下键 [onSkip] ±1 切歌，左右键 [onSeekBy] 相对快退快进，
  *   整次按键都吃掉，不唤醒控制条（见 [tvTransportOf]）。
@@ -268,6 +275,8 @@ fun Modifier.wakeOnInput(
     .onPreviewKeyEvent { event ->
         // 返回键留给播放页的返回处理：控制栏亮着时先收起，环境模式下才退出播放页
         if (event.key == Key.Back) return@onPreviewKeyEvent false
+        // 音量键不唤醒、也不吃掉：第一下就交给系统调音量
+        if (isVolumeKey(event.key)) return@onPreviewKeyEvent false
         val down = event.type == KeyEventType.KeyDown
         // 过渡动画按任意键收掉（电视上），不拦按键
         if (down) onAnyKey?.invoke()
