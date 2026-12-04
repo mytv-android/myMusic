@@ -229,7 +229,17 @@ fun MyMusicApp(model: MusicViewModel) {
         }
     }
 
-    fun openTab(tab: String) {
+    // NavHost 的转场动画还没跑完时再导航，会去组合一个已经销毁的 entry，抛
+    // "You cannot access the NavBackStackEntry's ViewModels after the NavBackStackEntry is destroyed"
+    // （issuetracker.google.com/566503950，navigation 2.9 / 2.10 都有）。平板导航栏上连点「设置」、
+    // 连点底部 tab 恰好都是「转场中再导航」：动画期间只记下最后一次请求，等可见 entry 只剩一个再执行。
+    var pendingTab by remember { mutableStateOf<String?>(null) }
+    var pendingSettings by remember { mutableStateOf<String?>(null) }
+    // 正在转场时 visibleEntries 是「退出的 + 进来的」两条；停下来只剩当前这一条
+    val visibleEntries by nav.visibleEntries.collectAsState()
+    fun navigating() = nav.visibleEntries.value.size > 1
+
+    fun navigateTab(tab: String) {
         selectionChrome.current?.state?.exit()
         if (selectedTab == tab) {
             nav.popBackStack(tab, inclusive = false)
@@ -243,8 +253,47 @@ fun MyMusicApp(model: MusicViewModel) {
         }
     }
 
-    fun openSettings(route: String) {
+    fun navigateSettings(route: String) {
+        val current = nav.currentBackStackEntry?.destination?.route
+        // 设置是顶层目的地：已经在这一页上就不再入栈，免得把当前的设置 entry 换成新的一份
+        if (current == route) return
+        // 小于 840dp 的平板上设置分区是独立页：再点导航栏「设置」回到列表，不往栈上叠第二份设置
+        if (route == "settings" && current?.startsWith("settings") == true &&
+            nav.popBackStack("settings", inclusive = false)
+        ) {
+            return
+        }
         nav.navigate(route) { launchSingleTop = true }
+    }
+
+    fun openTab(tab: String) {
+        if (navigating()) {
+            pendingSettings = null
+            pendingTab = tab
+        } else {
+            navigateTab(tab)
+        }
+    }
+
+    fun openSettings(route: String) {
+        if (navigating()) {
+            pendingTab = null
+            pendingSettings = route
+        } else {
+            navigateSettings(route)
+        }
+    }
+
+    // 转场结束（或者本来就不在转场）：把最后记下的那次导航补上
+    LaunchedEffect(visibleEntries.size) {
+        if (visibleEntries.size > 1) return@LaunchedEffect
+        pendingTab?.let { tab ->
+            pendingTab = null
+            navigateTab(tab)
+        } ?: pendingSettings?.let { route ->
+            pendingSettings = null
+            navigateSettings(route)
+        }
     }
 
     val app = remember(nav, model, actions) { AppNav(nav, model, actions, ::openTab, ::openSettings) }
