@@ -320,6 +320,7 @@ data class MusicUiState(
     val lyricsBackground: LyricsBackgroundMode = LyricsBackgroundMode.Ambient,
     val notificationLyricsMode: NotificationLyricsMode = NotificationLyricsMode.Off,
     val floatingLyricsEnabled: Boolean = false,
+    val floatingLyricsLocked: Boolean = false,
     val floatingLyricsStyle: FloatingLyricsStyle = FloatingLyricsStyle(),
     val playbackIslandMode: PlaybackIslandMode = PlaybackIslandMode.Off,
     val lyriconProviderEnabled: Boolean = true,
@@ -821,6 +822,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             lyricsBackground = settings.lyricsBackground,
             notificationLyricsMode = settings.notificationLyricsMode,
             floatingLyricsEnabled = settings.floatingLyricsEnabled,
+            floatingLyricsLocked = settings.floatingLyricsLocked,
             floatingLyricsStyle = settings.floatingLyricsStyle,
             playbackIslandMode = settings.playbackIslandMode,
             lyriconProviderEnabled = settings.lyriconProviderEnabled,
@@ -8341,6 +8343,12 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         sync = { FloatingLyricsService.sync(app, it) },
     )
 
+    fun setFloatingLyricsLocked(value: Boolean) = viewModelScope.launch {
+        floatingLyricsCommandMutex.withLock {
+            if (settingsState.value.floatingLyricsEnabled) app.settings.floatingLyricsLocked(value)
+        }
+    }
+
     /** 组件里点榜单 / 歌单的一行（[startKey]）或“播放全部”“随机播放”：放整份列表，不弹出播放页。 */
     suspend fun playListFromWidget(songs: List<Song>, startKey: String?, shuffle: Boolean = false): Boolean {
         if (songs.isEmpty()) return false
@@ -8462,7 +8470,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 message("还没有悬浮窗权限，请在系统设置中允许 myMusic 显示在其他应用上层")
                 return@launch
             }
+            if (value) app.settings.floatingLyricsLocked(false)
             app.settings.floatingLyricsEnabled(value)
+            if (!value) app.settings.floatingLyricsLocked(false)
             val synced = FloatingLyricsService.sync(app, value)
             message(
                 when {

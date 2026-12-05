@@ -471,6 +471,7 @@ fun PlayerScreen(
             CompositionLocalProvider(
                 LocalPlayerQuality provides qualityEntry,
                 LocalPlayerComments provides commentsEntry,
+                LocalFloatingLyricsLocked provides state.floatingLyricsLocked,
                 LocalLyricPickProbe provides pickProbe.takeIf { shareAllowed },
                 LocalStageBackdrop provides stageBackdrop,
                 LocalStageLatent provides latentReport,
@@ -721,12 +722,15 @@ internal data class PlayerCommentsEntry(val open: () -> Unit)
 /** 更多菜单与遥控器长按左键共用同一个评论面板。 */
 internal val LocalPlayerComments = androidx.compose.runtime.staticCompositionLocalOf<PlayerCommentsEntry?> { null }
 
+internal val LocalFloatingLyricsLocked = androidx.compose.runtime.staticCompositionLocalOf { false }
+
 @Composable
 internal fun MoreMenu(
     song: Song,
     deepLink: String,
     actions: MusicActions,
     floatingLyrics: Boolean,
+    floatingLyricsLocked: Boolean,
     onOpenSource: () -> Unit,
     onLyricsMode: (Boolean) -> Unit,
     onAddToPlaylist: () -> Unit,
@@ -745,11 +749,12 @@ internal fun MoreMenu(
             DropdownMenuItem(text = { Text("全屏歌词") }, leadingIcon = { Icon(Icons.Filled.Lyrics, null) }, onClick = { open = false; onLyricsMode(true) })
             if (!context.isTelevision()) {
                 DropdownMenuItem(
-                    text = { Text(if (floatingLyrics) "关闭桌面歌词" else "开启桌面歌词") },
+                    text = { Text(if (floatingLyricsLocked) "解锁桌面歌词" else if (floatingLyrics) "关闭桌面歌词" else "开启桌面歌词") },
                     leadingIcon = { Icon(Icons.Filled.Lyrics, null) },
                     onClick = {
                         open = false
                         when {
+                            floatingLyricsLocked -> actions.setFloatingLyricsLocked(false)
                             floatingLyrics -> actions.setFloatingLyricsEnabled(false)
                             FloatingLyricsService.hasPermission(context) -> actions.setFloatingLyricsEnabled(true)
                             else -> runCatching { overlayPicker.launch(FloatingLyricsService.permissionIntent(context)) }

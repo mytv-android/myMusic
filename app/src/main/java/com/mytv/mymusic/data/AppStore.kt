@@ -421,6 +421,7 @@ class SettingsStore(private val context: Context) {
     private val notificationLyricsKey = booleanPreferencesKey("notification_lyrics")
     private val notificationLyricsModeKey = stringPreferencesKey("notification_lyrics_mode")
     private val floatingLyricsEnabledKey = booleanPreferencesKey("floating_lyrics_enabled")
+    private val floatingLyricsLockedKey = booleanPreferencesKey("floating_lyrics_locked")
     private val floatingLyricsStyleKey = stringPreferencesKey("floating_lyrics_style")
     private val playbackIslandModeKey = stringPreferencesKey("playback_island_mode")
     private val lyriconProviderEnabledKey = booleanPreferencesKey("lyricon_provider_enabled")
@@ -537,6 +538,7 @@ class SettingsStore(private val context: Context) {
                 values[notificationLyricsKey],
             ),
             floatingLyricsEnabled = values[floatingLyricsEnabledKey] ?: false,
+            floatingLyricsLocked = (values[floatingLyricsEnabledKey] ?: false) && (values[floatingLyricsLockedKey] ?: false),
             floatingLyricsStyle = floatingLyricsStylePrefs(values),
             playbackIslandMode = values[playbackIslandModeKey].toPlaybackIslandMode(),
             lyriconProviderEnabled = values[lyriconProviderEnabledKey] ?: true,
@@ -642,6 +644,7 @@ class SettingsStore(private val context: Context) {
         it.remove(notificationLyricsKey)
     }
     suspend fun floatingLyricsEnabled(value: Boolean) = context.dataStore.edit { it[floatingLyricsEnabledKey] = value }
+    suspend fun floatingLyricsLocked(value: Boolean) = context.dataStore.edit { it[floatingLyricsLockedKey] = value }
     suspend fun playbackIslandMode(value: PlaybackIslandMode) =
         context.dataStore.edit { it[playbackIslandModeKey] = value.name }
 
@@ -1339,6 +1342,8 @@ data class AppSettings(
     val notificationLyricsMode: NotificationLyricsMode = NotificationLyricsMode.Off,
     /** 系统悬浮窗歌词；默认关，开启前还要取得系统悬浮窗权限。 */
     val floatingLyricsEnabled: Boolean = false,
+    /** 桌面歌词锁定后不接收触摸；默认不锁定以保留旧行为。 */
+    val floatingLyricsLocked: Boolean = false,
     val floatingLyricsStyle: FloatingLyricsStyle = FloatingLyricsStyle(),
     /** 原生岛优先、悬浮岛兜底；只控制悬浮岛，不关闭系统媒体通知。 */
     val playbackIslandMode: PlaybackIslandMode = PlaybackIslandMode.Off,

@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.hardware.input.InputManager
 import android.net.Uri
 import android.os.Build
 import android.os.IBinder
@@ -69,6 +70,7 @@ class FloatingLyricsService : Service() {
     private var lyricFont: LyricFontRuntime? = null
     /** 设置里选的颜色和字号；改完立刻套到已经显示出来的文字上。 */
     private var style: FloatingLyricsStyle = FloatingLyricsStyle()
+    private var locked = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -132,6 +134,36 @@ class FloatingLyricsService : Service() {
                 style = prefs
                 applyStyle()
             }
+        }
+        scope.launch {
+            app.settings.state.map { it.floatingLyricsLocked }.distinctUntilChanged().collect { value ->
+                if (locked != value) updateWindowLock(value)
+            }
+        }
+    }
+
+    private fun applyWindowLock(target: Boolean) {
+        val opacity = if (target && Build.VERSION.SDK_INT >= 31) {
+            getSystemService(InputManager::class.java).maximumObscuringOpacityForTouch
+        } else null
+        params.flags = floatingLyricsWindowFlags(target)
+        params.alpha = floatingLyricsWindowAlpha(target, opacity)
+    }
+
+    private fun updateWindowLock(target: Boolean) {
+        val bar = root ?: run { locked = target; return }
+        if (target) hideControls()
+        applyWindowLock(target)
+        if (runCatching { windowManager.updateViewLayout(bar, params) }.isSuccess) {
+            locked = target
+            _overlayLocked.value = target
+        } else {
+            // 更新失败时拆掉旧窗口，避免它继续挡住下层应用。
+            runCatching { windowManager.removeViewImmediate(bar) }
+            root = null
+            _overlayAttached.value = false
+            _overlayLocked.value = false
+            stopSelf()
         }
     }
 
@@ -226,10 +258,13 @@ class FloatingLyricsService : Service() {
             overlayWidth,
             WindowManager.LayoutParams.WRAP_CONTENT,
             type,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            floatingLyricsWindowFlags(locked),
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
+            if (Build.VERSION.SDK_INT >= 31 && locked) {
+                alpha = floatingLyricsWindowAlpha(locked, getSystemService(InputManager::class.java).maximumObscuringOpacityForTouch)
+            }
             x = if (preferences.getInt(POSITION_WIDTH, -1) == overlayWidth) {
                 preferences.getInt(POSITION_X, centeredX)
             } else {
@@ -258,6 +293,7 @@ class FloatingLyricsService : Service() {
         return runCatching {
             windowManager.addView(bar, params)
             root = bar
+            _overlayLocked.value = locked
             primaryText = primary
             secondaryText = secondary
             playButton = play
@@ -427,6 +463,7 @@ class FloatingLyricsService : Service() {
         // 同步移除后再确认关闭，避免 removeView 的延迟消息让卡片先于实际窗口报成功。
         root?.let { runCatching { windowManager.removeViewImmediate(it) } }
         _overlayAttached.value = root?.isAttachedToWindow == true && hasPermission(this)
+        _overlayLocked.value = false
         root = null
         scope.cancel()
         super.onDestroy()
@@ -442,6 +479,8 @@ class FloatingLyricsService : Service() {
         private val TEXT_SHADOW = 0xE6000000.toInt()
         private val _overlayAttached = MutableStateFlow(false)
         internal val overlayAttached = _overlayAttached.asStateFlow()
+        private val _overlayLocked = MutableStateFlow(false)
+        internal val overlayLocked = _overlayLocked.asStateFlow()
 
         fun hasPermission(context: Context): Boolean = Settings.canDrawOverlays(context)
 

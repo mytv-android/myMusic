@@ -1,6 +1,7 @@
 package com.mytv.mymusic.overlay
 
 import com.mytv.mymusic.data.Song
+import android.view.WindowManager.LayoutParams
 import com.mytv.mymusic.widget.PlaybackSnapshot
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
@@ -10,6 +11,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FloatingLyricsRulesTest {
+    @Test
+    fun lockingMakesTheWindowUntouchableAndKeepsOpacityWithinSystemLimit() {
+        assertTrue(floatingLyricsWindowFlags(locked = true) and LayoutParams.FLAG_NOT_TOUCHABLE != 0)
+        assertFalse(floatingLyricsWindowFlags(locked = false) and LayoutParams.FLAG_NOT_TOUCHABLE != 0)
+        assertEquals(0.8f, floatingLyricsWindowAlpha(locked = true, maximumObscuringOpacity = 0.8f))
+        assertEquals(1f, floatingLyricsWindowAlpha(locked = false, maximumObscuringOpacity = 0.8f))
+        assertEquals(1f, floatingLyricsWindowAlpha(locked = true, maximumObscuringOpacity = null))
+    }
+
     private fun snapshot(
         lyrics: String = "",
         lyricsReady: Boolean = true,

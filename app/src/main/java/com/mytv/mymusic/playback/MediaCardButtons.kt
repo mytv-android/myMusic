@@ -75,7 +75,7 @@ internal data class MediaCardButtonSpec(
 )
 
 // Media3 1.11.1 的系统布局与默认通知都消费按钮偏好；OVERFLOW 提供附加操作且不替换上一首/下一首。
-internal fun mediaCardButtonSpecs(favorite: Boolean, floatingLyrics: Boolean): List<MediaCardButtonSpec> = listOf(
+internal fun mediaCardButtonSpecs(favorite: Boolean, floatingLyrics: Boolean, floatingLyricsLocked: Boolean = false): List<MediaCardButtonSpec> = listOf(
     MediaCardButtonSpec(
         iconRes = if (favorite) R.drawable.ic_w_fav else R.drawable.ic_w_fav_outline,
         label = if (favorite) "已收藏" else "收藏",
@@ -83,7 +83,11 @@ internal fun mediaCardButtonSpecs(favorite: Boolean, floatingLyrics: Boolean): L
     ),
     MediaCardButtonSpec(
         iconRes = R.drawable.ic_w_note,
-        label = if (floatingLyrics) "关闭桌面歌词" else "桌面歌词",
+        label = when {
+            floatingLyrics && floatingLyricsLocked -> "解锁桌面歌词"
+            floatingLyrics -> "关闭桌面歌词"
+            else -> "桌面歌词"
+        },
         slot = CommandButton.SLOT_OVERFLOW,
     ),
 )
@@ -92,9 +96,10 @@ internal fun mediaCardButtons(
     favoriteCommand: SessionCommand?,
     favorite: Boolean,
     floatingLyrics: Boolean,
+    floatingLyricsLocked: Boolean = false,
     includeLyrics: Boolean = true,
 ): List<CommandButton> =
-    mediaCardButtonSpecs(favorite, floatingLyrics).mapIndexedNotNull { index, spec ->
+    mediaCardButtonSpecs(favorite, floatingLyrics, floatingLyricsLocked).mapIndexedNotNull { index, spec ->
         if (index == 1 && !includeLyrics) return@mapIndexedNotNull null
         val command = if (index == 0) favoriteCommand ?: return@mapIndexedNotNull null else mediaCardLyricsCommand
         CommandButton.Builder(CommandButton.ICON_UNDEFINED)

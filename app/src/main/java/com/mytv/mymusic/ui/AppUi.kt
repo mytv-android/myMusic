@@ -325,6 +325,7 @@ class MusicActions(private val model: MusicViewModel) {
     fun setNotificationLyricsMode(value: com.mytv.mymusic.data.NotificationLyricsMode) =
         model.setNotificationLyricsMode(value)
     fun setFloatingLyricsEnabled(value: Boolean) = model.setFloatingLyricsEnabled(value)
+    fun setFloatingLyricsLocked(value: Boolean) = model.setFloatingLyricsLocked(value)
     fun setPlaybackIslandMode(value: PlaybackIslandMode) = model.setPlaybackIslandMode(value)
     fun setFloatingLyricsColor(textColor: Int? = null, secondaryColor: Int? = null) =
         model.setFloatingLyricsColor(textColor, secondaryColor)
