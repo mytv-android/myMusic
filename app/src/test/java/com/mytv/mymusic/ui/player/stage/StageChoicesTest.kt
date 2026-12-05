@@ -1,6 +1,7 @@
 package com.mytv.mymusic.ui.player.stage
 
 import com.mytv.mymusic.data.DefaultTempoRules
+import com.mytv.mymusic.data.LyricAutoSwitch
 import com.mytv.mymusic.data.LyricStagePrefs
 import com.mytv.mymusic.data.TEMPO_RULE_OPEN_END
 import com.mytv.mymusic.data.TempoRule
@@ -134,5 +135,14 @@ class StageChoicesTest {
         assertFalse(shouldSwitchNow(immediate = false, applyPending = false, lyricsWaiting = true, canSwitch = true))
         assertFalse(shouldSwitchNow(immediate = false, applyPending = false, lyricsWaiting = false, canSwitch = false))
         assertTrue(shouldSwitchNow(immediate = false, applyPending = false, lyricsWaiting = false, canSwitch = true))
+    }
+
+    @Test
+    fun randomSwitchesImmediatelyOnlyAtSongStart() {
+        assertTrue(switchesImmediately(LyricAutoSwitch.Random, pinned = false, randomSongStart = true))
+        assertFalse(switchesImmediately(LyricAutoSwitch.Random, pinned = false, randomSongStart = false))
+        assertTrue(switchesImmediately(LyricAutoSwitch.Fixed, pinned = false, randomSongStart = false))
+        assertTrue(switchesImmediately(LyricAutoSwitch.Tempo, pinned = true, randomSongStart = false))
+        assertFalse(switchesImmediately(LyricAutoSwitch.Tempo, pinned = false, randomSongStart = true))
     }
 }

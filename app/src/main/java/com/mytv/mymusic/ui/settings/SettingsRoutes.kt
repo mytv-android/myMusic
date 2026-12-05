@@ -51,7 +51,8 @@ private fun SettingsRoute(app: AppNav, section: SettingsSection?) {
         }
         section == null -> SettingsHomeScreen(
             overview = rememberSettingsOverview(app, cacheTick),
-            onOpen = { app.nav.navigate(it.route) { launchSingleTop = true } },
+            // 走外壳的 openSettings：转场动画没跑完时连点分区会排队，不会让 NavHost 组合已销毁的 entry
+            onOpen = { app.openSettings(it.route) },
             // 手机从“我的”右上角进来，要能返回；平板的设置在导航栏上，是顶层目的地
             onBack = if (window.isPhone) app::back else null,
         )
@@ -60,7 +61,7 @@ private fun SettingsRoute(app: AppNav, section: SettingsSection?) {
             section = section,
             embedded = false,
             onBack = app::back,
-            onOpen = { app.nav.navigate(it.route) { launchSingleTop = true } },
+            onOpen = { app.openSettings(it.route) },
             onCacheCleared = { cacheTick++ },
         )
     }
@@ -130,7 +131,7 @@ private fun SectionContent(
         SettingsSection.Sync -> {
             val sync by app.model.syncState.collectAsState()
             SyncCenterScreen(sync, actions, onBack = onBack, embedded = embedded) { provider ->
-                app.nav.navigate("syncConnect/$provider")
+                app.navigate("syncConnect/$provider")
             }
         }
         SettingsSection.InputPanel -> TvInputPanelScreen(app, onBack, embedded)
@@ -138,7 +139,7 @@ private fun SectionContent(
             onBack = onBack,
             embedded = embedded,
             onOpenAccounts = { onOpen(SettingsSection.Accounts) },
-            onConnectWebDav = { app.nav.navigate(com.mytv.mymusic.ui.local.localWebDavRoute(app)) { launchSingleTop = true } },
+            onConnectWebDav = { app.navigate(com.mytv.mymusic.ui.local.localWebDavRoute(app)) { launchSingleTop = true } },
         )
         SettingsSection.Storage -> StorageContent(app, onBack, embedded, onCacheCleared)
         SettingsSection.About -> {
@@ -194,7 +195,7 @@ private fun StorageContent(app: AppNav, onBack: () -> Unit, embedded: Boolean, o
                 onCleared()
             }
         },
-        onOpenDownloads = { app.nav.navigate("downloads") { launchSingleTop = true } },
+        onOpenDownloads = { app.navigate("downloads") { launchSingleTop = true } },
         onBack = onBack,
         embedded = embedded,
     )

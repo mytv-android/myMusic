@@ -111,6 +111,7 @@ class FloatingLyricsService : Service() {
             WidgetHub.playback.collect {
                 snapshot = it
                 contentDirty = true
+                primaryText?.setTextColor(primaryTextColor())
                 render()
             }
         }
@@ -151,7 +152,7 @@ class FloatingLyricsService : Service() {
         }
         primaryText?.apply {
             textSize = floatingLyricsPrimaryTextSize(style.fontScale)
-            setTextColor(floatingLyricsTextColor(style.textColor, style.textAlpha))
+            setTextColor(primaryTextColor())
             gravity = alignment
         }
         for (secondary in secondaryTexts) {
@@ -160,6 +161,15 @@ class FloatingLyricsService : Service() {
             secondary.gravity = alignment
         }
         updateWindowWidth(restorePosition)
+    }
+
+    private fun primaryTextColor(): Int {
+        val track = snapshot
+        val seed = track?.let {
+            floatingLyricsCoverSeed(style.followCoverColor, it.seed, it.seedCover, it.song.cover)
+        }
+        return seed?.let(::floatingLyricsCoverTextColor)?.let { floatingLyricsTextColor(it, style.textAlpha) }
+            ?: floatingLyricsTextColor(style.textColor, style.textAlpha)
     }
 
     private fun applyLyricFont() {

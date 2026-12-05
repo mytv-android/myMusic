@@ -86,6 +86,8 @@ import com.mytv.mymusic.overlay.floatingLyricsPrimaryTextSize
 import com.mytv.mymusic.overlay.floatingLyricsSecondaryTextSize
 import com.mytv.mymusic.overlay.floatingLyricsSublines
 import com.mytv.mymusic.overlay.floatingLyricsTextColor
+import com.mytv.mymusic.overlay.floatingLyricsCoverSeed
+import com.mytv.mymusic.overlay.floatingLyricsCoverTextColor
 import com.mytv.mymusic.ui.MusicActions
 import com.mytv.mymusic.ui.MusicUiState
 import com.mytv.mymusic.ui.components.ConnectedToggleGroup
@@ -220,7 +222,13 @@ internal fun LyricsSettingsScreen(
     }
     val stage = state.lyricStage
     val text = state.lyricText
-    // 桌面歌词取色：复用全屏歌词动画面板那个取色器（HCT 三条轨道 + 十六进制），这里没有舞台、也没有封面可取色
+    val floatingCoverColor = floatingLyricsCoverSeed(
+        state.floatingLyricsStyle.followCoverColor,
+        state.coverSeed,
+        state.coverSeedUrl,
+        state.current?.cover.orEmpty(),
+    )?.let(::floatingLyricsCoverTextColor)
+    // 桌面歌词取色：复用全屏歌词动画面板那个取色器（HCT 三条轨道 + 十六进制），这里只改固定色
     floatingColorTarget?.let { target ->
         val primary = target == FloatingLyricsColorTarget.Text
         val current = if (primary) state.floatingLyricsStyle.textColor else state.floatingLyricsStyle.secondaryColor
@@ -441,6 +449,16 @@ internal fun LyricsSettingsScreen(
                 SettingsNote("点一下歌词显示按钮，再点歌词返回 myMusic；按钮几秒后自动隐藏。拖动调整位置并自动记住，撤掉系统权限后歌词会隐藏。")
             }
             // 颜色和字号只对手机、平板的悬浮窗有意义；电视上这一组整段不显示（上面 !television 里）
+            item(key = "floatingFollowCover", contentType = "switch") {
+                SwitchRow(
+                    title = "当前句跟随封面取色",
+                    checked = state.floatingLyricsStyle.followCoverColor,
+                    onCheckedChange = actions::setFloatingLyricsFollowCoverColor,
+                    index = 0,
+                    count = 1,
+                    summary = "根据当前封面调整当前句颜色；无封面或取色失败时使用固定色。",
+                )
+            }
             item(key = "floatingStyle", contentType = "settingRow") {
                 SegmentedGroup {
                     ListRow(
@@ -449,8 +467,8 @@ internal fun LyricsSettingsScreen(
                         count = 2,
                         onClick = { floatingColorTarget = FloatingLyricsColorTarget.Text },
                         icon = Icons.Filled.Palette,
-                        summary = "大字那一行的文字颜色",
-                        trailing = { FloatingColorSwatch(state.floatingLyricsStyle.textColor) },
+                        summary = if (state.floatingLyricsStyle.followCoverColor) "跟随封面时作为兜底色" else "大字那一行的文字颜色",
+                        trailing = { FloatingColorSwatch(floatingCoverColor ?: state.floatingLyricsStyle.textColor) },
                     )
                     ListRow(
                         title = "副行颜色",

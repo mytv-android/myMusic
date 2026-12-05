@@ -38,15 +38,15 @@ fun NavGraphBuilder.libraryRoutes(app: AppNav) {
         val nav = remember(app) {
             LibraryNav(
                 openSettings = { app.openSettings("settings") },
-                openSync = { app.nav.navigate("syncCenter") },
-                openPlaylist = { id -> app.nav.navigate("localPlaylist/$id") },
-                openFavorites = { app.nav.navigate("favorites") },
-                openHistory = { app.nav.navigate("history") },
-                openDownloads = { app.nav.navigate("downloads") },
+                openSync = { app.navigate("syncCenter") },
+                openPlaylist = { id -> app.navigate("localPlaylist/$id") },
+                openFavorites = { app.navigate("favorites") },
+                openHistory = { app.navigate("history") },
+                openDownloads = { app.navigate("downloads") },
                 openCharts = { app.openTab("charts") },
-                openWelfare = { app.nav.navigate("welfare") },
-                openKugouWelfare = { app.nav.navigate("kugouWelfare") },
-                openLocalMusic = { app.nav.navigate(LOCAL_MUSIC_ROUTE) },
+                openWelfare = { app.navigate("welfare") },
+                openKugouWelfare = { app.navigate("kugouWelfare") },
+                openLocalMusic = { app.navigate(LOCAL_MUSIC_ROUTE) },
             )
         }
         // 「我的」页的入口卡也要显示任务进度，进页面就把服务端状态读回来
@@ -169,7 +169,7 @@ fun NavGraphBuilder.libraryRoutes(app: AppNav) {
     composable("syncCenter") {
         val sync by app.model.syncState.collectAsState()
         SyncCenterScreen(sync, app.actions, onBack = app::back) { provider ->
-            app.nav.navigate("syncConnect/$provider")
+            app.navigate("syncConnect/$provider")
         }
     }
     composable(
@@ -207,7 +207,7 @@ private fun LocalPlaylistHost(app: AppNav, id: String, embedded: Boolean, onBack
         boundAccess = boundAccess[id],
         actions = app.actions,
         onBack = onBack,
-        onOpenSync = { app.nav.navigate("syncCenter") },
+        onOpenSync = { app.navigate("syncCenter") },
         embedded = embedded,
     )
 }

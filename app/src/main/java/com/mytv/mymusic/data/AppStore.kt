@@ -173,6 +173,7 @@ data class FloatingLyricsStyle(
     val textColor: Int = 0xFFFFFFFF.toInt(),
     val secondaryColor: Int = 0xF2FFFFFF.toInt(),
     val fontScale: Float = 1f,
+    val followCoverColor: Boolean = false,
     val widthPercent: Int = 90,
     val alignment: FloatingLyricsAlignment = FloatingLyricsAlignment.Center,
     /** 乘在两种文字颜色原有的 alpha 上。 */
