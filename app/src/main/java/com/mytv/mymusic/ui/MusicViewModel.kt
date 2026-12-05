@@ -359,6 +359,7 @@ data class MusicUiState(
     /** 酷狗概念版「听歌领会员」是否启动时自动领一天。 */
     val kugouWelfareAuto: Boolean = true,
     val coverSeed: Int = 0,
+    val coverSeedUrl: String = "",
     val sleepFade: Boolean = true,
     /** 切歌过渡总开关，见 [AppSettings.crossfadeEnabled]。 */
     val crossfadeEnabled: Boolean = false,
@@ -1017,7 +1018,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             base.map { it.current?.cover.orEmpty() }.distinctUntilChanged().collectLatest { url ->
                 if (url.isBlank()) return@collectLatest
                 val seed = coverSeeds.seedFor(url) ?: return@collectLatest
-                base.update { it.copy(coverSeed = seed) }
+                base.update { it.copy(coverSeed = seed, coverSeedUrl = url) }
                 app.settings.lastSeed(seed)
                 // 空闲时给队列里接下来几首预取色，切歌时直接命中缓存
                 delay(1500)
@@ -8223,6 +8224,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             lyrics = if (ui.lyricsKey == song.key) ui.lyrics else "",
             lyricsReady = ui.lyricsKey == song.key,
             seed = ui.coverSeed,
+            seedCover = ui.coverSeedUrl,
             sourceName = ui.currentSource?.actualProviderName ?: providerName(song.source),
             quality = ui.playbackQualityLabel,
             feedModeId = ui.listeningFeed?.takeUnless { it.aggregate }?.modeId.orEmpty(),
@@ -8510,6 +8512,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 secondaryColor = secondaryColor ?: style.secondaryColor,
             )
         }
+    }
+
+    fun setFloatingLyricsFollowCoverColor(value: Boolean) = viewModelScope.launch {
+        app.settings.floatingLyricsStyle { it.copy(followCoverColor = value) }
     }
 
     /** 字号倍率，夹在 [FLOATING_LYRICS_FONT_SCALE_RANGE]：设置页的滑块和服务读数用它，两边永远一致。 */

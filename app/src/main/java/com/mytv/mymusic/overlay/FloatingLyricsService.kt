@@ -106,6 +106,7 @@ class FloatingLyricsService : Service() {
             WidgetHub.playback.collect {
                 snapshot = it
                 shown = null
+                primaryText?.setTextColor(primaryTextColor())
                 render()
             }
         }
@@ -139,7 +140,7 @@ class FloatingLyricsService : Service() {
     private fun applyStyle() {
         primaryText?.apply {
             textSize = floatingLyricsPrimaryTextSize(style.fontScale)
-            setTextColor(style.textColor)
+            setTextColor(primaryTextColor())
         }
         secondaryText?.apply {
             textSize = floatingLyricsSecondaryTextSize(style.fontScale)
@@ -147,6 +148,14 @@ class FloatingLyricsService : Service() {
         }
         // 字号变了整条的高度跟着变，重新夹一次，别让歌词被拖出屏幕外
         root?.post { clampIntoScreen(save = true) }
+    }
+
+    private fun primaryTextColor(): Int {
+        val track = snapshot
+        val seed = track?.let {
+            floatingLyricsCoverSeed(style.followCoverColor, it.seed, it.seedCover, it.song.cover)
+        }
+        return seed?.let(::floatingLyricsCoverTextColor) ?: style.textColor
     }
 
     private fun applyLyricFont() {
@@ -171,7 +180,7 @@ class FloatingLyricsService : Service() {
 
         val primary = TextView(this).apply {
             textSize = floatingLyricsPrimaryTextSize(style.fontScale)
-            setTextColor(style.textColor)
+            setTextColor(primaryTextColor())
             setTypeface(styledLyricTypeface(lyricFont, 700))
             setShadowLayer(dp(3).toFloat(), 0f, dp(1).toFloat(), TEXT_SHADOW)
             gravity = Gravity.CENTER_HORIZONTAL

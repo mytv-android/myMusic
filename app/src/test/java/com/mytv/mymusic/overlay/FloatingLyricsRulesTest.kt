@@ -1,13 +1,19 @@
 package com.mytv.mymusic.overlay
 
+import com.mytv.mymusic.data.FloatingLyricsStyle
 import com.mytv.mymusic.data.Song
 import com.mytv.mymusic.widget.PlaybackSnapshot
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.pow
 
 class FloatingLyricsRulesTest {
     private fun snapshot(
@@ -124,6 +130,38 @@ class FloatingLyricsRulesTest {
         assertEquals(1.8f, clampFloatingLyricsFontScale(9f), 0.001f)
         // 夹紧后的值落在滑块范围里：设置页显示的字号和悬浮窗画出来的字号永远一致
         assertTrue(clampFloatingLyricsFontScale(1.35f) in FLOATING_LYRICS_FONT_SCALE_RANGE)
+    }
+
+    @Test
+    fun coverSeedIsOnlyUsedWhenItBelongsToTheCurrentCover() {
+        assertEquals(0x112233, floatingLyricsCoverSeed(true, 0x112233, "cover-a", "cover-a"))
+        assertNull(floatingLyricsCoverSeed(false, 0x112233, "cover-a", "cover-a"))
+        assertNull(floatingLyricsCoverSeed(true, 0, "cover-a", "cover-a"))
+        assertNull(floatingLyricsCoverSeed(true, 0x112233, "", ""))
+        assertNull(floatingLyricsCoverSeed(true, 0x112233, "cover-a", "cover-b"))
+    }
+
+    @Test
+    fun coverTextColorLiftsDarkSeedsToReadableLuminance() {
+        assertEquals(0xFFFFFFFF.toInt(), floatingLyricsCoverTextColor(0xFFFFFFFF.toInt()))
+        assertEquals(0xFF, floatingLyricsCoverTextColor(0x3300FF00) ushr 24)
+        assertTrue(relativeLuminance(floatingLyricsCoverTextColor(0x000000)) >= 0.34)
+        assertTrue(relativeLuminance(floatingLyricsCoverTextColor(0xFF000080.toInt())) >= 0.34)
+    }
+
+    @Test
+    fun followCoverColorDefaultsOffAndSurvivesSerialization() {
+        assertFalse(FloatingLyricsStyle().followCoverColor)
+        val style = FloatingLyricsStyle(textColor = 0xFF123456.toInt(), followCoverColor = true)
+        assertEquals(style, Json.decodeFromString<FloatingLyricsStyle>(Json.encodeToString(style)))
+    }
+
+    private fun relativeLuminance(argb: Int): Double {
+        fun channel(shift: Int): Double {
+            val value = ((argb shr shift) and 0xFF) / 255.0
+            return if (value <= 0.04045) value / 12.92 else ((value + 0.055) / 1.055).pow(2.4)
+        }
+        return 0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
     }
 
     @Test
