@@ -26,6 +26,7 @@ import android.os.Build
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -51,8 +52,16 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -60,6 +69,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -73,9 +83,13 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontSynthesis
@@ -85,6 +99,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -203,12 +219,35 @@ internal fun ShareCanvas(full: Boolean, color: Color, layer: GraphicsLayer?, car
 /**
  * 一张卡片。[modifier] 放在最外层（录制、宽度由调用方给，通常是 `Modifier.recordInto(layer)`），卡片自己定 720px 宽。
  * 必须放在 [CardPixels] 里。
+ *
+ * [qrOffset] 是二维码左上角在卡片里的位置（卡片像素，空 = 右下角默认位）；[onQrOffset] 非空时二维码可以用手指拖动，
+ * 松手会自动躲开歌词、歌名和歌手（[resolveQrPosition]），并把最终位置回调给页面保存。预览和导出共用同一个位置。
  */
 @Composable
-internal fun ShareCard(data: ShareCardData, look: ShareCardLook, images: ShareImages, modifier: Modifier = Modifier) {
-    // 二维码是卡片内容的一部分：叠在卡片外层，预览、缩略图和导出拿到的是同一张图
-    Box(modifier.requiredWidth(SHARE_CARD_WIDTH.dp)) {
-        CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides look.content) {
+internal fun ShareCard(
+    data: ShareCardData,
+    look: ShareCardLook,
+    images: ShareImages,
+    modifier: Modifier = Modifier,
+    qrOffset: Offset? = null,
+    onQrOffset: ((Offset) -> Unit)? = null,
+) {
+    // 文字范围收集器：卡片内的 CardText 在布局后上报自己的位置，二维码松手时拿来避让
+    val textBounds = remember { ShareTextBounds() }
+    var cardSize by remember { mutableStateOf(IntSize.Zero) }
+    // 二维码是卡片内容的一部分：放在卡片外层叠一层，预览、缩略图和导出拿到的是同一张图
+    Box(
+        modifier
+            .requiredWidth(SHARE_CARD_WIDTH.dp)
+            .onGloballyPositioned {
+                textBounds.cardRoot = it
+                cardSize = it.size
+            },
+    ) {
+        CompositionLocalProvider(
+            androidx.compose.material3.LocalContentColor provides look.content,
+            LocalShareTextBounds provides textBounds,
+        ) {
             val card = Modifier.fillMaxWidth()
             when (look.style) {
                 ShareCardStyle.Spotify -> SpotifyCard(data, look, images, card)
@@ -224,17 +263,191 @@ internal fun ShareCard(data: ShareCardData, look: ShareCardLook, images: ShareIm
             }
         }
         data.qrUrl?.takeIf { it.isNotBlank() }?.let { url ->
-            CardQr(
-                text = url,
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(24.dp)
-                    .size(112.dp)
-                    .clip(RoundedCornerShape(10.dp)),
-            )
+            // 卡片尺寸要等首帧布局后才知道；尺寸为 0 时先不画，避免二维码闪到左上角
+            if (cardSize.width > 0 && cardSize.height > 0) {
+                DraggableCardQr(
+                    url = url,
+                    cardSize = cardSize,
+                    position = qrOffset,
+                    textBounds = textBounds,
+                    onPosition = onQrOffset,
+                )
+            }
         }
     }
 }
+
+/** 二维码白底方块的边长（卡片像素）。 */
+internal const val SHARE_QR_SIZE = 112f
+
+/** 二维码外边距：默认位和拖动时都至少留这么多，避免贴边或被卡片圆角裁掉。 */
+internal const val SHARE_QR_EDGE = 16f
+
+/** 二维码默认位离右下角的内距（视觉上和原来的右下角一致）。 */
+private const val SHARE_QR_DEFAULT_EDGE = 24f
+
+/** 二维码和文字之间至少留的空白。 */
+private const val SHARE_QR_TEXT_GAP = 8f
+
+/** 避让搜索的网格步长：16px 在 720px 卡片上肉眼看不出来，计算量又足够小。 */
+private const val SHARE_QR_SEARCH_STEP = 16f
+
+/**
+ * 卡片里所有文字的布局范围（卡片像素坐标），二维码避让用。
+ * 坐标从 [cardRoot] 的屏幕位置反算：预览可能被 ScaledToFit 缩放过，按卡片实际布局宽度算出比例。
+ */
+@Stable
+private class ShareTextBounds {
+    var cardRoot: LayoutCoordinates? = null
+    private val rects = mutableStateMapOf<Any, Rect>()
+
+    /** 某个文字节点布局完成后记录自己的范围；同一个节点重复布局会覆盖旧值。 */
+    fun record(token: Any, coords: LayoutCoordinates) {
+        val root = cardRoot ?: return
+        if (!root.isAttached || !coords.isAttached || root.size.width <= 0) return
+        val rect = cardLocalRect(cardScreen = root.boundsInRoot(), nodeScreen = coords.boundsInRoot()) ?: return
+        rects[token] = rect
+    }
+
+    fun forget(token: Any) {
+        rects.remove(token)
+    }
+
+    fun snapshot(): List<Rect> = rects.values.toList()
+}
+
+/**
+ * 文字节点的屏幕范围 → 卡片本地坐标。
+ *
+ * 两边的 [Rect] 都取自 `boundsInRoot()`：它是轴对齐外包框，已经包含预览缩放、平移和文字自身的旋转，
+ * 所以统一用同一个缩放比例（卡片屏幕宽 / 卡片本地宽）除回去即可，不能拿未缩放的 `coords.size`
+ * 去和屏幕坐标相加——那样 scale<1 时范围会被放大 1/scale 倍，二维码会误避开大片空白。
+ */
+internal fun cardLocalRect(
+    cardScreen: Rect,
+    nodeScreen: Rect,
+    cardWidth: Float = SHARE_CARD_WIDTH.toFloat(),
+): Rect? {
+    if (cardScreen.width <= 0f || cardWidth <= 0f) return null
+    val scale = cardScreen.width / cardWidth
+    if (scale <= 0f) return null
+    val left = (nodeScreen.left - cardScreen.left) / scale
+    val top = (nodeScreen.top - cardScreen.top) / scale
+    return Rect(left, top, left + nodeScreen.width / scale, top + nodeScreen.height / scale)
+}
+
+private val LocalShareTextBounds = compositionLocalOf<ShareTextBounds?> { null }
+
+/** 把位置限制在卡片内，四周至少留 [edge]；卡片比二维码还小时退化为 [edge]。 */
+internal fun clampQrPosition(position: Offset, card: IntSize, qr: Float = SHARE_QR_SIZE, edge: Float = SHARE_QR_EDGE): Offset {
+    if (card.width <= 0 || card.height <= 0) return position
+    val maxX = (card.width - qr - edge).coerceAtLeast(edge)
+    val maxY = (card.height - qr - edge).coerceAtLeast(edge)
+    return Offset(position.x.coerceIn(edge, maxX), position.y.coerceIn(edge, maxY))
+}
+
+/** 默认位：右下角，离边 [SHARE_QR_DEFAULT_EDGE]。 */
+internal fun defaultQrPosition(card: IntSize, qr: Float = SHARE_QR_SIZE): Offset {
+    if (card.width <= 0 || card.height <= 0) return Offset.Zero
+    return Offset(
+        (card.width - qr - SHARE_QR_DEFAULT_EDGE).coerceAtLeast(SHARE_QR_EDGE),
+        (card.height - qr - SHARE_QR_DEFAULT_EDGE).coerceAtLeast(SHARE_QR_EDGE),
+    )
+}
+
+/**
+ * 二维码松手后的落点（左上角，卡片像素）：先夹进卡片；压到文字时挪到离落点最近、和所有文字都留 [gap] 的格子。
+ * 整张卡都找不到空位时，退回 [fallback]（上一次合法位置），仍然不行就用默认右下角——宁可压字，也不把码移出卡片。
+ */
+internal fun resolveQrPosition(
+    desired: Offset,
+    card: IntSize,
+    textBounds: List<Rect>,
+    fallback: Offset? = null,
+    qr: Float = SHARE_QR_SIZE,
+    edge: Float = SHARE_QR_EDGE,
+    gap: Float = SHARE_QR_TEXT_GAP,
+    step: Float = SHARE_QR_SEARCH_STEP,
+): Offset {
+    val clamped = clampQrPosition(desired, card, qr, edge)
+    fun free(position: Offset): Boolean {
+        val rect = Rect(position.x, position.y, position.x + qr, position.y + qr)
+        return textBounds.none { rect.overlaps(it.inflate(gap)) }
+    }
+    if (free(clamped)) return clamped
+    val maxX = (card.width - qr - edge).coerceAtLeast(edge)
+    val maxY = (card.height - qr - edge).coerceAtLeast(edge)
+    var best: Offset? = null
+    var bestDistance = Float.MAX_VALUE
+    var y = edge
+    while (y <= maxY) {
+        var x = edge
+        while (x <= maxX) {
+            val candidate = Offset(x, y)
+            val distance = (x - clamped.x) * (x - clamped.x) + (y - clamped.y) * (y - clamped.y)
+            if (distance < bestDistance && free(candidate)) {
+                best = candidate
+                bestDistance = distance
+            }
+            x += step
+        }
+        y += step
+    }
+    best?.let { return it }
+    fallback?.let { remembered ->
+        val safe = clampQrPosition(remembered, card, qr, edge)
+        if (free(safe)) return safe
+    }
+    return defaultQrPosition(card, qr)
+}
+
+/**
+ * 卡片上的可拖二维码。拖动期间只改本地位置（跟手），松手才避让文字并回调页面；
+ * 双指缩放等其它手势由外层预览处理，手指按在二维码上时这里先消费移动。
+ */
+@Composable
+private fun DraggableCardQr(
+    url: String,
+    cardSize: IntSize,
+    position: Offset?,
+    textBounds: ShareTextBounds,
+    onPosition: ((Offset) -> Unit)?,
+) {
+    val base = (position?.let { clampQrPosition(it, cardSize) } ?: defaultQrPosition(cardSize))
+    var dragging by remember { mutableStateOf<Offset?>(null) }
+    // 拖动中位置一直在变，用 rememberUpdatedState 让手势回调读到最新值，避免 pointerInput 因重组重启
+    val shown by rememberUpdatedState(dragging ?: base)
+    val bounds by rememberUpdatedState(textBounds)
+    CardQr(
+        text = url,
+        modifier = Modifier
+            .offset { IntOffset(shown.x.roundToInt(), shown.y.roundToInt()) }
+            .size(SHARE_QR_SIZE.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .then(
+                if (onPosition == null) {
+                    Modifier
+                } else {
+                    Modifier.pointerInput(cardSize, url) {
+                        detectDragGestures(
+                            onDragStart = { dragging = shown },
+                            onDrag = { change, delta ->
+                                change.consume()
+                                dragging = clampQrPosition((dragging ?: shown) + delta, cardSize)
+                            },
+                            onDragEnd = {
+                                val desired = dragging ?: shown
+                                dragging = null
+                                onPosition(resolveQrPosition(desired, cardSize, bounds.snapshot(), fallback = base))
+                            },
+                            onDragCancel = { dragging = null },
+                        )
+                    }
+                },
+            ),
+    )
+}
+
 
 /**
  * 卡片上的二维码。矩阵同步算好再画：分享页会在动画停下、图片取完后立刻抓图层，
@@ -268,12 +481,17 @@ private fun CardQr(text: String, modifier: Modifier) {
     )
 }
 
-/** 一段文字；只有一行的（歌名、歌手）放不下时省略。 */
+/** 一段文字；只有一行的（歌名、歌手）放不下时省略。布局后顺便把自己的范围报给 [LocalShareTextBounds]，供二维码避让。 */
 @Composable
 private fun CardText(text: String, style: TextStyle, modifier: Modifier = Modifier, maxLines: Int = Int.MAX_VALUE) {
+    val bounds = LocalShareTextBounds.current
+    val token = remember { Any() }
+    DisposableEffect(bounds, token) {
+        onDispose { bounds?.forget(token) }
+    }
     Text(
         text,
-        modifier = modifier,
+        modifier = if (bounds == null) modifier else modifier.onGloballyPositioned { bounds.record(token, it) },
         style = style,
         maxLines = maxLines,
         overflow = if (maxLines == Int.MAX_VALUE) TextOverflow.Clip else TextOverflow.Ellipsis,
@@ -294,9 +512,10 @@ private fun SubLine(row: ShareRow.Line, look: ShareCardLook, size: Int, color: C
 /** 两组不连续的句子中间的省略行，字号同正文。 */
 @Composable
 private fun GapLine(size: Int, color: Color) {
-    Text(
+    // 省略行也算歌词占位，必须登记给二维码避让，否则码会盖在中间
+    CardText(
         "⋯",
-        style = ShareFonts.style(700, size, size, color.copy(alpha = color.alpha * 0.45f)).copy(letterSpacing = 0.2.em),
+        ShareFonts.style(700, size, size, color.copy(alpha = color.alpha * 0.45f)).copy(letterSpacing = 0.2.em),
     )
 }
 
@@ -591,9 +810,10 @@ private fun MessyCard(data: ShareCardData, look: ShareCardLook, images: ShareIma
                     val back = if (word.highlight) look.content else look.container
                     val fore = if (word.highlight) look.container else look.content
                     Box(Modifier.rotate(word.angle.toFloat()).clip(shape).background(back).padding(8.dp)) {
-                        Text(
+                        // 每个乱排单词也登记避让范围：旋转后取的是轴对齐外包框，只会多避、不会漏避
+                        CardText(
                             word.text,
-                            style = TextStyle(
+                            TextStyle(
                                 fontFamily = ShareFonts.flex(word.weight, word.width),
                                 fontWeight = FontWeight(word.weight),
                                 fontSize = word.size.sp,

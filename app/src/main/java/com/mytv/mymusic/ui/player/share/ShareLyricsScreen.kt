@@ -362,8 +362,21 @@ private fun ShareLyricsScreen(
     }
 
     // 预览里的卡片要随时录进图层（导出读图层），三种布局都只放一份
+    // 二维码位置是这一次分享的编辑状态：换样式后卡片高度变了，回到默认位重新避让
+    LaunchedEffect(prefs.style) { session.qrOffset = null }
     val preview: @Composable (Modifier) -> Unit = { modifier ->
-        SharePreview(prefs, look, data, images, canvasColor, cardLayer, canvasLayer, modifier)
+        SharePreview(
+            prefs,
+            look,
+            data,
+            images,
+            canvasColor,
+            cardLayer,
+            canvasLayer,
+            session.qrOffset,
+            { session.qrOffset = it },
+            modifier,
+        )
     }
     var editingColor by remember { mutableStateOf<Boolean?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -528,6 +541,7 @@ private fun ThumbCard(
 /**
  * 卡片预览：缩放到放得下（全屏画布不放大），双指放大 1–4 倍、平移夹在内容范围内、双击复位，换样式或开关全屏时复位。
  * 缩放都在录制之外（Rush 原话：ScaledToFit 在摆放时缩放，不影响录进图层的内容）。
+ * [qrOffset] / [onQrOffset] 是二维码在卡片里的位置：手指按在二维码上拖动，位置写回会话，预览和导出一致。
  */
 @Composable
 private fun SharePreview(
@@ -538,6 +552,8 @@ private fun SharePreview(
     canvasColor: Color,
     cardLayer: GraphicsLayer,
     canvasLayer: GraphicsLayer,
+    qrOffset: Offset?,
+    onQrOffset: (Offset) -> Unit,
     modifier: Modifier,
 ) {
     var zoom by remember { mutableFloatStateOf(1f) }
@@ -563,7 +579,7 @@ private fun SharePreview(
                     offset = Offset.Zero
                 })
             }
-            .semantics { contentDescription = "卡片预览，双指放大，双击复位" },
+            .semantics { contentDescription = "卡片预览，双指放大，双击复位，二维码可以拖动" },
         contentAlignment = Alignment.Center,
     ) {
         Box(
@@ -577,7 +593,7 @@ private fun SharePreview(
             ScaledToFit(allowUpscale = !prefs.fullScreen) {
                 CardPixels {
                     ShareCanvas(prefs.fullScreen, canvasColor, canvasLayer) {
-                        ShareCard(data, look, images, Modifier.recordInto(cardLayer))
+                        ShareCard(data, look, images, Modifier.recordInto(cardLayer), qrOffset, onQrOffset)
                     }
                 }
             }
@@ -850,6 +866,18 @@ private fun ShareOptions(
                 onSelect = onQrTarget,
                 label = { it.label },
                 compact = true,
+            )
+        }
+        if (qrTarget != ShareQrTarget.Off) {
+            // 拖动过的位置不会自动回去；给一个明确的复位入口（预览里也可以直接再拖）
+            TextButton(onClick = { session.qrOffset = null }, enabled = session.qrOffset != null) {
+                Text("二维码回到右下角", fontSize = 12.sp)
+            }
+            Text(
+                "在预览里按住二维码可以拖动；松手会自己避开文字。",
+                Modifier.padding(start = 4.dp),
+                fontSize = 11.5.sp,
+                color = scheme.onSurfaceVariant,
             )
         }
         Spacer(Modifier.height(10.dp))
