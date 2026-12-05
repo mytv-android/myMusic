@@ -2,6 +2,7 @@ package com.mytv.mymusic
 
 import androidx.media3.exoplayer.source.ShuffleOrder
 import com.mytv.mymusic.playback.QueueShuffleOrder
+import com.mytv.mymusic.ui.player.queueEditFocusIndex
 import com.mytv.mymusic.ui.queueRemovalAllowed
 import com.mytv.mymusic.ui.queueRestoreAt
 import org.junit.Assert.assertEquals
@@ -45,6 +46,28 @@ class QueueRemoveTest {
     @Test
     fun `a negative index goes to the front`() {
         assertEquals(0, queueRestoreAt(index = -2, size = 3))
+    }
+
+    @Test
+    fun `edit focus moves to the next removable song`() {
+        assertEquals(3, queueEditFocusIndex(size = 6, removedIndex = 2, currentIndex = 1))
+    }
+
+    @Test
+    fun `edit focus skips the song that is playing`() {
+        assertEquals(4, queueEditFocusIndex(size = 6, removedIndex = 2, currentIndex = 3))
+        assertEquals(5, queueEditFocusIndex(size = 6, removedIndex = 4, currentIndex = 3))
+    }
+
+    @Test
+    fun `edit focus falls back to the previous removable song`() {
+        assertEquals(3, queueEditFocusIndex(size = 5, removedIndex = 4, currentIndex = 0))
+    }
+
+    @Test
+    fun `edit focus is null when no removable song remains`() {
+        assertEquals(null, queueEditFocusIndex(size = 2, removedIndex = 1, currentIndex = 0))
+        assertEquals(null, queueEditFocusIndex(size = 0, removedIndex = 0, currentIndex = -1))
     }
 
     private fun ShuffleOrder.order() = (this as QueueShuffleOrder).toList()
