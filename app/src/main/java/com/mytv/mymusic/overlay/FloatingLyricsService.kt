@@ -1,5 +1,6 @@
 package com.mytv.mymusic.overlay
 
+import android.animation.ValueAnimator
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -22,6 +23,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import com.mytv.mymusic.MyMusicApp
+import com.mytv.mymusic.data.FloatingLyricsAlignment
 import com.mytv.mymusic.data.FloatingLyricsStyle
 import com.mytv.mymusic.ui.player.LyricFontRuntime
 import com.mytv.mymusic.ui.player.LyricFonts
@@ -30,7 +32,6 @@ import com.mytv.mymusic.ui.theme.isTelevision
 import com.mytv.mymusic.widget.PlaybackSnapshot
 import com.mytv.mymusic.widget.WidgetHub
 import com.mytv.mymusic.widget.WidgetLinks
-import com.mytv.mymusic.widget.WidgetLyrics
 import com.mytv.mymusic.widget.WidgetTarget
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -54,8 +55,9 @@ class FloatingLyricsService : Service() {
     private lateinit var windowManager: WindowManager
     private lateinit var params: WindowManager.LayoutParams
     private var root: View? = null
-    private var primaryText: TextView? = null
-    private var secondaryText: TextView? = null
+    private var lyricColumn: LinearLayout? = null
+    private var primaryText: FloatingKaraokeText? = null
+    private var secondaryTexts = emptyList<TextView>()
     private var playButton: ImageButton? = null
     private var nextButton: ImageButton? = null
     private var controlsRow: View? = null
@@ -64,6 +66,9 @@ class FloatingLyricsService : Service() {
     private var nextPermissionCheckAt = 0L
     private var snapshot: PlaybackSnapshot? = null
     private var shown: FloatingLyricsContent? = null
+    private var contentDirty = true
+    private var reduceMotion = false
+    private var styleReady = false
     private var observersStarted = false
     /** 设置里导入的歌词字体；换字体时跟着刷新。 */
     private var lyricFont: LyricFontRuntime? = null
@@ -105,18 +110,15 @@ class FloatingLyricsService : Service() {
         scope.launch {
             WidgetHub.playback.collect {
                 snapshot = it
-                shown = null
+                contentDirty = true
                 render()
             }
         }
         scope.launch {
             while (isActive) {
-                render()
-                val current = snapshot
                 val now = SystemClock.elapsedRealtime()
-                val next = current?.let { WidgetLyrics.nextChangeAt(it, now) }
-                // 到换句边界就醒；暂停 / 没歌词时半秒检查一次，快照收集器仍会立即刷新歌曲和按钮。
-                delay(if (next == null) 500L else (next - now).coerceIn(40L, 500L))
+                render(now)
+                delay(floatingLyricsRefreshDelay(shown, snapshot, now))
             }
         }
         val app = application as? MyMusicApp ?: return
@@ -128,37 +130,69 @@ class FloatingLyricsService : Service() {
             }
         }
         scope.launch {
-            app.settings.state.map { it.floatingLyricsStyle }.distinctUntilChanged().collect { prefs ->
+            app.settings.state.map { it.floatingLyricsStyle to it.reduceMotion }.distinctUntilChanged().collect { (prefs, reduced) ->
                 style = prefs
-                applyStyle()
+                reduceMotion = reduced
+                val restorePosition = !styleReady
+                styleReady = true
+                if (!prefs.animateLines || reduced) resetLineAnimation()
+                contentDirty = true
+                applyStyle(restorePosition)
+                render()
             }
         }
     }
 
-    /** 颜色和字号：第一次加上悬浮窗时和设置改动时都走这里，读到的值已经夹过范围。 */
-    private fun applyStyle() {
+    private fun applyStyle(restorePosition: Boolean = false) {
+        val alignment = when (style.alignment) {
+            FloatingLyricsAlignment.Left -> Gravity.LEFT
+            FloatingLyricsAlignment.Center -> Gravity.CENTER_HORIZONTAL
+            FloatingLyricsAlignment.Right -> Gravity.RIGHT
+        }
         primaryText?.apply {
             textSize = floatingLyricsPrimaryTextSize(style.fontScale)
-            setTextColor(style.textColor)
+            setTextColor(floatingLyricsTextColor(style.textColor, style.textAlpha))
+            gravity = alignment
         }
-        secondaryText?.apply {
-            textSize = floatingLyricsSecondaryTextSize(style.fontScale)
-            setTextColor(style.secondaryColor)
+        for (secondary in secondaryTexts) {
+            secondary.textSize = floatingLyricsSecondaryTextSize(style.fontScale)
+            secondary.setTextColor(floatingLyricsTextColor(style.secondaryColor, style.textAlpha))
+            secondary.gravity = alignment
         }
-        // 字号变了整条的高度跟着变，重新夹一次，别让歌词被拖出屏幕外
-        root?.post { clampIntoScreen(save = true) }
+        updateWindowWidth(restorePosition)
     }
 
     private fun applyLyricFont() {
         primaryText?.typeface = styledLyricTypeface(lyricFont, 700)
-        secondaryText?.typeface = styledLyricTypeface(lyricFont, 400)
+        val secondaryTypeface = styledLyricTypeface(lyricFont, 400)
+        secondaryTexts.forEach { it.typeface = secondaryTypeface }
+    }
+
+    private fun overlayWidth(screenWidth: Int): Int = floatingLyricsWidth(
+        screenWidth,
+        style.widthPercent,
+        (resources.displayMetrics.density * 110).toInt(), // 三个 34dp 按钮和两侧内边距。
+    )
+
+    private fun updateWindowWidth(restorePosition: Boolean) {
+        if (root == null) return
+        val width = overlayWidth(resources.displayMetrics.widthPixels)
+        if (params.width == width) return
+        // 调宽时保留中心。首次异步读到样式时则恢复与该宽度配套的坐标。
+        val centeredX = params.x + (params.width - width) / 2
+        val prefs = getSharedPreferences(POSITION_PREFS, Context.MODE_PRIVATE)
+        params.x = if (restorePosition && prefs.getInt(POSITION_WIDTH, -1) == width) {
+            prefs.getInt(POSITION_X, centeredX)
+        } else centeredX
+        params.width = width
+        clampIntoScreen(save = true)
     }
 
     private fun showOverlay(): Boolean {
         val density = resources.displayMetrics.density
         fun dp(value: Int): Int = (value * density).toInt()
         val screenWidth = resources.displayMetrics.widthPixels
-        val overlayWidth = screenWidth * 9 / 10
+        val overlayWidth = overlayWidth(screenWidth)
         val centeredX = ((screenWidth - overlayWidth) / 2).coerceAtLeast(0)
         val preferences = getSharedPreferences(POSITION_PREFS, Context.MODE_PRIVATE)
         val bar = LinearLayout(this).apply {
@@ -169,28 +203,25 @@ class FloatingLyricsService : Service() {
             isClickable = true
         }
 
-        val primary = TextView(this).apply {
-            textSize = floatingLyricsPrimaryTextSize(style.fontScale)
-            setTextColor(style.textColor)
-            setTypeface(styledLyricTypeface(lyricFont, 700))
+        val lyrics = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val primary = FloatingKaraokeText(this).apply {
             setShadowLayer(dp(3).toFloat(), 0f, dp(1).toFloat(), TEXT_SHADOW)
-            gravity = Gravity.CENTER_HORIZONTAL
-            textAlignment = View.TEXT_ALIGNMENT_CENTER
+            textAlignment = View.TEXT_ALIGNMENT_GRAVITY
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
         }
-        val secondary = TextView(this).apply {
-            textSize = floatingLyricsSecondaryTextSize(style.fontScale)
-            setTextColor(style.secondaryColor)
-            setTypeface(styledLyricTypeface(lyricFont, 400))
-            setShadowLayer(dp(2).toFloat(), 0f, dp(1).toFloat(), TEXT_SHADOW)
-            gravity = Gravity.CENTER_HORIZONTAL
-            textAlignment = View.TEXT_ALIGNMENT_CENTER
-            setSingleLine(true)
-            ellipsize = TextUtils.TruncateAt.END
+        lyrics.addView(primary, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        val secondaries = List(2) {
+            TextView(this).apply {
+                setShadowLayer(dp(2).toFloat(), 0f, dp(1).toFloat(), TEXT_SHADOW)
+                textAlignment = View.TEXT_ALIGNMENT_GRAVITY
+                setSingleLine(true)
+                ellipsize = TextUtils.TruncateAt.END
+                visibility = View.GONE
+                lyrics.addView(this, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            }
         }
-        bar.addView(primary, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-        bar.addView(secondary, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        bar.addView(lyrics, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
 
         fun button(icon: Int, description: String, action: () -> Unit): ImageButton = ImageButton(this).apply {
             setImageResource(icon)
@@ -258,17 +289,23 @@ class FloatingLyricsService : Service() {
         return runCatching {
             windowManager.addView(bar, params)
             root = bar
+            lyricColumn = lyrics
             primaryText = primary
-            secondaryText = secondary
+            secondaryTexts = secondaries
             playButton = play
             nextButton = next
             controlsRow = controls
             controlsVisible = false
             hideControlsAt = Long.MAX_VALUE
-            bar.post {
-                if (root !== bar) return@post
-                clampIntoScreen(save = true)
+            applyStyle()
+            applyLyricFont()
+            bar.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+                // 换行、副行或字号改变高度后再用实测尺寸夹紧，避免底部歌词被裁掉。
+                if (bottom - top != oldBottom - oldTop) bar.post {
+                    if (root === bar) clampIntoScreen(save = false)
+                }
             }
+            bar.post { if (root === bar) clampIntoScreen(save = false) }
             true
         }.getOrElse {
             root = null
@@ -296,8 +333,8 @@ class FloatingLyricsService : Service() {
     private fun updateOverlayDescription() {
         val content = shown ?: return
         val interaction = if (controlsVisible) "点按歌词打开应用" else "点按显示播放控制"
-        root?.contentDescription = listOf(content.primary, content.secondary).filter { it.isNotBlank() }
-            .joinToString("，") + "。$interaction，拖动调整位置"
+        root?.contentDescription = (listOf(content.primary) + content.sublines).joinToString("，") +
+            "。$interaction，拖动调整位置"
     }
 
     private fun attachDragging(bar: View) {
@@ -340,7 +377,7 @@ class FloatingLyricsService : Service() {
         val position = clampFloatingLyricsPosition(
             params.x,
             params.y,
-            bar.width,
+            params.width,
             bar.height,
             resources.displayMetrics.widthPixels,
             resources.displayMetrics.heightPixels,
@@ -360,9 +397,8 @@ class FloatingLyricsService : Service() {
             .apply()
     }
 
-    private fun render() {
+    private fun render(now: Long = SystemClock.elapsedRealtime()) {
         if (root == null) return
-        val now = SystemClock.elapsedRealtime()
         // 撤销权限时系统可能只隐藏窗口；按秒检查，避免每次歌词换句都查权限。
         if (now >= nextPermissionCheckAt) {
             nextPermissionCheckAt = now + 1_000L
@@ -372,12 +408,39 @@ class FloatingLyricsService : Service() {
             }
         }
         if (controlsVisible && now >= hideControlsAt) hideControls()
-        val content = floatingLyricsContent(snapshot, now)
-        if (content == shown) return
+        val current = snapshot
+        val position = current?.positionAt(now) ?: 0L
+        val previous = shown
+        // 字的范围只在换句或快照变化时计算，播放进度本身只触发重绘。
+        if (contentDirty || previous == null || previous.nextStartMs?.let { position >= it } == true) {
+            contentDirty = false
+            val content = floatingLyricsContent(current, now, style)
+            if (content != previous) updateContent(previous, content)
+        }
+        primaryText?.updateHighlight(shown?.words.orEmpty(), position)
+    }
+
+    private fun updateContent(previous: FloatingLyricsContent?, content: FloatingLyricsContent) {
         shown = content
-        primaryText?.text = content.primary
-        secondaryText?.text = content.secondary
-        secondaryText?.visibility = if (content.secondary.isBlank()) View.GONE else View.VISIBLE
+        if (previous?.primary != content.primary) primaryText?.text = content.primary
+        if (previous?.sublines != content.sublines) {
+            secondaryTexts.forEachIndexed { index, view ->
+                val line = content.sublines.getOrNull(index)
+                view.text = line.orEmpty()
+                view.visibility = if (line == null) View.GONE else View.VISIBLE
+            }
+        }
+        val changedLine = previous?.songKey == content.songKey && previous?.lineStartMs != content.lineStartMs
+        if (changedLine && content.lineStartMs != null && style.animateLines && !reduceMotion &&
+            (Build.VERSION.SDK_INT < 26 || ValueAnimator.areAnimatorsEnabled())
+        ) {
+            resetLineAnimation()
+            lyricColumn?.apply {
+                alpha = 0.6f
+                translationY = 4 * resources.displayMetrics.density
+                animate().alpha(1f).translationY(0f).setDuration(180).start()
+            }
+        }
         playButton?.apply {
             setImageResource(if (content.playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play)
             isEnabled = content.canControl
@@ -388,6 +451,14 @@ class FloatingLyricsService : Service() {
             alpha = if (content.canControl) CONTROL_ALPHA else 0.25f
         }
         updateOverlayDescription()
+    }
+
+    private fun resetLineAnimation() {
+        lyricColumn?.apply {
+            animate().cancel()
+            alpha = 1f
+            translationY = 0f
+        }
     }
 
     private fun transport(action: String) {
@@ -401,29 +472,31 @@ class FloatingLyricsService : Service() {
 
     private fun closeFromOverlay() {
         val app = application as? MyMusicApp
-        scope.launch {
-            if (app != null) {
-                withContext(Dispatchers.IO) { app.settings.floatingLyricsEnabled(false) }
-            }
-            Toast.makeText(this@FloatingLyricsService, "悬浮歌词已关闭", Toast.LENGTH_SHORT).show()
+        if (app == null) {
             stopSelf()
+            return
+        }
+        app.appScope.launch {
+            if (app.musicViewModel.setFloatingLyricsFromOverlay()) {
+                Toast.makeText(this@FloatingLyricsService, "悬浮歌词已关闭", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        val bar = root ?: return
+        if (root == null) return
         val screenWidth = resources.displayMetrics.widthPixels
-        val overlayWidth = screenWidth * 9 / 10
-        if (params.width != overlayWidth) {
-            params.width = overlayWidth
-            params.x = ((screenWidth - overlayWidth) / 2).coerceAtLeast(0)
+        val width = overlayWidth(screenWidth)
+        if (params.width != width) {
+            params.width = width
+            params.x = (screenWidth - width) / 2
         }
-        bar.requestLayout()
-        bar.post { clampIntoScreen(save = true) }
+        clampIntoScreen(save = true)
     }
 
     override fun onDestroy() {
+        resetLineAnimation()
         // 同步移除后再确认关闭，避免 removeView 的延迟消息让卡片先于实际窗口报成功。
         root?.let { runCatching { windowManager.removeViewImmediate(it) } }
         _overlayAttached.value = root?.isAttachedToWindow == true && hasPermission(this)
