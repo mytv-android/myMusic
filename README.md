@@ -30,7 +30,11 @@ myMusic 是面向 Android 6.0 及以上设备的音乐客户端，支持手机�
 
 ## 宣传视频
 
-[▶️ myMusic 1.1 宣传视频](https://youtu.be/8uoFaqIpxL4)
+<p align="center">
+  <a href="https://youtu.be/8uoFaqIpxL4">
+    <img src="https://i.ytimg.com/vi/8uoFaqIpxL4/maxresdefault.jpg" alt="myMusic 1.1 宣传视频" width="640" style="border-radius: 16px;">
+  </a>
+</p>
 
 ## 界面
 
