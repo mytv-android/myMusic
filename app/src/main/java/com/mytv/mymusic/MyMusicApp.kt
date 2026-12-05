@@ -38,6 +38,7 @@ import com.mytv.mymusic.playback.RhythmAnalyzer
 import com.mytv.mymusic.playback.ScreensaverState
 import com.mytv.mymusic.playback.SleepTimer
 import com.mytv.mymusic.ui.MusicViewModel
+import com.mytv.mymusic.widget.ChartWidgetWorker
 import com.mytv.mymusic.widget.WidgetUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -319,6 +320,18 @@ class MyMusicApp : Application(), ViewModelStoreOwner, Configuration.Provider {
         // 桌面小组件：播放、设置、收藏、亮灭屏变化时合并刷新，电视上同样启用。
         // DE 上下文里 Glance 依赖的 WorkManager 起不来，直接不启动组件这条链路，主界面照常可用。
         if (backgroundWork) WidgetUpdater.start(this)
+    }
+
+    /**
+     * MY_PACKAGE_REPLACED：Application.onCreate 已重建仓库、上传队列和组件监听，
+     * 这里只补进程内组件不会自动恢复的定时调度与前台同步。现有实现没有跨进程闹钟。
+     */
+    fun restoreAfterPackageReplaced() {
+        if (!BackgroundWork.available(this)) return
+        localLibrary.startupScan()
+        sync.syncIfStaleOnForeground()
+        WidgetUpdater.start(this)
+        ChartWidgetWorker.schedule(this)
     }
 
     private fun createMediaCache(): SimpleCache {

@@ -172,9 +172,14 @@ private fun UpdateReminderPill(info: UpdateInfo, actions: MusicActions, modifier
  * 下载交给用户点，装不装得起来也由用户定，车机上不会再自动下载完就弹一次失败的安装。
  */
 @Composable
-fun UpdatePromptDialog(info: UpdateInfo, actions: MusicActions) {
+fun UpdatePromptDialog(info: UpdateInfo, silentInstallExpected: Boolean, actions: MusicActions) {
     val scheme = MaterialTheme.colorScheme
     val tv = LocalAppWindow.current.isTv
+    val installHint = if (silentInstallExpected) {
+        "下载并校验后将尝试直接安装；系统仍要求确认时请点击继续。"
+    } else {
+        "下载并校验后系统会弹出安装确认，请点击继续。"
+    }
     val confirmFocus = remember { FocusRequester() }
     LaunchedEffect(tv) { if (tv) runCatching { confirmFocus.requestFocus() } }
     val zone = remember { ZoneId.systemDefault() }
@@ -199,7 +204,7 @@ fun UpdatePromptDialog(info: UpdateInfo, actions: MusicActions) {
                 Text(release, style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant)
                 if (info.notes.isEmpty()) {
                     Text(
-                        "下载后校验 SHA-256、包名和版本号，然后自动打开系统安装器。",
+                        installHint,
                         style = MaterialTheme.typography.bodyMedium,
                         color = scheme.onSurfaceVariant,
                     )

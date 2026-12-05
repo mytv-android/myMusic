@@ -705,7 +705,7 @@ fun MyMusicApp(model: MusicViewModel) {
         )
         // 每次启动发现新版本都弹一次；用户点「暂不更新」后本次运行只留底栏那条提醒
         if (updatePrompt == UpdatePrompt.Dialog) {
-            update.info?.let { info -> UpdatePromptDialog(info, actions) }
+            update.info?.let { info -> UpdatePromptDialog(info, update.silentInstallExpected, actions) }
         }
         startupCrash?.let { report ->
             CrashReportDialog(report = report, onDismiss = { startupCrash = null })

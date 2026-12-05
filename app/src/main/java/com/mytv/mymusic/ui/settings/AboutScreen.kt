@@ -517,7 +517,11 @@ private fun UpdateCard(update: UpdateUiState, actions: MusicActions, progress: (
             Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Icon(Icons.Filled.Verified, null, Modifier.size(18.dp), tint = content)
                 Text(
-                    "下载后自动校验 SHA-256、包名和版本号，然后自动打开系统安装器。",
+                    if (update.silentInstallExpected) {
+                        "下载后会校验 SHA-256、包名、版本和签名，再尝试直接安装；系统仍要求确认时请点击继续。"
+                    } else {
+                        "下载后会校验 SHA-256、包名、版本和签名，再由系统弹出安装确认。"
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = content,
                 )
@@ -552,7 +556,11 @@ private fun UpdateCard(update: UpdateUiState, actions: MusicActions, progress: (
                     }
                     update.phase == UpdatePhase.Error -> {
                         textButton("浏览器打开", actions::openReleasePage)
-                        mainButton("重试下载", actions::downloadUpdate)
+                        if (update.file != null) {
+                            mainButton("重试安装", actions::installUpdate)
+                        } else {
+                            mainButton("重试下载", actions::downloadUpdate)
+                        }
                     }
                     else -> mainButton("立即下载", actions::downloadUpdate)
                 }

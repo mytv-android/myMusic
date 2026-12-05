@@ -6,6 +6,8 @@
     <string name="playback_resume_channel">继续播放</string>
     <string name="local_upload_channel">上传本地歌</string>
     <string name="local_upload_channel_description">把本地歌上传到网易云盘或 WebDAV 时显示进度</string>
+    <string name="update_install_channel">应用更新安装</string>
+    <string name="update_install_channel_description">系统需要确认或更新安装失败时显示</string>
     <string name="playback_resume_failed">暂时无法继续播放</string>
 
     <!-- 桌面小组件：名字和选择器里的一句说明（android:description） -->

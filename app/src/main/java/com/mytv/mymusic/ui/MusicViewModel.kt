@@ -165,7 +165,6 @@ import com.mytv.mymusic.data.native.NetEaseProvider
 import com.mytv.mymusic.data.native.PlaylistWriteException
 import com.mytv.mymusic.data.native.PlaylistWriteFailure
 import com.mytv.mymusic.data.sync.SyncStrategy
-import com.mytv.mymusic.data.update.InstallResult
 import com.mytv.mymusic.data.update.UpdatePhase
 import com.mytv.mymusic.data.update.UpdatePrompt
 import com.mytv.mymusic.data.update.UpdateUiState
@@ -663,7 +662,6 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private var pendingUpdateInstall = false
     private var installLaunching = false
     private var installPermissionAttempts = 0
-    private var lastInstallOutcome: InstallResult? = null
     private var lastUpdateAttemptAt = 0L
     private var splitOverrideKeys: Set<String> = emptySet()
     private var mergeTargets: Map<String, String> = emptyMap()
@@ -9410,10 +9408,16 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     fun downloadUpdate() {
         when (updateState.value.phase) {
             UpdatePhase.Downloading, UpdatePhase.Verifying -> return
-            // 已经下好就只负责打开安装器，不重复下载
+            // 已经下好就只负责安装；下载成功但安装失败的文件也留着，重试不重复下载。
             UpdatePhase.Ready -> {
                 installUpdate()
                 return
+            }
+            UpdatePhase.Error -> {
+                if (updateState.value.file != null) {
+                    installUpdate()
+                    return
+                }
             }
             else -> Unit
         }
@@ -9447,18 +9451,15 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * 打开系统安装器。安装器和“安装未知来源”授权页都起不来时，
-     * [UpdateRepository.install] 已经把更新包导出并给出手动安装路径，不再反复重试。
-     * 需要授权时不再自动甩进系统设置页，而是留给浮层里的卡片说明并让用户点过去；
-     * 授权返回后由 [onAppForeground] 继续安装。
+     * 通过 PackageInstaller 提交更新。需要授权时留给浮层卡片说明并让用户点过去；
+     * 从授权设置返回后由 [onAppForeground] 重新检查并继续安装。
      */
     private suspend fun launchUpdateInstaller() {
         if (installLaunching) return
         val file = updateState.value.file ?: return
         installLaunching = true
         try {
-            val result = app.update.install(file)
-            lastInstallOutcome = result
+            app.update.install(file)
             pendingUpdateInstall = false
         } finally {
             installLaunching = false
@@ -9499,16 +9500,11 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         if (_settingsReady.value) PlaybackIslandService.sync(app, settingsState.value.playbackIslandMode)
         val update = updateState.value
         if (pendingUpdateInstall) {
-            // 从“安装未知来源”设置页返回：直接再试一次安装。不查 canRequestPackageInstalls，
-            // 部分盒子它恒为 false，拿它当条件会把用户卡在设置页和弹窗之间来回打转
+            // 从“安装未知来源”设置页返回：授权了就继续，未授权仍留在权限卡片。
             pendingUpdateInstall = false
-            viewModelScope.launch { launchUpdateInstaller() }
-        } else if (update.phase == UpdatePhase.Ready && update.file != null &&
-            (lastInstallOutcome == InstallResult.Launched || lastInstallOutcome == null)
-        ) {
-            // 之前把用户送到了系统安装器，但用户退出了：回到应用立即再次拉起，更新不能跳过。
-            // 没拉起过（下载完时界面不在前台，比如组件在后台起播）也在这里拉起
-            viewModelScope.launch { launchUpdateInstaller() }
+            if (app.update.canInstallPackages() && update.file != null) {
+                viewModelScope.launch { launchUpdateInstaller() }
+            }
         }
         // 没有待安装的更新时定期复查，发现新版本同样弹窗；上次失败也重试一次
         val phase = updateState.value.phase

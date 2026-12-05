@@ -3,6 +3,7 @@ package com.mytv.mymusic
 import com.mytv.mymusic.data.update.UpdateManifest
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -58,5 +59,29 @@ class UpdateManifestTest {
 
         assertEquals(130L, manifest.versionCode)
         assertEquals("https://example.invalid/app.apk", manifest.apk.url)
+    }
+
+    @Test
+    fun installerDeclaresSessionPermissionsAndStaticReceivers() {
+        val manifest = locate("src/main/AndroidManifest.xml").readText()
+
+        assertTrue(manifest.contains("android.permission.REQUEST_INSTALL_PACKAGES"))
+        assertTrue(manifest.contains("android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION"))
+        assertTrue(manifest.contains("android:name=\".data.update.InstallStatusReceiver\""))
+        assertTrue(manifest.contains("android:name=\".data.update.PackageReplacedReceiver\""))
+        assertTrue(manifest.contains("android.intent.action.MY_PACKAGE_REPLACED"))
+        assertFalse("主安装路径不能再打开 APK Intent", manifest.contains("android.intent.action.INSTALL_PACKAGE"))
+        assertFalse("主安装路径不再需要 APK MIME 查询", manifest.contains("application/vnd.android.package-archive"))
+    }
+
+    private fun locate(relative: String): java.io.File {
+        var dir: java.io.File? = java.io.File(System.getProperty("user.dir") ?: ".").absoluteFile
+        while (dir != null) {
+            val hit = listOf(java.io.File(dir, relative), java.io.File(dir, "app/$relative"))
+                .firstOrNull { it.isFile }
+            if (hit != null) return hit
+            dir = dir.parentFile
+        }
+        throw AssertionError("找不到 $relative")
     }
 }

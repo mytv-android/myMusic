@@ -13,6 +13,8 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- 普通签名应用不会被授予；Android 12+ 真正采纳无确认安装仍要求本应用是 installer of record。 -->
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- 本地音乐读系统媒体库：Android 13 起只要音频这一项；更早的系统用读存储，13 起不再申请它。
@@ -44,15 +46,7 @@
         <intent>
             <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
         </intent>
-        <!-- 应用内更新要解析到系统安装器，否则 startActivity 抛 ActivityNotFoundException -->
-        <intent>
-            <action android:name="android.intent.action.VIEW" />
-            <data android:mimeType="application/vnd.android.package-archive" />
-        </intent>
-        <intent>
-            <action android:name="android.intent.action.INSTALL_PACKAGE" />
-            <data android:mimeType="application/vnd.android.package-archive" />
-        </intent>
+        <!-- 应用内更新不再打开 APK Intent；PackageInstaller 自己接收安装结果。 -->
         <!-- 本地音乐“添加文件夹”：电视上常常没有系统文件夹选择器，检测不到就把入口藏起来 -->
         <intent>
             <action android:name="android.intent.action.OPEN_DOCUMENT_TREE" />
@@ -169,6 +163,18 @@
                 <data android:mimeType="audio/*" />
             </intent-filter>
         </activity>
+        <!-- PackageInstaller 把状态写回显式 PendingIntent；系统投递不需要 exported。 -->
+        <receiver
+            android:name=".data.update.InstallStatusReceiver"
+            android:exported="false" />
+        <!-- 自更新替换进程后恢复进程内组件与 WorkManager 调度。 -->
+        <receiver
+            android:name=".data.update.PackageReplacedReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
         <!-- 组件的非跳转点击（播放/切歌/收藏、榜单和歌单的行、听歌模式、刷新榜单）：透明 Activity 在后台执行后立即关闭。
              HyperOS 下桌面只送达 Activity 类点击，Glance 广播式回调点了没反应（issue #75）。 -->
         <activity
