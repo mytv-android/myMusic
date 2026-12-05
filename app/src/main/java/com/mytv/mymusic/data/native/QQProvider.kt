@@ -4087,11 +4087,11 @@ private data class QQWxLoginReq(
     val data: Map<String, JsonElement> = emptyMap(),
 )
 
-private data class QQrcTime(val ms: Int, val ok: Boolean)
+internal data class QQrcTime(val ms: Int, val ok: Boolean)
 
-private data class QQrcWord(val start: QQrcTime, val end: QQrcTime, val text: String)
+internal data class QQrcWord(val start: QQrcTime, val end: QQrcTime, val text: String)
 
-private data class QQrcLine(val start: QQrcTime, val end: QQrcTime, val words: List<QQrcWord>)
+internal data class QQrcLine(val start: QQrcTime, val end: QQrcTime, val words: List<QQrcWord>)
 
 private const val QRC_ENCRYPT = 1
 private const val QRC_DECRYPT = 0
@@ -4467,7 +4467,7 @@ private fun parseQrc(raw: String): Pair<Map<String, String>, List<QQrcLine>> {
     return tags to lines
 }
 
-private fun convertVerbatimLrc(
+internal fun convertVerbatimLrc(
     tags: Map<String, String>,
     data: Map<String, List<QQrcLine>>,
     order: List<String>,
@@ -4482,15 +4482,32 @@ private fun convertVerbatimLrc(
     if (tags.isNotEmpty()) builder.append('\n')
 
     val original = data["orig"].orEmpty()
+    // 原文层就是自己，按序号取出；翻译/音译层按时间单调对齐，缺句时不会把后面每句都提前一行。
+    val mapped = order.associateWith { key ->
+        if (key == "orig") IntArray(original.size) { it } else mapQrcLayer(original, data[key].orEmpty())
+    }
     for ((index, origLine) in original.withIndex()) {
         val start = qrcLineStart(origLine)
+        var wroteRomanization = false
+        var wroteTranslation = false
         for (language in order) {
             val lines = data[language].orEmpty()
             if (lines.isEmpty()) continue
-            val lineIndex = mappedQrcIndex(lines, index, origLine)
+            val lineIndex = mapped[language]?.getOrNull(index) ?: -1
             if (lineIndex < 0 || lineIndex >= lines.size) continue
             if (!qrcLineHasText(lines[lineIndex])) continue
+            if (language == "roma") wroteRomanization = true
+            if (language == "ts") wroteTranslation = true
             builder.append(lineToLrc(lines[lineIndex], start)).append('\n')
+        }
+        // 只有音译、没有译文时补一行与原文相同的占位：同时间戳的两行会被解析成「原文 + 译文」，
+        // 不补的话音译会被当成假译文显示（见 LyricsParser.mergeLayers 的三层约定）。
+        if (wroteRomanization && !wroteTranslation) {
+            val text = qrcLineText(origLine)
+            if (text.isNotEmpty()) {
+                if (start.ok) builder.append('[').append(formatLrcTime(start.ms)).append(']')
+                builder.append(text).append('\n')
+            }
         }
     }
     return builder.toString().trimEnd('\n')
@@ -4524,16 +4541,34 @@ internal fun dropPlaceholderTranslation(lrc: String): String =
         }
         .joinToString("\n")
 
-private fun mappedQrcIndex(lines: List<QQrcLine>, index: Int, original: QQrcLine): Int {
-    if (original.start.ok) {
-        for ((lineIndex, line) in lines.withIndex()) {
-            if (line.start.ok && line.start.ms == original.start.ms && qrcLineHasText(line)) {
-                return lineIndex
-            }
+/** QQ 同一接口返回的翻译/音译层和原文层一般同轴，实测会差几十毫秒，留 500ms 容差。 */
+private const val QRC_LAYER_TOLERANCE_MS = 500
+
+/**
+ * 把翻译/音译层按时间单调对齐到原文行，返回每条原文对应的层行下标（-1 = 没有可靠对应）。
+ * 每行最多用一次，按时间差配对；某句缺译文时只留空这一句，后面的译文仍跟着自己的原文行。
+ * 层里完全没有时间轴时无法判断少了哪句，只有行数完全一致才按序号配，否则整层放弃。
+ */
+internal fun mapQrcLayer(original: List<QQrcLine>, layer: List<QQrcLine>): IntArray {
+    val out = IntArray(original.size) { -1 }
+    if (layer.isEmpty()) return out
+    if (layer.none { it.start.ok }) {
+        if (layer.size == original.size) {
+            for (i in original.indices) out[i] = i
         }
-        if (lines.any { it.start.ok }) return -1
+        return out
     }
-    return if (index < lines.size) index else -1
+    val originalIndices = original.indices.filter { qrcLineStart(original[it]).ok }
+    val layerIndices = layer.indices.filter { layer[it].start.ok }
+    val matched = matchLayerTimes(
+        originalIndices.map { qrcLineStart(original[it]).ms.toLong() },
+        layerIndices.map { layer[it].start.ms.toLong() },
+        QRC_LAYER_TOLERANCE_MS.toLong(),
+    )
+    for (k in originalIndices.indices) {
+        if (matched[k] >= 0) out[originalIndices[k]] = layerIndices[matched[k]]
+    }
+    return out
 }
 
 private fun qrcLineStart(line: QQrcLine): QQrcTime =
@@ -4541,6 +4576,10 @@ private fun qrcLineStart(line: QQrcLine): QQrcTime =
 
 private fun qrcLineHasText(line: QQrcLine): Boolean =
     line.words.any { it.text.trim().isNotEmpty() }
+
+/** 一行的纯文本（逐字拼接），要和 LyricsParser 解析出来的 display 一致，占位行才能被识别为原文。 */
+private fun qrcLineText(line: QQrcLine): String =
+    line.words.joinToString("") { it.text }.trim()
 
 private fun formatLrcTime(milliseconds: Int): String {
     val ms = milliseconds.coerceAtLeast(0)
