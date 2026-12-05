@@ -53,6 +53,13 @@ internal class ShareSession(
     /** 用户手动点过二维码目标：之后有没有原曲链接的变化也不改他的选择。 */
     var qrTargetPinned by mutableStateOf(false)
 
+    /**
+     * 卡片二维码左上角在卡片里的位置（卡片像素）；空表示右下角默认位。
+     * 只属于这一次分享：拖动后保存，换样式或比例时回到默认位；预览和导出读的是同一个值。
+     */
+    var qrOffset by mutableStateOf<androidx.compose.ui.geometry.Offset?>(null)
+
+
     /** 有没有副行（翻译 / 罗马音）：没有就不显示「译文」开关。 */
     val hasSubline: Boolean = lines.any { it.sub.isNotBlank() }
 }
