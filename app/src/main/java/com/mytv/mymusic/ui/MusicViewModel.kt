@@ -4,6 +4,10 @@ import android.Manifest
 import android.app.Application
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
@@ -58,7 +62,11 @@ import com.mytv.mymusic.aggregate.ResolvedStreamOption
 import com.mytv.mymusic.aggregate.TrackSource
 import com.mytv.mymusic.aggregate.availabilityOf
 import com.mytv.mymusic.data.AppSettings
+import com.mytv.mymusic.data.AudioQualityNetwork
+import com.mytv.mymusic.data.EffectiveQualityTracker
 import com.mytv.mymusic.data.INTERFACE_SCALE_RANGE
+import com.mytv.mymusic.data.audioQualityNetwork
+import com.mytv.mymusic.data.resolveAudioQualityPreference
 import com.mytv.mymusic.data.CachedAccountProfile
 import com.mytv.mymusic.data.CanonicalSourceEntity
 import com.mytv.mymusic.data.CanonicalTrackEntity
@@ -193,6 +201,7 @@ import com.mytv.mymusic.playback.NotificationLyricsMetadata
 import com.mytv.mymusic.playback.resolveNotificationLyricsMetadata
 import com.mytv.mymusic.playback.PlaybackService
 import com.mytv.mymusic.playback.PlaybackOrigin
+import com.mytv.mymusic.playback.PrefetchRevision
 import com.mytv.mymusic.playback.SavedCursor
 import com.mytv.mymusic.playback.SavedPlayback
 import com.mytv.mymusic.playback.VolumeNormalization
@@ -385,6 +394,8 @@ data class MusicUiState(
     val playerVolume: Int = 100,
     /** 播放音质偏好（AudioQuality.id）；平台不支持所选档位时按 auto 取。 */
     val audioQuality: String = AudioQuality.Auto.id,
+    /** 移动网络单独的音质偏好；空串表示跟随 [audioQuality]。 */
+    val audioQualityMobile: String = "",
     val showBottomNav: Boolean = true,
     val cookies: Map<String, String> = emptyMap(),
     val sodaSignerUrl: String = "",
@@ -520,6 +531,28 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private val _settingsReady = MutableStateFlow(false)
     val settingsReady: StateFlow<Boolean> = _settingsReady.asStateFlow()
     private var controller: MediaController? = null
+    /**
+     * 音质偏好快照：设置加载完成后填入，之后只由 [setAudioQuality] 更新。
+     * 网络回调靠它判断，避免 StateFlow 还没回流时读到启动默认值。
+     */
+    @Volatile private var audioQualitySettings: AppSettings = AppSettings()
+    /** 上次算出的生效音质；设置加载完成后建立基线，网络/偏好变化靠它判断是否要作废待播地址。 */
+    private val qualityTracker = EffectiveQualityTracker { effectiveAudioQuality() }
+    private var connectivityManager: ConnectivityManager? = null
+
+    /**
+     * 网络切换（Wi-Fi ⇄ 移动网络）只影响下一次取流：当前正在放的这首不重开，
+     * 队列里预解析的地址作废，下一首按新网络对应的偏好重新解析。
+     */
+    private val qualityNetworkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) = scheduleQualityNetworkCheck()
+
+        override fun onLost(network: Network) = scheduleQualityNetworkCheck()
+
+        override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) =
+            scheduleQualityNetworkCheck()
+    }
+
     /** 交叉淡化：已经提前解析过的下一首（下标 + 曲目 id），同一首不重复解析。 */
     private var prefetchIndex = -1
     private var prefetchKey = ""
@@ -527,7 +560,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private var prefetchAt = 0L
     /** 正在跑的预解析任务：洛雪慢的时候解析要十几秒，别每 4 秒再叠一个并发请求上去。 */
     private var prefetchJob: Job? = null
-    private var prefetchQueueRevision = 0L
+    /** 在途预取的代次；网络/音质/队列尾部变化时作废，晚到的旧结果不能写回。 */
+    private val prefetchRevision = PrefetchRevision()
     /** 已经交给离线分析的下一首，别每 100ms 重复请求。 */
     private var analysisRequested = ""
     /** 当前这首也要分析：第一首的接法同样需要它。 */
@@ -869,6 +903,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             volumeNormalization = settings.volumeNormalization,
             playerVolume = settings.playerVolume,
             audioQuality = settings.audioQuality,
+            audioQualityMobile = settings.audioQualityMobile,
             showBottomNav = settings.showBottomNav,
             cookies = settings.cookies,
             sodaSignerUrl = settings.sodaSignerUrl,
@@ -895,7 +930,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         cookies = { settingsState.value.cookies },
         settings = { settingsState.value.aggregation },
         workDir = { app.cacheDir },
-        quality = { AudioQuality.normalize(settingsState.value.audioQuality) ?: AudioQuality.Auto },
+        quality = { effectiveAudioQuality() },
     )
     private val qualityResolver = CurrentQualityResolver(
         repository = app.repository,
@@ -917,6 +952,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     init {
         // 绑定歌单的镜像曲目不再进同步文件：同步落地后发现新绑定/过期，就从平台补拉一次
         app.sync.onBoundPlaylistsStale = { refreshStaleBoundPlaylists() }
+        registerQualityNetworkCallback()
         val downloadsAtStart = System.currentTimeMillis()
         viewModelScope.launch(Dispatchers.IO) {
             // 「下载中」只活在当前进程：上次进程被杀留下的记录永远等不到「已完成」，
@@ -935,6 +971,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             // 等磁盘上真正那一帧设置：失败也要放行，不能把界面关在门外
             val settings = runCatching { app.settings.state.first() }.getOrNull()
+            // 先填音质偏好快照再建基线：首次切网要按已加载的真实偏好判断，不能拿启动默认值比较
+            audioQualitySettings = settings ?: AppSettings()
+            qualityTracker.sync(effectiveAudioQuality())
             // null 才用动态默认值，空对象是用户已经关掉全部来源。
             aggregatePreference = settings?.aggregateListenSources?.let { raw ->
                 runCatching { AggregateFeedMixer.cleanSelection(json.decodeFromString<Map<String, String>>(raw)) }.getOrNull()
@@ -1648,7 +1687,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         if (removals.isNotEmpty()) {
             // 旧的异步预解析不能写进换过的尾部；再用原下标倒序删，手动入队的歌原样保留。
             prefetchJob?.cancel()
-            ++prefetchQueueRevision
+            prefetchRevision.invalidate()
             prefetchIndex = -1
             removals.forEach { index ->
                 val id = state.canonicalQueue[index].id
@@ -5364,7 +5403,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         resetQualitySession()
-        val requested = AudioQuality.normalize(settingsState.value.audioQuality) ?: AudioQuality.Auto
+        val requested = effectiveAudioQuality()
         val default = qualityResolver.defaultOption(source, song, requested, source.isPreview, state.decodedAudio)
         base.value = base.value.copy(
             sourcePickerTrack = null,
@@ -6752,7 +6791,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         //    就直接放片段，永远不会解析，DRM 三件套也就挂不上 MediaItem。
         //  - 用户锁了音质时，所有网络源都不能复用加入队列前那条地址：它可能是 Auto 选的
         //    低档、别的账号权益或已经过期的 CDN 地址。本地文件不受音质偏好影响。
-        val lockedQuality = (AudioQuality.normalize(settingsState.value.audioQuality) ?: AudioQuality.Auto) != AudioQuality.Auto
+        val lockedQuality = effectiveAudioQuality() != AudioQuality.Auto
         return if (song.source in NEEDS_RESOLVE_ON_SWITCH || (lockedQuality && song.source != LOCAL_SOURCE)) {
             song.copy(url = "")
         } else {
@@ -7722,7 +7761,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         prefetchAt = now
         // 聚合队列扩充会改写尾部，预解析结果要按队列代次和修订号失效。
         val queueId = base.value.queueId
-        val revision = prefetchQueueRevision
+        val revision = prefetchRevision.snapshot()
         AppLog.i("Crossfade", "提前解析下一首 index=$nextIndex ${track.title}")
         prefetchJob = viewModelScope.launch {
             val local = localFileFor(track)
@@ -7750,7 +7789,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             currentCoroutineContext().ensureActive()
             val playerNow = controller ?: return@launch
             // 解析期间队列变了或已经切走：别把别的歌覆盖掉
-            if (base.value.queueId != queueId || revision != prefetchQueueRevision) return@launch
+            if (base.value.queueId != queueId || !prefetchRevision.isCurrent(revision)) return@launch
             if (playerNow.nextMediaItemIndex != nextIndex) return@launch
             if (base.value.queue.getOrNull(nextIndex)?.key != song.key) return@launch
             // 前台已经先解析出来了（手动切过去走的 resolveQueueItem）：别用这份旧结果覆盖
@@ -8539,12 +8578,54 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun setPlayerVolume(value: Int) =
         viewModelScope.launch { app.settings.playerVolume(value) }
-    fun setAudioQuality(value: AudioQuality) = viewModelScope.launch {
-        val currentQuality = AudioQuality.normalize(settingsState.value.audioQuality) ?: AudioQuality.Auto
-        if (currentQuality == value) return@launch
-        app.settings.audioQuality(value.id)
-        // 偏好变了，旧地址缓存和队列里预解析的 URL 都不能再用；当前正在播的那首不动，
-        // 从下一首起按新档位重新取流，避免已经在队列里的 QQ/网易/咪咕等平台继续放旧档。
+    /**
+     * 当前网络下生效的音质偏好。设置页、换源解析和播放取流都从这里取，
+     * 避免「界面显示一档、实际按另一档取流」。
+     */
+    private fun effectiveAudioQuality(settings: AppSettings = audioQualitySettings): AudioQuality =
+        resolveAudioQualityPreference(
+            wifi = settings.audioQuality,
+            mobile = settings.audioQualityMobile,
+            network = app.audioQualityNetwork(),
+        )
+
+    /**
+     * 音质偏好按网络分开设置；[value] 为空串表示移动网络跟随 Wi-Fi。
+     * 只有「当前网络下生效的档位」真的变了才作废已解析地址，改另一张网络的设置不打断正在播的队列。
+     */
+    fun setAudioQuality(network: AudioQualityNetwork, value: String) = viewModelScope.launch {
+        val settings = audioQualitySettings
+        val current = when (network) {
+            AudioQualityNetwork.Wifi -> settings.audioQuality
+            AudioQualityNetwork.Mobile -> settings.audioQualityMobile
+        }
+        if (current == value) return@launch
+        when (network) {
+            AudioQualityNetwork.Wifi -> app.settings.audioQuality(value)
+            AudioQualityNetwork.Mobile -> app.settings.audioQualityMobile(value)
+        }
+        // 用写入后的设置计算，别等 StateFlow 下一帧：数据还没回流时读到的仍是旧偏好，会漏掉作废
+        val updated = when (network) {
+            AudioQualityNetwork.Wifi -> settings.copy(audioQuality = value)
+            AudioQualityNetwork.Mobile -> settings.copy(audioQualityMobile = value)
+        }
+        audioQualitySettings = updated
+        if (!qualityTracker.changed(effectiveAudioQuality(updated))) return@launch
+        invalidateResolvedStreams()
+    }
+
+    /**
+     * 偏好或网络变了，旧地址缓存和队列里预解析的 URL 都不能再用；当前正在播的那首不动，
+     * 从下一首起按新档位重新取流，避免已经在队列里的 QQ/网易/咪咕等平台继续放旧档。
+     */
+    private fun invalidateResolvedStreams() {
+        // 在途预取也是按旧网络/旧档取流：取消并换一代，晚到的结果不能写回；重置后下一轮按新档重新预取
+        prefetchRevision.invalidate()
+        prefetchJob?.cancel()
+        prefetchJob = null
+        prefetchIndex = -1
+        prefetchKey = ""
+        prefetchAt = 0L
         resolver.clearCache()
         val currentIndex = controller?.currentMediaItemIndex
             ?: base.value.queue.indexOfFirst { it.key == base.value.current?.key }
@@ -8566,6 +8647,37 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             base.value = base.value.copy(queue = updated)
         }
     }
+
+    /**
+     * 网络切换（Wi-Fi ⇄ 移动网络）只影响下一次取流：当前正在放的这首不重开，
+     * 队列里预解析的地址作废，下一首按新网络对应的偏好重新解析。
+     */
+    private fun scheduleQualityNetworkCheck() {
+        viewModelScope.launch {
+            // 设置还没加载完时读到的是启动默认值，这时的网络事件不能当基线
+            if (!_settingsReady.value) return@launch
+            if (!qualityTracker.changed()) return@launch
+            invalidateResolvedStreams()
+        }
+    }
+
+    private fun registerQualityNetworkCallback() {
+        val manager = app.getSystemService(ConnectivityManager::class.java) ?: return
+        connectivityManager = manager
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                manager.registerDefaultNetworkCallback(qualityNetworkCallback)
+            } else {
+                manager.registerNetworkCallback(
+                    NetworkRequest.Builder()
+                        .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                        .build(),
+                    qualityNetworkCallback,
+                )
+            }
+        }
+    }
+
     fun setLyricsBackground(value: LyricsBackgroundMode) = viewModelScope.launch { app.settings.lyricsBackground(value) }
     fun setNotificationLyricsMode(value: NotificationLyricsMode) =
         viewModelScope.launch { app.settings.notificationLyricsMode(value) }
@@ -9779,6 +9891,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         app.sync.onBoundPlaylistsStale = null
         mediaOutputRoute.close()
+        runCatching { connectivityManager?.unregisterNetworkCallback(qualityNetworkCallback) }
         lyricon.destroy()
         progressJob?.cancel()
         aggregateSearchJob?.cancel()

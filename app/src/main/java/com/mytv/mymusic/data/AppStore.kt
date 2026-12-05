@@ -406,6 +406,8 @@ class SettingsStore(private val context: Context) {
     /** 播放器音量（百分比），独立于系统音量；100 等于不改动。 */
     private val playerVolumeKey = intPreferencesKey("player_volume")
     private val audioQualityKey = stringPreferencesKey("audio_quality")
+    /** 移动网络单独的音质偏好；空串表示跟随 Wi-Fi 偏好（兼容只有单一偏好的旧版本）。 */
+    private val audioQualityMobileKey = stringPreferencesKey("audio_quality_mobile")
     private val showBottomNavKey = booleanPreferencesKey("show_bottom_nav")
     private val equalizerEnabledKey = booleanPreferencesKey("equalizer_enabled")
     private val equalizerPresetKey = stringPreferencesKey("equalizer_preset")
@@ -543,6 +545,7 @@ class SettingsStore(private val context: Context) {
             volumeNormalization = values[volumeNormalizationKey] ?: false,
             playerVolume = (values[playerVolumeKey] ?: 100).coerceIn(0, 100),
             audioQuality = values[audioQualityKey] ?: "auto",
+            audioQualityMobile = values[audioQualityMobileKey] ?: "",
             showBottomNav = values[showBottomNavKey] ?: true,
             lyricsBackground = values[lyricsBackgroundKey].toLyricsBackgroundMode(),
             notificationLyricsMode = resolveNotificationLyricsMode(
@@ -642,6 +645,7 @@ class SettingsStore(private val context: Context) {
     suspend fun playerVolume(value: Int) =
         context.dataStore.edit { it[playerVolumeKey] = value.coerceIn(0, 100) }
     suspend fun audioQuality(value: String) = context.dataStore.edit { it[audioQualityKey] = value }
+    suspend fun audioQualityMobile(value: String) = context.dataStore.edit { it[audioQualityMobileKey] = value }
     suspend fun showBottomNav(value: Boolean) = context.dataStore.edit { it[showBottomNavKey] = value }
     suspend fun colorSource(value: String) = context.dataStore.edit { it[colorSourceKey] = value }
     suspend fun customSeed(value: Int) = context.dataStore.edit { it[customSeedKey] = value }
@@ -1349,8 +1353,13 @@ data class AppSettings(
      * 系统音量不动，只把这一路音频按这个比例缩放。100 是默认值，等于不改动。
      */
     val playerVolume: Int = 100,
-    /** 播放音质偏好：`auto` 或某个 `AudioQuality.id`。平台不支持所选档位时按 auto 处理。 */
+    /**
+     * 播放音质偏好：`auto` 或某个 `AudioQuality.id`。作为 Wi-Fi / 有线等不计费网络的偏好，
+     * 也是移动网络没单独设置时的兜底。平台不支持所选档位时按 auto 处理。
+     */
     val audioQuality: String = "auto",
+    /** 移动网络（蜂窝）音质偏好；空串表示跟随 [audioQuality]，旧版本升级后两边一致。 */
+    val audioQualityMobile: String = "",
     val showBottomNav: Boolean = true,
     val lyricsBackground: LyricsBackgroundMode = LyricsBackgroundMode.Ambient,
     /** 系统媒体播放条是否显示当前歌词，以及替换歌名还是歌手名；默认关。 */

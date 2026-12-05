@@ -135,6 +135,7 @@ import com.mytv.mymusic.data.CrossfadeMode
 import com.mytv.mymusic.data.HapticStrength
 import com.mytv.mymusic.data.INTERFACE_SCALE_RANGE
 import com.mytv.mymusic.data.PlaybackIslandMode
+import com.mytv.mymusic.data.AudioQualityNetwork
 import com.mytv.mymusic.data.native.AudioQuality
 import com.mytv.mymusic.data.ProviderInfo
 import com.mytv.mymusic.data.lx.LxPlatform
@@ -701,6 +702,36 @@ private val QUALITY_PREFERENCE_OPTIONS = listOf(
     AudioQuality.Master,
 )
 
+/**
+ * 一组网络音质偏好。[selected] 存原始字符串：移动网络空串表示「跟随 Wi-Fi」，
+ * 这时不选中任何具体档位，避免和显式选「自动」混在一起。
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun QualityPreferenceGroup(
+    title: String,
+    selected: String,
+    followWifi: Boolean,
+    onSelect: (String) -> Unit,
+) {
+    val normalized = AudioQuality.normalize(selected)?.takeIf { selected.isNotBlank() }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        // 七档塞不进一行连接按钮组，窄屏每格只剩几十 dp、字全被省略；chip 自动换行，宽度跟着文字走
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (followWifi) {
+                MusicChip("跟随 Wi-Fi", selected.isBlank()) { onSelect("") }
+            }
+            QUALITY_PREFERENCE_OPTIONS.forEach { quality ->
+                MusicChip(quality.preferenceLabel, normalized == quality) { onSelect(quality.id) }
+            }
+        }
+    }
+}
+
 /** 播放与换源：播放岛、换源模式按钮组、平台顺序入口、匹配选项。 */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -877,20 +908,24 @@ internal fun PlaybackSettingsScreen(
         }
         item(key = "qualityHead", contentType = "sectionHeader") { SectionLabel("播放音质") }
         item(key = "quality", contentType = "chips") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                val selectedQuality = AudioQuality.normalize(state.audioQuality) ?: AudioQuality.Auto
-                // 七档塞不进一行连接按钮组，窄屏每格只剩几十 dp、字全被省略；chip 自动换行，宽度跟着文字走
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    QUALITY_PREFERENCE_OPTIONS.forEach { quality ->
-                        MusicChip(quality.preferenceLabel, quality == selectedQuality) { actions.setAudioQuality(quality) }
-                    }
-                }
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                // Wi-Fi 和移动网络各自记住偏好：移动网络选「跟随 Wi-Fi」时两份设置一致。
+                QualityPreferenceGroup(
+                    title = "Wi-Fi / 有线",
+                    selected = state.audioQuality,
+                    followWifi = false,
+                    onSelect = { actions.setAudioQuality(AudioQualityNetwork.Wifi, it) },
+                )
+                QualityPreferenceGroup(
+                    title = "移动网络",
+                    selected = state.audioQualityMobile,
+                    followWifi = true,
+                    onSelect = { actions.setAudioQuality(AudioQualityNetwork.Mobile, it) },
+                )
                 SettingsNote(
                     "锁了档位就只取那一档；平台给不了（没上架、账号没有会员）时先换平台，仍不行才退回自动档。" +
-                        "各平台能选哪些档取决于当前账号；Spotify 未登录时只有试听片段，登录后可听整曲。",
+                        "切网络只影响下一次取流，正在播的歌不会中断。" +
+                        "各平台能选哪些档取决于当前账号和使用的播放方式；Spotify 未登录时只有试听片段，登录后可听整曲。",
                 )
             }
         }
