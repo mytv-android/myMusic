@@ -322,6 +322,11 @@ fun buildSnapshot(
     sodaIdentity: SyncSodaIdentity? = null,
     /** 网易云播放上报的设备号；没生成过就传 null，老客户端看到会忽略。 */
     neteaseIdentity: SyncNeteaseIdentity? = null,
+    /**
+     * 绑定歌单是否连镜像曲目一起写。同步/上传默认 false（只带绑定）；整库导出和本机处理前备份
+     * 用 true——那是换机/回滚用的完整备份，不能指望对方还连得上平台。
+     */
+    includeBoundTracks: Boolean = false,
 ): SyncSnapshot {
     val entriesByPlaylist = entries.groupBy { it.playlistId }
     return SyncSnapshot(
@@ -329,7 +334,17 @@ fun buildSnapshot(
         playlists = playlists
             .filter { includeDeleted || it.deletedAt == null }
             .map { playlist ->
-                val tracks = if (playlist.deletedAt != null) emptyList() else {
+                val link = playlist.takeIf { it.bound && it.deletedAt == null }
+                    ?.let {
+                        SyncLink(
+                            it.linkProvider,
+                            it.linkId,
+                            it.linkCover.takeIf { cover -> isWebUrl(cover) || com.mytv.mymusic.data.subsonic.SubsonicCoverUris.isPortable(cover) }.orEmpty(),
+                        )
+                    }
+                // 绑定歌单的内容在平台那边：只同步绑定，镜像曲目不带进文件。
+                // 另一台设备按绑定自己去平台刷新，同步文件也不会被几千首的绑定歌单撑大。
+                val tracks = if (playlist.deletedAt != null || (link != null && !includeBoundTracks)) emptyList() else {
                     entriesByPlaylist[playlist.id].orEmpty()
                         .sortedBy { it.position }
                         .mapNotNull { entry -> entry.toSyncTrack(localRefs) }
@@ -341,14 +356,7 @@ fun buildSnapshot(
                     updatedAt = SyncTime.toIso(playlist.updatedAt),
                     deletedAt = playlist.deletedAt?.let(SyncTime::toIso),
                     tracks = tracks,
-                    link = playlist.takeIf { it.bound && it.deletedAt == null }
-                        ?.let {
-                            SyncLink(
-                                it.linkProvider,
-                                it.linkId,
-                                it.linkCover.takeIf { cover -> isWebUrl(cover) || com.mytv.mymusic.data.subsonic.SubsonicCoverUris.isPortable(cover) }.orEmpty(),
-                            )
-                        },
+                    link = link,
                 )
             },
         favorites = favorites.mapNotNull { it.toSyncFavorite(localRefs) } +
@@ -450,10 +458,14 @@ fun playlistSignature(playlist: SyncPlaylist?): String {
     return buildString {
         append(playlist.name).append('|')
         append(playlist.deletedAt.orEmpty()).append('|')
-        playlist.tracks.forEach { append(it.key).append(',').append(it.title).append(',').append(it.artist).append(';') }
-        // 绑定也算歌单的修改：只解除绑定、不动歌曲时也要推上去。没绑定时不加这一段，
-        // 升级前存下的基线（没有绑定信息）和没绑定的歌单签名照旧相等，不会凭空冒出修改
-        playlist.link?.takeIf { it.bound }?.let { append("|link:").append(it.provider).append(':').append(it.id) }
+        val link = playlist.link?.takeIf { it.bound }
+        if (link != null) {
+            // 绑定歌单的曲目由平台决定，同步文件里也只带绑定：签名不算曲目，
+            // 平台刷新（镜像换了一批歌）不会被当成“本机改过”去推一次。
+            append("link:").append(link.provider).append(':').append(link.id)
+        } else {
+            playlist.tracks.forEach { append(it.key).append(',').append(it.title).append(',').append(it.artist).append(';') }
+        }
     }
 }
 

@@ -1,6 +1,7 @@
 package com.mytv.mymusic.data.sync
 
 import com.mytv.mymusic.data.PlaylistEntity
+import com.mytv.mymusic.data.PlaylistEntryEntity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -120,14 +121,51 @@ class SyncLinkTest {
         )
         val deleted = bound.copy(id = "p2", deletedAt = 3L)
         val plain = bound.copy(id = "p3", linkProvider = "", linkId = "", linkCover = "")
+        val song = com.mytv.mymusic.data.Song(id = "1", name = "晴天", source = "kuwo")
+        val entries = listOf(
+            PlaylistEntryEntity(
+                "p1",
+                0,
+                song.key,
+                kotlinx.serialization.json.Json.encodeToString(com.mytv.mymusic.data.Song.serializer(), song),
+            ),
+        )
 
-        val built = buildSnapshot(listOf(bound, deleted, plain), emptyList(), deviceId = "d").playlists.associateBy { it.id }
+        val built = buildSnapshot(listOf(bound, deleted, plain), entries, deviceId = "d").playlists.associateBy { it.id }
 
         assertEquals(kuwo, built.getValue("p1").link)
+        // 绑定歌单只同步绑定：镜像曲目不进同步文件
+        assertTrue(built.getValue("p1").tracks.isEmpty())
+        // 整库导出 / 处理前备份仍要完整内容
+        val full = buildSnapshot(
+            listOf(bound), entries, deviceId = "d", includeBoundTracks = true,
+        ).playlists.single()
+        assertEquals(listOf(song.key), full.tracks.map { it.key })
         assertNull(built.getValue("p2").link)
         assertNull(built.getValue("p3").link)
         // 刷新节流时间是每台设备自己的，不进同步文件
         assertFalse(SyncJson.encode(snapshot(built.getValue("p1"))).contains("99"))
+    }
+
+    @Test
+    fun `绑定歌单的签名不看镜像曲目`() {
+        val one = playlist(tracks = listOf("kuwo:1"), link = kuwo)
+        val many = playlist(tracks = listOf("kuwo:1", "kuwo:2", "kuwo:3"), link = kuwo)
+        assertEquals(playlistSignature(one), playlistSignature(many))
+        // 解绑之后曲目重新算进签名
+        assertNotEquals(playlistSignature(one), playlistSignature(playlist(tracks = listOf("kuwo:1"), link = null)))
+    }
+
+    @Test
+    fun `两边镜像不同但绑定相同时不算冲突`() {
+        val base = snapshot(playlist(tracks = listOf("kuwo:1", "kuwo:2")))
+        val local = snapshot(playlist(tracks = listOf("kuwo:1")))
+        val remote = snapshot(playlist(tracks = listOf("kuwo:2", "kuwo:3"), updatedAt = "2026-11-09T09:00:00Z"))
+
+        val result = SyncMerge.merge(base, local, remote)
+
+        assertTrue(result.conflicts.isEmpty())
+        assertEquals(kuwo, result.playlists.single().link)
     }
 
     @Test

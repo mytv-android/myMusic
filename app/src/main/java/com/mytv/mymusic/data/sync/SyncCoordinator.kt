@@ -152,6 +152,13 @@ class SyncCoordinator(
     /** 洛雪自定义音源：没接时同步文件里不写这一块（单元测试和老版本行为不变）。 */
     @Volatile var lxStore: LxSyncStore? = null
 
+    /**
+     * 绑定歌单只同步绑定、不同步镜像曲目：应用完云端快照后如果发现某个绑定歌单需要
+     * 从平台补内容，就调这个（由 MusicViewModel 接上刷新）。应用不在前台时没人接，
+     * 下次进“我的”会按 [refreshStaleBoundPlaylists] 的过期检查补上。
+     */
+    @Volatile var onBoundPlaylistsStale: (() -> Unit)? = null
+
     private val _state = MutableStateFlow(SyncUiState())
     val state: StateFlow<SyncUiState> = _state.asStateFlow()
     private val _events = MutableSharedFlow<SyncEvent>(extraBufferCapacity = 8)
@@ -405,8 +412,11 @@ class SyncCoordinator(
                     }
                     if (notify) emit("发现 ${result.conflicts.size} 个同步冲突，请先处理。", error = true)
                     false
-                } else if (snapshotSignature(local) == snapshotSignature(remote)) {
+                } else if (snapshotSignature(local) == snapshotSignature(remote) && !remote.hasBoundTracks()) {
                     saveBase(remote, remoteFile.revision)
+                    // 绑定歌单只同步绑定：平台刷新只会把它标脏，签名不变就不会上传，
+                    // 这里和上传成功后一样把对得上的行清掉，免得一直显示「待同步」
+                    markClean(local)
                     saveAccount(account.copy(
                         lastSyncedAt = System.currentTimeMillis(),
                         remoteRevision = remoteFile.revision,
@@ -818,13 +828,14 @@ class SyncCoordinator(
         val local = SyncJson.decodePlaylist(conflict.localSnapshot)
         val remote = SyncJson.decodePlaylist(conflict.remoteSnapshot)
         val resolved = SyncMerge.resolve(local, remote, strategy)
+        var boundStale = false
         val remaining = try {
             mutex.withLock {
                 db.withTransaction {
                     if (resolved == null) {
                         libraryDao.deletePlaylist(playlistId)
                     } else {
-                        applyPlaylist(resolved, dirty = true)
+                        boundStale = applyPlaylist(resolved, dirty = true)
                         libraryDao.markDirty(playlistId, System.currentTimeMillis())
                     }
                     syncDao.deleteConflict(playlistId)
@@ -836,6 +847,7 @@ class SyncCoordinator(
             return false
         }
         resolved?.let { applyLocalRefs(SyncRefMerge.index(listOf(it), emptyList()).values) }
+        if (boundStale) onBoundPlaylistsStale?.invoke()
         if (remaining > 0) {
             _state.update {
                 it.copy(
@@ -1195,7 +1207,8 @@ class SyncCoordinator(
     suspend fun export(uri: Uri): Boolean = withContext(Dispatchers.IO) { exportInternal(uri) }
 
     private suspend fun exportInternal(uri: Uri): Boolean = try {
-        val snapshot = localSnapshot(includeDeleted = false).copy(
+        // 整库备份是换机用的：绑定歌单也带上完整镜像，对方不连平台也能看到内容
+        val snapshot = localSnapshot(includeDeleted = false, includeBoundTracks = true).copy(
             deviceId = deviceId,
             updatedAt = SyncTime.nowIso(),
         )
@@ -1351,7 +1364,8 @@ class SyncCoordinator(
     }
 
     private suspend fun ensureBackup(): Boolean {
-        val snapshot = localSnapshot(includeDeleted = false)
+        // 处理前备份要能整份回滚：绑定歌单的镜像也带上
+        val snapshot = localSnapshot(includeDeleted = false, includeBoundTracks = true)
         if (!snapshot.hasUserData()) return true
         return try {
             withContext(Dispatchers.IO) {
@@ -1372,7 +1386,10 @@ class SyncCoordinator(
         }
     }
 
-    private suspend fun localSnapshot(includeDeleted: Boolean = true): SyncSnapshot {
+    private suspend fun localSnapshot(
+        includeDeleted: Boolean = true,
+        includeBoundTracks: Boolean = false,
+    ): SyncSnapshot {
         val cookieSnapshot = settings.cookieSnapshot()
         val sodaIdentity = settings.sodaIdentitySnapshot().toSyncSodaIdentity()
         val neteaseIdentity = settings.neteaseWeblogDeviceSnapshot().toSyncNeteaseIdentity()
@@ -1398,6 +1415,7 @@ class SyncCoordinator(
             lxSources = lxStore?.snapshot().orEmpty(),
             sodaIdentity = sodaIdentity,
             neteaseIdentity = neteaseIdentity,
+            includeBoundTracks = includeBoundTracks,
         )
     }
 
@@ -1426,6 +1444,7 @@ class SyncCoordinator(
         removeAbsent: Boolean,
         dirty: Boolean = false,
     ) {
+        var boundStale = false
         db.withTransaction {
             val activeIds = snapshot.playlists.map { it.id }.toSet()
             if (removeAbsent) {
@@ -1434,7 +1453,7 @@ class SyncCoordinator(
                     .forEach { libraryDao.deletePlaylist(it.id) }
             }
             snapshot.playlists.forEach { playlist ->
-                applyPlaylist(playlist, dirty = dirty)
+                if (applyPlaylist(playlist, dirty = dirty)) boundStale = true
             }
         }
         applyFavorites(snapshot.favorites, removeAbsent)
@@ -1443,6 +1462,7 @@ class SyncCoordinator(
         applyNeteaseIdentity(snapshot.neteaseIdentity)
         applyLocalRefs(SyncRefMerge.index(snapshot).values)
         applyLxSources(snapshot.lxSources, removeAbsent)
+        if (boundStale) onBoundPlaylistsStale?.invoke()
     }
 
     /**
@@ -1558,6 +1578,10 @@ class SyncCoordinator(
         }
     }
 
+    /** 旧版同步文件里绑定歌单还带着镜像曲目：签名虽然一样，也要重写一次让云端文件瘦下来。 */
+    private fun SyncSnapshot.hasBoundTracks(): Boolean =
+        playlists.any { it.link?.bound == true && it.tracks.isNotEmpty() }
+
     private fun SyncSnapshot.hasUserData(): Boolean =
         playlists.any { it.deletedAt == null } ||
             favorites.any { it.deletedAt == null } ||
@@ -1592,7 +1616,8 @@ class SyncCoordinator(
         remoteCookies = remote.cookies.count { it.deletedAt == null && it.value.isNotBlank() },
     )
 
-    private suspend fun applyPlaylist(playlist: SyncPlaylist, dirty: Boolean) {
+    /** 返回 true 表示这是个绑定歌单、本机没有可用的镜像内容，需要马上去平台刷新一次。 */
+    private suspend fun applyPlaylist(playlist: SyncPlaylist, dirty: Boolean): Boolean {
         val deletedAt = playlist.deletedAt?.let(SyncTime::toMillis)
         val createdAt = SyncTime.toMillis(playlist.createdAt).takeIf { it > 0 } ?: System.currentTimeMillis()
         val updatedAt = SyncTime.toMillis(playlist.updatedAt).takeIf { it > 0 } ?: System.currentTimeMillis()
@@ -1606,6 +1631,17 @@ class SyncCoordinator(
         }
         val sameLink = link != null && existing != null &&
             existing.linkProvider == link.provider && existing.linkId == link.id
+        // 新版本同步文件里绑定歌单没有曲目：保留本机镜像，别把它清空。
+        // 旧版本写下的文件仍带完整曲目，照旧覆盖。
+        val keepMirror = link != null && playlist.tracks.isEmpty()
+        val linkSyncedAt = when {
+            link == null -> 0L
+            // 同一绑定沿用本机的节流时间，内容新鲜度由本机自己的定时刷新负责
+            !keepMirror -> if (sameLink) existing!!.linkSyncedAt else updatedAt
+            sameLink -> existing!!.linkSyncedAt
+            // 新绑定 / 换绑定：镜像还没有或不属于这个平台歌单，标成马上要刷新
+            else -> 0L
+        }
         libraryDao.putPlaylist(
             PlaylistEntity(
                 id = playlist.id,
@@ -1617,17 +1653,12 @@ class SyncCoordinator(
                 linkProvider = link?.provider.orEmpty(),
                 linkId = link?.id.orEmpty(),
                 linkCover = link?.cover.orEmpty(),
-                // 节流时间是本机的：同一个绑定照旧；新绑上的按那一版的修改时间算，内容已经是那台设备刷新过的
-                linkSyncedAt = when {
-                    link == null -> 0L
-                    sameLink -> existing!!.linkSyncedAt
-                    else -> updatedAt
-                },
+                linkSyncedAt = linkSyncedAt,
             )
         )
         if (deletedAt != null) {
             libraryDao.clearEntries(playlist.id)
-        } else {
+        } else if (!keepMirror) {
             libraryDao.replaceEntries(
                 playlist.id,
                 playlist.tracks.mapIndexed { index, track ->
@@ -1640,6 +1671,7 @@ class SyncCoordinator(
                 },
             )
         }
+        return link != null && keepMirror && linkSyncedAt == 0L
     }
 
     /**

@@ -915,6 +915,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private val mediaOutputRoute = MediaOutputRouteMonitor(application)
 
     init {
+        // 绑定歌单的镜像曲目不再进同步文件：同步落地后发现新绑定/过期，就从平台补拉一次
+        app.sync.onBoundPlaylistsStale = { refreshStaleBoundPlaylists() }
         val downloadsAtStart = System.currentTimeMillis()
         viewModelScope.launch(Dispatchers.IO) {
             // 「下载中」只活在当前进程：上次进程被杀留下的记录永远等不到「已完成」，
@@ -9775,6 +9777,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
+        app.sync.onBoundPlaylistsStale = null
         mediaOutputRoute.close()
         lyricon.destroy()
         progressJob?.cancel()
