@@ -113,6 +113,11 @@ class ArtistAlbumPagesTest {
     fun `collection keys round trip and refuse name lookups`() {
         val key = collectionKey(CollectionKind.Album, "mhub", "netease:album/123")
         assertEquals(Triple(CollectionKind.Album, "mhub", "netease:album/123"), parseCollectionKey(key))
+        // 相似歌曲的 id 就是种子歌的平台歌曲 id，重新进页时要能原样解析回来
+        assertEquals(
+            Triple(CollectionKind.Similar, "netease", "186016"),
+            parseCollectionKey(collectionKey(CollectionKind.Similar, "netease", "186016")),
+        )
         assertNull(parseCollectionKey(collectionKey(CollectionKind.Album, "qq", "name:范特西")))
         assertNull(parseCollectionKey("garbage"))
         assertNull(parseCollectionKey("Nope|qq|1"))

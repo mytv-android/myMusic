@@ -510,6 +510,7 @@ internal fun collectionKindLabel(kind: CollectionKind): String = when (kind) {
     CollectionKind.Playlist -> "歌单"
     CollectionKind.Album -> "专辑"
     CollectionKind.Artist -> "歌手"
+    CollectionKind.Similar -> "相似歌曲"
 }
 
 internal const val LOCAL_PLAYLIST_LABEL = "自建歌单"

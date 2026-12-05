@@ -43,6 +43,9 @@ interface NativeProvider {
     val info: ProviderInfo
     val supportsSearchPagination: Boolean get() = false
 
+    /** 平台提供「相似歌曲」。false 时界面不显示入口，而不是点进去才知道没有。 */
+    val supportsSimilarSongs: Boolean get() = false
+
     suspend fun searchSongs(cookie: String, keyword: String): List<Song> =
         throw UnsupportedOperationException("${info.name} 暂不支持搜索")
 
@@ -107,6 +110,12 @@ interface NativeProvider {
      * 不暴露平台其实不支持的档位。移植自 music-lib 的 `provider.AudioQualityProvider`。
      */
     suspend fun availableQualityOptions(cookie: String): List<AudioQualityOption> = emptyList()
+
+    /**
+     * 平台按当前歌曲推荐的相似歌曲；结果已去掉种子本身。
+     * 默认空表：没有相似接口的平台由 [supportsSimilarSongs] 隐藏入口，这里不会被打到。
+     */
+    suspend fun similarSongs(cookie: String, song: Song, limit: Int = 30): List<Song> = emptyList()
 
     suspend fun lyrics(cookie: String, song: Song): String =
         throw UnsupportedOperationException("${info.name} 暂不支持歌词")

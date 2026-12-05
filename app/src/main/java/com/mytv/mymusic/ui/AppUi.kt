@@ -264,6 +264,9 @@ class MusicActions(private val model: MusicViewModel) {
     fun openDeepLink() = model.openDeepLink()
     fun supportsComments(song: Song): Boolean = model.supportsComments(song)
     suspend fun comments(song: Song, page: Int, limit: Int = 20) = model.songComments(song, page, limit)
+    /** 相似歌曲：平台没实现时界面不显示入口；点开后作为临时歌单详情页，浏览时不写歌单、也不改播放队列。 */
+    fun supportsSimilarSongs(song: Song): Boolean = model.supportsSimilarSongs(song)
+    fun openSimilarSongs(song: Song) = model.openSimilarSongs(song)
     fun clearError() = model.clearError()
     fun clearNotice() = model.clearNotice()
 

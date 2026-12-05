@@ -78,6 +78,13 @@ open class MusicRepository(
     fun supportsComments(provider: String): Boolean =
         NativeProviders.get(provider)?.info?.comments == true
 
+    /** 平台有没有「相似歌曲」接口；界面据此决定是否显示入口。 */
+    fun supportsSimilarSongs(provider: String): Boolean =
+        NativeProviders.get(provider)?.supportsSimilarSongs == true
+
+    suspend fun similarSongs(provider: String, cookie: String, song: Song): List<Song> =
+        requireProvider(provider).similarSongs(cookie, song)
+
     suspend fun comments(song: Song, cookie: String, page: Int, limit: Int) =
         requireProvider(song.source).comments(cookie, song, page, limit)
 

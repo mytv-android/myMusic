@@ -80,6 +80,7 @@ class CollectionPosterTest {
         assertEquals("歌单", collectionKindLabel(CollectionKind.Playlist))
         assertEquals("专辑", collectionKindLabel(CollectionKind.Album))
         assertEquals("歌手", collectionKindLabel(CollectionKind.Artist))
+        assertEquals("相似歌曲", collectionKindLabel(CollectionKind.Similar))
     }
 
     // ------------------------------------------------------------------ 浮层按设备
