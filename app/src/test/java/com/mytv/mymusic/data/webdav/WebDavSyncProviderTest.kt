@@ -68,6 +68,33 @@ class WebDavSyncProviderTest {
     }
 
     @Test
+    fun largePayloadIsStoredGzippedAndReadBackAsText() = runBlocking {
+        val large = "{\"pad\":\"" + "a".repeat(1_100_000) + "\"}"
+        val created = provider.create(token, large)
+
+        // 超过 1 MB 的明文按 gzip 写：自建 WebDAV 常见的 1 MB 请求上限也能过
+        val stored = dav.bytes("/dav/myMusic/mymusic-library.json")!!
+        assertEquals(0x1f, stored[0].toInt() and 0xff)
+        assertEquals(0x8b, stored[1].toInt() and 0xff)
+        assertTrue(stored.size < large.length / 4)
+        assertEquals(large, created.content)
+
+        // 读回来要还原成明文，合并、比较都按明文
+        assertEquals(large, provider.read(token, created.id).content)
+    }
+
+    @Test
+    fun gzippedFileFromAnotherDeviceIsReadBack() = runBlocking {
+        provider.validate(token)
+        val large = "{\"pad\":\"" + "b".repeat(1_100_000) + "\"}"
+        val out = java.io.ByteArrayOutputStream()
+        java.util.zip.GZIPOutputStream(out).use { it.write(large.toByteArray()) }
+        dav.putBytesFromElsewhere("/dav/myMusic/mymusic-library.json", out.toByteArray())
+
+        assertEquals(large, provider.read(token, "myMusic/mymusic-library.json").content)
+    }
+
+    @Test
     fun createWhenAnotherDeviceAlreadyCreatedIsPrecondition() = runBlocking {
         provider.create(token, """{"device":"a"}""")
         val error = expectSync { provider.create(token, """{"device":"b"}""") }

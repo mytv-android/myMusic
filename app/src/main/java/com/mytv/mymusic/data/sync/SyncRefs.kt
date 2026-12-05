@@ -154,12 +154,13 @@ object SyncRefMerge {
  * 超过 1 MB 时在同步页提示一句，不悄悄截断，也不因此停止同步。
  *
  * [hardLimitFor] 是另一回事：Gist / Gitee 的接口对 1 MB 左右的文件只回截断的内容，
- * 写上去就再也读不全，所以那两家仍在 900 KB 处停下；WebDAV 读写都不截断，放到读取上限 4 MB。
+ * 写上去就再也读不全，所以那两家仍在 900 KB 处停下；WebDAV 读写都不截断，上限放到 16 MB
+ * （上传时超过 1 MB 的内容会先 gzip，体积通常只剩几分之一，自建服务器常见的 1 MB 请求上限也能过）。
  */
 object SyncSizeBudget {
     const val WARN_BYTES = 1024 * 1024
     const val SNIPPET_LIMIT_BYTES = 900 * 1024
-    const val WEBDAV_LIMIT_BYTES = 4 * 1024 * 1024
+    const val WEBDAV_LIMIT_BYTES = 16 * 1024 * 1024
 
     fun hardLimitFor(providerId: String): Int =
         if (providerId == WebDavSyncProvider.ID) WEBDAV_LIMIT_BYTES else SNIPPET_LIMIT_BYTES

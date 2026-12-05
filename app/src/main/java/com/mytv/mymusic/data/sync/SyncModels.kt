@@ -269,7 +269,8 @@ object SyncJson {
     val format = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
-        prettyPrint = true
+        // 紧凑输出：歌单多时体积能小四成左右，WebDAV 常见的 1 MB 上传上限更容易过；
+        // 解码不依赖缩进，旧版本写下的带缩进基线照常能读。
     }
 
     fun encode(snapshot: SyncSnapshot): String = format.encodeToString(snapshot)

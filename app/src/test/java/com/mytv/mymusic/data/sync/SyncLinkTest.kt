@@ -83,7 +83,7 @@ class SyncLinkTest {
         // 基线和云端都是升级前写的，没有绑定信息；本机歌单绑着
         val base = snapshot(playlist(link = null), version = 2)
         val local = snapshot(playlist())
-        val remote = SyncJson.decode(SyncJson.encode(snapshot(playlist(link = null))).replace("\"version\": 3", "\"version\": 2"))
+        val remote = SyncJson.decode(SyncJson.encode(snapshot(playlist(link = null))).replace("\"version\":3", "\"version\":2"))
         assertFalse(remote.playlists.single().linkKnown)
 
         val result = SyncMerge.merge(base, local, remote)

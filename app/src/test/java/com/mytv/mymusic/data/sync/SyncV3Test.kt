@@ -93,7 +93,7 @@ class SyncV3Test {
         val withRefs = local(pixel, netease, tagMatch)
         val original = snapshot(playlist(listOf(withRefs, platform())))
         val raw = SyncJson.encode(original)
-        assertTrue(raw.contains("\"version\": 3"))
+        assertTrue(raw.contains("\"version\":3"))
         val back = SyncJson.decode(raw)
         assertEquals(original.playlists, back.playlists)
         assertEquals(pixel, back.playlists.single().tracks[0].local)
@@ -108,7 +108,7 @@ class SyncV3Test {
 
     @Test
     fun newerVersionAsksToUpdate() {
-        val raw = SyncJson.encode(snapshot(playlist(listOf(platform())))).replace("\"version\": 3", "\"version\": 4")
+        val raw = SyncJson.encode(snapshot(playlist(listOf(platform())))).replace("\"version\":3", "\"version\":4")
         try {
             SyncJson.decode(raw)
             fail("v4 应该被拒绝")
@@ -297,8 +297,8 @@ class SyncV3Test {
         assertTrue(notice.contains("1.0 MB"))
         assertTrue(notice.contains("同步照常进行"))
         assertTrue(SyncSizeBudget.warning(3 * 1024 * 1024).contains("3.0 MB"))
-        // Gist / Gitee 读不全太大的文件，仍在 900 KB 停；WebDAV 放到 4 MB
+        // Gist / Gitee 读不全太大的文件，仍在 900 KB 停；WebDAV 不截断，上限 16 MB（上传还会 gzip）
         assertEquals(900 * 1024, SyncSizeBudget.hardLimitFor("gist"))
-        assertEquals(4 * 1024 * 1024, SyncSizeBudget.hardLimitFor(WebDavSyncProvider.ID))
+        assertEquals(16 * 1024 * 1024, SyncSizeBudget.hardLimitFor(WebDavSyncProvider.ID))
     }
 }

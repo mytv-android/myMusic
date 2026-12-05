@@ -68,6 +68,11 @@ internal class FakeWebDavServer(
         files[path] = Entry(content.toByteArray(), nextEtag(), System.currentTimeMillis())
     }
 
+    /** 同上，但按原始字节放（例如新版本设备写下的 gzip 正文）。 */
+    fun putBytesFromElsewhere(path: String, content: ByteArray) {
+        files[path] = Entry(content, nextEtag(), System.currentTimeMillis())
+    }
+
     /** 直接建目录（逐级），测试准备数据用。 */
     fun mkdirs(path: String) {
         var current = root

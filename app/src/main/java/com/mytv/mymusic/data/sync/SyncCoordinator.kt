@@ -246,7 +246,11 @@ class SyncCoordinator(
         scope.launch { runSync(manual, notify = true) }
     }
 
-    suspend fun runSync(manual: Boolean, notify: Boolean = false): Boolean = mutex.withLock {
+    suspend fun runSync(manual: Boolean, notify: Boolean = false): Boolean =
+        withContext(Dispatchers.IO) { runSyncLocked(manual, notify) }
+
+    // 快照编解码和合并都在内存里跑整份 JSON，大歌单库在电视上放到主线程会把界面卡到 ANR
+    private suspend fun runSyncLocked(manual: Boolean, notify: Boolean): Boolean = mutex.withLock {
         val account = syncDao.accountOnce()
         if (account == null) {
             _state.update { it.copy(status = SyncStatus.NoAccount, phase = "", message = "", error = "") }
@@ -543,7 +547,10 @@ class SyncCoordinator(
 
     private fun blockKey(account: SyncAccountEntity) = "${account.provider}|${account.remoteId}|${account.accountLabel}"
 
-    suspend fun connect(providerId: String, token: String, remoteInput: String): Boolean {
+    suspend fun connect(providerId: String, token: String, remoteInput: String): Boolean =
+        withContext(Dispatchers.IO) { connectInternal(providerId, token, remoteInput) }
+
+    private suspend fun connectInternal(providerId: String, token: String, remoteInput: String): Boolean {
         val provider = providers[providerId] ?: run {
             emit("不支持的同步后端", error = true)
             return false
@@ -727,7 +734,10 @@ class SyncCoordinator(
         }
     }
 
-    suspend fun resolveInitial(strategy: SyncStrategy): Boolean = mutex.withLock {
+    suspend fun resolveInitial(strategy: SyncStrategy): Boolean =
+        withContext(Dispatchers.IO) { resolveInitialLocked(strategy) }
+
+    private suspend fun resolveInitialLocked(strategy: SyncStrategy): Boolean = mutex.withLock {
         val pending = pendingInitial ?: return@withLock false
         if (!ensureBackup()) return@withLock false
         _state.update { it.copy(status = SyncStatus.Syncing, phase = "正在合并本机与云端", error = "", message = "") }
@@ -799,7 +809,10 @@ class SyncCoordinator(
         }
     }
 
-    suspend fun resolveConflict(playlistId: String, strategy: SyncStrategy): Boolean {
+    suspend fun resolveConflict(playlistId: String, strategy: SyncStrategy): Boolean =
+        withContext(Dispatchers.IO) { resolveConflictInternal(playlistId, strategy) }
+
+    private suspend fun resolveConflictInternal(playlistId: String, strategy: SyncStrategy): Boolean {
         val conflict = syncDao.conflictsOnce().firstOrNull { it.playlistId == playlistId } ?: return false
         if (!ensureBackup()) return false
         val local = SyncJson.decodePlaylist(conflict.localSnapshot)
@@ -982,7 +995,10 @@ class SyncCoordinator(
         return WebDavTrust.decide(account.pinnedCertificate, webDavProvider.probeCertificate(account))
     }
 
-    suspend fun connectWebDav(draft: WebDavAccount): Boolean {
+    suspend fun connectWebDav(draft: WebDavAccount): Boolean =
+        withContext(Dispatchers.IO) { connectWebDavInternal(draft) }
+
+    private suspend fun connectWebDavInternal(draft: WebDavAccount): Boolean {
         var account = resolveWebDavDraft(draft)
         if (account.trustSelfSigned && account.baseUrl?.isHttps == true) {
             _state.update {
@@ -1045,7 +1061,7 @@ class SyncCoordinator(
 
     /** 测试连接；[draft] 为 null 时测本机已保存的账号（已连接卡片上的“测试连接”）。 */
     fun testWebDav(draft: WebDavAccount?) {
-        scope.launch {
+        scope.launch(Dispatchers.IO) {
             val account = draft?.let(::resolveWebDavDraft) ?: webDavAccounts.load()
             if (account == null) {
                 _state.update {
@@ -1104,7 +1120,10 @@ class SyncCoordinator(
      * 通过了才存，并记成“上传在用”（断开同步时不删）。不碰同步位置：同步正连着 WebDAV 时表单走 [connectWebDav]，
      * 账号只有一份。返回失败说明，成功返回空串。
      */
-    suspend fun saveWebDavStorage(draft: WebDavAccount): String {
+    suspend fun saveWebDavStorage(draft: WebDavAccount): String =
+        withContext(Dispatchers.IO) { saveWebDavStorageInternal(draft) }
+
+    private suspend fun saveWebDavStorageInternal(draft: WebDavAccount): String {
         if (syncDao.accountOnce()?.provider == WebDavSyncProvider.ID) {
             return "音乐库同步正在用 WebDAV，请在“音乐库同步”里修改这个账号。"
         }
@@ -1173,7 +1192,9 @@ class SyncCoordinator(
         if (providerId == WebDavSyncProvider.ID) "本机没有 WebDAV 账号了，请在“同步位置 › WebDAV”里重新连接。"
         else "同步令牌已失效，请在设置中重新连接。"
 
-    suspend fun export(uri: Uri): Boolean = try {
+    suspend fun export(uri: Uri): Boolean = withContext(Dispatchers.IO) { exportInternal(uri) }
+
+    private suspend fun exportInternal(uri: Uri): Boolean = try {
         val snapshot = localSnapshot(includeDeleted = false).copy(
             deviceId = deviceId,
             updatedAt = SyncTime.nowIso(),
@@ -1188,7 +1209,10 @@ class SyncCoordinator(
         false
     }
 
-    suspend fun import(uri: Uri, strategy: SyncStrategy = SyncStrategy.Merge): Boolean {
+    suspend fun import(uri: Uri, strategy: SyncStrategy = SyncStrategy.Merge): Boolean =
+        withContext(Dispatchers.IO) { importInternal(uri, strategy) }
+
+    private suspend fun importInternal(uri: Uri, strategy: SyncStrategy): Boolean {
         val raw = try {
             context.contentResolver.openInputStream(uri)?.use { input ->
                 input.readBytes().toString(Charsets.UTF_8)
@@ -1311,9 +1335,14 @@ class SyncCoordinator(
         val bytes = content.toByteArray(Charsets.UTF_8).size
         val limit = SyncSizeBudget.hardLimitFor(providerId)
         if (bytes > limit) {
+            val reason = if (providerId == WebDavSyncProvider.ID) {
+                "同步文件超过 ${limit / (1024 * 1024)} MB"
+            } else {
+                "同步文件超过 ${limit / 1024} KB，Gist / Gitee 对这么大的文件只返回截断内容"
+            }
             throw SyncException(
                 SyncFailureKind.Unknown,
-                "同步文件超过 ${limit / 1024} KB，这个同步位置读不全这么大的文件，已停止自动上传。请导出本机备份并整理歌单后再同步。",
+                "$reason，已停止自动上传。请导出本机备份并整理掉不用的歌单后再同步。",
             )
         }
         // 超过 1 MB 只提示，照常上传：本地歌多了文件指纹和云端位置，体积变大是正常的

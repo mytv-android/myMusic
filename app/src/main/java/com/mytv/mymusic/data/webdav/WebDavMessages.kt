@@ -32,7 +32,8 @@ object WebDavMessages {
         WebDavErrorKind.Locked ->
             "文件被服务器锁定（423），请稍后再试。"
         WebDavErrorKind.PayloadTooLarge ->
-            "服务器限制了单次上传的大小（413）。"
+            "服务器限制了单次上传的大小（413）。如果是自己搭的服务器，把上传大小限制调大后再同步" +
+                "（例如 nginx 的 client_max_body_size）。"
         WebDavErrorKind.InsufficientStorage ->
             "WebDAV 空间不够了（507）。"
         WebDavErrorKind.Http ->
