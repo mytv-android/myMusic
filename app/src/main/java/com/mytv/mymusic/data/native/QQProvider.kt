@@ -387,6 +387,111 @@ class QQProvider : BaseNativeProvider(QQ_INFO) {
         )
     }
 
+    /**
+     * 相似歌曲接口匿名可用，参数只要数字 songid；一次通常回十几到二十首，不做翻页续拉。
+     * 播放页重进时页面里只剩下 MID，所以拿不到数字 id 时先按 mid 查一次歌曲详情补上。
+     */
+    override val supportsSimilarSongs: Boolean get() = true
+
+    override suspend fun similarSongs(cookie: String, song: Song, limit: Int): List<Song> {
+        if (song.source != "qq") throw IllegalArgumentException("source mismatch")
+        val seedId = qqSimilarSeedId(cookie, song)
+        val body = buildJsonObject {
+            putJsonObject("comm") {
+                put("ct", 24)
+                put("cv", 0)
+            }
+            putJsonObject("req_0") {
+                put("module", "music.recommend.TrackRelationServer")
+                put("method", "GetSimilarSongs")
+                putJsonObject("param") {
+                    put("songid", seedId)
+                    put("limit", limit.coerceIn(1, 50))
+                }
+            }
+        }
+        val response = NativeHttp.postJson(
+            QQ_MUSICU_API,
+            body.toString(),
+            headers = mapOf("Referer" to "https://y.qq.com/", "Content-Type" to "application/json"),
+            cookie = "",
+            randomIp = true,
+            userAgent = QQ_WINDOWS_USER_AGENT,
+        )
+        return parseSimilarSongs(response.body, seedId)
+    }
+
+    /** 数字 songid：优先 extra，其次纯数字 id，最后按 MID 查详情补。查不到按错误上报，不冒充空结果。 */
+    private suspend fun qqSimilarSeedId(cookie: String, song: Song): Long {
+        qqSeedSongId(song)?.let { return it }
+        val mid = firstNonEmpty(song.extra["songmid"].orEmpty(), song.id)
+        if (mid.isBlank()) throw IllegalStateException("QQ 音乐相似歌曲：找不到种子歌曲")
+        // 匿名详情接口只认 mid，返回的 extra.song_id 就是相似接口要的数字 id
+        val id = runCatching { fetchSongDetail(cookie, mid).extra["song_id"]?.toLongOrNull() }.getOrNull()
+        return id?.takeIf { it > 0 } ?: throw IllegalStateException("QQ 音乐相似歌曲：找不到种子歌曲")
+    }
+
+    /** 曲目里已经带着数字 id 时直接取；只有 MID 时返回 null，由调用方查详情补。 */
+    internal fun qqSeedSongId(song: Song): Long? =
+        (firstNonEmpty(song.extra["song_id"].orEmpty(), song.extra["songid"].orEmpty())
+            .toLongOrNull() ?: song.id.toLongOrNull())?.takeIf { it > 0 }
+
+    /** 响应映射；放开到 internal 只为了直接喂样本 JSON 做单测。 */
+    internal fun parseSimilarSongs(body: String, seedId: Long): List<Song> {
+        val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
+            ?: throw IllegalStateException("QQ 音乐相似歌曲返回了无法识别的内容")
+        val node = root["req_0"] as? JsonObject
+            ?: throw IllegalStateException("QQ 音乐相似歌曲返回了无法识别的内容")
+        val code = node.mapInt("code")
+        if (code != 0) throw IllegalStateException("QQ 音乐相似歌曲失败（$code）")
+        val data = node["data"] as? JsonObject ?: return emptyList()
+        val retcode = data.mapInt("retcode")
+        if (retcode != 0) throw IllegalStateException("QQ 音乐相似歌曲失败（$retcode）")
+        return (data["vecSong"] as? JsonArray).orEmpty()
+            .mapNotNull { (it as? JsonObject)?.get("track") as? JsonObject }
+            .mapNotNull(::similarSongOf)
+            .filter { it.extra["song_id"]?.toLongOrNull() != seedId }
+            .distinctBy { it.id }
+    }
+
+    private fun similarSongOf(track: JsonObject): Song? {
+        val mid = track.mapString("mid").takeIf { it.isNotBlank() } ?: return null
+        val name = track.mapString("name").takeIf { it.isNotBlank() } ?: return null
+        val songId = track.mapString("id").toLongOrNull() ?: 0L
+        val artist = (track["singer"] as? JsonArray).orEmpty()
+            .mapNotNull { (it as? JsonObject)?.mapString("name")?.takeIf(String::isNotBlank) }
+            .joinToString("、")
+        val album = track["album"] as? JsonObject
+        val albumMid = album?.mapString("mid").orEmpty()
+        val file = track["file"] as? JsonObject
+        val interval = track.mapInt("interval")
+        // size_flac 有时是空数组，mapString 对非标量返回空串，正好当成“没有这一档”
+        val (size, bitrate) = pickFileSize(
+            file?.mapString("size_128mp3").orEmpty().toLongOrNull() ?: 0L,
+            file?.mapString("size_320mp3").orEmpty().toLongOrNull() ?: 0L,
+            file?.mapString("size_flac").orEmpty().toLongOrNull() ?: 0L,
+            interval,
+        )
+        return Song(
+            id = mid,
+            name = name,
+            artist = artist,
+            album = album?.mapString("name").orEmpty(),
+            duration = interval,
+            size = size,
+            bitrate = bitrate,
+            source = "qq",
+            cover = if (albumMid.isNotBlank()) coverUrl(albumMid) else "",
+            link = "https://y.qq.com/n/ryqq/songDetail/$mid",
+            extra = buildMap {
+                put("songmid", mid)
+                if (songId > 0) put("song_id", songId.toString())
+                val type = track.mapInt("type")
+                if (type > 0) put("song_type", type.toString())
+            },
+        )
+    }
+
     override suspend fun comments(cookie: String, song: Song, page: Int, limit: Int): com.mytv.mymusic.data.SongCommentPage {
         if (song.source != "qq") throw IllegalArgumentException("source mismatch")
         var songId = song.extra["song_id"].orEmpty().ifBlank { song.extra["songid"].orEmpty() }

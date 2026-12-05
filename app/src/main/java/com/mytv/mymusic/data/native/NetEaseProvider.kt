@@ -1057,6 +1057,38 @@ class NetEaseProvider internal constructor(
         )
     }
 
+    /**
+     * 当前歌曲的相似推荐。网易这个接口匿名可调；实测 limit/offset 都不生效，一次只回几首，
+     * 所以只取一批，不做翻页或无限续播。
+     */
+    override val supportsSimilarSongs: Boolean get() = true
+
+    override suspend fun similarSongs(cookie: String, song: Song, limit: Int): List<Song> {
+        val seed = song.extra["song_id"]?.trim().orEmpty().ifBlank { song.id.trim() }
+        if (seed.isBlank()) return emptyList()
+        val body = buildJsonObject {
+            put("songid", seed)
+            put("limit", limit.coerceIn(1, 100))
+            put("offset", 0)
+            put("csrf_token", "")
+        }
+        val response = weapiPost(SIMI_SONG_API, body, cookie)
+        val root = runCatching { json.parseToJsonElement(response.body).jsonObject }.getOrNull()
+            ?: throw IllegalStateException("网易云相似歌曲返回了无法识别的内容")
+        if (root.int("code") != 200) throw IllegalStateException("网易云相似歌曲失败（${root.int("code")}）")
+        return similarSongsOf(root, seed)
+    }
+
+    /**
+     * 相似接口的条目是旧字段名，[heartbeatSong] 已经两种格式都认；这里按 id 去掉种子和重复项。
+     * 放开到 internal 只为了直接喂样本 JSON 做单测。
+     */
+    internal fun similarSongsOf(root: JsonObject, seed: String): List<Song> =
+        (root["songs"] as? JsonArray).orEmpty()
+            .mapNotNull { (it as? JsonObject)?.let(::heartbeatSong) }
+            .filter { it.id != seed }
+            .distinctBy { it.id }
+
     override suspend fun createLogin(type: String): QRCreateResult {
         val response = NativeHttp.postForm(
             QR_KEY_API,
@@ -1567,6 +1599,7 @@ class NetEaseProvider internal constructor(
         const val RECOMMENDED_API = "https://music.163.com/weapi/personalized/playlist"
         const val PERSONAL_FM_API = "https://music.163.com/weapi/v1/radio/get"
         const val PLAYMODE_API = "https://music.163.com/weapi/playmode/intelligence/list"
+        const val SIMI_SONG_API = "https://music.163.com/weapi/v1/discovery/simiSong"
         const val HEARTBEAT_COUNT = 50
         const val NETEASE_FM_BATCH = 6
         const val NETEASE_FM_ROUNDS = 3

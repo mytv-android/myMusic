@@ -36,6 +36,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.PlaylistAddCheck
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material3.IconButtonShapes
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -743,6 +744,8 @@ internal fun MoreMenu(
         if (FloatingLyricsService.hasPermission(context)) actions.setFloatingLyricsEnabled(true)
     }
     var open by remember { mutableStateOf(false) }
+    var commentsOpen by remember(song.key) { mutableStateOf(false) }
+    if (commentsOpen) CommentsSheet(song, actions, onDismiss = { commentsOpen = false })
     Box {
         IconButton(onClick = { open = true }) { Icon(Icons.Filled.MoreVert, "更多", tint = MaterialTheme.colorScheme.onSurface) }
         AppDropdownMenu(open, onDismissRequest = { open = false }, shape = RoundedCornerShape(20.dp)) {
@@ -778,6 +781,14 @@ internal fun MoreMenu(
                     text = { Text("查看评论") },
                     leadingIcon = { Icon(Icons.AutoMirrored.Filled.Comment, null) },
                     onClick = { open = false; comments.open() },
+                )
+            }
+            // 只有平台真的实现了相似接口才显示：点开后作为只读临时歌单详情页，不直接改动当前队列
+            if (actions.supportsSimilarSongs(song)) {
+                DropdownMenuItem(
+                    text = { Text("相似歌曲") },
+                    leadingIcon = { Icon(Icons.Filled.AutoAwesome, null) },
+                    onClick = { open = false; actions.openSimilarSongs(song) },
                 )
             }
             // 和歌名行的「加到歌单」按钮是同一个面板；控件淡出、矮窗口里也总能在这里找到

@@ -834,6 +834,8 @@ private fun CollectionCover(collection: CollectionUiState, large: Boolean) {
         // 歌手头像用圆形，和专辑、歌单的方形封面分开
         CollectionKind.Artist -> (if (large) DpSize(240.dp, 240.dp) else DpSize(140.dp, 140.dp)) to (CircleShape as Shape)
         CollectionKind.Playlist -> (if (large) DpSize(240.dp, 240.dp) else DpSize(128.dp, 128.dp)) to (RoundedCornerShape(28.dp) as Shape)
+        // 相似歌曲按临时歌单展示，封面和歌单同一观感
+        CollectionKind.Similar -> (if (large) DpSize(240.dp, 240.dp) else DpSize(128.dp, 128.dp)) to (RoundedCornerShape(28.dp) as Shape)
     }
     CoverBox(collection.cover, collection.title, Modifier.size(size), shape, size.width.value * 0.36f)
 }
@@ -923,7 +925,8 @@ private fun LazyListScope.collectionSongs(
                     }
                 }
             }
-            val ranked = collection.kind != CollectionKind.Playlist
+            // 相似歌曲和歌单一样只是推荐列表，不显示名次
+            val ranked = collection.kind != CollectionKind.Playlist && collection.kind != CollectionKind.Similar
             val album = collection.kind == CollectionKind.Album
             itemsIndexed(
                 songs,
