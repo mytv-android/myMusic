@@ -52,6 +52,7 @@ import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SyncProblem
@@ -173,8 +174,16 @@ class LibraryNav(
     val openLocalMusic: () -> Unit = {},
 )
 
-/** 新建菜单的三项：新建歌单、导入歌单链接、从文件导入。三端只是外形不同。 */
-private class NewMenu(val onCreate: () -> Unit, val onLink: () -> Unit, val onFile: () -> Unit)
+/**
+ * 新建菜单：新建歌单、导入歌单链接、从文件导入。三端只是外形不同。
+ * [onPhoneFile] 只在电视上有：装了文件管理器时 [onFile] 会拉起它，手机扫码传文件要另给一个入口。
+ */
+private class NewMenu(
+    val onCreate: () -> Unit,
+    val onLink: () -> Unit,
+    val onFile: () -> Unit,
+    val onPhoneFile: (() -> Unit)? = null,
+)
 
 private class LibraryPlaylists(
     val groups: Map<String, List<LocalPlaylistSummary>>,
@@ -220,7 +229,11 @@ fun LibraryScreen(
         }
     }
     val importFile = rememberImportLauncher(actions)
-    val menu = remember(importFile) { NewMenu({ createOpen = true }, { linkOpen = true }, importFile) }
+    var phoneFileOpen by remember { mutableStateOf(false) }
+    if (phoneFileOpen) TvFileUploadHost(actions, onDismiss = { phoneFileOpen = false })
+    val menu = remember(importFile) {
+        NewMenu({ createOpen = true }, { linkOpen = true }, importFile, { phoneFileOpen = true })
+    }
     val stats = rememberLibraryStats(favorites, history, downloads)
     LaunchedEffect(Unit) {
         actions.syncIfStaleOnScreen()
@@ -768,11 +781,20 @@ private fun TvLibrary(
         TvDefaultFocus(focus)
         AdaptiveSheet(onDismiss = { newOpen = false }, title = "新建", subtitle = "选择创建方式") {
             Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(SegmentGap)) {
-                val rows = listOf(
-                    Triple(Icons.AutoMirrored.Filled.PlaylistAdd, "新建歌单", menu.onCreate),
-                    Triple(Icons.Filled.Link, "导入歌单链接", menu.onLink),
-                    Triple(Icons.Filled.FileOpen, "从文件导入", menu.onFile),
-                )
+                val context = LocalContext.current
+                // 有文件管理器（例如 MT 管理器）时「从文件导入」直接拉起它；另给一条扫码从手机传的路，
+                // 它的选择器打不开或一选就闪退时还能换这条
+                val canPickLocal = remember(context) {
+                    hasRealActivity(context, Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*"))
+                }
+                val rows = buildList {
+                    add(Triple(Icons.AutoMirrored.Filled.PlaylistAdd, "新建歌单", menu.onCreate))
+                    add(Triple(Icons.Filled.Link, "导入歌单链接", menu.onLink))
+                    add(Triple(Icons.Filled.FileOpen, "从文件导入", menu.onFile))
+                    menu.onPhoneFile?.takeIf { canPickLocal }?.let {
+                        add(Triple(Icons.Filled.PhoneAndroid, "用手机传文件", it))
+                    }
+                }
                 rows.forEachIndexed { index, (icon, label, action) ->
                     ListRow(
                         title = label,
@@ -785,7 +807,7 @@ private fun TvLibrary(
                     )
                 }
                 Text(
-                    "“从文件导入”认得本应用歌单、整库备份和洛雪 .lxmc；没有文件选择器时用手机扫码传。",
+                    "“从文件导入”认得本应用歌单、整库备份和洛雪 .lxmc；电视上的文件管理器打不开时，用“用手机传文件”扫码从手机上传。",
                     Modifier.padding(start = 4.dp, top = 12.dp),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

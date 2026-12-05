@@ -1,5 +1,6 @@
 package com.mytv.mymusic.ui.library
 
+import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,6 +37,7 @@ import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.IosShare
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.Sync
@@ -71,6 +73,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -131,6 +134,13 @@ fun SyncCenterScreen(
     var exportPlaylistsOpen by rememberSaveable { mutableStateOf(false) }
     val exportFile = rememberExportLauncher(actions)
     val importFile = rememberImportLauncher(actions)
+    // 电视上装了文件管理器时「从文件导入」会拉起它；另给一条扫码从手机传的路（和“新建”菜单一致）
+    val context = LocalContext.current
+    val phoneImport = window.isTv && remember(context) {
+        hasRealActivity(context, Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*"))
+    }
+    var phoneFileOpen by remember { mutableStateOf(false) }
+    if (phoneFileOpen) TvFileUploadHost(actions, onDismiss = { phoneFileOpen = false })
     val primaryFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) { actions.syncIfStaleOnScreen() }
     // 嵌在设置右栏时焦点留在左侧列表，不抢
@@ -234,11 +244,12 @@ fun SyncCenterScreen(
             }
         }
         item(key = "backupHead", contentType = "header") { SectionLabel("备份") }
+        val backupCount = if (phoneImport) 4 else 3
         item(key = "exportPlaylists", contentType = "row") {
             ListRow(
                 title = "导出歌单…",
                 index = 0,
-                count = 3,
+                count = backupCount,
                 onClick = { exportPlaylistsOpen = true },
                 icon = Icons.Filled.IosShare,
                 iconTone = IconTone.Tertiary,
@@ -249,7 +260,7 @@ fun SyncCenterScreen(
             ListRow(
                 title = "导出整库备份",
                 index = 1,
-                count = 3,
+                count = backupCount,
                 onClick = exportFile,
                 icon = Icons.Filled.SaveAlt,
                 iconTone = IconTone.Tertiary,
@@ -260,12 +271,25 @@ fun SyncCenterScreen(
             ListRow(
                 title = "从文件导入",
                 index = 2,
-                count = 3,
+                count = backupCount,
                 onClick = importFile,
                 icon = Icons.Filled.FileOpen,
                 iconTone = IconTone.Tertiary,
                 summary = "认得本应用歌单、整库备份和洛雪 .lxmc",
             )
+        }
+        if (phoneImport) {
+            item(key = "importPhone", contentType = "row") {
+                ListRow(
+                    title = "用手机传文件",
+                    index = 3,
+                    count = backupCount,
+                    onClick = { phoneFileOpen = true },
+                    icon = Icons.Filled.PhoneAndroid,
+                    iconTone = IconTone.Tertiary,
+                    summary = "电视上的文件管理器打不开时，扫码从手机上传歌单文件",
+                )
+            }
         }
         item(key = "providerHead", contentType = "header") { SectionLabel("同步位置") }
         syncLocations.forEachIndexed { index, (id, label) ->
