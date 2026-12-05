@@ -27,11 +27,13 @@ class MediaCardButtonsTest {
     fun favoriteAndLyricsStatesUseExpectedIconsAndLabels() {
         val off = mediaCardButtonSpecs(favorite = false, floatingLyrics = false)
         val on = mediaCardButtonSpecs(favorite = true, floatingLyrics = true)
+        val locked = mediaCardButtonSpecs(favorite = true, floatingLyrics = true, floatingLyricsLocked = true)
 
         assertEquals("收藏", off[0].label)
         assertEquals("已收藏", on[0].label)
         assertEquals("桌面歌词", off[1].label)
         assertEquals("关闭桌面歌词", on[1].label)
+        assertEquals("解锁桌面歌词", locked[1].label)
         // OVERFLOW 按偏好顺序追加；系统上一首、播放/暂停、下一首仍由播放器命令提供。
         assertEquals(listOf(CommandButton.SLOT_OVERFLOW, CommandButton.SLOT_OVERFLOW), off.map { it.slot })
         assertEquals(R.drawable.ic_w_fav_outline, off[0].iconRes)

@@ -437,12 +437,21 @@ internal fun LyricsSettingsScreen(
                         }
                     },
                     index = 0,
-                    count = 1,
+                    count = 2,
                     summary = if (overlayGranted) {
                         "点一下显示播放 / 暂停、下一首和关闭。"
                     } else {
                         "需要“显示在其他应用上层”权限；打开时会先跳转到系统授权页面。"
                     },
+                )
+                SwitchRow(
+                    title = "锁定桌面歌词",
+                    checked = state.floatingLyricsLocked,
+                    onCheckedChange = actions::setFloatingLyricsLocked,
+                    index = 1,
+                    count = 2,
+                    summary = "锁定后不能拖动或点按，触摸会穿透到下方应用；可从播放页更多菜单或系统媒体卡片解锁。",
+                    enabled = state.floatingLyricsEnabled && overlayGranted,
                 )
             }
             item(key = "floatingNote", contentType = "note") {

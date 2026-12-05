@@ -357,8 +357,8 @@ class PlaybackService : MediaSessionService() {
         player?.addListener(mediaButtonStateListener)
         buttonStateJob = app.appScope.launch {
             val model = app.musicViewModel
-            combine(model.favorites, model.mediaCardFavoriteQueueChanges, FloatingLyricsService.overlayAttached) { favorites, queue, attached ->
-                Triple(favorites.mapTo(HashSet()) { it.key }, queue, attached)
+            combine(model.favorites, model.mediaCardFavoriteQueueChanges, FloatingLyricsService.overlayAttached, FloatingLyricsService.overlayLocked) { favorites, queue, attached, locked ->
+                listOf(favorites.mapTo(HashSet()) { it.key }, queue, attached, locked)
             }.distinctUntilChanged().collect { refreshMediaButtonPreferences() }
         }
     }
@@ -378,7 +378,11 @@ class PlaybackService : MediaSessionService() {
     private fun buttonsFor(mediaId: String?, favoriteCommand: SessionCommand?): List<CommandButton> {
         val app = application as? MyMusicApp
         val favorite = app?.musicViewModel?.isMediaCardFavorite(mediaId) == true
-        return mediaCardButtons(favoriteCommand, favorite, lyricsShowing(), includeLyrics = !isTelevision())
+        return mediaCardButtons(
+            favoriteCommand, favorite, lyricsShowing(),
+            floatingLyricsLocked = FloatingLyricsService.overlayLocked.value,
+            includeLyrics = !isTelevision(),
+        )
     }
 
     private fun refreshMediaButtonPreferences() {
@@ -514,10 +518,15 @@ class PlaybackService : MediaSessionService() {
                                 sessionActive = this@PlaybackService.session === session,
                                 television = app.isTelevision(),
                             ) {
-                                if (!FloatingLyricsService.hasPermission(app)) {
-                                    android.widget.Toast.makeText(app, "请先在应用内允许悬浮窗权限", android.widget.Toast.LENGTH_SHORT).show()
+                                if (FloatingLyricsService.overlayLocked.value) {
+                                    app.settings.floatingLyricsLocked(false)
+                                    true
+                                } else {
+                                    if (!FloatingLyricsService.hasPermission(app)) {
+                                        android.widget.Toast.makeText(app, "请先在应用内允许悬浮窗权限", android.widget.Toast.LENGTH_SHORT).show()
+                                    }
+                                    app.musicViewModel.applyFloatingLyricsEnabled(!lyricsShowing())
                                 }
-                                app.musicViewModel.applyFloatingLyricsEnabled(!lyricsShowing())
                             }
                         }
                     } else {

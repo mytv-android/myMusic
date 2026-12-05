@@ -1,5 +1,6 @@
 package com.mytv.mymusic.overlay
 
+import android.view.WindowManager.LayoutParams
 import com.mytv.mymusic.data.FloatingLyricsStyle
 import com.mytv.mymusic.ui.LyricLine
 import com.mytv.mymusic.ui.poster.linearWords
@@ -8,6 +9,14 @@ import com.mytv.mymusic.widget.WidgetLyrics
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlin.math.pow
 import kotlin.math.roundToInt
+
+internal fun floatingLyricsWindowFlags(locked: Boolean): Int =
+    LayoutParams.FLAG_NOT_FOCUSABLE or LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+        (if (locked) LayoutParams.FLAG_NOT_TOUCHABLE else 0)
+
+// Android 12 起，不降低不可信悬浮窗的不透明度时，系统会拦截穿透到下层应用的触摸。
+internal fun floatingLyricsWindowAlpha(locked: Boolean, maximumObscuringOpacity: Float?): Float =
+    if (locked && maximumObscuringOpacity != null) maximumObscuringOpacity.coerceIn(0f, 1f) else 1f
 
 internal data class FloatingLyricsContent(
     val primary: String,
