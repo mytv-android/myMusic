@@ -168,6 +168,7 @@ internal val NotificationLyricsMode.label: String
         NotificationLyricsMode.Off -> "关闭"
         NotificationLyricsMode.ReplaceTitle -> "替换歌名"
         NotificationLyricsMode.ReplaceArtist -> "替换歌手名"
+        NotificationLyricsMode.Bluetooth -> "蓝牙歌词"
     }
 
 /**
@@ -420,7 +421,7 @@ internal fun LyricsSettingsScreen(
             )
         }
         item(key = "notificationNote", contentType = "note") {
-            SettingsNote("系统通知、锁屏和车载蓝牙媒体画面只显示歌名与歌手两行。选择把当前歌词替换到哪一行；歌词不同步时保留原始歌名和歌手。车载屏幕如果只显示歌名，选“替换歌名”即可。")
+            SettingsNote("系统通知、锁屏和车载蓝牙媒体画面只显示歌名与歌手两行。选择把当前歌词替换到哪一行；歌词不同步时保留原始歌名和歌手。选「蓝牙歌词」时，只有媒体实际走蓝牙音频才把歌名换成当前歌词，歌手行保留“歌名 - 歌手”；蓝牙只是连着、声音仍从手机出来时不改标题，断开蓝牙或切回手机后恢复原样。连着蓝牙时手机的通知和锁屏也会显示这句歌词。")
         }
         if (!television) {
             item(key = "floatingHead", contentType = "sectionHeader") { SectionLabel("桌面歌词（悬浮窗）") }

@@ -64,8 +64,11 @@ enum class LyricsBackgroundMode { Off, Ambient, Reactive }
 private fun String?.toLyricsBackgroundMode(): LyricsBackgroundMode =
     LyricsBackgroundMode.entries.firstOrNull { it.name == this } ?: LyricsBackgroundMode.Ambient
 
-/** 系统媒体播放条歌词：关闭，或用当前歌词替换歌名 / 歌手名。 */
-enum class NotificationLyricsMode { Off, ReplaceTitle, ReplaceArtist }
+/**
+ * 系统媒体播放条歌词：关闭，用当前歌词替换歌名 / 歌手名，或只在媒体**实际**走蓝牙音频时启用蓝牙歌词。
+ * 蓝牙歌词把歌名换成当前歌词、歌手换成“歌名 - 歌手”；蓝牙只是连着、声音仍在手机上时不覆盖，断开或切回手机后还原。
+ */
+enum class NotificationLyricsMode { Off, ReplaceTitle, ReplaceArtist, Bluetooth }
 
 /** 悬浮播放岛：关闭、原生岛不可用时自动兜底，或始终显示。原生系统岛不受这个开关控制。 */
 enum class PlaybackIslandMode { Off, Auto, AlwaysFloating }
