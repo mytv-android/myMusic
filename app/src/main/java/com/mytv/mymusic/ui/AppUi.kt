@@ -317,6 +317,7 @@ class MusicActions(private val model: MusicViewModel) {
     fun setBrowseStyle(value: com.mytv.mymusic.ui.theme.SchemeStyle) = model.setBrowseStyle(value)
     fun setPlayerStyle(value: com.mytv.mymusic.ui.theme.SchemeStyle) = model.setPlayerStyle(value)
     fun setContrast(value: Float) = model.setContrast(value)
+    fun setInterfaceScale(value: Int) = model.setInterfaceScale(value)
     fun setFontScale(value: com.mytv.mymusic.ui.theme.FontScale) = model.setFontScale(value)
     fun setHapticStrength(value: com.mytv.mymusic.data.HapticStrength) = model.setHapticStrength(value)
     fun setAmoled(value: Boolean) = model.setAmoled(value)

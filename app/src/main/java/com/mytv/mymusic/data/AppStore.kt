@@ -373,6 +373,10 @@ internal fun mergeCookieHeader(current: String, updates: Map<String, String>): S
     return pairs.entries.joinToString("; ") { (name, value) -> "$name=$value" }
 }
 
+/** 页面整体缩放百分比；同时作用于 dp 与 sp，100 表示跟随系统。 */
+const val INTERFACE_SCALE_DEFAULT = 100
+val INTERFACE_SCALE_RANGE = 50..200
+
 class SettingsStore(private val context: Context) {
     private val providerKey = stringPreferencesKey("provider")
     private val chartsSourceKey = stringPreferencesKey("charts_source")
@@ -410,6 +414,7 @@ class SettingsStore(private val context: Context) {
     private val browseStyleKey = stringPreferencesKey("browse_style")
     private val playerStyleKey = stringPreferencesKey("player_style")
     private val contrastKey = floatPreferencesKey("contrast")
+    private val interfaceScaleKey = intPreferencesKey("interface_scale")
     private val fontScaleKey = floatPreferencesKey("font_scale")
     private val amoledKey = booleanPreferencesKey("amoled")
     private val blurModeKey = stringPreferencesKey("blur_mode")
@@ -603,6 +608,7 @@ class SettingsStore(private val context: Context) {
             browseStyle = values[browseStyleKey] ?: "TonalSpot",
             playerStyle = values[playerStyleKey] ?: "Vibrant",
             contrast = values[contrastKey] ?: 0f,
+            interfaceScale = (values[interfaceScaleKey] ?: INTERFACE_SCALE_DEFAULT).coerceIn(INTERFACE_SCALE_RANGE),
             fontScale = values[fontScaleKey] ?: 1f,
             amoled = values[amoledKey] ?: false,
             blurMode = values[blurModeKey] ?: "Auto",
@@ -639,6 +645,8 @@ class SettingsStore(private val context: Context) {
     suspend fun browseStyle(value: String) = context.dataStore.edit { it[browseStyleKey] = value }
     suspend fun playerStyle(value: String) = context.dataStore.edit { it[playerStyleKey] = value }
     suspend fun contrast(value: Float) = context.dataStore.edit { it[contrastKey] = value }
+    suspend fun interfaceScale(value: Int) =
+        context.dataStore.edit { it[interfaceScaleKey] = value.coerceIn(INTERFACE_SCALE_RANGE) }
     suspend fun fontScale(value: Float) = context.dataStore.edit { it[fontScaleKey] = value }
     suspend fun amoled(value: Boolean) = context.dataStore.edit { it[amoledKey] = value }
     suspend fun blurMode(value: String) = context.dataStore.edit { it[blurModeKey] = value }
@@ -1426,6 +1434,8 @@ data class AppSettings(
     val browseStyle: String = "TonalSpot",
     val playerStyle: String = "Vibrant",
     val contrast: Float = 0f,
+    /** 页面整体缩放百分比，见 Appearance.interfaceScale。 */
+    val interfaceScale: Int = INTERFACE_SCALE_DEFAULT,
     /** 界面文字缩放倍数（1 为标准），见 Appearance.fontScale。 */
     val fontScale: Float = 1f,
     val amoled: Boolean = false,

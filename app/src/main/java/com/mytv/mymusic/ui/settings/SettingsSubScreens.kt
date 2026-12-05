@@ -133,6 +133,7 @@ import com.mytv.mymusic.aggregate.PlaybackMode
 import com.mytv.mymusic.data.CrossfadeAnimation
 import com.mytv.mymusic.data.CrossfadeMode
 import com.mytv.mymusic.data.HapticStrength
+import com.mytv.mymusic.data.INTERFACE_SCALE_RANGE
 import com.mytv.mymusic.data.PlaybackIslandMode
 import com.mytv.mymusic.data.native.AudioQuality
 import com.mytv.mymusic.data.ProviderInfo
@@ -223,6 +224,20 @@ fun AppearanceSettingsScreen(
         item(key = "startupHead", contentType = "sectionHeader") { SectionLabel("启动页") }
         item(key = "startup", contentType = "startupOptions") {
             StartupPageOptions(state.startupTab) { actions.setStartupTab(it) }
+        }
+        item(key = "interfaceScaleHead", contentType = "sectionHeader") { SectionLabel("显示比例") }
+        item(key = "interfaceScale", contentType = "interfaceScale") {
+            SliderCard(
+                icon = Icons.Filled.Devices,
+                title = "页面缩放",
+                summary = "按比例调整页面、图标和文字，100% 为系统默认；文字大小仍可单独调整",
+                valueText = "${appearance.interfaceScale}%",
+                valueColor = MaterialTheme.colorScheme.primary,
+                value = appearance.interfaceScale,
+                range = INTERFACE_SCALE_RANGE,
+                tvStep = 5,
+                onChange = actions::setInterfaceScale,
+            )
         }
         item(key = "fontHead", contentType = "sectionHeader") { SectionLabel("文字大小") }
         item(key = "fontScale", contentType = "fontScaleOptions") {

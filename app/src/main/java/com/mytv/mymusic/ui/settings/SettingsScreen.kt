@@ -49,6 +49,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mytv.mymusic.aggregate.MatchStrictness
 import com.mytv.mymusic.aggregate.PlaybackMode
+import com.mytv.mymusic.data.INTERFACE_SCALE_DEFAULT
 import com.mytv.mymusic.data.LyricAutoSwitch
 import com.mytv.mymusic.data.sync.SyncUiState
 import com.mytv.mymusic.data.update.UpdateUiState
@@ -105,6 +106,7 @@ internal fun settingsOverview(
             SettingsSection.Appearance to buildString {
                 append("${appearance.colorSource.label} · ${appearance.browseStyle.label} · ${themeLabel(appearance.theme)}")
                 if (appearance.layout != LayoutMode.Auto) append(" · ${appearance.layout.label}")
+                if (appearance.interfaceScale != INTERFACE_SCALE_DEFAULT) append(" · 页面 ${appearance.interfaceScale}%")
                 if (appearance.fontScale != FontScale.Standard) append(" · ${appearance.fontScale.label}字号")
             },
             SettingsSection.Lyrics to buildString {

@@ -5,6 +5,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import com.materialkolor.PaletteStyle
 import com.mytv.mymusic.data.HapticStrength
+import com.mytv.mymusic.data.INTERFACE_SCALE_DEFAULT
 import kotlin.math.abs
 
 /** 品牌松绿，封面取色失败、没有壁纸取色时的兜底种子色。 */
@@ -72,6 +73,8 @@ data class Appearance(
     val browseStyle: SchemeStyle = SchemeStyle.TonalSpot,
     val playerStyle: SchemeStyle = SchemeStyle.Vibrant,
     val contrast: Float = 0f,
+    /** 页面整体缩放百分比；同时作用于 dp 与 sp，100 表示跟随系统。 */
+    val interfaceScale: Int = INTERFACE_SCALE_DEFAULT,
     val fontScale: FontScale = FontScale.Standard,
     val amoled: Boolean = false,
     val blur: BlurMode = BlurMode.Auto,

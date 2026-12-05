@@ -27,6 +27,8 @@ import com.materialkolor.dynamiccolor.ColorSpec
 import com.materialkolor.material3.ktx.animateColorScheme
 import com.materialkolor.material3.rememberDynamicColorScheme
 import com.mytv.mymusic.R
+import com.mytv.mymusic.data.INTERFACE_SCALE_DEFAULT
+import com.mytv.mymusic.data.INTERFACE_SCALE_RANGE
 import com.mytv.mymusic.ui.components.ProvideAppHaptics
 
 val LocalAppearance = staticCompositionLocalOf { Appearance() }
@@ -94,17 +96,19 @@ private fun typographyWith(family: FontFamily): Typography {
 
 private const val COLOR_TRANSITION_MS = 450
 
+/** 页面比例只乘一次 density；sp 会随 density 缩放，文字大小再独立乘到 fontScale。 */
+internal fun appDensity(source: Density, interfaceScale: Int, fontScale: FontScale): Density {
+    val scale = interfaceScale.coerceIn(INTERFACE_SCALE_RANGE).toFloat() / INTERFACE_SCALE_DEFAULT
+    if (scale == 1f && fontScale == FontScale.Standard) return source
+    return Density(source.density * scale, source.fontScale * fontScale.scale)
+}
+
 @Composable
 fun MyMusicTheme(appearance: Appearance, coverSeed: Color?, content: @Composable () -> Unit) {
     val context = LocalContext.current
     val density = LocalDensity.current
-    // 文字大小：只放大 sp（字号、行高），dp 尺寸不变，效果和系统字号一致
-    val scaledDensity = remember(density, appearance.fontScale) {
-        if (appearance.fontScale == FontScale.Standard) {
-            density
-        } else {
-            Density(density.density, density.fontScale * appearance.fontScale.scale)
-        }
+    val scaledDensity = remember(density, appearance.interfaceScale, appearance.fontScale) {
+        appDensity(density, appearance.interfaceScale, appearance.fontScale)
     }
     // 电视固定深色：客厅环境暗，浅色界面刺眼
     val physicalTv = remember(context) { context.isTelevision() }

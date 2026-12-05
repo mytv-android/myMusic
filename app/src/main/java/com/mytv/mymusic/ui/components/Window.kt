@@ -23,8 +23,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.window.layout.FoldingFeature
 import androidx.window.layout.WindowLayoutInfo
+import com.mytv.mymusic.data.INTERFACE_SCALE_DEFAULT
+import com.mytv.mymusic.data.INTERFACE_SCALE_RANGE
 import com.mytv.mymusic.ui.theme.LayoutMode
+import com.mytv.mymusic.ui.theme.LocalAppearance
 import com.mytv.mymusic.ui.theme.isTelevision
+import kotlin.math.roundToInt
 
 /** 设备形态。平板按宽度细分导航和播放器形态，电视单独走遥控器交互。 */
 enum class DeviceKind { Phone, Tablet, Tv }
@@ -175,13 +179,18 @@ fun ShareChromeScheme(scheme: ColorScheme) {
     DisposableEffect(holder) { onDispose { holder.clear(owner) } }
 }
 
+internal fun scaledWindowDp(value: Int, interfaceScale: Int): Int =
+    (value * INTERFACE_SCALE_DEFAULT.toFloat() / interfaceScale.coerceIn(INTERFACE_SCALE_RANGE)).roundToInt()
+
+/** 页面缩放也改变可用 dp，让导航与双栏断点和系统“显示大小”一样重新分档。 */
 @Composable
 fun rememberAppWindow(layout: LayoutMode = LayoutMode.Auto): AppWindow {
     val configuration = LocalConfiguration.current
     val context = LocalContext.current
     val tv = remember(context) { context.isTelevision() }
-    val width = configuration.screenWidthDp
-    val height = configuration.screenHeightDp
+    val interfaceScale = LocalAppearance.current.interfaceScale
+    val width = scaledWindowDp(configuration.screenWidthDp, interfaceScale)
+    val height = scaledWindowDp(configuration.screenHeightDp, interfaceScale)
     val fold = LocalWindowFold.current
     return remember(layout, tv, width, height, fold) {
         AppWindow(

@@ -58,6 +58,7 @@ import com.mytv.mymusic.aggregate.ResolvedStreamOption
 import com.mytv.mymusic.aggregate.TrackSource
 import com.mytv.mymusic.aggregate.availabilityOf
 import com.mytv.mymusic.data.AppSettings
+import com.mytv.mymusic.data.INTERFACE_SCALE_RANGE
 import com.mytv.mymusic.data.CachedAccountProfile
 import com.mytv.mymusic.data.CanonicalSourceEntity
 import com.mytv.mymusic.data.CanonicalTrackEntity
@@ -8403,6 +8404,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     fun setBrowseStyle(value: SchemeStyle) = viewModelScope.launch { app.settings.browseStyle(value.name) }
     fun setPlayerStyle(value: SchemeStyle) = viewModelScope.launch { app.settings.playerStyle(value.name) }
     fun setContrast(value: Float) = viewModelScope.launch { app.settings.contrast(value) }
+    fun setInterfaceScale(value: Int) = viewModelScope.launch { app.settings.interfaceScale(value) }
     fun setFontScale(value: FontScale) = viewModelScope.launch { app.settings.fontScale(value.scale) }
     fun setHapticStrength(value: com.mytv.mymusic.data.HapticStrength) =
         viewModelScope.launch { app.settings.hapticStrength(value) }
@@ -9851,6 +9853,7 @@ internal fun AppSettings.toAppearance() = Appearance(
     browseStyle = SchemeStyle.entries.find { it.name == browseStyle } ?: SchemeStyle.TonalSpot,
     playerStyle = SchemeStyle.entries.find { it.name == playerStyle } ?: SchemeStyle.Vibrant,
     contrast = contrast,
+    interfaceScale = interfaceScale.coerceIn(INTERFACE_SCALE_RANGE),
     fontScale = FontScale.of(fontScale),
     amoled = amoled,
     blur = BlurMode.entries.find { it.name == blurMode } ?: BlurMode.Auto,
