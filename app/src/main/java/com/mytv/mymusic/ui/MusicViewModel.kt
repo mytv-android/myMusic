@@ -186,6 +186,10 @@ import com.mytv.mymusic.playback.MEDIA_EXTRA_DURATION_MS
 import com.mytv.mymusic.playback.MEDIA_EXTRA_TRACK
 import com.mytv.mymusic.playback.albumTrackNumber
 import com.mytv.mymusic.playback.NowPlayingShape
+import com.mytv.mymusic.playback.MediaOutputRouteMonitor
+import com.mytv.mymusic.playback.effectiveNotificationLyricsMode
+import com.mytv.mymusic.playback.resolveBluetoothLyricsMetadata
+import com.mytv.mymusic.playback.NotificationLyricsMetadata
 import com.mytv.mymusic.playback.resolveNotificationLyricsMetadata
 import com.mytv.mymusic.playback.PlaybackService
 import com.mytv.mymusic.playback.PlaybackOrigin
@@ -907,6 +911,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     private val coverSeeds = CoverSeedRepository(application, SingletonImageLoader.get(application))
 
+    /** 媒体当前实际走的输出：蓝牙歌词只在确认走蓝牙音频时发布，断开或切回手机立即还原。 */
+    private val mediaOutputRoute = MediaOutputRouteMonitor(application)
+
     init {
         val downloadsAtStart = System.currentTimeMillis()
         viewModelScope.launch(Dispatchers.IO) {
@@ -961,6 +968,16 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         startLyricon()
         startFloatingLyrics()
         startPlaybackIsland()
+        viewModelScope.launch {
+            // 路由变化（连上/断开蓝牙、在系统里切回扬声器）或改了歌词显示方式：暂停中没有进度 tick 也要立即刷新
+            combine(
+                settingsState.map { it.notificationLyricsMode }.distinctUntilChanged(),
+                mediaOutputRoute.route,
+            ) { _, _ -> Unit }.collect {
+                // 用播放器的当前进度，别把暂停前的外推值当成这一句
+                syncNotificationLyrics(controller?.currentPosition?.coerceAtLeast(0) ?: _position.value)
+            }
+        }
         viewModelScope.launch {
             // 冷启动先把上次存下来的账号资料铺上：等各平台用户信息接口返回之前，
             // 账号卡片已经有头像和昵称可看，不然每次开 App 都要空一会儿
@@ -6565,7 +6582,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     /**
      * 系统媒体条只有歌名和歌手两行：按设置把其中一行换成当前这句歌词。
-     * 每个进度 tick（100ms）比对一次元数据，只在需要时替换；切换选择或关掉后会把另一行还原。
+     * 每个进度 tick（100ms）比对一次元数据，只在需要时替换；切换选择、关掉或蓝牙断开后会把原样还原。
      */
     private fun syncNotificationLyrics(positionMs: Long) {
         val player = controller ?: return
@@ -6573,15 +6590,26 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         val item = player.currentMediaItem ?: return
         if (item.mediaId != song.key) return
         val settings = settingsState.value
-        val mode = settings.notificationLyricsMode
+        val configured = settings.notificationLyricsMode
+        // 只有选了蓝牙歌词才需要查路由；其他模式不受路由影响，别为它们创建探测音轨
+        if (configured == NotificationLyricsMode.Bluetooth) mediaOutputRoute.refresh()
+        // 播放停止后不留最后一句歌词：通知栏和车机都回到歌名、歌手。
+        // 队列里还有下一首时不在这里还原，免得切歌瞬间先闪一下原歌名
+        val stopped = player.playbackState == Player.STATE_IDLE ||
+            (player.playbackState == Player.STATE_ENDED && !player.hasNextMediaItem())
+        val mode = if (stopped) {
+            NotificationLyricsMode.Off
+        } else {
+            effectiveNotificationLyricsMode(configured, mediaOutputRoute.route.value)
+        }
         if (mode == NotificationLyricsMode.Off) {
-            updateNotificationMetadata(item, song, null, mode)
+            updateNotificationMetadata(item, resolveNotificationLyricsMetadata(mode, song.title, song.artist, null))
             return
         }
         // 歌词还是上一首的（新歌还没取回来）：先还原歌名和歌手，免得显示串了的歌词
         val key = base.value.lyricsKey
         if (key.isBlank() || key != song.key) {
-            updateNotificationMetadata(item, song, null, mode)
+            updateNotificationMetadata(item, resolveNotificationLyricsMetadata(mode, song.title, song.artist, null))
             return
         }
         // 按歌词文字设置拆双语、简转繁（罗马音这里用不上）；转换放后台，算好之前这一行先显示原始歌名/歌手
@@ -6598,17 +6626,20 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
         val line = notifLyricLines.getOrNull(LyricsParser.activeLineIndex(notifLyricLines, positionMs))
             ?.text?.trim().orEmpty()
-        updateNotificationMetadata(item, song, line, mode)
+        val metadata = if (mode == NotificationLyricsMode.Bluetooth) {
+            // 车机一般只看歌名：歌名放歌词，歌手行保留“歌名 - 歌手”，仍能看出是哪首歌
+            resolveBluetoothLyricsMetadata(song.title, song.artist, line)
+        } else {
+            resolveNotificationLyricsMetadata(mode, song.title, song.artist, line)
+        }
+        updateNotificationMetadata(item, metadata)
     }
 
     /** 只改当前曲目的歌名和歌手：地址和 mediaId 不变，ExoPlayer 走仅元数据更新，不会重新加载歌曲。 */
     private fun updateNotificationMetadata(
         item: MediaItem,
-        song: Song,
-        line: String?,
-        mode: NotificationLyricsMode,
+        metadata: NotificationLyricsMetadata,
     ) {
-        val metadata = resolveNotificationLyricsMetadata(mode, song.title, song.artist, line)
         if (item.mediaMetadata.title?.toString() == metadata.title &&
             item.mediaMetadata.artist?.toString() == metadata.artist
         ) return
@@ -9656,6 +9687,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
+        mediaOutputRoute.close()
         lyricon.destroy()
         progressJob?.cancel()
         aggregateSearchJob?.cancel()
