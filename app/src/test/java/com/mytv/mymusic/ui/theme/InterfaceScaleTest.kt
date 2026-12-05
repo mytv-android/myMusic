@@ -5,7 +5,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mytv.mymusic.data.AppSettings
 import com.mytv.mymusic.data.INTERFACE_SCALE_DEFAULT
-import com.mytv.mymusic.ui.components.scaledWindowDp
 import com.mytv.mymusic.ui.toAppearance
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
@@ -51,10 +50,10 @@ class InterfaceScaleTest {
     }
 
     @Test
-    fun `window breakpoints use scaled dp`() {
-        assertEquals(600, scaledWindowDp(1200, 200))
-        assertEquals(1200, scaledWindowDp(1200, 100))
-        assertEquals(2400, scaledWindowDp(1200, 50))
-        assertEquals(600, scaledWindowDp(1200, Int.MAX_VALUE))
+    fun `density clamps out of range scale values`() {
+        val source = Density(2f, 1.25f)
+
+        assertEquals(1f, appDensity(source, 0, FontScale.Standard).density, 0.0001f)
+        assertEquals(4f, appDensity(source, 500, FontScale.Standard).density, 0.0001f)
     }
 }
