@@ -331,6 +331,28 @@ class LocalLibrary(
     }
 
     /**
+     * 不扫描这个文件夹（相对路径，例如 `Music/有声书/`）：扫描时整棵跳过，列表里藏起来，也不算本机有文件。
+     * 数据库记录、歌单、收藏、匹配和上传都不动，取消排除后原样回来。
+     */
+    suspend fun excludeFolder(path: String) {
+        val prefix = LocalExclusion.normalize(path)
+        if (prefix.length <= 1) return
+        cancelSourceWork()
+        settings.localMusic { prefs ->
+            if (prefs.excludedFolders.any { it.equals(prefix, ignoreCase = true) }) prefs
+            else prefs.copy(excludedFolders = prefs.excludedFolders + prefix)
+        }
+    }
+
+    /** 恢复扫描：下次扫描重新登记，记录和匹配一直都在，列表里马上能看到。 */
+    suspend fun unexcludeFolder(path: String) {
+        val prefix = LocalExclusion.normalize(path)
+        settings.localMusic { prefs ->
+            prefs.copy(excludedFolders = prefs.excludedFolders.filterNot { it.equals(prefix, ignoreCase = true) })
+        }
+    }
+
+    /**
      * 「用 myMusic 打开」从外部进来的单个音频文件：复制到应用私有目录、登记成一首本地歌，返回能直接起播的
      * [Song]。同一个文件（内容指纹相同）再次打开不重复复制，只是把来源改成「打开的文件」。
      *
@@ -507,7 +529,7 @@ class LocalLibrary(
         val files = ArrayList<ScannedFile>()
         val origins = HashSet<String>()
         if (prefs.mediaStore && hasAudioPermission()) {
-            runCatching { LocalScanner.queryMediaStore(context, prefs.folders.filter { hasFolderGrant(it.uri) }) }
+            runCatching { LocalScanner.queryMediaStore(context, prefs.folders.filter { hasFolderGrant(it.uri) }, prefs.excludedFolders) }
                 .onSuccess {
                     files += it
                     origins += LOCAL_ORIGIN_MEDIA
@@ -520,7 +542,7 @@ class LocalLibrary(
                 AppLog.w("LocalMusic", "文件夹授权已失效：${folder.name}")
                 continue
             }
-            runCatching { LocalScanner.walkTree(context, folder) { isActive } }
+            runCatching { LocalScanner.walkTree(context, folder, prefs.excludedFolders) { isActive } }
                 .onSuccess {
                     files += it
                     origins += folder.uri
@@ -583,7 +605,12 @@ class LocalLibrary(
             if (batch.size >= WRITE_BATCH) flush()
         }
         flush()
-        val gone = LocalScanDiff.vanished(dao.all(), seen, origins)
+        // 被排除的位置这次根本没扫：里面的歌不能因为“没见到”被标成文件不在了
+        val gone = LocalScanDiff.vanished(
+            existing = dao.all().filterNot { LocalExclusion.covers(it.relativePath, prefs.excludedFolders) },
+            seenIds = seen,
+            scannedOrigins = origins,
+        )
         if (gone.isNotEmpty()) markMissing(gone)
         settings.localMusic { it.copy(lastScanAt = System.currentTimeMillis()) }
     }
@@ -1110,12 +1137,14 @@ class LocalLibrary(
     ): LocalIndex {
         val mediaReadable = prefs.mediaStore && hasAudioPermission()
         val folders = prefs.folders.map { it.uri }.toHashSet()
+        val excluded = prefs.excludedFolders
         val items = rows.map { row ->
             val match = decodeMatch(row)
             // 「用 myMusic 打开」的文件在应用私有目录里，和媒体库、文件夹的开关都无关
             val opened = row.origin == LOCAL_ORIGIN_OPENED
-            val originOn = opened || if (row.origin == LOCAL_ORIGIN_MEDIA) prefs.mediaStore else row.origin in folders
-            val readable = opened || if (row.origin == LOCAL_ORIGIN_MEDIA) mediaReadable else originOn
+            val excludedHere = !opened && LocalExclusion.covers(row.relativePath, excluded)
+            val originOn = opened || if (excludedHere) false else if (row.origin == LOCAL_ORIGIN_MEDIA) prefs.mediaStore else row.origin in folders
+            val readable = opened || if (excludedHere) false else if (row.origin == LOCAL_ORIGIN_MEDIA) mediaReadable else originOn
             val short = prefs.skipShort && row.durationSec in 1 until SHORT_SECONDS
             val onDevice = readable && !row.missing
             LocalItem(
@@ -1126,6 +1155,7 @@ class LocalLibrary(
                 onDevice = onDevice,
                 offReason = when {
                     onDevice -> ""
+                    excludedHere -> "已排除在扫描范围外"
                     row.missing -> "文件不在了"
                     row.origin == LOCAL_ORIGIN_MEDIA && prefs.mediaStore -> "没有读取音乐的权限"
                     else -> "文件所在位置已移出本地音乐"

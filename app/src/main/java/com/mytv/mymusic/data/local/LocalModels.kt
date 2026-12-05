@@ -128,6 +128,17 @@ enum class LocalTitlePolicy { File, FillGaps, Match }
 @Serializable
 data class LocalFolder(val uri: String, val name: String)
 
+/** 不扫描的文件夹按相对路径前缀匹配（例如 `Music/有声书/`），不区分大小写。 */
+object LocalExclusion {
+    fun normalize(path: String): String = path.trim().trim('/') + "/"
+
+    fun covers(relativePath: String, excluded: Collection<String>): Boolean {
+        if (relativePath.isBlank() || excluded.isEmpty()) return false
+        val path = if (relativePath.endsWith('/')) relativePath else "$relativePath/"
+        return excluded.any { path.startsWith(it, ignoreCase = true) }
+    }
+}
+
 /**
  * 「用 myMusic 打开」放进来的文件登记完的结果。[existed] 为 true 表示这个文件本来就在库里
  * （同一个内容从两个地方打开），这次只是把来源改成「打开的文件」。
@@ -139,6 +150,8 @@ data class OpenedTrack(val localId: String, val song: Song, val existed: Boolean
 data class LocalMusicSettings(
     val mediaStore: Boolean = true,
     val folders: List<LocalFolder> = emptyList(),
+    /** 不扫描的文件夹（相对路径前缀，如 `Music/有声书/`）：扫描时跳过，列表里藏起来；记录、歌单和匹配都保留。 */
+    val excludedFolders: List<String> = emptyList(),
     val skipShort: Boolean = true,
     val autoMatch: Boolean = true,
     val titlePolicy: LocalTitlePolicy = LocalTitlePolicy.FillGaps,

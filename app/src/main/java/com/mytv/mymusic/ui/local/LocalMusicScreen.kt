@@ -6,6 +6,7 @@ import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -31,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Checklist
@@ -89,6 +91,7 @@ import com.mytv.mymusic.ui.LocalPlaylistSummary
 import com.mytv.mymusic.ui.MusicActions
 import com.mytv.mymusic.ui.MusicUiState
 import com.mytv.mymusic.ui.PlaylistPickerSheet
+import com.mytv.mymusic.ui.components.AppAlertDialog
 import com.mytv.mymusic.ui.components.LocalAppSnackbar
 import com.mytv.mymusic.ui.components.LocalAppWindow
 import com.mytv.mymusic.ui.components.PageScaffold
@@ -105,13 +108,14 @@ import com.mytv.mymusic.ui.components.tvFocusRing
 import com.mytv.mymusic.ui.formatBytes
 import com.mytv.mymusic.ui.formatDuration
 import com.mytv.mymusic.ui.library.CenteredEmpty
-import com.mytv.mymusic.ui.library.DayLabel
 import com.mytv.mymusic.ui.library.FilterRow
 import com.mytv.mymusic.ui.library.Tag
 import com.mytv.mymusic.ui.library.TvDefaultFocus
 import com.mytv.mymusic.ui.library.TwoColumns
 import com.mytv.mymusic.ui.library.withGutter
 import kotlinx.coroutines.launch
+import java.text.Collator
+import java.util.Locale
 
 /** 本地音乐页的筛选：全部、没匹配、没上传（哪个云端都还没有能播的一份）、按文件夹分组。 */
 internal enum class LocalFilter(val label: String) { All("全部"), Unmatched("没匹配"), NotUploaded("没上传"), Folders("文件夹") }
@@ -154,6 +158,9 @@ fun LocalMusicScreen(
     var filter by rememberSaveable { mutableStateOf(LocalFilter.All) }
     var searching by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
+    // 「文件夹」视图里点进去的那个文件夹；空表示还在文件夹列表
+    var openFolder by rememberSaveable { mutableStateOf<String?>(null) }
+    var excludeFor by remember { mutableStateOf<FolderTarget?>(null) }
     var infoFor by remember { mutableStateOf<String?>(null) }
     var rematchFor by remember { mutableStateOf<String?>(null) }
     var pickerSongs by remember { mutableStateOf<List<Song>?>(null) }
@@ -165,8 +172,21 @@ fun LocalMusicScreen(
 
     // 打开页面时：上次扫描超过 10 分钟就增量扫一遍（没变的文件不会再打开）
     LaunchedEffect(Unit) { library.scanIfStale() }
+    // 换筛选回到文件夹列表；正在看的文件夹从列表里消失（全排除了、文件删了）也回去
+    LaunchedEffect(filter) { openFolder = null }
+    val browsingFolders = filter == LocalFilter.Folders && openFolder == null
+    BackHandler(enabled = filter == LocalFilter.Folders && openFolder != null) { openFolder = null }
 
-    val shown = remember(index, filter, query) { filterItems(index, filter, query) }
+    val folders = remember(index, filter, query) {
+        if (filter == LocalFilter.Folders) folderGroups(filterItems(index, LocalFilter.All, query)) else emptyList()
+    }
+    val shown = remember(index, filter, query, openFolder, folders) {
+        when {
+            filter != LocalFilter.Folders -> filterItems(index, filter, query)
+            openFolder == null -> emptyList()
+            else -> folders.firstOrNull { it.path == openFolder }?.items.orEmpty()
+        }
+    }
     val songs = remember(shown) { shown.map { it.song } }
     val playable = remember(shown) { shown.filter { it.onDevice }.map { it.song } }
     // “上传…”：这一屏里这台设备上有文件、哪个云端都还没有能播的一份的
@@ -224,55 +244,67 @@ fun LocalMusicScreen(
         item(key = "card", contentType = "card") {
             LocalStorageCard(index, scan, matching, onCleanMissing = { library.launch { removeMissing() } })
         }
-        item(key = "actions", contentType = "actions") {
-            if (selection.active) {
-                SelectionBar(
-                    selection = selection,
-                    orderedKeys = songs.map { it.key },
-                    onPlay = {
-                        val picked = songs.filter { it.key in selection.selected }
-                        if (picked.isNotEmpty()) actions.play(picked.first(), picked)
-                    },
-                    onPlayNext = { actions.playSongsNext(songs.filter { it.key in selection.selected }) },
-                    onAddTo = { pickerSongs = songs.filter { it.key in selection.selected } },
-                    onExit = { selection.exit() },
-                    modifier = Modifier.padding(top = 12.dp).selectionBackPreview(selection),
-                    onUpload = {
-                        val picked = shown.filter { it.song.key in selection.selected }
-                        val ids = picked.filter { it.onDevice }.map { it.localId }
-                        if (ids.isEmpty()) {
-                            scope.launch { snackbar.showSnackbar("选中的歌这台设备上都没有文件，传不了") }
-                        } else {
-                            uploads.openSheet(ids)
-                            selection.exit()
-                        }
-                    },
-                )
-            } else {
-                Row(
-                    Modifier.fillMaxWidth().padding(top = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    PlayAllSplitButton(
-                        onPlayAll = { playable.firstOrNull()?.let { actions.play(it, playable) } },
-                        modifier = if (view == LocalView.Device) Modifier.focusRequester(firstFocus) else Modifier,
-                        onShuffle = {
-                            val list = playable.shuffled()
-                            list.firstOrNull()?.let { actions.play(it, list) }
+        // 文件夹列表这一屏没有“播放全部”：先点进一个文件夹
+        if (!browsingFolders) {
+            item(key = "actions", contentType = "actions") {
+                if (selection.active) {
+                    SelectionBar(
+                        selection = selection,
+                        orderedKeys = songs.map { it.key },
+                        onPlay = {
+                            val picked = songs.filter { it.key in selection.selected }
+                            if (picked.isNotEmpty()) actions.play(picked.first(), picked)
+                        },
+                        onPlayNext = { actions.playSongsNext(songs.filter { it.key in selection.selected }) },
+                        onAddTo = { pickerSongs = songs.filter { it.key in selection.selected } },
+                        onExit = { selection.exit() },
+                        modifier = Modifier.padding(top = 12.dp).selectionBackPreview(selection),
+                        onUpload = {
+                            val picked = shown.filter { it.song.key in selection.selected }
+                            val ids = picked.filter { it.onDevice }.map { it.localId }
+                            if (ids.isEmpty()) {
+                                scope.launch { snackbar.showSnackbar("选中的歌这台设备上都没有文件，传不了") }
+                            } else {
+                                uploads.openSheet(ids)
+                                selection.exit()
+                            }
                         },
                     )
-                    // 设计稿第 ② 张：播放全部旁边的“上传…”，传这一屏里还没上传的
-                    if (uploadable.isNotEmpty()) {
-                        TextButton(
-                            onClick = { uploads.openSheet(uploadable) },
-                            modifier = Modifier.tvFocusRing(RoundedCornerShape(20.dp)),
-                        ) { Text("上传…") }
-                    }
-                    Spacer(Modifier.weight(1f))
-                    if (songs.isNotEmpty()) {
-                        IconButton(onClick = { selection.start() }, modifier = Modifier.tvFocusRing(CircleShape)) {
-                            Icon(Icons.Filled.Checklist, "多选")
+                } else {
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        PlayAllSplitButton(
+                            onPlayAll = { playable.firstOrNull()?.let { actions.play(it, playable) } },
+                            modifier = if (view == LocalView.Device) Modifier.focusRequester(firstFocus) else Modifier,
+                            onShuffle = {
+                                val list = playable.shuffled()
+                                list.firstOrNull()?.let { actions.play(it, list) }
+                            },
+                        )
+                        // 设计稿第 ② 张：播放全部旁边的“上传…”，传这一屏里还没上传的
+                        if (uploadable.isNotEmpty()) {
+                            TextButton(
+                                onClick = { uploads.openSheet(uploadable) },
+                                modifier = Modifier.tvFocusRing(RoundedCornerShape(20.dp)),
+                            ) { Text("上传…") }
+                        }
+                        // “其他位置”“用 myMusic 打开”不是真目录，排除不了
+                        if (filter == LocalFilter.Folders) {
+                            openFolder?.takeIf { it.endsWith("/") }?.let { path ->
+                                TextButton(
+                                    onClick = { excludeFor = FolderTarget(path, shown.size) },
+                                    modifier = Modifier.tvFocusRing(RoundedCornerShape(20.dp)),
+                                ) { Text("不扫描") }
+                            }
+                        }
+                        Spacer(Modifier.weight(1f))
+                        if (songs.isNotEmpty()) {
+                            IconButton(onClick = { selection.start() }, modifier = Modifier.tvFocusRing(CircleShape)) {
+                                Icon(Icons.Filled.Checklist, "多选")
+                            }
                         }
                     }
                 }
@@ -306,36 +338,59 @@ fun LocalMusicScreen(
     }
     val list: LazyListScope.() -> Unit = {
         localUploadSection(uploadState, index, prefs.uploadWifiOnly, metered, uploads)
-        if (shown.isEmpty()) {
-            item(key = "none", contentType = "empty") {
-                Text(
-                    when {
-                        query.isNotBlank() -> "没有找到“$query”。"
-                        filter == LocalFilter.Unmatched -> "所有歌都匹配上了。"
-                        filter == LocalFilter.NotUploaded -> "所有歌都上传过了。"
-                        else -> "还没有扫到歌。"
-                    },
-                    Modifier.padding(start = 4.dp, top = 8.dp),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+        if (browsingFolders) {
+            if (folders.isEmpty()) {
+                item(key = "none", contentType = "empty") {
+                    Text(
+                        if (query.isNotBlank()) "没有找到“$query”。" else "还没有扫到歌。",
+                        Modifier.padding(start = 4.dp, top = 8.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            } else {
+                itemsIndexed(
+                    folders,
+                    key = { _, group -> "folder:${group.path}" },
+                    contentType = { _, _ -> "folder" },
+                ) { position, group ->
+                    LocalFolderRow(
+                        group = group,
+                        index = position,
+                        count = folders.size,
+                        onOpen = { openFolder = group.path },
+                        onExclude = { excludeFor = FolderTarget(group.path, group.items.size) },
+                    )
+                }
             }
-        }
-        val groups = if (filter == LocalFilter.Folders) {
-            shown.groupBy { it.row.relativePath.ifBlank { "其他位置" } }.toSortedMap().toList()
         } else {
-            listOf("" to shown)
-        }
-        groups.forEach { (folder, items) ->
-            if (folder.isNotEmpty()) {
-                item(key = "folder:$folder", contentType = "header") { DayLabel("${folder.trimEnd('/')} · ${items.size} 首") }
+            if (filter == LocalFilter.Folders) {
+                item(key = "folderBack", contentType = "row") {
+                    FolderBackRow(openFolder.orEmpty(), shown.size, onBack = { openFolder = null })
+                }
             }
-            itemsIndexed(items, key = { _, item -> "song:${folder}:${item.localId}" }, contentType = { _, _ -> "song" }) { position, item ->
+            if (shown.isEmpty()) {
+                item(key = "none", contentType = "empty") {
+                    Text(
+                        when {
+                            query.isNotBlank() -> "没有找到“$query”。"
+                            filter == LocalFilter.Unmatched -> "所有歌都匹配上了。"
+                            filter == LocalFilter.NotUploaded -> "所有歌都上传过了。"
+                            filter == LocalFilter.Folders -> "这个文件夹里没有歌。"
+                            else -> "还没有扫到歌。"
+                        },
+                        Modifier.padding(start = 4.dp, top = 8.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            itemsIndexed(shown, key = { _, item -> "song:${item.localId}" }, contentType = { _, _ -> "song" }) { position, item ->
                 LocalSongRow(
                     item = item,
                     index = index,
                     position = position,
-                    count = items.size,
+                    count = shown.size,
                     playing = state.current?.key == item.song.key,
                     selection = selection,
                     selectionOrder = songs,
@@ -465,6 +520,30 @@ fun LocalMusicScreen(
         }
     }
     entryActions?.let { CloudDeleteConfirm(it, index) }
+    excludeFor?.let { target ->
+        AppAlertDialog(
+            onDismissRequest = { excludeFor = null },
+            title = { Text("不扫描“${folderTitle(target.path)}”？") },
+            text = {
+                Text(
+                    "这个文件夹里的 ${target.count} 首不再扫描，也不在本地音乐里显示。" +
+                        "歌单、收藏、匹配和上传记录都保留，之后可以在设置里恢复。",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (openFolder == target.path) openFolder = null
+                        library.launch { excludeFolder(target.path) }
+                        excludeFor = null
+                    },
+                ) { Text("不扫描") }
+            },
+            dismissButton = {
+                TextButton(onClick = { excludeFor = null }) { Text("取消") }
+            },
+        )
+    }
     pickerSongs?.let { picked ->
         PlaylistPickerSheet(
             playlists = playlists,
@@ -491,6 +570,70 @@ private fun filterItems(index: LocalIndex, filter: LocalFilter, query: String): 
             (text.isEmpty() || item.song.name.contains(text, ignoreCase = true) ||
                 item.song.artist.contains(text, ignoreCase = true) ||
                 item.row.displayName.contains(text, ignoreCase = true))
+    }
+}
+
+private data class LocalFolderGroup(val path: String, val items: List<LocalItem>)
+
+private data class FolderTarget(val path: String, val count: Int)
+
+/** 按文件所在的目录分组；“用 myMusic 打开”和没有位置记录的歌各成一组。 */
+private fun folderGroups(items: List<LocalItem>): List<LocalFolderGroup> {
+    val collator = Collator.getInstance(Locale.CHINA)
+    return items.groupBy { it.row.relativePath.ifBlank { "其他位置" } }
+        .map { (path, list) -> LocalFolderGroup(path, list) }
+        .sortedWith(compareBy(collator) { folderTitle(it.path) })
+}
+
+/** 文件夹行上显示的名字：路径最后一段。 */
+private fun folderTitle(path: String): String =
+    path.trimEnd('/').substringAfterLast('/').ifBlank { path.trimEnd('/').ifBlank { "其他位置" } }
+
+/** 「文件夹」视图的列表行：封面取这个文件夹里的第一张，点进去看这个文件夹的歌。 */
+@Composable
+private fun LocalFolderRow(
+    group: LocalFolderGroup,
+    index: Int,
+    count: Int,
+    onOpen: () -> Unit,
+    onExclude: () -> Unit,
+) {
+    val cover = group.items.firstNotNullOfOrNull { item -> item.song.cover.takeIf { it.isNotBlank() } }.orEmpty()
+    val path = group.path.trimEnd('/')
+    val title = folderTitle(group.path)
+    SongRow(
+        title = title,
+        subtitle = if (path == title) "${group.items.size} 首" else "${group.items.size} 首 · $path",
+        cover = cover,
+        index = index,
+        count = count,
+        onClick = onOpen,
+        // “其他位置”“用 myMusic 打开”不是真目录，排除不了
+        onMore = onExclude.takeIf { group.path.endsWith("/") },
+    )
+}
+
+/** 进了某个文件夹时最上面那一行：返回文件夹列表，右边写这个文件夹有几首。 */
+@Composable
+private fun FolderBackRow(path: String, count: Int, onBack: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        TextButton(onClick = onBack, modifier = Modifier.tvFocusRing(RoundedCornerShape(20.dp))) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, null, Modifier.size(18.dp))
+            Text("全部文件夹", Modifier.padding(start = 6.dp))
+        }
+        Spacer(Modifier.weight(1f))
+        Text(
+            "${folderTitle(path)} · $count 首",
+            Modifier.padding(end = 12.dp),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

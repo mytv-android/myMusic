@@ -25,7 +25,11 @@ object LocalScanner {
      * 媒体库里的音乐。排除铃声、通知、闹钟目录和 myMusic 自己的下载目录（下载的歌已经在「下载」里）；
      * 落在已授权文件夹里的跳过，交给文件夹扫描——那边能顺带找到同名 .lrc。
      */
-    fun queryMediaStore(context: Context, folders: List<LocalFolder>): List<ScannedFile> {
+    fun queryMediaStore(
+        context: Context,
+        folders: List<LocalFolder>,
+        excluded: List<String> = emptyList(),
+    ): List<ScannedFile> {
         val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
         } else {
@@ -81,6 +85,7 @@ object LocalScanner {
                 val volumeName = (if (volume >= 0) c.getString(volume) else null) ?: MediaStore.VOLUME_EXTERNAL_PRIMARY
                 if (relativePath.startsWith(ownDownloads) || path.contains("/$ownDownloads")) continue
                 if (skippedFolders.any { relativePath.startsWith(it) }) continue
+                if (LocalExclusion.covers(relativePath, excluded)) continue
                 if (covered.any { it.covers(volumeName, relativePath) }) continue
                 val itemId = c.getLong(id)
                 val bytes = c.getLong(size)
@@ -138,13 +143,20 @@ object LocalScanner {
      * 递归列出文件夹里的音频。跳过点开头的隐藏目录；每个目录里顺带找同名 .lrc，记下它的文档 uri。
      * 根目录读不出来就抛异常：调用方据此认为这个文件夹这次没扫成，不把里面的歌标成“文件不在了”。
      */
-    fun walkTree(context: Context, folder: LocalFolder, isActive: () -> Boolean = { true }): List<ScannedFile> {
+    fun walkTree(
+        context: Context,
+        folder: LocalFolder,
+        excluded: List<String> = emptyList(),
+        isActive: () -> Boolean = { true },
+    ): List<ScannedFile> {
         val treeUri = Uri.parse(folder.uri)
         val resolver = context.contentResolver
         val rootId = DocumentsContract.getTreeDocumentId(treeUri)
         val result = ArrayList<ScannedFile>()
         val pending = ArrayDeque<Pair<String, String>>()
-        pending += rootId to "${folder.name.trim('/')}/"
+        val rootPath = "${folder.name.trim('/')}/"
+        if (LocalExclusion.covers(rootPath, excluded)) return result
+        pending += rootId to rootPath
         var first = true
         while (pending.isNotEmpty() && isActive()) {
             val (docId, relativePath) = pending.removeFirst()
@@ -158,7 +170,10 @@ object LocalScanner {
             val lrcs = children.filter { !it.isDir && it.name.endsWith(".lrc", ignoreCase = true) }
             for (child in children) {
                 if (child.isDir) {
-                    if (!child.name.startsWith(".")) pending += child.id to "$relativePath${child.name}/"
+                    val childPath = "$relativePath${child.name}/"
+                    if (!child.name.startsWith(".") && !LocalExclusion.covers(childPath, excluded)) {
+                        pending += child.id to childPath
+                    }
                     continue
                 }
                 if (!isAudio(child.name, child.mime) || child.size <= 0) continue

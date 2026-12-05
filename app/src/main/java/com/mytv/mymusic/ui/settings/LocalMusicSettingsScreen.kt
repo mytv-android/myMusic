@@ -14,9 +14,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.FolderOff
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.RemoveCircleOutline
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Title
@@ -197,6 +199,44 @@ internal fun LocalMusicSettingsScreen(
                 summary = "铃声、录音、提示音",
                 icon = Icons.Filled.Timer,
             )
+        }
+
+        item(key = "excludedHead", contentType = "sectionHeader") { SectionLabel("不扫描的文件夹") }
+        if (prefs.excludedFolders.isEmpty()) {
+            item(key = "excludedNone", contentType = "row") {
+                ListRow(
+                    title = "还没有排除的文件夹",
+                    index = 0,
+                    count = 1,
+                    onClick = null,
+                    icon = Icons.Filled.FolderOff,
+                    summary = "在本地音乐的「文件夹」里，对要隐藏的文件夹点 ⋮",
+                    showChevron = false,
+                )
+            }
+        } else {
+            prefs.excludedFolders.forEachIndexed { at, path ->
+                val shown = path.trimEnd('/')
+                item(key = "excluded:$path", contentType = "folder") {
+                    ListRow(
+                        title = shown.substringAfterLast('/').ifBlank { shown },
+                        index = at,
+                        count = prefs.excludedFolders.size,
+                        onClick = null,
+                        icon = Icons.Filled.FolderOff,
+                        summary = "$shown · 已隐藏",
+                        showChevron = false,
+                        trailing = {
+                            IconButton(
+                                onClick = { library.launch { unexcludeFolder(path) } },
+                                modifier = Modifier.tvFocusRing(CircleShape),
+                            ) {
+                                Icon(Icons.Filled.Restore, "恢复扫描“$shown”", tint = MaterialTheme.colorScheme.primary)
+                            }
+                        },
+                    )
+                }
+            }
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             item(key = "lrcNote", contentType = "note") {
