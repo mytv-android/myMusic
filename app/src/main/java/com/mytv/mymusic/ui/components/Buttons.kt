@@ -40,7 +40,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,6 +61,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 
 /** 固定圆形播放键的可见尺寸；不足 48dp 时由外层透明 Surface 补足点击区。 */
 enum class PlayButtonSize(val diameter: Dp, val icon: Dp) {
@@ -282,8 +283,17 @@ fun PlayAllSplitButton(
     label: String = "播放全部",
     saveLabel: String = "存到本地歌单",
 ) {
-    var expanded by rememberSaveable { mutableStateOf(false) }
+    // 菜单是瞬时浮层：不能跨页面/状态恢复重新展开，否则会盖在播放页或返回后的歌单上。
+    var expanded by remember { mutableStateOf(false) }
     val hasMenu = onShuffle != null || onQueue != null || onSave != null
+    val menuFocus = remember { FocusRequester() }
+    val scope = rememberCoroutineScope()
+    val tv = LocalAppWindow.current.isTv
+    val dismissMenu: () -> Unit = {
+        expanded = false
+        // Popup 退出动画期间焦点还在独立窗口；等它收起后把遥控器焦点还给菜单按钮。
+        if (tv) scope.launch { menuFocus.requestFocusWithRetry() }
+    }
     SplitButtonLayout(
         modifier = modifier,
         leadingButton = {
@@ -300,6 +310,7 @@ fun PlayAllSplitButton(
                         checked = expanded,
                         onCheckedChange = { expanded = it },
                         modifier = Modifier
+                            .focusRequester(menuFocus)
                             .tvFocusRing()
                             // 这是展开菜单的开关，读“已展开 / 已收起”比“已选中”更贴切
                             .semantics {
@@ -311,7 +322,7 @@ fun PlayAllSplitButton(
                     }
                     AppDropdownMenu(
                         expanded = expanded,
-                        onDismissRequest = { expanded = false },
+                        onDismissRequest = dismissMenu,
                         shape = RoundedCornerShape(20.dp),
                     ) {
                         onShuffle?.let {

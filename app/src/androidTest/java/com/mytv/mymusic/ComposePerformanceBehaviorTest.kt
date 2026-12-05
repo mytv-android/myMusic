@@ -61,6 +61,7 @@ import com.mytv.mymusic.ui.components.AppWindow
 import com.mytv.mymusic.ui.components.DeviceKind
 import com.mytv.mymusic.ui.components.LocalAppSnackbar
 import com.mytv.mymusic.ui.components.LocalAppWindow
+import com.mytv.mymusic.ui.components.PlayAllSplitButton
 import com.mytv.mymusic.ui.components.SelectionBar
 import com.mytv.mymusic.ui.components.SelectionState
 import com.mytv.mymusic.ui.components.WavySeekBar
@@ -98,6 +99,44 @@ class ComposePerformanceBehaviorTest {
         restoration.emulateSavedInstanceStateRestore()
         compose.onNodeWithText("合并", useUnmergedTree = true).performClick()
         compose.runOnIdle { assertEquals("track-150", merged) }
+    }
+
+    @Test
+    fun splitButtonMenuDoesNotReopenAfterStateRestore() {
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent {
+            TestTheme(kind = DeviceKind.Tv) {
+                PlayAllSplitButton(onPlayAll = {}, onShuffle = {})
+            }
+        }
+        compose.onNodeWithContentDescription("更多播放方式").performClick()
+        compose.onNodeWithText("随机播放").assertIsDisplayed()
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNodeWithText("随机播放").assertDoesNotExist()
+        compose.onNodeWithContentDescription("更多播放方式").assertIsDisplayed()
+    }
+
+    @Test
+    fun splitButtonMenuReturnsFocusToTriggerOnCancel() {
+        lateinit var inputMode: androidx.compose.ui.input.InputModeManager
+        compose.setContent {
+            TestTheme(kind = DeviceKind.Tv) {
+                inputMode = androidx.compose.ui.platform.LocalInputModeManager.current
+                PlayAllSplitButton(onPlayAll = {}, onShuffle = {})
+            }
+        }
+        compose.runOnIdle { inputMode.requestInputMode(androidx.compose.ui.input.InputMode.Keyboard) }
+        val trigger = compose.onNodeWithContentDescription("更多播放方式")
+        trigger.performSemanticsAction(SemanticsActions.RequestFocus) { it() }
+        trigger.performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.waitUntil(3_000) {
+            compose.onAllNodes(hasText("随机播放") and isFocused()).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("随机播放").performKeyInput { pressKey(Key.Back) }
+        compose.waitUntil(3_000) {
+            compose.onAllNodes(hasContentDescription("更多播放方式") and isFocused()).fetchSemanticsNodes().isNotEmpty() &&
+                compose.onAllNodesWithText("随机播放").fetchSemanticsNodes().isEmpty()
+        }
     }
 
     @Test
