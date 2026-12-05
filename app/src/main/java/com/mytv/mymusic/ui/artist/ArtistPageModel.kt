@@ -372,10 +372,24 @@ internal fun pickArtist(name: String, candidates: List<Playlist>): Playlist? {
  * 歌曲上的歌手名拆成单个歌手：只按 / 、 , ; 和 feat. 拆，不拆 &（“Simon & Garfunkel”是一个组合）。
  */
 internal fun splitArtistNames(value: String): List<String> =
-    value.split(ArtistSeparator)
-        .map { it.trim() }
-        .filter { it.isNotBlank() && it != "未知歌手" && !it.equals("various artists", ignoreCase = true) }
-        .distinct()
+    artistNameRanges(value).map { value.substring(it) }.distinct()
+
+// 行内链接需要原文下标，才能保留 feat. 等分隔符，又不把它们划进点击区域。
+internal fun artistNameRanges(value: String): List<IntRange> = buildList {
+    var start = 0
+    fun addName(end: Int) {
+        val segment = value.substring(start, end)
+        val name = segment.trim()
+        if (name.isEmpty() || name == "未知歌手" || name.equals("various artists", ignoreCase = true)) return
+        val nameStart = start + segment.indexOf(name)
+        add(nameStart until nameStart + name.length)
+    }
+    ArtistSeparator.findAll(value).forEach { separator ->
+        addName(separator.range.first)
+        start = separator.range.last + 1
+    }
+    addName(value.length)
+}
 
 private val ArtistSeparator = Regex("""\s*(?:/|、|,|，|;|；|\bfeat\.?\s|\bft\.?\s)\s*""", RegexOption.IGNORE_CASE)
 
