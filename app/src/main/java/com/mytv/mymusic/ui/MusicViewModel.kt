@@ -142,8 +142,8 @@ import com.mytv.mymusic.ui.player.LYRIC_FONT_PRIMARY
 import com.mytv.mymusic.overlay.FloatingLyricsService
 import com.mytv.mymusic.overlay.PlaybackIslandService
 import com.mytv.mymusic.overlay.PlaybackIslandSupport
-import com.mytv.mymusic.overlay.floatingIslandRequested
 import com.mytv.mymusic.overlay.clampFloatingLyricsFontScale
+import com.mytv.mymusic.overlay.floatingIslandRequested
 import com.mytv.mymusic.data.FloatingLyricsStyle
 import com.mytv.mymusic.ExternalOpen
 import com.mytv.mymusic.data.local.LocalPlayable
@@ -360,6 +360,7 @@ data class MusicUiState(
     /** 酷狗概念版「听歌领会员」是否启动时自动领一天。 */
     val kugouWelfareAuto: Boolean = true,
     val coverSeed: Int = 0,
+    val coverSeedUrl: String = "",
     val sleepFade: Boolean = true,
     /** 切歌过渡总开关，见 [AppSettings.crossfadeEnabled]。 */
     val crossfadeEnabled: Boolean = false,
@@ -1019,7 +1020,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             base.map { it.current?.cover.orEmpty() }.distinctUntilChanged().collectLatest { url ->
                 if (url.isBlank()) return@collectLatest
                 val seed = coverSeeds.seedFor(url) ?: return@collectLatest
-                base.update { it.copy(coverSeed = seed) }
+                base.update { it.copy(coverSeed = seed, coverSeedUrl = url) }
                 app.settings.lastSeed(seed)
                 // 空闲时给队列里接下来几首预取色，切歌时直接命中缓存
                 delay(1500)
@@ -6360,9 +6361,18 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private fun startFloatingLyrics() {
         viewModelScope.launch {
             _settingsReady.first { it }
-            settingsState.map { it.floatingLyricsEnabled }.distinctUntilChanged().collect { enabled ->
-                FloatingLyricsService.sync(app, enabled)
+            settingsState.map { it.floatingLyricsEnabled }.distinctUntilChanged().collect {
+                syncSavedFloatingLyrics()
             }
+        }
+    }
+
+    private suspend fun syncSavedFloatingLyrics() = floatingLyricsCommandMutex.withLock {
+        // 等手动命令完成再读落盘值，避免恢复流程重放已回滚的启动请求。
+        val enabled = app.settings.state.first().floatingLyricsEnabled
+        if (enabled != FloatingLyricsService.overlayAttached.value ||
+            (enabled && !FloatingLyricsService.hasPermission(app))) {
+            FloatingLyricsService.sync(app, enabled)
         }
     }
 
@@ -8225,6 +8235,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             lyrics = if (ui.lyricsKey == song.key) ui.lyrics else "",
             lyricsReady = ui.lyricsKey == song.key,
             seed = ui.coverSeed,
+            seedCover = ui.coverSeedUrl,
             sourceName = ui.currentSource?.actualProviderName ?: providerName(song.source),
             quality = ui.playbackQualityLabel,
             feedModeId = ui.listeningFeed?.takeUnless { it.aggregate }?.modeId.orEmpty(),
@@ -8334,8 +8345,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** 沿用悬浮歌词设置和服务，只在系统实际挂上或移除窗口后确认成功。 */
-    internal suspend fun setFloatingLyricsFromMediaSession(value: Boolean): Boolean = applyMediaCardLyrics(
+    /** 调用方在共享锁内发起，等窗口实际挂上或移除后才确认。 */
+    internal suspend fun applyFloatingLyricsEnabled(value: Boolean): Boolean = applyMediaCardLyrics(
         value = value,
         overlayAttached = FloatingLyricsService.overlayAttached,
         canEnable = { !app.isTelevision() && FloatingLyricsService.hasPermission(app) },
@@ -8347,6 +8358,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         floatingLyricsCommandMutex.withLock {
             if (settingsState.value.floatingLyricsEnabled) app.settings.floatingLyricsLocked(value)
         }
+    }
+
+    internal suspend fun setFloatingLyricsFromOverlay(): Boolean = floatingLyricsCommandMutex.withLock {
+        applyFloatingLyricsEnabled(false)
     }
 
     /** 组件里点榜单 / 歌单的一行（[startKey]）或“播放全部”“随机播放”：放整份列表，不弹出播放页。 */
@@ -8471,14 +8486,14 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
             if (value) app.settings.floatingLyricsLocked(false)
-            app.settings.floatingLyricsEnabled(value)
+            val synced = applyFloatingLyricsEnabled(value)
             if (!value) app.settings.floatingLyricsLocked(false)
-            val synced = FloatingLyricsService.sync(app, value)
             message(
                 when {
-                    !value -> "悬浮歌词已关闭"
-                    synced -> "悬浮歌词已开启，可拖动位置；点歌词返回应用"
-                    else -> "系统暂时不允许启动悬浮歌词，请回到应用后再试"
+                    synced && value -> "悬浮歌词已开启，可拖动位置；点歌词返回应用"
+                    synced -> "悬浮歌词已关闭"
+                    value -> "系统暂时无法启动悬浮歌词，请稍后再试"
+                    else -> "悬浮歌词暂时无法关闭，请稍后再试"
                 },
             )
         }
@@ -8520,6 +8535,13 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 secondaryColor = secondaryColor ?: style.secondaryColor,
             )
         }
+    }
+
+    fun setFloatingLyricsStyle(transform: (FloatingLyricsStyle) -> FloatingLyricsStyle) =
+        viewModelScope.launch { app.settings.floatingLyricsStyle(transform) }
+
+    fun setFloatingLyricsFollowCoverColor(value: Boolean) = viewModelScope.launch {
+        app.settings.floatingLyricsStyle { it.copy(followCoverColor = value) }
     }
 
     /** 字号倍率，夹在 [FLOATING_LYRICS_FONT_SCALE_RANGE]：设置页的滑块和服务读数用它，两边永远一致。 */
@@ -9473,7 +9495,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onAppForeground() {
         app.sync.syncIfStaleOnForeground()
-        if (_settingsReady.value) FloatingLyricsService.sync(app, settingsState.value.floatingLyricsEnabled)
+        if (_settingsReady.value) viewModelScope.launch { syncSavedFloatingLyrics() }
         if (_settingsReady.value) PlaybackIslandService.sync(app, settingsState.value.playbackIslandMode)
         val update = updateState.value
         if (pendingUpdateInstall) {

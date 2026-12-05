@@ -525,7 +525,7 @@ class PlaybackService : MediaSessionService() {
                                     if (!FloatingLyricsService.hasPermission(app)) {
                                         android.widget.Toast.makeText(app, "请先在应用内允许悬浮窗权限", android.widget.Toast.LENGTH_SHORT).show()
                                     }
-                                    app.musicViewModel.setFloatingLyricsFromMediaSession(!lyricsShowing())
+                                    app.musicViewModel.applyFloatingLyricsEnabled(!lyricsShowing())
                                 }
                             }
                         }

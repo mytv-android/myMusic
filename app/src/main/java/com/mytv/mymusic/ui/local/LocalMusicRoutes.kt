@@ -33,8 +33,8 @@ fun NavGraphBuilder.localMusicRoutes(app: AppNav) {
             onBack = app::back,
             onOpenSettings = { app.openSettings("settings/local") },
             onOpenAccounts = { app.openSettings("settings/accounts") },
-            onConnectWebDav = { app.nav.navigate(localWebDavRoute(app)) { launchSingleTop = true } },
-            onOpenCloudList = { provider -> app.nav.navigate(localCloudRoute(provider.id)) { launchSingleTop = true } },
+            onConnectWebDav = { app.navigate(localWebDavRoute(app)) { launchSingleTop = true } },
+            onOpenCloudList = { provider -> app.navigate(localCloudRoute(provider.id)) { launchSingleTop = true } },
         )
     }
     composable(LOCAL_CLOUD_ROUTE) { entry ->
@@ -45,7 +45,7 @@ fun NavGraphBuilder.localMusicRoutes(app: AppNav) {
             playingKey = state.current?.key,
             onBack = app::back,
             onOpenAccounts = { app.openSettings("settings/accounts") },
-            onConnectWebDav = { app.nav.navigate(localWebDavRoute(app)) { launchSingleTop = true } },
+            onConnectWebDav = { app.navigate(localWebDavRoute(app)) { launchSingleTop = true } },
         )
     }
     composable(LOCAL_WEBDAV_ROUTE) {
@@ -54,7 +54,7 @@ fun NavGraphBuilder.localMusicRoutes(app: AppNav) {
             sync = sync,
             actions = app.actions,
             onBack = app::back,
-            onOpenSyncWebDav = { app.nav.navigate("syncConnect/${WebDavSyncProvider.ID}") { launchSingleTop = true } },
+            onOpenSyncWebDav = { app.navigate("syncConnect/${WebDavSyncProvider.ID}") { launchSingleTop = true } },
         )
     }
 }

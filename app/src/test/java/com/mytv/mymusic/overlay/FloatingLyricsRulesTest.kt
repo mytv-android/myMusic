@@ -1,14 +1,23 @@
 package com.mytv.mymusic.overlay
 
-import com.mytv.mymusic.data.Song
 import android.view.WindowManager.LayoutParams
+import com.mytv.mymusic.data.FloatingLyricsAlignment
+import com.mytv.mymusic.data.FloatingLyricsStyle
+import com.mytv.mymusic.data.Song
+import com.mytv.mymusic.ui.LyricLine
+import com.mytv.mymusic.ui.LyricWord
 import com.mytv.mymusic.widget.PlaybackSnapshot
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.pow
 
 class FloatingLyricsRulesTest {
     @Test
@@ -45,7 +54,7 @@ class FloatingLyricsRulesTest {
             now = 100,
         )
         assertEquals("Hello", content.primary)
-        assertEquals("你好", content.secondary)
+        assertEquals(listOf("你好"), content.sublines)
         assertTrue(content.canControl)
         assertFalse(content.playing)
     }
@@ -57,7 +66,75 @@ class FloatingLyricsRulesTest {
             now = 100,
         )
         assertEquals("Hello", content.primary)
-        assertEquals("Next", content.secondary)
+        assertEquals(listOf("Next"), content.sublines)
+    }
+
+    @Test
+    fun doubleSublinesUseTheParsedTranslationAndRomanizationBeforeTheNextLyric() {
+        val lyrics = "[00:01.00]原文\n[00:01.00]romanization\n[00:01.00]译文\n[00:03.00]下一句"
+        val current = snapshot(lyrics)
+        assertEquals(listOf("译文"), floatingLyricsContent(current, now = 100).sublines)
+        assertEquals(
+            listOf("译文", "romanization"),
+            floatingLyricsContent(current, now = 100, FloatingLyricsStyle(twoSublines = true)).sublines,
+        )
+        assertEquals(listOf("译文", "下一句"), floatingLyricsSublines("译文", " 译文 ", "下一句", twoLines = true))
+        assertEquals(listOf("下一句"), floatingLyricsSublines("", "", "下一句", twoLines = true))
+        assertEquals(listOf("Artist"), floatingLyricsContent(snapshot(lyrics, positionMs = 4_000), now = 100).sublines)
+    }
+
+    @Test
+    fun preservesRealWordTimesAndOnlyClampsTheInvalidRange() {
+        val line = LyricLine(1_000, "爱听歌", listOf(
+            LyricWord(1_100, 1_300, " 爱"),
+            LyricWord(1_400, 1_400, "听"),
+            LyricWord(1_500, 1_750, "歌 "),
+        ))
+        val words = floatingLyricWords(line, endMs = 2_000)
+        assertEquals(listOf(
+            FloatingLyricWord(0, 1, 1_100, 1_300),
+            FloatingLyricWord(1, 2, 1_400, 1_401),
+            FloatingLyricWord(2, 3, 1_500, 1_750),
+        ), words)
+        assertEquals(0.5f, words.first().progress(1_200), 0.001f)
+    }
+
+    @Test
+    fun missingOrMismatchedWordTimesSweepWithinTheCurrentLyric() {
+        val playing = snapshot("[00:01.00]爱😀听歌\n[00:03.00]下一句", playing = true)
+        val style = FloatingLyricsStyle(karaoke = true)
+        val content = floatingLyricsContent(playing, now = 100, style)
+        assertEquals(3_000L, content.nextStartMs)
+        assertEquals(1_000L, content.words.first().startMs)
+        assertTrue(content.words.last().endMs <= 3_000)
+        assertEquals(listOf("爱", "😀", "听", "歌"), content.words.map { content.primary.substring(it.start, it.end) })
+        val mismatched = LyricLine(1_000, content.primary, listOf(LyricWord(1_000, 1_200, "旧文")))
+        assertEquals(content.words, floatingLyricWords(mismatched, endMs = 3_000))
+        assertEquals(32L, floatingLyricsRefreshDelay(content, playing, now = 100))
+        assertEquals(500L, floatingLyricsRefreshDelay(content, playing.copy(playing = false), now = 100))
+    }
+
+    @Test
+    fun olderStyleJsonKeepsItsColorsAndFontAndUsesOriginalDefaults() {
+        val style = Json.decodeFromString<FloatingLyricsStyle>(
+            """{"textColor":-16777216,"secondaryColor":-65536,"fontScale":1.4}""",
+        )
+        assertEquals(FloatingLyricsStyle(textColor = -16777216, secondaryColor = -65536, fontScale = 1.4f), style)
+        assertEquals(90, style.widthPercent)
+        assertEquals(FloatingLyricsAlignment.Center, style.alignment)
+        assertEquals(100, style.textAlpha)
+        assertFalse(style.twoSublines)
+        assertFalse(style.karaoke)
+        assertFalse(style.animateLines)
+    }
+
+    @Test
+    fun widthKeepsRoomForControlsAndOpacityMultipliesExistingAlpha() {
+        assertEquals(900, floatingLyricsWidth(1_000, 90, 110))
+        assertEquals(110, floatingLyricsWidth(180, 20, 110))
+        assertEquals(950, floatingLyricsWidth(1_000, 120, 110))
+        assertEquals(0x40123456, floatingLyricsTextColor(0x80123456.toInt(), 50))
+        assertEquals(0x0C123456, floatingLyricsTextColor(0x80123456.toInt(), 0))
     }
 
     @Test
@@ -68,10 +145,10 @@ class FloatingLyricsRulesTest {
 
         val noLyrics = floatingLyricsContent(snapshot(), now = 100)
         assertEquals("Song", noLyrics.primary)
-        assertEquals("暂时没有歌词", noLyrics.secondary)
+        assertEquals(listOf("暂时没有歌词"), noLyrics.sublines)
 
         val loading = floatingLyricsContent(snapshot(lyricsReady = false, playing = true), now = 100)
-        assertEquals("正在取歌词…", loading.secondary)
+        assertEquals(listOf("正在取歌词…"), loading.sublines)
         assertTrue(loading.playing)
     }
 
@@ -134,6 +211,38 @@ class FloatingLyricsRulesTest {
         assertEquals(1.8f, clampFloatingLyricsFontScale(9f), 0.001f)
         // 夹紧后的值落在滑块范围里：设置页显示的字号和悬浮窗画出来的字号永远一致
         assertTrue(clampFloatingLyricsFontScale(1.35f) in FLOATING_LYRICS_FONT_SCALE_RANGE)
+    }
+
+    @Test
+    fun coverSeedIsOnlyUsedWhenItBelongsToTheCurrentCover() {
+        assertEquals(0x112233, floatingLyricsCoverSeed(true, 0x112233, "cover-a", "cover-a"))
+        assertNull(floatingLyricsCoverSeed(false, 0x112233, "cover-a", "cover-a"))
+        assertNull(floatingLyricsCoverSeed(true, 0, "cover-a", "cover-a"))
+        assertNull(floatingLyricsCoverSeed(true, 0x112233, "", ""))
+        assertNull(floatingLyricsCoverSeed(true, 0x112233, "cover-a", "cover-b"))
+    }
+
+    @Test
+    fun coverTextColorLiftsDarkSeedsToReadableLuminance() {
+        assertEquals(0xFFFFFFFF.toInt(), floatingLyricsCoverTextColor(0xFFFFFFFF.toInt()))
+        assertEquals(0xFF, floatingLyricsCoverTextColor(0x3300FF00) ushr 24)
+        assertTrue(relativeLuminance(floatingLyricsCoverTextColor(0x000000)) >= 0.34)
+        assertTrue(relativeLuminance(floatingLyricsCoverTextColor(0xFF000080.toInt())) >= 0.34)
+    }
+
+    @Test
+    fun followCoverColorDefaultsOffAndSurvivesSerialization() {
+        assertFalse(FloatingLyricsStyle().followCoverColor)
+        val style = FloatingLyricsStyle(textColor = 0xFF123456.toInt(), followCoverColor = true)
+        assertEquals(style, Json.decodeFromString<FloatingLyricsStyle>(Json.encodeToString(style)))
+    }
+
+    private fun relativeLuminance(argb: Int): Double {
+        fun channel(shift: Int): Double {
+            val value = ((argb shr shift) and 0xFF) / 255.0
+            return if (value <= 0.04045) value / 12.92 else ((value + 0.055) / 1.055).pow(2.4)
+        }
+        return 0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
     }
 
     @Test

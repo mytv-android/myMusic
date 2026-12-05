@@ -165,18 +165,22 @@ data class LyricFontPrefs(
     val fallbackName: String = "",
 )
 
-/**
- * 桌面歌词（悬浮窗）的颜色和字号，设置 › 播放页 › 桌面歌词里改，改完悬浮窗立刻跟着变。
- *
- * 颜色存 ARGB（[textColor] 是当前句，[secondaryColor] 是下面的翻译 / 下一句 / 歌手）；字号是倍率，
- * 乘在悬浮窗原本的 20sp / 13sp 上，夹紧范围见 overlay 包的 FloatingLyricsRules。悬浮窗是原生 View，
- * 不跟着应用界面的字号设置走，只受这个倍率和系统字体缩放影响。
- */
+enum class FloatingLyricsAlignment { Left, Center, Right }
+
+/** 桌面歌词样式。缺少新字段时仍使用原来的 90% 宽度、居中、单条副行和静态文字。 */
 @Serializable
 data class FloatingLyricsStyle(
     val textColor: Int = 0xFFFFFFFF.toInt(),
     val secondaryColor: Int = 0xF2FFFFFF.toInt(),
     val fontScale: Float = 1f,
+    val followCoverColor: Boolean = false,
+    val widthPercent: Int = 90,
+    val alignment: FloatingLyricsAlignment = FloatingLyricsAlignment.Center,
+    /** 乘在两种文字颜色原有的 alpha 上。 */
+    val textAlpha: Int = 100,
+    val twoSublines: Boolean = false,
+    val karaoke: Boolean = false,
+    val animateLines: Boolean = false,
 )
 
 /**
@@ -652,7 +656,7 @@ class SettingsStore(private val context: Context) {
         json.decodeFromString<FloatingLyricsStyle>(values[floatingLyricsStyleKey] ?: "")
     }.getOrDefault(FloatingLyricsStyle())
 
-    /** 桌面歌词的颜色和字号：同一次 edit 里读出当前值再写回，连着改颜色和字号不会互相覆盖。 */
+    /** 在同一次 edit 里合并样式改动，避免连续调整不同选项时互相覆盖。 */
     suspend fun floatingLyricsStyle(transform: (FloatingLyricsStyle) -> FloatingLyricsStyle) = context.dataStore.edit {
         it[floatingLyricsStyleKey] = json.encodeToString(transform(floatingLyricsStylePrefs(it)))
     }

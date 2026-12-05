@@ -5,6 +5,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import com.mytv.mymusic.data.LyricAutoSwitch
 import com.mytv.mymusic.data.LyricStagePrefs
 import com.mytv.mymusic.data.StagePreset
 import com.mytv.mymusic.data.TempoRule
@@ -195,8 +196,12 @@ internal fun tempoTier(rules: List<TempoRule>, bpm: Float): Int {
 }
 
 /**
- * 现在就换模式吗：固定、这首歌固定用的（[immediate]）和刚点了“保存并应用”的（[applyPending]）立刻换；
- * 其余（随机、按速度自己换的）要等歌词到了（不在 [lyricsWaiting]）、而且此刻不打断演唱（[canSwitch]）。
+ * 现在就换模式吗：固定、这首歌固定用的、随机切歌（[immediate]）和刚点了“保存并应用”的（[applyPending]）立刻换；
+ * 其余（随机在播放中改设置、按速度自己换的）要等歌词到了（不在 [lyricsWaiting]）、而且此刻不打断演唱（[canSwitch]）。
  */
 internal fun shouldSwitchNow(immediate: Boolean, applyPending: Boolean, lyricsWaiting: Boolean, canSwitch: Boolean): Boolean =
     immediate || applyPending || (!lyricsWaiting && canSwitch)
+
+/** 固定、已固定、随机切歌立即换；随机在歌曲中途改设置和按速度仍等安全空当。 */
+internal fun switchesImmediately(auto: LyricAutoSwitch, pinned: Boolean, randomSongStart: Boolean): Boolean =
+    pinned || auto == LyricAutoSwitch.Fixed || (auto == LyricAutoSwitch.Random && randomSongStart)

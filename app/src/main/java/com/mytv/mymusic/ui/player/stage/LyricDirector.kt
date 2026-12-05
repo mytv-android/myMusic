@@ -33,7 +33,7 @@ import kotlin.random.Random
  *
  * 优先级：这首歌固定用的（[LyricStagePrefs.pins]）> 固定 / 随机 / 按速度。随机时记忆里有这首就用记住的（即使已经不在池里），
  * 没有才从随机池里抽。
- * 固定、这首歌固定用的立刻换；随机、按速度自己换时只在不打断演唱的时候换（[canSwitchAt]），等不到合适的空当就留到下一首。
+ * 固定、这首歌固定用的、随机切歌时立刻换；随机在播放中改设置、按速度自己换时只在不打断演唱的时候换（[canSwitchAt]），等不到合适的空当就留到下一首。
  * 面板里点了“保存并应用”、改了这首歌固定用哪个（[applyNow]）：按新设置重算这首歌，马上换，不等空当（舞台用 0.4 秒淡入淡出）；
  * 按速度且还没测出速度时，测到了立刻换。
  * 随机抽到的模式和测到的速度按歌记下来（最近 2000 首），再听时一开始就是同一个。
@@ -44,7 +44,7 @@ internal class LyricDirector {
     var shown by mutableStateOf<String?>(null)
         internal set
 
-    /** 按现在的设置这首歌该用的；和 [shown] 不同时是在等空当换。还没定下来（按速度正在测）时为 null。 */
+    /** 按现在的设置这首歌该用的；和 [shown] 不同时是在等切换（随机切歌立即，其余等空当）。还没定下来（按速度正在测）时为 null。 */
     var wanted by mutableStateOf<String?>(null)
         internal set
 
@@ -160,6 +160,8 @@ internal fun rememberLyricDirector(
     // 随机、按速度的结论；null 表示还没定
     var auto by remember(key, prefs.auto) { mutableStateOf<SongDecision?>(null) }
     var measuring by remember(key, prefs.auto) { mutableStateOf(false) }
+    // 随机模式每首歌开头先直接换到抽到的模式；同一次播放里再改设置仍等安全空当。
+    var randomSongStart by remember(key) { mutableStateOf(prefs.auto == LyricAutoSwitch.Random) }
     // 预设删掉、加回来时重新判断（记住的、抽到的可能是它）
     val presetIds = prefs.presets.map { it.id }
     LaunchedEffect(key, prefs.auto, prefs.tempoRules, prefs.randomPool, presetIds, pinned, director.applyToken) {
@@ -221,7 +223,7 @@ internal fun rememberLyricDirector(
         else -> auto ?: SongDecision.Unknown
     }
     val wanted = decision.modeId
-    val immediate = pinned != null || prefs.auto == LyricAutoSwitch.Fixed
+    val immediate = switchesImmediately(prefs.auto, pinned != null, randomSongStart)
     if (director.shown == null) director.shown = wanted ?: prefs.visualizer
     SideEffect {
         director.decision = decision
@@ -231,8 +233,12 @@ internal fun rememberLyricDirector(
     val lines = remember(lyrics) { stageLines(lyrics) }
     val waiting by rememberUpdatedState(lyricsLoading)
     LaunchedEffect(wanted, immediate, lines, director.applyToken) {
+        if (wanted == null) return@LaunchedEffect
         // 想要的和正在显示的一样：不消费“立即应用”，等新设置到了、想要的变了再用
-        if (wanted == null || wanted == director.shown) return@LaunchedEffect
+        if (wanted == director.shown) {
+            if (randomSongStart) randomSongStart = false
+            return@LaunchedEffect
+        }
         if (!immediate && director.applyFor != key) {
             // 歌词还在解析时 lines 是上一首的，等解析完再判断
             snapshotFlow {
@@ -242,6 +248,7 @@ internal fun rememberLyricDirector(
         val forced = director.applyFor == key
         director.appliedSwitch = forced
         director.shown = wanted
+        if (randomSongStart) randomSongStart = false
         if (forced) {
             director.applyFor = null
             director.applyHint = null

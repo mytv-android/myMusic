@@ -38,7 +38,8 @@ class MediaCardButtonsTest {
         assertEquals(listOf(CommandButton.SLOT_OVERFLOW, CommandButton.SLOT_OVERFLOW), off.map { it.slot })
         assertEquals(R.drawable.ic_w_fav_outline, off[0].iconRes)
         assertEquals(R.drawable.ic_w_fav, on[0].iconRes)
-        assertEquals(R.drawable.ic_w_note, off[1].iconRes)
+        assertEquals(CommandButton.ICON_SUBTITLES_OFF, off[1].icon)
+        assertEquals(CommandButton.ICON_SUBTITLES, on[1].icon)
     }
 
     @Test
@@ -109,15 +110,18 @@ class MediaCardButtonsTest {
     fun lyricsAttachTimeoutRollsBackEvenWithPermission() = runTest {
         val attached = MutableStateFlow(false)
         val writes = mutableListOf<Boolean>()
+        val requests = mutableListOf<Boolean>()
         var enabled = false
         assertFalse(applyMediaCardLyrics(true, attached, { true }, {
             enabled = it
             writes += it
-        }, {
+        }, { requested ->
+            requests += requested
             assertTrue(enabled)
             true
         }))
         assertEquals(2_000L, testScheduler.currentTime)
+        assertEquals(listOf(true, false), requests)
         assertEquals(listOf(true, false), writes)
         assertEquals(attached.value, enabled)
     }

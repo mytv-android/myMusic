@@ -54,17 +54,24 @@ internal suspend fun applyMediaCardLyrics(
     saveEnabled: suspend (Boolean) -> Unit,
     sync: (Boolean) -> Boolean,
 ): Boolean {
+    var startAccepted = false
     var applied = false
     try {
         if (value && !canEnable()) return false
         saveEnabled(value)
-        applied = sync(value) &&
+        val accepted = sync(value)
+        startAccepted = value && accepted
+        applied = accepted &&
             withTimeoutOrNull(2_000) { overlayAttached.first { it == value } } == value &&
             overlayAttached.value == value && (!value || canEnable())
         return applied
     } finally {
-        // 启停被拒、挂窗超时或命令取消都按真实窗口回写；不能仅恢复旧设置或取目标值的反值。
-        if (!applied) withContext(NonCancellable) { saveEnabled(overlayAttached.value && canEnable()) }
+        if (!applied) withContext(NonCancellable) {
+            val enabled = overlayAttached.value && canEnable()
+            // 已受理但超时的启动也要撤销，否则窗口可能在关闭开关后才挂上。
+            if (startAccepted && !enabled) sync(false)
+            saveEnabled(enabled)
+        }
     }
 }
 
@@ -72,6 +79,7 @@ internal data class MediaCardButtonSpec(
     @DrawableRes val iconRes: Int,
     val label: String,
     val slot: Int,
+    val icon: Int = CommandButton.ICON_UNDEFINED,
 )
 
 // Media3 1.11.1 的系统布局与默认通知都消费按钮偏好；OVERFLOW 提供附加操作且不替换上一首/下一首。
@@ -82,13 +90,14 @@ internal fun mediaCardButtonSpecs(favorite: Boolean, floatingLyrics: Boolean, fl
         slot = CommandButton.SLOT_OVERFLOW,
     ),
     MediaCardButtonSpec(
-        iconRes = R.drawable.ic_w_note,
+        iconRes = 0,
         label = when {
             floatingLyrics && floatingLyricsLocked -> "解锁桌面歌词"
             floatingLyrics -> "关闭桌面歌词"
             else -> "桌面歌词"
         },
         slot = CommandButton.SLOT_OVERFLOW,
+        icon = if (floatingLyrics) CommandButton.ICON_SUBTITLES else CommandButton.ICON_SUBTITLES_OFF,
     ),
 )
 
@@ -102,8 +111,8 @@ internal fun mediaCardButtons(
     mediaCardButtonSpecs(favorite, floatingLyrics, floatingLyricsLocked).mapIndexedNotNull { index, spec ->
         if (index == 1 && !includeLyrics) return@mapIndexedNotNull null
         val command = if (index == 0) favoriteCommand ?: return@mapIndexedNotNull null else mediaCardLyricsCommand
-        CommandButton.Builder(CommandButton.ICON_UNDEFINED)
-            .setCustomIconResId(spec.iconRes)
+        CommandButton.Builder(spec.icon)
+            .apply { if (spec.iconRes != 0) setCustomIconResId(spec.iconRes) }
             .setSessionCommand(command)
             .setDisplayName(spec.label)
             .setSlots(spec.slot)
