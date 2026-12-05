@@ -1629,7 +1629,7 @@ internal val LyricAutoSwitch.label: String
 
 private fun autoNote(auto: LyricAutoSwitch): String = when (auto) {
     LyricAutoSwitch.Fixed -> "所有歌都用下面选中的动画。"
-    LyricAutoSwitch.Random -> "听过的歌用上次的；没听过的从下面选中的里随机抽一个，不和上一首重复（记最近 2000 首）。"
+    LyricAutoSwitch.Random -> "切歌时立即切换；听过的歌用上次的，没听过的从下面选中的里随机抽一个，不和上一首重复（记最近 2000 首）。"
     LyricAutoSwitch.Tempo -> "听出速度后按下面四档挑；测到的速度会记下来，下次一开始就是它。卡片这时只做预览，不能选。"
 }
 
