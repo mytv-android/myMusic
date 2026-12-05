@@ -2209,10 +2209,15 @@ internal fun mergeLyricLayers(
     val anchors = alignLayerTimes(originalTimes, referenceTimes)
     // 翻译层和 LRC 同一时间轴；罗马音在部分 YRC 歌曲里仍跟着 YRC 时间，不能一律用 LRC 对齐。
     val layers = listOf(
-        roman to (anchors != null && roman.timelineMatches(referenceTimes) >= roman.timelineMatches(originalTimes)),
-        trans to (anchors != null && trans.timelineMatches(referenceTimes) >= trans.timelineMatches(originalTimes)),
+        MergeLayer(roman, anchors != null && roman.timelineMatches(referenceTimes) >= roman.timelineMatches(originalTimes)),
+        MergeLayer(trans, anchors != null && trans.timelineMatches(referenceTimes) >= trans.timelineMatches(originalTimes)),
     )
+    // 不跟参考 LRC 的层按原文时间单调配对一次：同一句译文只能用给一行，缺句时后面的译文不会整体提前。
+    for (layer in layers) {
+        if (!layer.anchored) layer.matches = matchLayerTimes(originalTimes, layer.times, LAYER_TIME_TOLERANCE_MS)
+    }
     var anchorIndex = 0
+    var textIndex = 0
     val out = StringBuilder()
     original.lineSequence().forEach { line ->
         val trimmed = line.trim()
@@ -2228,20 +2233,43 @@ internal fun mergeLyricLayers(
             val time = parseLayerTime(match)
             val anchor = if (hasText) anchors?.getOrNull(anchorIndex++) ?: -1L else -1L
             out.append('[').append(formatYrcTime(time.toInt())).append(']').append(text).append('\n')
-            var previous = text
-            for ((layer, anchored) in layers) {
-                val extra = if (anchored && anchor >= 0L) {
-                    layer.at(anchor, LAYER_ANCHOR_TOLERANCE_MS)
-                } else {
-                    layer.at(time, LAYER_TIME_TOLERANCE_MS)
-                }
-                val value = extra?.takeIf { it != previous } ?: continue
-                out.append('[').append(formatYrcTime(time.toInt())).append(']').append(value).append('\n')
-                previous = value
+            if (!hasText) continue
+            val roman = layers[0].pick(time, anchor, textIndex)?.takeUnless { it == text }
+            val trans = layers[1].pick(time, anchor, textIndex)?.takeUnless { it == text || it == roman }
+            if (trans != null) {
+                if (roman != null) out.append('[').append(formatYrcTime(time.toInt())).append(']').append(roman).append('\n')
+                out.append('[').append(formatYrcTime(time.toInt())).append(']').append(trans).append('\n')
+            } else if (roman != null) {
+                out.append('[').append(formatYrcTime(time.toInt())).append(']').append(roman).append('\n')
+                // 解析层把同时间戳的两行当成「原文 + 译文」；只有音译时补一行与原文相同的占位，
+                // 否则音译会被误当成译文显示。三层时中间那行才是音译（见 LyricsParser.mergeLayers）。
+                out.append('[').append(formatYrcTime(time.toInt())).append(']').append(text).append('\n')
             }
+            textIndex++
         }
     }
     return out.toString().trimEnd('\n')
+}
+
+/** 一层翻译/音译：原样保留时间到文本的映射，并按时间排序供单调配对使用。 */
+private class MergeLayer(val values: Map<Long, String>, val anchored: Boolean) {
+    val times: List<Long> = values.keys.sorted()
+    val valuesByIndex: List<String> = times.map { values.getValue(it) }
+    /** 非 anchored 层用；与 [times] 等长，-1 表示这句没有可信翻译。anchored 层走参考 LRC 的时间，不填这张表。 */
+    var matches: IntArray? = null
+
+    /**
+     * 取这一行对应的层文本：有参考 LRC 时按锚点时间取；锚点缺失时退回原文时间附近找最近一条；
+     * 没有参考 LRC 时用预先算好的单调配对结果，保证同一句译文只给一行。
+     */
+    fun pick(timeMs: Long, anchor: Long, textIndex: Int): String? = when {
+        anchored && anchor >= 0L -> values.at(anchor, LAYER_ANCHOR_TOLERANCE_MS)
+        anchored -> values.at(timeMs, LAYER_TIME_TOLERANCE_MS)
+        else -> {
+            val hit = matches?.getOrNull(textIndex) ?: -1
+            if (hit >= 0) valuesByIndex.getOrNull(hit) else null
+        }
+    }
 }
 
 /** 每一条非空歌词行的时间（多时间戳行按出现顺序展开），用于按行对齐 YRC 与 LRC。 */
@@ -2308,14 +2336,67 @@ private const val LAYER_ALIGN_GAP_MS = 1_500L
 private const val LAYER_ANCHOR_TOLERANCE_MS = 50L
 private const val LAYER_TIME_TOLERANCE_MS = 300L
 
+/**
+ * 按时间把一层单调配到原文：总时间差最小、每行最多用一次，差超过 [toleranceMs] 的不配。
+ * 返回每条原文对应的层下标（-1 = 没有可靠对应）。
+ * 不能对每一行各自「取最近」：相邻两句间隔小于容差时，同一句译文会被上下两行抢走，
+ * 缺一句译文就会连带后面的行一起错位。
+ */
+internal fun matchLayerTimes(original: List<Long>, layer: List<Long>, toleranceMs: Long): IntArray {
+    val n = original.size
+    val m = layer.size
+    val out = IntArray(n) { -1 }
+    if (n == 0 || m == 0) return out
+    val dp = Array(n + 1) { LongArray(m + 1) { Long.MAX_VALUE / 4 } }
+    dp[0][0] = 0L
+    for (i in 0..n) {
+        for (j in 0..m) {
+            if (i == 0 && j == 0) continue
+            var best = Long.MAX_VALUE / 4
+            if (i > 0) best = minOf(best, dp[i - 1][j] + LAYER_ALIGN_GAP_MS)
+            if (j > 0) best = minOf(best, dp[i][j - 1] + LAYER_ALIGN_GAP_MS)
+            if (i > 0 && j > 0) {
+                val diff = kotlin.math.abs(original[i - 1] - layer[j - 1])
+                if (diff <= toleranceMs) best = minOf(best, dp[i - 1][j - 1] + diff)
+            }
+            dp[i][j] = best
+        }
+    }
+    var i = n
+    var j = m
+    while (i > 0 && j > 0) {
+        val diff = kotlin.math.abs(original[i - 1] - layer[j - 1])
+        when {
+            diff <= toleranceMs && dp[i][j] == dp[i - 1][j - 1] + diff -> {
+                out[i - 1] = j - 1
+                i--
+                j--
+            }
+            dp[i][j] == dp[i - 1][j] + LAYER_ALIGN_GAP_MS -> i--
+            else -> j--
+        }
+    }
+    return out
+}
+
 private fun parseLyricLayer(raw: String): Map<Long, String> {
     if (raw.isBlank()) return emptyMap()
     val out = LinkedHashMap<Long, String>()
     raw.lineSequence().forEach { line ->
         val trimmed = line.trim()
-        val match = LYRIC_LAYER_TIME.find(trimmed) ?: return@forEach
-        val text = LYRIC_LAYER_TAG.replace(trimmed.substring(match.range.last + 1), "").trim()
-        if (text.isNotEmpty()) out[parseLayerTime(match)] = text
+        val first = LYRIC_LAYER_TIME.find(trimmed) ?: return@forEach
+        // LRC 多时间戳行（[00:01][00:30]副歌）表示同一句在几处重复，每个时间戳都要展开，
+        // 否则重复副歌只有第一处能配到译文。时间戳在行首连续，最后一个之后才是正文。
+        val times = ArrayList<Long>(2)
+        var cursor = first.range.first
+        while (true) {
+            val match = LYRIC_LAYER_TIME.matchAt(trimmed, cursor) ?: break
+            times += parseLayerTime(match)
+            cursor = match.range.last + 1
+        }
+        val text = LYRIC_LAYER_TAG.replace(trimmed.substring(cursor), "").trim()
+        if (text.isEmpty()) return@forEach
+        times.forEach { out[it] = text }
     }
     return out
 }

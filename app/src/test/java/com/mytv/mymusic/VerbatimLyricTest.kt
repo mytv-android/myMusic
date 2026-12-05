@@ -97,6 +97,54 @@ class VerbatimLyricTest {
     }
 
     @Test
+    fun translationStaysWithItsOwnLineWhenNeighbourTimesAreClose() {
+        // 两句只隔 300ms，译文只给了后一句且时间略偏。旧逻辑对每句各自取 300ms 内最近的译文，
+        // 会把「世界」同时贴到 Hello 和 World 上；按时间单调配对时它只属于更近的 World。
+        val merged = mergeLyricLayers(
+            original = "[00:01.000]Hello\n[00:01.300]World",
+            translation = "[00:01.250]世界",
+        )
+        assertEquals("[00:01.000]Hello\n[00:01.300]World\n[00:01.300]世界", merged)
+    }
+
+    @Test
+    fun missingTranslationKeepsFollowingLinesAligned() {
+        // 中间一句没有译文，后面的译文仍跟着自己的原文行，不能整体提前一行
+        val merged = mergeLyricLayers(
+            original = "[00:01.000]A\n[00:03.000]B\n[00:05.000]C",
+            translation = "[00:01.020]甲\n[00:05.020]丙",
+        )
+        assertEquals("[00:01.000]A\n[00:01.000]甲\n[00:03.000]B\n[00:05.000]C\n[00:05.000]丙", merged)
+    }
+
+    @Test
+    fun romanizationWithoutTranslationIsNotMisreadAsTranslation() {
+        // 某一句只有音译、没有译文：序列化时补一行原文占位，
+        // 解析层才会把这行认成「原文 + 音译」而不是「原文 + 假译文」。
+        val merged = mergeLyricLayers(
+            original = "[00:01.000]A\n[00:05.000]B\n[00:09.000]C",
+            romaji = "[00:01.000]a\n[00:05.000]b\n[00:09.000]c",
+            translation = "[00:05.000]乙\n[00:09.000]丙",
+        )
+        val lines = LyricsParser.parse(merged).lines
+        assertEquals(listOf("A", "B", "C"), lines.map { it.text })
+        assertEquals(listOf("", "乙", "丙"), lines.map { it.translation })
+        assertEquals(listOf("a", "b", "c"), lines.map { it.romanization })
+    }
+
+    @Test
+    fun repeatedChorusTranslationFillsEveryTimestamp() {
+        // 普通 LRC 的译文可以一行挂多个时间戳（同一段副歌重复），每个时间戳都要配到译文
+        val merged = mergeLyricLayers(
+            original = "[00:01.000]Hello\n[00:30.000]Hello",
+            translation = "[00:01.000][00:30.000]你好",
+        )
+        val lines = LyricsParser.parse(merged).lines
+        assertEquals(listOf("Hello", "Hello"), lines.map { it.text })
+        assertEquals(listOf("你好", "你好"), lines.map { it.translation })
+    }
+
+    @Test
     fun neteaseYrcLineWithoutWordsKeepsText() {
         assertEquals("[00:01.000]前奏", convertYrcToLrc("[1000,2000]前奏"))
     }
