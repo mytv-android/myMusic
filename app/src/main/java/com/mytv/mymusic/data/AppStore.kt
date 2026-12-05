@@ -177,6 +177,7 @@ data class FloatingLyricsStyle(
     val textColor: Int = 0xFFFFFFFF.toInt(),
     val secondaryColor: Int = 0xF2FFFFFF.toInt(),
     val fontScale: Float = 1f,
+    val followCoverColor: Boolean = false,
 )
 
 /**
