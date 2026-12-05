@@ -5393,7 +5393,11 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         if (index !in state.queue.indices || player.currentMediaItem?.mediaId != song.key) return
         val sourceKey = CurrentQualityResolver.qualitySourceKey(source)
         val existing = state.qualityPicker
-        if (existing.matches(state.queueId, song.key, sourceKey) && existing.defaultOption != null) {
+        val requested = effectiveAudioQuality()
+        // 偏好可能在面板关着时改过；旧快照仍按旧偏好构建，复用会显示旧偏好并误判降档，必须重建
+        if (existing.matches(state.queueId, song.key, sourceKey) &&
+            existing.defaultOption?.requested == requested
+        ) {
             base.value = base.value.copy(
                 sourcePickerTrack = null,
                 sourcePickerQueue = emptyList(),
@@ -5403,7 +5407,6 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         resetQualitySession()
-        val requested = effectiveAudioQuality()
         val default = qualityResolver.defaultOption(source, song, requested, source.isPreview, state.decodedAudio)
         base.value = base.value.copy(
             sourcePickerTrack = null,
