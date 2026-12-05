@@ -55,14 +55,19 @@ object TransferReader {
             bytes
         }
         val text = raw.toString(Charsets.UTF_8)
-        val root = parseTree(text) as? JsonObject ?: return TransferContent.Unsupported(UNKNOWN_FILE)
+        // 整库备份先按开头认：大文件解析成整棵 Json 树要多占好几倍内存，低内存电视盒子会直接 OOM。
+        // schema 是编码后的第一个字段，原始 JSON 里的键不会被转义，标题里出现同样的文字也匹配不到。
+        if (looksLikeLibrary(text)) return TransferContent.Library(text.removePrefix(BOM))
+        val parsed = parseTree(text) ?: return TransferContent.Unsupported(UNKNOWN_FILE)
+        val root = parsed.element as? JsonObject ?: return TransferContent.Unsupported(UNKNOWN_FILE)
         val type = (root["type"] as? JsonPrimitive)?.contentOrNull
         val schema = (root["schema"] as? JsonPrimitive)?.contentOrNull
         return try {
             when {
                 type == PLAYLIST_FILE_TYPE -> MyMusicPlaylistCodec.decode(root)?.let { TransferContent.Playlists(it) }
                     ?: TransferContent.Unsupported(UNKNOWN_FILE)
-                schema == SCHEMA || (type == null && root["playlists"] is JsonArray) -> TransferContent.Library(text.removePrefix(BOM))
+                // 用解包后的正文：整份被再序列化成字符串时，外层的引号和转义不是有效的备份
+                schema == SCHEMA || (type == null && root["playlists"] is JsonArray) -> TransferContent.Library(parsed.text)
                 LxKind.of(type) != null -> TransferContent.Lx(LxListCodec.parse(root))
                 type != null -> TransferContent.Unsupported("不认识的文件格式（type=$type）")
                 else -> TransferContent.Unsupported(UNKNOWN_FILE)
@@ -111,17 +116,34 @@ object TransferReader {
         return out.toByteArray()
     }
 
+    /**
+     * 只嗅开头就认整库备份：编码后 `schema` 是第一个字段，紧凑和带缩进的写法都认。
+     * 这样几十 MB 的备份不用先解析成一整棵 Json 树，电视盒子的内存才放得下。
+     */
+    private fun looksLikeLibrary(text: String): Boolean {
+        val head = text.removePrefix(BOM).trimStart()
+        if (!head.startsWith("{")) return false
+        return LIBRARY_SCHEMA.containsMatchIn(head.take(LIBRARY_SNIFF_CHARS))
+    }
+
+    /** 解析结果和实际用来解析的正文（双重序列化时是里面那段）。 */
+    internal class ParsedJson(val element: JsonElement, val text: String)
+
     /** 去 BOM 后解析；解出来是字符串（洛雪 1.14.0 把整份序列化了两次）再解一次，只多解一次。 */
-    internal fun parseTree(text: String): JsonElement? {
+    internal fun parseTree(text: String): ParsedJson? {
         val clean = text.removePrefix(BOM).trim()
         if (clean.isEmpty()) return null
         val first = runCatching { json.parseToJsonElement(clean) }.getOrNull() ?: return null
         val primitive = first as? JsonPrimitive
         if (primitive != null && primitive.isString) {
-            return runCatching { json.parseToJsonElement(primitive.content.trim()) }.getOrNull()
+            val inner = primitive.content.trim()
+            val unwrapped = runCatching { json.parseToJsonElement(inner) }.getOrNull() ?: return null
+            return ParsedJson(unwrapped, inner)
         }
-        return first
+        return ParsedJson(first, clean)
     }
 
+    private val LIBRARY_SCHEMA = Regex("\"schema\"\\s*:\\s*\"${Regex.escape(SCHEMA)}\"")
+    private const val LIBRARY_SNIFF_CHARS = 2048
     private const val BOM = "﻿"
 }

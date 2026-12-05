@@ -9265,10 +9265,16 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             val context = getApplication<Application>()
             val name = withContext(Dispatchers.IO) { displayNameOf(uri) }
             val bytes = try {
+                // readBounded 超限时返回 null，要让它传出去显示「文件太大」；不能在这里就当成读不出来
                 withContext(Dispatchers.IO) {
-                    context.contentResolver.openInputStream(uri)?.use {
-                        com.mytv.mymusic.data.transfer.TransferReader.readBounded(it, com.mytv.mymusic.data.transfer.TransferReader.MAX_FILE_BYTES)
-                    } ?: throw java.io.IOException("无法读取所选文件")
+                    val input = context.contentResolver.openInputStream(uri)
+                        ?: throw java.io.IOException("无法读取所选文件")
+                    input.use {
+                        com.mytv.mymusic.data.transfer.TransferReader.readBounded(
+                            it,
+                            com.mytv.mymusic.data.transfer.TransferReader.MAX_FILE_BYTES,
+                        )
+                    }
                 }
             } catch (error: CancellationException) {
                 throw error
@@ -9292,6 +9298,26 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun handleImport(bytes: ByteArray, name: String, fromPhone: Boolean) {
+        try {
+            importContent(bytes, name, fromPhone)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            // 整库备份可能有几十 MB，电视盒子解析时很容易 OOM；不能让它把整个进程带走
+            _transfer.value = TransferUi.Idle
+            AppLog.w("Import", "导入文件失败：${error.javaClass.simpleName} ${error.message.orEmpty()}")
+            message(
+                if (error is OutOfMemoryError) {
+                    "这个文件太大，设备内存放不下，请分成几个歌单文件再导入"
+                } else {
+                    error.message?.takeIf { it.isNotBlank() } ?: "导入失败（${error.javaClass.simpleName}）"
+                },
+                error = true,
+            )
+        }
+    }
+
+    private suspend fun importContent(bytes: ByteArray, name: String, fromPhone: Boolean) {
         val content = withContext(Dispatchers.Default) { com.mytv.mymusic.data.transfer.TransferReader.read(bytes) }
         when (content) {
             // 整库备份照旧直接合并，提示一字不改
@@ -9299,7 +9325,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 _transfer.update { if (it is TransferUi.Reading) it.copy(step = "正在合并整库备份…") else it }
                 mergingLibrary = true
                 try {
-                    withContext(NonCancellable) {
+                    // 整库备份可能有几十 MB：解码和写库都不能留在主线程，否则电视上直接 ANR
+                    withContext(NonCancellable + Dispatchers.IO) {
                         if (app.sync.importText(content.text, SyncStrategy.Merge)) _importDone.update { it + 1 }
                     }
                 } finally {

@@ -67,6 +67,31 @@ class TransferReaderTest {
     }
 
     @Test
+    fun libraryBackupIsRecognizedFromItsPrefix() {
+        // 大备份不再整棵解析，靠开头的 schema 认；紧凑和带缩进的写法都要认
+        val compact = """{"schema":"mymusic.library","version":3,"playlists":[]}"""
+        val pretty = """
+            {
+                "schema": "mymusic.library",
+                "version": 3,
+                "playlists": []
+            }
+        """.trimIndent()
+        assertTrue(TransferReader.read(compact.toByteArray()) is TransferContent.Library)
+        assertTrue(TransferReader.read(pretty.toByteArray()) is TransferContent.Library)
+    }
+
+    @Test
+    fun doubleSerializedLibraryBackupUsesTheInnerJson() {
+        val inner = """{"schema":"mymusic.library","version":3,"playlists":[]}"""
+        val outer = kotlinx.serialization.json.JsonPrimitive(inner).toString()
+        val content = TransferReader.read(outer.toByteArray())
+        assertTrue(content is TransferContent.Library)
+        assertEquals(inner, (content as TransferContent.Library).text)
+        assertTrue(runCatching { com.mytv.mymusic.data.sync.SyncJson.decode(content.text) }.isSuccess)
+    }
+
+    @Test
     fun allSevenLxTypesAreRecognized() {
         val samples = mapOf(
             "playListPart_v2" to """{"type":"playListPart_v2","data":{"id":"a","name":"x","list":[]}}""",
