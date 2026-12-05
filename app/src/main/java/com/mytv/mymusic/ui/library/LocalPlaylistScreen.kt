@@ -66,6 +66,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -142,6 +143,7 @@ import com.mytv.mymusic.ui.local.rememberLocalUnplayableHost
 import com.mytv.mymusic.ui.components.distinctKeys
 import com.mytv.mymusic.ui.components.segmentShape
 import com.mytv.mymusic.ui.components.tvFocusRing
+import com.mytv.mymusic.ui.components.requestFocusWithRetry
 import com.mytv.mymusic.ui.formatDuration
 import com.mytv.mymusic.ui.poster.CollectionPosterOps
 import com.mytv.mymusic.ui.poster.CollectionPosterView
@@ -151,6 +153,7 @@ import com.mytv.mymusic.ui.providerName
 import com.mytv.mymusic.ui.relativeTime
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlin.coroutines.cancellation.CancellationException
 
 /** detailFlow 发出 null 表示歌单不存在；还没发出时是加载中。 */
@@ -211,6 +214,7 @@ fun LocalPlaylistScreen(
         }
     }
     val undo = rememberUndo()
+    val scope = rememberCoroutineScope()
     val playFocus = remember { FocusRequester() }
     val editFocus = remember { FocusRequester() }
 
@@ -363,15 +367,61 @@ fun LocalPlaylistScreen(
                 } else {
                     null
                 }
-                val durationTrailing: (@Composable RowScope.() -> Unit)? = if (song.duration > 0 && !window.isPhone) {
-                    {
-                        Text(formatDuration(song.duration), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val rowKey = visibleRowKeys[index]
+                val rowFocus = remember(rowKey) { FocusRequester() }
+                val removeFocus = remember(rowKey) { FocusRequester() }
+                val rowTrailing: (@Composable RowScope.() -> Unit)? = when {
+                    window.isTv && !readOnly -> {
+                        {
+                            if (song.duration > 0) {
+                                Text(formatDuration(song.duration), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            IconButton(
+                                onClick = {
+                                    remove(entry, song)
+                                    if (window.isTv) scope.launch { playFocus.requestFocusWithRetry() }
+                                },
+                                modifier = Modifier
+                                    .focusRequester(removeFocus)
+                                    .onPreviewKeyEvent { event ->
+                                        if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionLeft) {
+                                            rowFocus.requestFocus()
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    }
+                                    .tvFocusRing(CircleShape),
+                            ) {
+                                Icon(
+                                    Icons.Filled.RemoveCircleOutline,
+                                    "从歌单移除“${song.title}”",
+                                    tint = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                        }
                     }
-                } else {
-                    null
+                    song.duration > 0 && !window.isPhone -> {
+                        {
+                            Text(formatDuration(song.duration), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    else -> null
                 }
                 val shown = localDisplay(song)
                 val local = localCopies(song)
+                val rowModifier = Modifier
+                    .focusRequester(rowFocus)
+                    .onPreviewKeyEvent { event ->
+                        if (window.isTv && !readOnly && !picking &&
+                            event.type == KeyEventType.KeyDown && event.key == Key.DirectionRight
+                        ) {
+                            removeFocus.requestFocus()
+                            true
+                        } else {
+                            false
+                        }
+                    }
                 SongRow(
                     title = shown.title,
                     subtitle = localSubtitle(shown, local),
@@ -386,12 +436,13 @@ fun LocalPlaylistScreen(
                         }
                     },
                     playing = state.current?.key == song.key,
+                    modifier = rowModifier,
                     selection = selection,
                     selectionKey = song.key,
                     dimmed = local?.gone == true,
                     badges = local?.let { copy -> { LocalSongBadge(copy) } },
                     container = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else rowContainer,
-                    trailing = selectTrailing ?: durationTrailing,
+                    trailing = selectTrailing ?: rowTrailing,
                     onMore = rowMore,
                     onLongClick = rowLongPress,
                     // 「删除」= 从歌单移出（绑定歌单照写回规则同步到平台，撤销按原位置插回）；收藏来的只读歌单没有
