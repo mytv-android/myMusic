@@ -1,32 +1,100 @@
 package com.mytv.mymusic.overlay
 
+import com.mytv.mymusic.data.FloatingLyricsStyle
+import com.mytv.mymusic.ui.LyricLine
+import com.mytv.mymusic.ui.poster.linearWords
 import com.mytv.mymusic.widget.PlaybackSnapshot
-import kotlinx.coroutines.flow.MutableStateFlow
 import com.mytv.mymusic.widget.WidgetLyrics
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
 internal data class FloatingLyricsContent(
     val primary: String,
-    val secondary: String,
+    val sublines: List<String>,
     val playing: Boolean,
-    val canControl: Boolean,
-)
+    val songKey: String? = null,
+    val lineStartMs: Long? = null,
+    val nextStartMs: Long? = null,
+    val words: List<FloatingLyricWord> = emptyList(),
+) {
+    val canControl: Boolean get() = songKey != null
+}
 
-internal fun floatingLyricsContent(snapshot: PlaybackSnapshot?, now: Long): FloatingLyricsContent {
+internal fun floatingLyricsContent(
+    snapshot: PlaybackSnapshot?,
+    now: Long,
+    style: FloatingLyricsStyle = FloatingLyricsStyle(),
+): FloatingLyricsContent {
     if (snapshot == null) {
-        return FloatingLyricsContent("myMusic 悬浮歌词", "还没有播放歌曲", playing = false, canControl = false)
+        return FloatingLyricsContent("myMusic 悬浮歌词", listOf("还没有播放歌曲"), playing = false)
     }
-    val window = WidgetLyrics.window(snapshot, now)
-    val primary = window?.current?.takeIf { it.isNotBlank() }
-        ?: snapshot.song.title.ifBlank { "未命名歌曲" }
-    val secondary = when {
-        window == null -> WidgetLyrics.placeholder(snapshot)
-        window.translation.isNotBlank() -> window.translation
-        window.next.isNotBlank() -> window.next
-        else -> snapshot.song.artist
+    val position = snapshot.positionAt(now)
+    val lines = WidgetLyrics.lines(snapshot)
+    val index = lines.indexOfLast { it.line.timeMs <= position }.coerceAtLeast(0)
+    val line = lines.getOrNull(index)?.line
+    val next = lines.getOrNull(index + 1)?.line
+    val sublines = if (line == null) {
+        listOf(WidgetLyrics.placeholder(snapshot))
+    } else {
+        floatingLyricsSublines(line.translation, line.romanization, next?.text.orEmpty(), style.twoSublines)
+            .ifEmpty { listOf(snapshot.song.artist).filter(String::isNotBlank) }
     }
-    return FloatingLyricsContent(primary, secondary, snapshot.playing, canControl = true)
+    val lineEnd = next?.timeMs ?: snapshot.durationMs.takeIf { line != null && it > line.timeMs }
+    return FloatingLyricsContent(
+        primary = line?.text?.trim()?.takeIf { it.isNotEmpty() } ?: snapshot.song.title.ifBlank { "未命名歌曲" },
+        sublines = sublines,
+        playing = snapshot.playing,
+        songKey = snapshot.song.key,
+        lineStartMs = line?.timeMs,
+        nextStartMs = next?.timeMs,
+        words = if (style.karaoke && line != null) {
+            floatingLyricWords(line, lineEnd ?: (line.timeMs + 5_000L))
+        } else emptyList(),
+    )
+}
+
+internal fun floatingLyricsSublines(translation: String, romanization: String, next: String, twoLines: Boolean): List<String> {
+    // 原来的单条模式只在译文和下一句之间选，开启双副行后再纳入音译。
+    val candidates = if (twoLines) listOf(translation, romanization, next) else listOf(translation, next)
+    return candidates.map(String::trim).filter(String::isNotEmpty).distinct().take(if (twoLines) 2 else 1)
+}
+
+internal data class FloatingLyricWord(val start: Int, val end: Int, val startMs: Long, val endMs: Long) {
+    fun progress(positionMs: Long): Float =
+        ((positionMs - startMs).toFloat() / (endMs - startMs)).coerceIn(0f, 1f)
+}
+
+internal fun floatingLyricWords(line: LyricLine, endMs: Long): List<FloatingLyricWord> {
+    val text = line.text.trim()
+    if (text.isEmpty() || endMs <= line.timeMs) return emptyList()
+    val source = line.words.joinToString("") { it.text }
+    // 文本变换后，原始逐字下标可能已经失效；这时沿用海报墙的整句扫色算法。
+    val matches = source.trim() == text
+    val words = if (matches) line.words else linearWords(text, line.timeMs, endMs)
+    var offset = if (matches) source.trimStart().length - source.length else 0
+    var previousStart = line.timeMs
+    return words.mapNotNull { word ->
+        val start = offset.coerceAtLeast(0)
+        offset += word.text.length
+        val end = offset.coerceAtMost(text.length)
+        if (start >= end || word.text.isBlank()) return@mapNotNull null
+        // 只夹紧异常的时间戳，保留同句里其他有效的逐字时间。
+        val startMs = word.startMs.coerceIn(previousStart, endMs - 1)
+        previousStart = startMs
+        FloatingLyricWord(start, end, startMs, word.endMs.coerceIn(startMs + 1, endMs))
+    }
+}
+
+internal fun floatingLyricsRefreshDelay(content: FloatingLyricsContent?, snapshot: PlaybackSnapshot?, now: Long): Long {
+    if (content == null || snapshot?.playing != true) return 500L
+    val position = snapshot.positionAt(now)
+    if (snapshot.durationMs > 0 && position >= snapshot.durationMs) return 500L
+    val word = content.words.firstOrNull { it.endMs > position }
+    val untilWord = word?.let { (it.startMs - position).coerceAtLeast(32L) } ?: 500L
+    val untilLine = content.nextStartMs?.minus(position) ?: 500L
+    // 只有扫色进行时每 32ms 重绘；暂停、行间空档和间奏继续低频更新。
+    return minOf(untilWord, untilLine).coerceIn(16L, 500L)
 }
 
 internal fun floatingLyricsServiceAllowed(television: Boolean, enabled: Boolean, hasPermission: Boolean): Boolean =
@@ -43,6 +111,18 @@ internal suspend fun stopFloatingLyricsForRevokedPermission(
     saveEnabled(false)
     return true
 }
+
+internal val FLOATING_LYRICS_WIDTH_RANGE = 50..95
+internal val FLOATING_LYRICS_ALPHA_RANGE = 10..100
+
+internal fun floatingLyricsTextColor(argb: Int, alphaPercent: Int): Int {
+    val alpha = (argb ushr 24) * alphaPercent.coerceIn(FLOATING_LYRICS_ALPHA_RANGE) / 100
+    return (argb and 0x00FFFFFF) or (alpha shl 24)
+}
+
+internal fun floatingLyricsWidth(screenWidth: Int, percent: Int, controlsWidth: Int): Int =
+    (screenWidth * percent.coerceIn(FLOATING_LYRICS_WIDTH_RANGE) / 100)
+        .coerceIn(controlsWidth.coerceAtMost(screenWidth), screenWidth)
 
 internal data class FloatingLyricsPosition(val x: Int, val y: Int)
 
