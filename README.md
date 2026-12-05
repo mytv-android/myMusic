@@ -28,6 +28,10 @@ myMusic 是面向 Android 6.0 及以上设备的音乐客户端，支持手机�
   <a href="https://github.com/sodahub-org/sodam"><img src="docs/images/sodam-logo.png" alt="SodaM：第三方汽水音乐桌面客户端，非 myMusic 组成部分" height="88"/></a>
 </p>
 
+## 宣传视频
+
+[▶️ myMusic 1.1 宣传视频](https://youtu.be/8uoFaqIpxL4)
+
 ## 界面
 
 下面是同一版本 `1.0 (67)` 在 Android 模拟器里的实拍，按页面一排排对应：浏览、播放、设置各一组，最后是海报墙。设计稿原型见 [docs/](docs)，汇总页 <https://mytv-android.github.io/myMusic/>。
