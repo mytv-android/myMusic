@@ -44,8 +44,12 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mytv.mymusic.aggregate.QualityPickerState
 import com.mytv.mymusic.aggregate.ResolvedStreamOption
+import com.mytv.mymusic.data.isAudioQualityDowngrade
+import com.mytv.mymusic.data.native.AudioQuality
 import com.mytv.mymusic.playback.CrossfadeStatus
+import com.mytv.mymusic.playback.inferQuality
 import com.mytv.mymusic.ui.MusicActions
 import com.mytv.mymusic.ui.MusicUiState
 import com.mytv.mymusic.ui.components.AdaptiveSheet
@@ -117,6 +121,8 @@ fun QualityPickerSheet(state: MusicUiState, actions: MusicActions) {
                 )
             }
             Spacer(Modifier.height(10.dp))
+            // 偏好和实际分开写：偏好来自设置（或当前网络），实际只用播放器解出的格式，不拿请求档冒充
+            QualityNote(qualitySummary(picker, state), error = false)
             if (picker.error.isNotBlank()) QualityNote(picker.error, error = true)
             if (transition != null) QualityNote("切歌过渡结束后可切换音质", error = false)
             Column(verticalArrangement = Arrangement.spacedBy(SegmentGap)) {
@@ -263,3 +269,19 @@ private fun qualityDetail(option: ResolvedStreamOption): String = listOfNotNull(
     option.stream.ext.takeIf { it.isNotBlank() }?.uppercase(Locale.ROOT),
     option.stream.bitrate.takeIf { it > 0 }?.let { "$it kbps" },
 ).joinToString(" · ")
+
+/** 面板顶部摘要：偏好是选的那一档，实际是播放器真正解出的格式；没有解码时只说未识别。 */
+private fun qualitySummary(picker: QualityPickerState, state: MusicUiState): String {
+    val preference = picker.defaultOption?.requested ?: AudioQuality.Auto
+    val decoded = state.decodedAudio
+    val actual = when {
+        picker.switchingId.isNotBlank() -> "切换中"
+        decoded?.label?.isNotBlank() == true -> decoded.label
+        else -> "未识别"
+    }
+    // 手动切档是用户自己的选择，不算平台降档；只有停在默认档位时才判断「实际低于偏好」。
+    // 档位高低按明确的质量等级比较，不要求偏好出现在平台能力表里；无法比较时如实不提示。
+    val onDefaultOption = picker.currentId == picker.defaultOption?.id
+    val downgraded = onDefaultOption && isAudioQualityDowngrade(decoded?.inferQuality(), preference) == true
+    return "偏好：${preference.preferenceLabel} · 实际：$actual" + if (downgraded) "（低于偏好）" else ""
+}

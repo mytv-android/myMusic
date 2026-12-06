@@ -138,6 +138,7 @@ import com.mytv.mymusic.ui.player.stage.rememberLyricDirector
 import com.mytv.mymusic.ui.LyricsParser
 import com.mytv.mymusic.ui.MusicActions
 import com.mytv.mymusic.ui.MusicUiState
+import com.mytv.mymusic.ui.isFavoriteForCurrentPlayback
 import com.mytv.mymusic.ui.ParsedLyrics
 import com.mytv.mymusic.ui.adaptive.modeLabel
 import com.mytv.mymusic.ui.components.LocalAppWindow
@@ -227,7 +228,10 @@ fun PlayerScreen(
         }
     }
     val pulse = rememberBackdropPulse()
-    val favorite = remember(favorites, song.key) { favorites.any { it.key == song.key } }
+    val favoriteKeys = remember(favorites) { favorites.mapTo(HashSet()) { it.key } }
+    val favorite = remember(favoriteKeys, song.key, state.current, state.currentTrack) {
+        isFavoriteForCurrentPlayback(song, state.current, state.currentTrack?.primarySource?.song, favoriteKeys)
+    }
     // 这首（含同一首的其他平台版本）已经在任一自建歌单里：「加到歌单」按钮换成打勾的图标、填上底色
     val inPlaylists by remember(song.key) { actions.playlistsContaining(song) }.collectAsState(initial = emptySet())
     val addedToPlaylist = inPlaylists.isNotEmpty()
