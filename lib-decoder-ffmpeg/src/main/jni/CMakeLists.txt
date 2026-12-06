@@ -63,3 +63,6 @@ if(ANDROID_ABI STREQUAL "arm64-v8a")
     target_link_options(ffmpegJNI PRIVATE "-Wl,-Bsymbolic")
 endif()
 
+# Android 15+ 的 16KB 页设备要求 LOAD 段按 16KB 对齐。
+target_link_options(ffmpegJNI PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,-z,common-page-size=16384")
+
