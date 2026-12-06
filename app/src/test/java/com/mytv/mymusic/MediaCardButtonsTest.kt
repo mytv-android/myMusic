@@ -42,6 +42,10 @@ class MediaCardButtonsTest {
         assertEquals(R.drawable.ic_w_fav, on[0].iconRes)
         assertEquals(CommandButton.ICON_SUBTITLES_OFF, off[1].icon)
         assertEquals(CommandButton.ICON_SUBTITLES, on[1].icon)
+        // 锁定态换锁图标，普通开关仍用系统字幕图标。
+        assertEquals(0, off[1].iconRes)
+        assertEquals(0, on[1].iconRes)
+        assertEquals(R.drawable.ic_w_lock, locked[1].iconRes)
     }
 
     @Test
