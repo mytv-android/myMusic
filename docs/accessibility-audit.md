@@ -144,7 +144,7 @@ python a11y_audit.py dump.xml --density 420 [--tree] [--raw]
 - 触控目标：各页 dump 中没有发现完整显示却小于 48dp 的可操作节点；脚本报出的都是滚出一半的行或被浮层遮住的行。迷你播放器的 34dp 播放键靠 M3 `Surface(onClick)` 自带的 `minimumInteractiveComponentSize` 扩到 48dp（代码确认，手机未能实测迷你播放器）。
 - 对比度（截图取样，抗锯齿会略微低估）：手机浅色副标题 / 摘要 5.7–6.1:1，电视深色说明文字 7.7–8.4:1，电视设置左栏选中行摘要约 4.5:1（临界，未改）。手机磁贴说明文字约 3.9–4.0:1（已修，L3）。电视停用的“搜索”按钮 2.2:1，属停用控件，WCAG 豁免。
 
-## 4. 修改清单（file:line，路径相对 `app/src/main/java/com/mytv/mymusic/ui/`）
+## 4. 修改清单（file:line，路径相对 `app/src/main/java/com/github/mytv/music/ui/`）
 
 - `components/Scaffolds.kt:59, 84`（paneTitle）、`:92, 103, 152`（标题 heading）
 - `components/Lists.kt:77`（SectionLabel heading）、`:118–120`（长按动作名、正在播放状态）、`:127`（第 N 名）、`:161`（更多操作：歌名）、`:196`（列表行选中状态）

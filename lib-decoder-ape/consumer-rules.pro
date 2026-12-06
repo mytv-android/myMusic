@@ -3,4 +3,4 @@
     native <methods>;
 }
 
--keep class com.mytv.mymusic.ape.ApeDecoderJni { *; }
+-keep class com.github.mytv.music.ape.ApeDecoderJni { *; }

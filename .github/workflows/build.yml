@@ -61,21 +61,41 @@ jobs:
       - name: Prepare release assets
         id: apk
         run: |
-          metadata=$(find app/build/outputs/apk/release -name output-metadata.json | head -1)
+          metadata=$(find app/build/outputs/apk/full/release -name output-metadata.json | head -1)
           version=$(jq -r '.elements[0].versionName' "$metadata")
           code=$(jq -r '.elements[0].versionCode' "$metadata")
           # versionName 固定为 1.0，标签带上 versionCode（运行号），每次构建的发布互不覆盖
           tag="v${version}.${code}"
           mkdir -p dist
-          find app/build/outputs/apk/release -name '*.apk' -exec cp {} dist/ \;
-          apk=$(find dist -name '*.apk' | head -1)
-          apk_name=$(basename "$apk")
-          sha=$(sha256sum "$apk" | awk '{print $1}')
-          size=$(stat -c%s "$apk")
+          find app/build/outputs/apk/full/release app/build/outputs/apk/split/release -name '*.apk' -exec cp {} dist/ \;
+          universal="dist/myMusic-${version}.apk"
+          test -f "$universal"
+          for abi in armeabi-v7a arm64-v8a x86 x86_64; do
+            test -f "dist/myMusic-${version}-${abi}.apk"
+          done
+          apk_name=$(basename "$universal")
+          sha=$(sha256sum "$universal" | awk '{print $1}')
+          size=$(stat -c%s "$universal")
           published=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
           channel=$([ "$GITHUB_REF_NAME" = "main" ] && echo "stable" || echo "dev")
           note=$(git log -1 --pretty=%s)
           url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${tag}/${apk_name}"
+          legacy_apk=$(jq -n --arg url "$url" --argjson size "$size" --arg sha "$sha" \
+            '{url:$url,size:$size,sha256:$sha}')
+          : > dist/split-apks.jsonl
+          while IFS= read -r apk; do
+            base=$(basename "$apk")
+            abi=${base#myMusic-${version}-}
+            abi=${abi%.apk}
+            split_sha=$(sha256sum "$apk" | awk '{print $1}')
+            split_size=$(stat -c%s "$apk")
+            split_url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${tag}/${base}"
+            jq -n --arg abi "$abi" --arg url "$split_url" --argjson size "$split_size" --arg sha "$split_sha" \
+              '{abi:$abi,apk:{url:$url,size:$size,sha256:$sha}}' >> dist/split-apks.jsonl
+          done < <(find app/build/outputs/apk/split/release -name '*.apk' | sort)
+          split_apks=$(jq -s 'map({key:.abi,value:.apk}) | from_entries' dist/split-apks.jsonl)
+          packages=$(jq -n --argjson legacy "$legacy_apk" --argjson split "$split_apks" \
+            '{"com.mytv.mymusic":{"universal":$legacy},"com.github.mytv.music":$split}')
           jq -n \
             --arg schema "mymusic.update" \
             --arg channel "$channel" \
@@ -87,7 +107,10 @@ jobs:
             --argjson size "$size" \
             --arg sha "$sha" \
             --arg note "$note" \
-            '{schema:$schema,channel:$channel,versionCode:$versionCode,versionName:$versionName,tag:$tag,publishedAt:$publishedAt,minSdk:23,apk:{url:$url,size:$size,sha256:$sha},notes:[$note]}' > dist/update.json
+            --argjson apk "$legacy_apk" \
+            --argjson packages "$packages" \
+            '{schema:$schema,channel:$channel,versionCode:$versionCode,versionName:$versionName,tag:$tag,publishedAt:$publishedAt,minSdk:23,apk:$apk,packages:$packages,notes:[$note]}' > dist/update.json
+          rm dist/split-apks.jsonl
           echo "$sha  $apk_name" > dist/update.apk.sha256
           # 发布说明：列出自上一个发布标签以来的提交，说明这次更新改了什么
           head_sha=$(git rev-parse HEAD)
@@ -98,7 +121,7 @@ jobs:
           done
           echo "上一个发布标签: ${prev:-（没有，列出全部提交）}"
           {
-            echo "Android 6.0+ 通用安装包。versionCode ${code}。应用内更新会读取 update.json 并校验 SHA-256 与签名。"
+            echo "Android 6.0+ 通用安装包（com.mytv.mymusic）与四个 ABI 安装包（com.github.mytv.music）。versionCode ${code}。旧包应用内更新继续读取顶层 apk 并校验 SHA-256 与签名；新包按设备 ABI 选择 packages。"
             echo
             echo "## 更新内容"
             echo

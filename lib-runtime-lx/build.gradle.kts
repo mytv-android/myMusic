@@ -3,7 +3,7 @@ plugins {
 }
 
 android {
-    namespace = "com.mytv.mymusic.lxruntime"
+    namespace = "com.github.mytv.music.lxruntime"
     compileSdk = libs.versions.compileSdk.get().toInt()
     buildToolsVersion = libs.versions.buildTools.get()
     ndkVersion = "27.0.12077973"

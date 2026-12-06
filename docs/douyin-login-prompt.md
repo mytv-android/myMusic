@@ -264,4 +264,4 @@ object ForegroundActivity {   // Application.registerActivityLifecycleCallbacks 
 ## 八、参考实现（一手来源）
 
 - libresoda（AGPL-3.0）：`src/soda/qr_login.rs`（状态机、参数、错误码）、`tools/qishui-signer/security/`（官方安全组件与宿主页）、`docs/QR-LOGIN.md`（实测记录）；
-- 对应 Kotlin 实现见 myMusic 仓库 `app/src/main/java/com/mytv/mymusic/data/native/SodaQrSigner.kt`、`SodaQrLogin.kt`、`app/src/main/assets/soda/security/`。
+- 对应 Kotlin 实现见 myMusic 仓库 `app/src/main/java/com/github/mytv/music/data/native/SodaQrSigner.kt`、`SodaQrLogin.kt`、`app/src/main/assets/soda/security/`。

@@ -11,7 +11,7 @@
 
 ```bash
 ANDROID_SERIAL=<设备> ./gradlew :app:generateReleaseBaselineProfile \
-  -Pandroid.testInstrumentationRunnerArguments.class=com.mytv.mymusic.baselineprofile.BaselineProfileGenerator
+  -Pandroid.testInstrumentationRunnerArguments.class=com.github.mytv.music.baselineprofile.BaselineProfileGenerator
 ```
 
 界面改动较大后重新生成一次；规则对不上的方法只是不被预编译，不会出错。
@@ -28,7 +28,7 @@ ANDROID_SERIAL=<设备> ./gradlew :app:generateReleaseBaselineProfile \
 
 ```bash
 ANDROID_SERIAL=<设备> ./gradlew :baselineprofile:connectedBenchmarkReleaseAndroidTest \
-  -Pandroid.testInstrumentationRunnerArguments.class=com.mytv.mymusic.baselineprofile.FrameBenchmarks
+  -Pandroid.testInstrumentationRunnerArguments.class=com.github.mytv.music.baselineprofile.FrameBenchmarks
 ```
 
 结果在 `baselineprofile/build/outputs/connected_android_test_additional_output/benchmarkRelease/connected/<设备>/*-benchmarkData.json`。

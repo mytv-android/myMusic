@@ -1,3 +1,3 @@
 -keep class go.** { *; }
--keep class com.mytv.mymusic.musicbridge.** { *; }
+-keep class com.github.mytv.music.musicbridge.** { *; }
 -dontwarn go.**

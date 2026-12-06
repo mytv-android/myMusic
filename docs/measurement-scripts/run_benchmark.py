@@ -8,12 +8,12 @@ selector = sys.argv[6] if len(sys.argv) > 6 else None
 adb = str(Path(os.environ['LOCALAPPDATA']) / 'Android/Sdk/platform-tools/adb.exe')
 out = Path(out_dir)
 out.mkdir(parents=True, exist_ok=True)
-test_pkg = 'com.mytv.mymusic.baselineprofile'
+test_pkg = 'com.github.mytv.music.baselineprofile'
 runner = f'{test_pkg}/androidx.test.runner.AndroidJUnitRunner'
 if selector and '.' in selector:
     test_class = selector
 else:
-    test_class = 'com.mytv.mymusic.baselineprofile.FrameBenchmarks' + (f'#{selector}' if selector else '')
+    test_class = 'com.github.mytv.music.baselineprofile.FrameBenchmarks' + (f'#{selector}' if selector else '')
 
 
 def run(*args, timeout=600, check=True):

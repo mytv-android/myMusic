@@ -1,3 +1,5 @@
+import com.android.build.api.variant.FilterConfiguration
+import com.android.build.api.variant.VariantOutputConfiguration
 import java.io.FileInputStream
 import java.util.Properties
 
@@ -26,7 +28,7 @@ val hasReleaseKeystore = userKeystore.exists() || localKeystore.exists()
 val appVersionName = "1.1"
 
 android {
-    namespace = "com.mytv.mymusic"
+    namespace = "com.github.mytv.music"
     compileSdk = libs.versions.compileSdk.get().toInt()
     // 与 compileSdk / targetSdk 对齐，本地和 CI（.github/workflows/build.yml）用同一套
     buildToolsVersion = libs.versions.buildTools.get()
@@ -48,6 +50,28 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
         ndk.abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
+    }
+
+    // 全量包沿用旧 applicationId，保证老用户能继续覆盖更新；分 ABI 包是独立应用。
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("full") {
+            dimension = "distribution"
+            applicationId = "com.mytv.mymusic"
+        }
+        create("split") {
+            dimension = "distribution"
+            applicationId = "com.github.mytv.music"
+        }
+    }
+
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
+            isUniversalApk = true
+        }
     }
 
     signingConfigs {
@@ -92,12 +116,24 @@ android {
     packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
 }
 
-// 安装包命名为 软件名-版本号.apk（与 myDV 一致）。
-// 应用内更新按 .apk 后缀取资源，改名不影响；下载落地文件名同样是 myMusic-<versionName>.apk
+// 全量 flavor 只输出通用 APK；分 ABI flavor 只输出四个单 ABI APK。
 androidComponents {
     onVariants { variant ->
+        val fullVariant = variant.productFlavors.any { it.second == "full" }
         variant.outputs.forEach { output ->
-            output.outputFileName.set("myMusic-$appVersionName.apk")
+            val abi = output.filters
+                .firstOrNull { it.filterType == FilterConfiguration.FilterType.ABI }
+                ?.identifier
+            val keepOutput = if (fullVariant) {
+                output.outputType == VariantOutputConfiguration.OutputType.UNIVERSAL
+            } else {
+                output.outputType == VariantOutputConfiguration.OutputType.ONE_OF_MANY
+            }
+            output.enabled.set(keepOutput)
+            if (keepOutput) {
+                val abiSuffix = abi?.let { "-$it" }.orEmpty()
+                output.outputFileName.set("myMusic-$appVersionName$abiSuffix.apk")
+            }
         }
     }
 }

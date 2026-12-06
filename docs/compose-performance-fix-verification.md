@@ -80,13 +80,13 @@
 安装 Debug 应用与 AndroidTest APK 后执行组件测试：
 
 ```bash
-adb -s emulator-5584 shell am instrument -w -r -e class com.mytv.mymusic.ComposePerformanceBehaviorTest com.mytv.mymusic.test/androidx.test.runner.AndroidJUnitRunner
+adb -s emulator-5584 shell am instrument -w -r -e class com.github.mytv.music.ComposePerformanceBehaviorTest com.mytv.mymusic.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
 安装 Release 应用与 baselineprofile 测试 APK 后执行关键旅程，手机使用其专用串号：
 
 ```bash
-adb -s emulator-5586 shell am instrument -w -r -e class com.mytv.mymusic.baselineprofile.JourneyBehaviorTest com.mytv.mymusic.baselineprofile/androidx.test.runner.AndroidJUnitRunner
+adb -s emulator-5586 shell am instrument -w -r -e class com.github.mytv.music.baselineprofile.JourneyBehaviorTest com.github.mytv.music.baselineprofile/androidx.test.runner.AndroidJUnitRunner
 ```
 
 ADB instrumentation 即使用例失败也可能退出为 0，必须检查测试输出。本次辅助执行器要求出现 `OK (N tests)`，失败记录不会算作通过。

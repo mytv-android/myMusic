@@ -28,7 +28,7 @@
 
 ### 1.1 歌曲模型
 
-`Song`（`app/src/main/java/com/mytv/mymusic/data/Models.kt:35`）：
+`Song`（`app/src/main/java/com/github/mytv/music/data/Models.kt:35`）：
 
 ```kotlin
 data class Song(

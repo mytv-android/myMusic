@@ -1,1 +1,1 @@
--keep class com.mytv.mymusic.lxruntime.LxQuickJsInterrupt { *; }
+-keep class com.github.mytv.music.lxruntime.LxQuickJsInterrupt { *; }

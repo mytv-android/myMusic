@@ -141,7 +141,7 @@ ApeHandle *FromHandle(jlong handle) {
 extern "C" {
 
 JNIEXPORT jlong JNICALL
-Java_com_mytv_mymusic_ape_ApeDecoderJni_nativeOpen(JNIEnv *env, jobject, jbyteArray header, jlong fileLength) {
+Java_com_github_mytv_music_ape_ApeDecoderJni_nativeOpen(JNIEnv *env, jobject, jbyteArray header, jlong fileLength) {
     if (header == nullptr) return 0;
     const jsize headerLength = env->GetArrayLength(header);
     if (headerLength <= 0) return 0;
@@ -164,7 +164,7 @@ Java_com_mytv_mymusic_ape_ApeDecoderJni_nativeOpen(JNIEnv *env, jobject, jbyteAr
 }
 
 JNIEXPORT void JNICALL
-Java_com_mytv_mymusic_ape_ApeDecoderJni_nativeFeed(JNIEnv *env, jobject, jlong handle, jlong offset,
+Java_com_github_mytv_music_ape_ApeDecoderJni_nativeFeed(JNIEnv *env, jobject, jlong handle, jlong offset,
                                                    jbyteArray data, jint length) {
     if (handle == 0 || data == nullptr || length <= 0) return;
     ApeHandle *ape = FromHandle(handle);
@@ -174,7 +174,7 @@ Java_com_mytv_mymusic_ape_ApeDecoderJni_nativeFeed(JNIEnv *env, jobject, jlong h
 }
 
 JNIEXPORT jint JNICALL
-Java_com_mytv_mymusic_ape_ApeDecoderJni_nativeDecode(JNIEnv *env, jobject, jlong handle, jlong startBlock,
+Java_com_github_mytv_music_ape_ApeDecoderJni_nativeDecode(JNIEnv *env, jobject, jlong handle, jlong startBlock,
                                                      jint blocks, jbyteArray output) {
     if (handle == 0 || output == nullptr) return -1;
     ApeHandle *ape = FromHandle(handle);
@@ -201,13 +201,13 @@ Java_com_mytv_mymusic_ape_ApeDecoderJni_nativeDecode(JNIEnv *env, jobject, jlong
 }
 
 JNIEXPORT void JNICALL
-Java_com_mytv_mymusic_ape_ApeDecoderJni_nativeTrim(JNIEnv *, jobject, jlong handle, jlong keepFrom) {
+Java_com_github_mytv_music_ape_ApeDecoderJni_nativeTrim(JNIEnv *, jobject, jlong handle, jlong keepFrom) {
     if (handle == 0) return;
     FromHandle(handle)->io->TrimTo(keepFrom);
 }
 
 JNIEXPORT void JNICALL
-Java_com_mytv_mymusic_ape_ApeDecoderJni_nativeClose(JNIEnv *, jobject, jlong handle) {
+Java_com_github_mytv_music_ape_ApeDecoderJni_nativeClose(JNIEnv *, jobject, jlong handle) {
     if (handle == 0) return;
     delete FromHandle(handle);
 }
