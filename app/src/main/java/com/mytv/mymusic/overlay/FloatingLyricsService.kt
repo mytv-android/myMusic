@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.drawable.GradientDrawable
 import android.hardware.input.InputManager
 import android.net.Uri
 import android.os.Build
@@ -192,6 +193,11 @@ class FloatingLyricsService : Service() {
             secondary.setTextColor(floatingLyricsTextColor(style.secondaryColor, style.textAlpha))
             secondary.gravity = alignment
         }
+        // 背景只铺在悬浮条自己身上，不改变窗口透明度；锁定穿透仍由窗口 alpha 单独控制。
+        root?.background = if (style.background) GradientDrawable().apply {
+            cornerRadius = 10f * resources.displayMetrics.density
+            setColor(0x99000000.toInt())
+        } else null
         updateWindowWidth(restorePosition)
     }
 

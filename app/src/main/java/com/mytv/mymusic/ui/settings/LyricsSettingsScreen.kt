@@ -529,6 +529,16 @@ internal fun LyricsSettingsScreen(
                     }
                 }
             }
+            item(key = "floatingBackground", contentType = "settingRow") {
+                SwitchRow(
+                    title = "显示背景",
+                    checked = floating.background,
+                    onCheckedChange = { value -> actions.setFloatingLyricsStyle { it.copy(background = value) } },
+                    index = 0,
+                    count = 1,
+                    summary = "半透明壁纸或亮色画面上也能看清歌词。",
+                )
+            }
             item(key = "floatingEffects", contentType = "settingRow") {
                 SegmentedGroup {
                     SwitchRow(

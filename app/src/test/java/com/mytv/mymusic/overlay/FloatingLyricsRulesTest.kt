@@ -126,6 +126,8 @@ class FloatingLyricsRulesTest {
         assertFalse(style.twoSublines)
         assertFalse(style.karaoke)
         assertFalse(style.animateLines)
+        // 背景是新开关，旧样式默认保持原来的透明悬浮条。
+        assertFalse(style.background)
     }
 
     @Test

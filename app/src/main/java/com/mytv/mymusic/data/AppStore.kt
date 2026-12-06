@@ -182,6 +182,8 @@ data class FloatingLyricsStyle(
     /** 乘在两种文字颜色原有的 alpha 上。 */
     val textAlpha: Int = 100,
     val twoSublines: Boolean = false,
+    /** 悬浮歌词条绘制半透明圆角背景，避免亮色壁纸上看不清。 */
+    val background: Boolean = false,
     val karaoke: Boolean = false,
     val animateLines: Boolean = false,
 )
