@@ -181,12 +181,33 @@ data class FloatingLyricsStyle(
     val alignment: FloatingLyricsAlignment = FloatingLyricsAlignment.Center,
     /** 乘在两种文字颜色原有的 alpha 上。 */
     val textAlpha: Int = 100,
+    /** 副行最多显示两条；关闭时只显示一条。 */
     val twoSublines: Boolean = false,
     /** 悬浮歌词条绘制半透明圆角背景，避免亮色壁纸上看不清。 */
     val background: Boolean = false,
+    /** 主行最多显示 1 或 2 行；长句换行比横向滚动更稳。 */
+    val primaryMaxLines: Int = 2,
+    /** 副行独立开关：翻译 > 音译 > 下一句，实际显示条数仍受 [twoSublines] 限制。 */
+    val showTranslation: Boolean = true,
+    val showRomanization: Boolean = false,
+    val showNextLine: Boolean = true,
+    /** 是否已经写过新版开关；false 时按旧 [twoSublines] 迁移一次。 */
+    val sublineSwitches: Boolean = false,
     val karaoke: Boolean = false,
     val animateLines: Boolean = false,
 )
+
+/**
+ * 旧版副行是「单条：翻译或下一句」和「两条：翻译、音译、下一句」两种模式；
+ * 第一次读取时折成独立开关：单条仍只显示一条，两条模式把音译也打开，用户原来的选择不会被悄悄丢掉。
+ */
+internal fun migrateFloatingLyricsStyle(style: FloatingLyricsStyle): FloatingLyricsStyle =
+    if (style.sublineSwitches) style else style.copy(
+        showTranslation = true,
+        showRomanization = style.twoSublines,
+        showNextLine = true,
+        sublineSwitches = true,
+    )
 
 /**
  * 全屏歌词动画（设置 › 播放页 › 歌词动画，和全屏歌词页右上角 ✦ 打开的面板是同一份）。
@@ -408,6 +429,8 @@ class SettingsStore(private val context: Context) {
     /** 播放器音量（百分比），独立于系统音量；100 等于不改动。 */
     private val playerVolumeKey = intPreferencesKey("player_volume")
     private val audioQualityKey = stringPreferencesKey("audio_quality")
+    /** 移动网络单独的音质偏好；空串表示跟随 Wi-Fi 偏好（兼容只有单一偏好的旧版本）。 */
+    private val audioQualityMobileKey = stringPreferencesKey("audio_quality_mobile")
     private val showBottomNavKey = booleanPreferencesKey("show_bottom_nav")
     private val equalizerEnabledKey = booleanPreferencesKey("equalizer_enabled")
     private val equalizerPresetKey = stringPreferencesKey("equalizer_preset")
@@ -545,6 +568,7 @@ class SettingsStore(private val context: Context) {
             volumeNormalization = values[volumeNormalizationKey] ?: false,
             playerVolume = (values[playerVolumeKey] ?: 100).coerceIn(0, 100),
             audioQuality = values[audioQualityKey] ?: "auto",
+            audioQualityMobile = values[audioQualityMobileKey] ?: "",
             showBottomNav = values[showBottomNavKey] ?: true,
             lyricsBackground = values[lyricsBackgroundKey].toLyricsBackgroundMode(),
             notificationLyricsMode = resolveNotificationLyricsMode(
@@ -644,6 +668,7 @@ class SettingsStore(private val context: Context) {
     suspend fun playerVolume(value: Int) =
         context.dataStore.edit { it[playerVolumeKey] = value.coerceIn(0, 100) }
     suspend fun audioQuality(value: String) = context.dataStore.edit { it[audioQualityKey] = value }
+    suspend fun audioQualityMobile(value: String) = context.dataStore.edit { it[audioQualityMobileKey] = value }
     suspend fun showBottomNav(value: Boolean) = context.dataStore.edit { it[showBottomNavKey] = value }
     suspend fun colorSource(value: String) = context.dataStore.edit { it[colorSourceKey] = value }
     suspend fun customSeed(value: Int) = context.dataStore.edit { it[customSeedKey] = value }
@@ -666,7 +691,7 @@ class SettingsStore(private val context: Context) {
         context.dataStore.edit { it[playbackIslandModeKey] = value.name }
 
     private fun floatingLyricsStylePrefs(values: Preferences) = runCatching {
-        json.decodeFromString<FloatingLyricsStyle>(values[floatingLyricsStyleKey] ?: "")
+        migrateFloatingLyricsStyle(json.decodeFromString<FloatingLyricsStyle>(values[floatingLyricsStyleKey] ?: ""))
     }.getOrDefault(FloatingLyricsStyle())
 
     /** 在同一次 edit 里合并样式改动，避免连续调整不同选项时互相覆盖。 */
@@ -1351,8 +1376,13 @@ data class AppSettings(
      * 系统音量不动，只把这一路音频按这个比例缩放。100 是默认值，等于不改动。
      */
     val playerVolume: Int = 100,
-    /** 播放音质偏好：`auto` 或某个 `AudioQuality.id`。平台不支持所选档位时按 auto 处理。 */
+    /**
+     * 播放音质偏好：`auto` 或某个 `AudioQuality.id`。作为 Wi-Fi / 有线等不计费网络的偏好，
+     * 也是移动网络没单独设置时的兜底。平台不支持所选档位时按 auto 处理。
+     */
     val audioQuality: String = "auto",
+    /** 移动网络（蜂窝）音质偏好；空串表示跟随 [audioQuality]，旧版本升级后两边一致。 */
+    val audioQualityMobile: String = "",
     val showBottomNav: Boolean = true,
     val lyricsBackground: LyricsBackgroundMode = LyricsBackgroundMode.Ambient,
     /** 系统媒体播放条是否显示当前歌词，以及替换歌名还是歌手名；默认关。 */

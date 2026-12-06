@@ -114,9 +114,9 @@ import com.mytv.mymusic.aggregate.CanonicalTrack
 import com.mytv.mymusic.aggregate.PlaybackMode
 import com.mytv.mymusic.aggregate.TrackSource
 import com.mytv.mymusic.aggregate.availabilityOf
+import com.mytv.mymusic.data.AudioQualityNetwork
 import com.mytv.mymusic.data.CrossfadeAnimation
 import com.mytv.mymusic.data.CrossfadeMode
-import com.mytv.mymusic.data.native.AudioQuality
 import com.mytv.mymusic.data.DownloadRecord
 import com.mytv.mymusic.data.MiniPlayerTarget
 import com.mytv.mymusic.data.PlaybackIslandMode
@@ -380,7 +380,7 @@ class MusicActions(private val model: MusicViewModel) {
     fun setReduceMotion(value: Boolean) = model.setReduceMotion(value)
     fun setVolumeNormalization(value: Boolean) = model.setVolumeNormalization(value)
     fun setPlayerVolume(value: Int) = model.setPlayerVolume(value)
-    fun setAudioQuality(value: AudioQuality) = model.setAudioQuality(value)
+    fun setAudioQuality(network: AudioQualityNetwork, value: String) = model.setAudioQuality(network, value)
     fun toggleAggregateProvider(id: String) = model.toggleAggregateProvider(id)
     fun moveSource(id: String, delta: Int) = model.moveSource(id, delta)
     fun resetSources() = model.resetSources()

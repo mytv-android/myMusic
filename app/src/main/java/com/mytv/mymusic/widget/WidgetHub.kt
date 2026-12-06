@@ -35,6 +35,8 @@ data class PlaybackSnapshot(
     val hasNext: Boolean = false,
     /** 歌词文字设置（拆双语、简转繁），组件和全屏歌词页看到的是同一份文字。 */
     val lyricText: LyricTextPrefs = LyricTextPrefs(),
+    /** 收藏状态按歌曲原平台查询；实际取流源可能来自另一个平台。 */
+    val favoriteKey: String = song.key,
 ) {
     fun positionAt(now: Long): Long {
         if (!playing) return positionMs
