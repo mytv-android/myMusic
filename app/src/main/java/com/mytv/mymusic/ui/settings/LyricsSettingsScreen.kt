@@ -529,6 +529,34 @@ internal fun LyricsSettingsScreen(
                     }
                 }
             }
+            item(key = "floatingSubline", contentType = "settingRow") {
+                SegmentedGroup {
+                    SwitchRow(
+                        title = "显示翻译",
+                        checked = floating.showTranslation,
+                        onCheckedChange = { value -> actions.setFloatingLyricsStyle { it.copy(showTranslation = value) } },
+                        index = 0,
+                        count = 3,
+                        summary = "外语歌的译文跟在主行下面。",
+                    )
+                    SwitchRow(
+                        title = "显示罗马音",
+                        checked = floating.showRomanization,
+                        onCheckedChange = { value -> actions.setFloatingLyricsStyle { it.copy(showRomanization = value) } },
+                        index = 1,
+                        count = 3,
+                        summary = "没有罗马音时自动跳过。",
+                    )
+                    SwitchRow(
+                        title = "显示下一句",
+                        checked = floating.showNextLine,
+                        onCheckedChange = { value -> actions.setFloatingLyricsStyle { it.copy(showNextLine = value) } },
+                        index = 2,
+                        count = 3,
+                        summary = "和翻译、音译按顺序取，受下方条数限制。",
+                    )
+                }
+            }
             item(key = "floatingEffects", contentType = "settingRow") {
                 SegmentedGroup {
                     SwitchRow(
@@ -832,7 +860,15 @@ private fun FloatingLyricsPreview(style: FloatingLyricsStyle) {
         FloatingLyricsAlignment.Center -> TextAlign.Center
         FloatingLyricsAlignment.Right -> TextAlign.Right
     }
-    val sublines = floatingLyricsSublines("译文示例", "Romanization sample", "下一句歌词", style.twoSublines)
+    val sublines = floatingLyricsSublines(
+        "译文示例",
+        "Romanization sample",
+        "下一句歌词",
+        showTranslation = style.showTranslation,
+        showRomanization = style.showRomanization,
+        showNextLine = style.showNextLine,
+        twoLines = style.twoSublines,
+    )
     Column(Modifier.widthIn(max = 480.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text("桌面歌词预览", style = MaterialTheme.typography.labelLarge)
         Box(

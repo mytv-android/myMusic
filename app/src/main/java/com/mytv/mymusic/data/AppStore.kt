@@ -181,10 +181,29 @@ data class FloatingLyricsStyle(
     val alignment: FloatingLyricsAlignment = FloatingLyricsAlignment.Center,
     /** 乘在两种文字颜色原有的 alpha 上。 */
     val textAlpha: Int = 100,
+    /** 副行最多显示两条；关闭时只显示一条。 */
     val twoSublines: Boolean = false,
+    /** 副行独立开关：翻译 > 音译 > 下一句，实际显示条数仍受 [twoSublines] 限制。 */
+    val showTranslation: Boolean = true,
+    val showRomanization: Boolean = false,
+    val showNextLine: Boolean = true,
+    /** 是否已经写过新版开关；false 时按旧 [twoSublines] 迁移一次。 */
+    val sublineSwitches: Boolean = false,
     val karaoke: Boolean = false,
     val animateLines: Boolean = false,
 )
+
+/**
+ * 旧版副行是「单条：翻译或下一句」和「两条：翻译、音译、下一句」两种模式；
+ * 第一次读取时折成独立开关：单条仍只显示一条，两条模式把音译也打开，用户原来的选择不会被悄悄丢掉。
+ */
+internal fun migrateFloatingLyricsStyle(style: FloatingLyricsStyle): FloatingLyricsStyle =
+    if (style.sublineSwitches) style else style.copy(
+        showTranslation = true,
+        showRomanization = style.twoSublines,
+        showNextLine = true,
+        sublineSwitches = true,
+    )
 
 /**
  * 全屏歌词动画（设置 › 播放页 › 歌词动画，和全屏歌词页右上角 ✦ 打开的面板是同一份）。
@@ -668,7 +687,7 @@ class SettingsStore(private val context: Context) {
         context.dataStore.edit { it[playbackIslandModeKey] = value.name }
 
     private fun floatingLyricsStylePrefs(values: Preferences) = runCatching {
-        json.decodeFromString<FloatingLyricsStyle>(values[floatingLyricsStyleKey] ?: "")
+        migrateFloatingLyricsStyle(json.decodeFromString<FloatingLyricsStyle>(values[floatingLyricsStyleKey] ?: ""))
     }.getOrDefault(FloatingLyricsStyle())
 
     /** 在同一次 edit 里合并样式改动，避免连续调整不同选项时互相覆盖。 */

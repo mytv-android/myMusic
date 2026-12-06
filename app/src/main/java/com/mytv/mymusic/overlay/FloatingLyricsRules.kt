@@ -46,8 +46,15 @@ internal fun floatingLyricsContent(
     val sublines = if (line == null) {
         listOf(WidgetLyrics.placeholder(snapshot))
     } else {
-        floatingLyricsSublines(line.translation, line.romanization, next?.text.orEmpty(), style.twoSublines)
-            .ifEmpty { listOf(snapshot.song.artist).filter(String::isNotBlank) }
+        floatingLyricsSublines(
+            line.translation,
+            line.romanization,
+            next?.text.orEmpty(),
+            showTranslation = style.showTranslation,
+            showRomanization = style.showRomanization,
+            showNextLine = style.showNextLine,
+            twoLines = style.twoSublines,
+        ).ifEmpty { listOf(snapshot.song.artist).filter(String::isNotBlank) }
     }
     val lineEnd = next?.timeMs ?: snapshot.durationMs.takeIf { line != null && it > line.timeMs }
     return FloatingLyricsContent(
@@ -63,9 +70,22 @@ internal fun floatingLyricsContent(
     )
 }
 
-internal fun floatingLyricsSublines(translation: String, romanization: String, next: String, twoLines: Boolean): List<String> {
-    // 原来的单条模式只在译文和下一句之间选，开启双副行后再纳入音译。
-    val candidates = if (twoLines) listOf(translation, romanization, next) else listOf(translation, next)
+internal fun floatingLyricsSublines(
+    translation: String,
+    romanization: String,
+    next: String,
+    showTranslation: Boolean = true,
+    showRomanization: Boolean = false,
+    showNextLine: Boolean = true,
+    twoLines: Boolean = false,
+): List<String> {
+    // 独立开关决定显示哪几种，条数仍由双副行开关限制；默认单条时按翻译、音译、下一句的顺序取第一条，
+    // 翻译为空才会轮到下一句，和旧版「单条：翻译或下一句」一致。
+    val candidates = buildList {
+        if (showTranslation) add(translation)
+        if (showRomanization) add(romanization)
+        if (showNextLine) add(next)
+    }
     return candidates.map(String::trim).filter(String::isNotEmpty).distinct().take(if (twoLines) 2 else 1)
 }
 
