@@ -183,6 +183,8 @@ data class FloatingLyricsStyle(
     val textAlpha: Int = 100,
     /** 副行最多显示两条；关闭时只显示一条。 */
     val twoSublines: Boolean = false,
+    /** 悬浮歌词条绘制半透明圆角背景，避免亮色壁纸上看不清。 */
+    val background: Boolean = false,
     /** 主行最多显示 1 或 2 行；长句换行比横向滚动更稳。 */
     val primaryMaxLines: Int = 2,
     /** 副行独立开关：翻译 > 音译 > 下一句，实际显示条数仍受 [twoSublines] 限制。 */

@@ -172,6 +172,8 @@ class FloatingLyricsRulesTest {
         assertFalse(style.sublineSwitches)
         assertFalse(style.karaoke)
         assertFalse(style.animateLines)
+        // 背景是新开关，旧样式默认保持原来的透明悬浮条。
+        assertFalse(style.background)
         // 旧样式缺少 primaryMaxLines 时保持原来的两行上限，不会突然把长句截成一行。
         assertEquals(2, style.primaryMaxLines)
         assertEquals(1, clampFloatingLyricsPrimaryMaxLines(0))
