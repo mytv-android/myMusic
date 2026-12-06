@@ -135,6 +135,8 @@ dependencies {
     implementation(project(":lib-decoder-flac"))
     // 内嵌 Monkey's Audio（APE）解码器：系统、Media3 都没有 APE
     implementation(project(":lib-decoder-ape"))
+    // FFmpeg 音频软解兜底：DTS/TrueHD/ALAC 等平台不保证支持的编码
+    implementation(project(":lib-decoder-ffmpeg"))
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)
     implementation(libs.okhttp)

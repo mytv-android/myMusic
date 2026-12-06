@@ -1,5 +1,12 @@
 # Third-party notices
 
+## Media3 FFmpeg audio extension
+
+- Upstream: https://github.com/androidx/media/tree/1.11.1/libraries/decoder_ffmpeg
+- License: Apache License 2.0 for the Java renderer/decoder and JNI wrapper; FFmpeg 6.0.1 is licensed under LGPL-2.1-or-later, with the upstream license text bundled at `lib-decoder-ffmpeg/src/main/jni/COPYING.LGPLv2.1`.
+- Location: `lib-decoder-ffmpeg`
+- Usage: a trimmed, audio-only FFmpeg build (no avformat/avfilter/swscale/libass) is statically linked into `libffmpegJNI.so`; `FfmpegAudioRenderer` is used as a fallback when the platform decoder cannot handle a track. The exact decoder list and build script are in `lib-decoder-ffmpeg/src/main/jni/` so the LGPL library can be rebuilt and relinked from source.
+
 ## Monkey's Audio SDK
 
 - Upstream: https://www.monkeysaudio.com/developers.html
