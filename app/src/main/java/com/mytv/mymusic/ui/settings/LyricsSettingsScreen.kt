@@ -529,6 +529,18 @@ internal fun LyricsSettingsScreen(
                     }
                 }
             }
+            item(key = "floatingPrimaryLines", contentType = "settingRow") {
+                SwitchRow(
+                    title = "长句双行显示",
+                    checked = floating.primaryMaxLines >= 2,
+                    onCheckedChange = { value ->
+                        actions.setFloatingLyricsStyle { it.copy(primaryMaxLines = if (value) 2 else 1) }
+                    },
+                    index = 0,
+                    count = 1,
+                    summary = "只影响当前句；关闭时超长句末尾省略。",
+                )
+            }
             item(key = "floatingEffects", contentType = "settingRow") {
                 SegmentedGroup {
                     SwitchRow(

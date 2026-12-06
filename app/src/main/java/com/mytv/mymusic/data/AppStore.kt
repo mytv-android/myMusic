@@ -182,6 +182,8 @@ data class FloatingLyricsStyle(
     /** 乘在两种文字颜色原有的 alpha 上。 */
     val textAlpha: Int = 100,
     val twoSublines: Boolean = false,
+    /** 主行最多显示 1 或 2 行；长句换行比横向滚动更稳。 */
+    val primaryMaxLines: Int = 2,
     val karaoke: Boolean = false,
     val animateLines: Boolean = false,
 )
