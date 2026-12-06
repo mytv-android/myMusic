@@ -392,6 +392,8 @@ data class MusicUiState(
     val volumeNormalization: Boolean = false,
     /** 播放器音量（0..100），独立于系统音量；100 等于不改动，见 [setPlayerVolume]。 */
     val playerVolume: Int = 100,
+    /** 独占播放：是否申请系统音频焦点，见 [AppSettings.exclusivePlayback]。 */
+    val exclusivePlayback: Boolean = true,
     /** 播放音质偏好（AudioQuality.id）；平台不支持所选档位时按 auto 取。 */
     val audioQuality: String = AudioQuality.Auto.id,
     /** 移动网络单独的音质偏好；空串表示跟随 [audioQuality]。 */
@@ -902,6 +904,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             reduceMotion = settings.reduceMotion,
             volumeNormalization = settings.volumeNormalization,
             playerVolume = settings.playerVolume,
+            exclusivePlayback = settings.exclusivePlayback,
             audioQuality = settings.audioQuality,
             audioQualityMobile = settings.audioQualityMobile,
             showBottomNav = settings.showBottomNav,
@@ -8591,6 +8594,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun setPlayerVolume(value: Int) =
         viewModelScope.launch { app.settings.playerVolume(value) }
+    fun setExclusivePlayback(value: Boolean) =
+        viewModelScope.launch { app.settings.exclusivePlayback(value) }
     /**
      * 当前网络下生效的音质偏好。设置页、换源解析和播放取流都从这里取，
      * 避免「界面显示一档、实际按另一档取流」。

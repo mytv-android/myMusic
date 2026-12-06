@@ -49,6 +49,7 @@ import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -781,6 +782,18 @@ internal fun PlaybackSettingsScreen(
         item(key = "volumeHead", contentType = "sectionHeader") { SectionLabel("播放音量") }
         item(key = "volume", contentType = "slider") {
             PlayerVolumeCard(state.playerVolume) { actions.setPlayerVolume(it) }
+        }
+        item(key = "exclusiveHead", contentType = "sectionHeader") { SectionLabel("播放控制") }
+        item(key = "exclusive", contentType = "switch") {
+            SwitchRow(
+                title = "独占播放",
+                checked = state.exclusivePlayback,
+                onCheckedChange = { actions.setExclusivePlayback(it) },
+                index = 0,
+                count = 1,
+                summary = "开启时遵从系统音频焦点，别的应用出声会暂停本应用；关闭后不抢音频焦点，玩游戏、刷短视频时继续播放",
+                icon = Icons.Filled.Headphones,
+            )
         }
         if (!television) {
             item(key = "islandHead", contentType = "sectionHeader") { SectionLabel("播放岛") }

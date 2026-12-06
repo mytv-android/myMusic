@@ -107,6 +107,16 @@ internal class CrossfadeController(
     /** 交叉淡化时永远是 Apple 的曲线；智能过渡才看分析结果挑接法。 */
     private var mode = CrossfadeMode.Automix
 
+    /** 独占播放：换页时新主播放器要不要申请音频焦点；关掉后不申请，别的应用抢焦点也不暂停。 */
+    private var exclusive = true
+
+    private data class SettingsSnapshot(
+        val crossfadeEnabled: Boolean,
+        val seconds: Int,
+        val mode: CrossfadeMode,
+        val exclusive: Boolean,
+    )
+
     /** 这一首已经试过、放弃过渡了：不要每 200ms 重新预载一次。 */
     private var skipForIndex = C.INDEX_UNSET
 
@@ -156,17 +166,18 @@ internal class CrossfadeController(
         observe(player)
         settingsJob = app.appScope.launch {
             app.settings.state
-                .map { Triple(it.crossfadeEnabled, it.crossfadeSeconds, it.crossfadeMode.toMode()) }
+                .map { SettingsSnapshot(it.crossfadeEnabled, it.crossfadeSeconds, it.crossfadeMode.toMode(), it.exclusivePlayback) }
                 .distinctUntilChanged()
-                .collect { (on, value, nextMode) ->
-                    val changed = nextMode != mode
-                    enabled = on
-                    seconds = value
-                    mode = nextMode
+                .collect { snapshot ->
+                    val changed = snapshot.mode != mode
+                    enabled = snapshot.crossfadeEnabled
+                    seconds = snapshot.seconds
+                    mode = snapshot.mode
+                    exclusive = snapshot.exclusive
                     // 队列那一行按新设置重写；下一次检查时再按新方式把这次的接法补上
                     CrossfadeStatus.announce(null)
                     when {
-                        !on -> cancel("总开关关掉了")
+                        !enabled -> cancel("总开关关掉了")
                         changed && (fade != null || secondary != null) -> cancel("方式换了")
                     }
                 }
@@ -570,7 +581,8 @@ internal class CrossfadeController(
                 if (pendingFocus !== this) return
                 pendingFocus = null
                 handler.removeCallbacks(this)
-                if (primary === next) runCatching { next.setAudioAttributes(next.audioAttributes, true) }
+                // 独占播放关掉时不申请焦点，免得别的应用抢焦点把新接上的这首暂停
+                if (primary === next) runCatching { next.setAudioAttributes(next.audioAttributes, exclusive) }
             }
         }
         pendingFocus = request

@@ -428,6 +428,8 @@ class SettingsStore(private val context: Context) {
     private val volumeNormalizationKey = booleanPreferencesKey("volume_normalization")
     /** 播放器音量（百分比），独立于系统音量；100 等于不改动。 */
     private val playerVolumeKey = intPreferencesKey("player_volume")
+    /** 是否申请系统音频焦点（独占播放）；关掉后其它应用出声时继续播放。 */
+    private val exclusivePlaybackKey = booleanPreferencesKey("exclusive_playback")
     private val audioQualityKey = stringPreferencesKey("audio_quality")
     /** 移动网络单独的音质偏好；空串表示跟随 Wi-Fi 偏好（兼容只有单一偏好的旧版本）。 */
     private val audioQualityMobileKey = stringPreferencesKey("audio_quality_mobile")
@@ -567,6 +569,7 @@ class SettingsStore(private val context: Context) {
             reduceMotion = values[reduceMotionKey] ?: false,
             volumeNormalization = values[volumeNormalizationKey] ?: false,
             playerVolume = (values[playerVolumeKey] ?: 100).coerceIn(0, 100),
+            exclusivePlayback = values[exclusivePlaybackKey] ?: true,
             audioQuality = values[audioQualityKey] ?: "auto",
             audioQualityMobile = values[audioQualityMobileKey] ?: "",
             showBottomNav = values[showBottomNavKey] ?: true,
@@ -667,6 +670,7 @@ class SettingsStore(private val context: Context) {
     suspend fun volumeNormalization(value: Boolean) = context.dataStore.edit { it[volumeNormalizationKey] = value }
     suspend fun playerVolume(value: Int) =
         context.dataStore.edit { it[playerVolumeKey] = value.coerceIn(0, 100) }
+    suspend fun exclusivePlayback(value: Boolean) = context.dataStore.edit { it[exclusivePlaybackKey] = value }
     suspend fun audioQuality(value: String) = context.dataStore.edit { it[audioQualityKey] = value }
     suspend fun audioQualityMobile(value: String) = context.dataStore.edit { it[audioQualityMobileKey] = value }
     suspend fun showBottomNav(value: Boolean) = context.dataStore.edit { it[showBottomNavKey] = value }
@@ -1376,6 +1380,11 @@ data class AppSettings(
      * 系统音量不动，只把这一路音频按这个比例缩放。100 是默认值，等于不改动。
      */
     val playerVolume: Int = 100,
+    /**
+     * 独占播放：申请系统音频焦点。开启时遵循系统的焦点规则——别的应用抢焦点（游戏、短视频）
+     * 会暂停本应用；关掉后不申请焦点，其它应用出声时继续播放，可能两边同时出声。
+     */
+    val exclusivePlayback: Boolean = true,
     /**
      * 播放音质偏好：`auto` 或某个 `AudioQuality.id`。作为 Wi-Fi / 有线等不计费网络的偏好，
      * 也是移动网络没单独设置时的兜底。平台不支持所选档位时按 auto 处理。

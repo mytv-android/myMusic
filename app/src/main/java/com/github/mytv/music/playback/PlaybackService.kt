@@ -68,6 +68,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 
@@ -80,6 +81,7 @@ class PlaybackService : MediaSessionService() {
     private var player: ExoPlayer? = null
     private var crossfade: CrossfadeController? = null
     private var buttonStateJob: Job? = null
+    private var audioFocusJob: Job? = null
     private var advertisedFavoriteCommand: SessionCommand? = null
     private val notificationActions by lazy { MediaCardNotificationActions(this) }
     /** 两路播放器各自的过渡效果参数（低通 / 高通 / 回声），和音频线程共享。 */
@@ -207,7 +209,8 @@ class PlaybackService : MediaSessionService() {
             }
         mediaSourceFactory = AppleIntroMediaSourceFactory(baseFactory)
         val primary = newPlayer(SOURCE_PRIMARY)
-        primary.setAudioAttributes(MEDIA_ATTRIBUTES, true)
+        // 音频焦点不在这里定：等设置流到了再按「独占播放」申请（见 observeExclusivePlayback）。
+        // 默认开的用户马上就申请；关掉的用户启动时不会先抢走别的应用的声音再放开。
         player = primary
         equalizer = app?.equalizer
         equalizer?.let { controller -> attachEqualizer(primary, controller) }
@@ -228,6 +231,21 @@ class PlaybackService : MediaSessionService() {
             .setSessionActivity(openPlayer)
             .build()
         startButtonStateUpdates(app)
+        observeExclusivePlayback(app)
+    }
+
+    /**
+     * 独占播放开关：关掉后不再申请系统音频焦点，游戏、短视频抢焦点时播放器不会被暂停。
+     * 播放器建出来时都不带焦点（见 [newPlayer]），这里按设置申请或放开。
+     */
+    private fun observeExclusivePlayback(app: MyMusicApp?) {
+        if (app == null) return
+        audioFocusJob = app.appScope.launch {
+            app.settings.state
+                .map { it.exclusivePlayback }
+                .distinctUntilChanged()
+                .collect { exclusive -> player?.setAudioAttributes(MEDIA_ATTRIBUTES, exclusive) }
+        }
     }
 
     /** 真机上 4003 的排查线索：L1 设备会要求硬件安全解码器。每个属性单独取，某个不支持不影响其它几项。 */
@@ -462,6 +480,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         buttonStateJob?.cancel()
+        audioFocusJob?.cancel()
         PlaybackIslandService.stop(this)
         AudioFormatStatus.publish(null)
         handler.removeCallbacks(foregroundGuard)
