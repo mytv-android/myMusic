@@ -76,6 +76,7 @@ import com.github.mytv.music.playback.SleepTimerState
 import com.github.mytv.music.ui.Cover
 import com.github.mytv.music.ui.MusicActions
 import com.github.mytv.music.ui.MusicUiState
+import com.github.mytv.music.ui.isFavoriteForCurrentPlayback
 import com.github.mytv.music.ui.TopTab
 import com.github.mytv.music.ui.openLabel
 import com.github.mytv.music.ui.components.LocalAppWindow
@@ -367,7 +368,9 @@ fun NowPlayingPane(
                 }
                 return@Box
             }
-            val favorite = remember(favorites, song.key) { favorites.any { it.key == song.key } }
+            val favorite = remember(favorites, song.key, state.current, state.currentTrack) {
+                isFavoriteForCurrentPlayback(song, state.current, state.currentTrack?.primarySource?.song, favorites.mapTo(HashSet()) { it.key })
+            }
             Column(
                 Modifier.fillMaxSize().verticalScroll(scrollState).padding(horizontal = 24.dp, vertical = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),

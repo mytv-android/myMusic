@@ -129,7 +129,7 @@ class InstallStatusReceiver : BroadcastReceiver() {
     }
 
     companion object {
-        const val ACTION_INSTALL_STATUS = "com.github.mytv.music.action.INSTALL_STATUS"
+        const val ACTION_INSTALL_STATUS = "com.mytv.mymusic.action.INSTALL_STATUS"
         private const val CHANNEL_ID = "update_install"
         private const val NOTIFICATION_ID = 0x6d70
 

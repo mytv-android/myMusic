@@ -606,28 +606,54 @@ class QQProvider : BaseNativeProvider(QQ_INFO) {
             "ts" to parsed.request.data.trans,
             "roma" to parsed.request.data.roma,
         )
-        // 翻译层有时不是 QRC，而是一份普通 LRC（`[00:06.34]你好吗 是我`）；
-        // 直接丢给 parseQrc 一行都解析不出来，整层翻译就没了，这种单独按时间并回去
+        // 原文 / 翻译 / 音译层有时不是 QRC，而是一份普通 LRC（`[00:06.34]你好吗 是我`）；
+        // 直接丢给 parseQrc 一行都解析不出来。解密或 QRC 解析失败时，只要看着像普通 LRC 就先保留，
+        // 原文层尤其不能整份丢掉（否则这句歌词就没了），最后再按时间并回去。
+        var plainOriginal = ""
         var plainTranslation = ""
+        var plainRomanization = ""
         for ((key, raw) in sources) {
             if (raw.isBlank()) continue
-            val decrypted = runCatching { decryptQrcHex(raw) }.getOrNull() ?: continue
-            val (qrcTags, qrcData) = parseQrc(decrypted)
+            val decrypted = runCatching { decryptQrcHex(raw) }.getOrNull()
+            val text = decrypted ?: raw
+            val (qrcTags, qrcData) = if (decrypted != null) {
+                parseQrc(decrypted)
+            } else {
+                emptyMap<String, String>() to emptyList()
+            }
             if (key == "orig") {
                 for ((tag, value) in qrcTags) {
                     if (tags[tag].isNullOrBlank()) tags[tag] = value
                 }
             }
             if (qrcData.isEmpty()) {
-                if (key == "ts") plainTranslation = decrypted
+                // 十六进制 QRC 或纯文本不算普通 LRC，不能当歌词兜底。
+                if (!looksLikePlainLrc(text)) continue
+                when (key) {
+                    "orig" -> plainOriginal = text
+                    "ts" -> plainTranslation = text
+                    "roma" -> plainRomanization = text
+                }
                 continue
             }
             data[key] = qrcData
         }
-        if (data["orig"].isNullOrEmpty()) throw IllegalStateException("lyric is empty or qrc decrypt failed")
+        // 这次接口没给 QRC 原文时，用普通 LRC 兜底，不能把整份歌词丢掉。
+        if (data["orig"].isNullOrEmpty()) {
+            if (plainOriginal.isBlank()) throw IllegalStateException("lyric is empty or qrc decrypt failed")
+            return mergeLyricLayers(
+                original = plainOriginal,
+                translation = dropPlaceholderTranslation(plainTranslation),
+                romaji = plainRomanization,
+            )
+        }
         val lrc = convertVerbatimLrc(tags, data, listOf("orig", "roma", "ts"))
-        if (plainTranslation.isBlank()) return lrc
-        return mergeLyricLayers(original = lrc, translation = dropPlaceholderTranslation(plainTranslation))
+        if (plainTranslation.isBlank() && plainRomanization.isBlank()) return lrc
+        return mergeLyricLayers(
+            original = lrc,
+            translation = dropPlaceholderTranslation(plainTranslation),
+            romaji = plainRomanization,
+        )
     }
 
     override suspend fun searchPlaylists(cookie: String, keyword: String): List<Playlist> {
@@ -4636,6 +4662,11 @@ private fun lineToLrc(line: QQrcLine, forcedStart: QQrcTime): String {
     }
     return builder.toString()
 }
+
+private val PLAIN_LRC_TIME = Regex("""\[\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?]""")
+
+/** 只有至少一条 `[mm:ss]` 时间行才算普通 LRC；十六进制 QRC 或纯文本不误判。 */
+internal fun looksLikePlainLrc(text: String): Boolean = PLAIN_LRC_TIME.containsMatchIn(text)
 
 /** 翻译里的 `//` 是间奏占位，不是译文；留着会被当成一行翻译贴到原文下面。 */
 internal fun dropPlaceholderTranslation(lrc: String): String =

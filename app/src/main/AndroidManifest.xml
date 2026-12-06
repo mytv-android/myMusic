@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 读取当前是 Wi-Fi 还是移动网络，用来分别应用音质偏好（普通权限，不弹窗） -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Android 17 起 targetSdk ≥ 37 的应用接受局域网入站连接（电视扫码同步的配置面板）也要这个
          运行时权限；低版本系统由 INTERNET 隐式放行，也不认识它。见 data/sync/LocalNetworkAccess -->
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />

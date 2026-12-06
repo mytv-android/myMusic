@@ -1,10 +1,11 @@
 package com.github.mytv.music.data.subsonic
 
+import com.github.mytv.music.BuildConfig
 import java.net.URI
 import java.net.URLEncoder
 
 object SubsonicCoverUris {
-    const val AUTHORITY = "com.github.mytv.music.subsonic-covers"
+    val AUTHORITY = "${BuildConfig.APPLICATION_ID}.subsonic-covers"
 
     fun create(providerId: String, coverArt: String, size: Int = 300): String {
         if (!providerId.startsWith(SUBSONIC_PROVIDER_PREFIX) || coverArt.isBlank()) return ""

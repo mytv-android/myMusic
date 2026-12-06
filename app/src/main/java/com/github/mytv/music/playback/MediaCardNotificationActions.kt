@@ -28,6 +28,6 @@ internal class MediaCardNotificationActions(private val context: Context) {
         intent?.action != notificationAction || intent?.getStringExtra(TOKEN) == token
 
     private companion object {
-        const val TOKEN = "com.github.mytv.music.MEDIA_CARD_TOKEN"
+        const val TOKEN = "com.mytv.mymusic.MEDIA_CARD_TOKEN"
     }
 }

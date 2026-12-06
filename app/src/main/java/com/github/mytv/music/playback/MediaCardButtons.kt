@@ -90,7 +90,8 @@ internal fun mediaCardButtonSpecs(favorite: Boolean, floatingLyrics: Boolean, fl
         slot = CommandButton.SLOT_OVERFLOW,
     ),
     MediaCardButtonSpec(
-        iconRes = 0,
+        // 锁定态单独用锁图标，和普通歌词开关区分；系统按配色着色。
+        iconRes = if (floatingLyrics && floatingLyricsLocked) R.drawable.ic_w_lock else 0,
         label = when {
             floatingLyrics && floatingLyricsLocked -> "解锁桌面歌词"
             floatingLyrics -> "关闭桌面歌词"

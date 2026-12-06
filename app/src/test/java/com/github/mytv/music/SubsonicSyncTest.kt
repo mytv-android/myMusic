@@ -32,7 +32,7 @@ class SubsonicSyncTest {
             favorites = listOf(com.github.mytv.music.data.sync.SyncFavorite(key = song.key, track = track)),
         ))).favorites.single().track!!.toSong()
         assertEquals("al-cover", restored.extra["subsonic_cover"])
-        assertTrue(restored.cover.startsWith("content://com.github.mytv.music.subsonic-covers/home/al-cover"))
+        assertTrue(restored.cover.startsWith("content://${BuildConfig.APPLICATION_ID}.subsonic-covers/home/al-cover"))
         assertEquals("flac", restored.ext)
         assertEquals("subsonic:home:s1", restored.key)
     }

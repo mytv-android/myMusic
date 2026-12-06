@@ -4,6 +4,7 @@ import android.view.WindowManager.LayoutParams
 import com.github.mytv.music.data.FloatingLyricsAlignment
 import com.github.mytv.music.data.FloatingLyricsStyle
 import com.github.mytv.music.data.Song
+import com.github.mytv.music.data.migrateFloatingLyricsStyle
 import com.github.mytv.music.ui.LyricLine
 import com.github.mytv.music.ui.LyricWord
 import com.github.mytv.music.widget.PlaybackSnapshot
@@ -74,13 +75,54 @@ class FloatingLyricsRulesTest {
         val lyrics = "[00:01.00]原文\n[00:01.00]romanization\n[00:01.00]译文\n[00:03.00]下一句"
         val current = snapshot(lyrics)
         assertEquals(listOf("译文"), floatingLyricsContent(current, now = 100).sublines)
+        // 直接构造的样式不会经过旧设置迁移，需要显式打开罗马音。
         assertEquals(
             listOf("译文", "romanization"),
-            floatingLyricsContent(current, now = 100, FloatingLyricsStyle(twoSublines = true)).sublines,
+            floatingLyricsContent(
+                current,
+                now = 100,
+                FloatingLyricsStyle(twoSublines = true, showRomanization = true),
+            ).sublines,
         )
-        assertEquals(listOf("译文", "下一句"), floatingLyricsSublines("译文", " 译文 ", "下一句", twoLines = true))
+        assertEquals(
+            listOf("译文", "下一句"),
+            floatingLyricsSublines("译文", " 译文 ", "下一句", showRomanization = true, twoLines = true),
+        )
         assertEquals(listOf("下一句"), floatingLyricsSublines("", "", "下一句", twoLines = true))
         assertEquals(listOf("Artist"), floatingLyricsContent(snapshot(lyrics, positionMs = 4_000), now = 100).sublines)
+    }
+
+    @Test
+    fun sublineSwitchesChooseWhichLayersAppear() {
+        // 关掉翻译后，下一句接替成为唯一副行；单条上限仍由 twoSublines 控制。
+        assertEquals(
+            listOf("下一句"),
+            floatingLyricsSublines("译文", "romanization", "下一句", showTranslation = false),
+        )
+        assertEquals(
+            listOf("译文", "下一句"),
+            floatingLyricsSublines(
+                "译文",
+                "romanization",
+                "下一句",
+                showTranslation = true,
+                showRomanization = false,
+                showNextLine = true,
+                twoLines = true,
+            ),
+        )
+        // 三个开关全关时不再自动补下一句，调用方回退歌手名。
+        assertEquals(
+            emptyList<String>(),
+            floatingLyricsSublines(
+                "译文",
+                "romanization",
+                "下一句",
+                showTranslation = false,
+                showRomanization = false,
+                showNextLine = false,
+            ),
+        )
     }
 
     @Test
@@ -124,8 +166,43 @@ class FloatingLyricsRulesTest {
         assertEquals(FloatingLyricsAlignment.Center, style.alignment)
         assertEquals(100, style.textAlpha)
         assertFalse(style.twoSublines)
+        assertTrue(style.showTranslation)
+        assertFalse(style.showRomanization)
+        assertTrue(style.showNextLine)
+        assertFalse(style.sublineSwitches)
         assertFalse(style.karaoke)
         assertFalse(style.animateLines)
+        // 背景是新开关，旧样式默认保持原来的透明悬浮条。
+        assertFalse(style.background)
+        // 旧样式缺少 primaryMaxLines 时保持原来的两行上限，不会突然把长句截成一行。
+        assertEquals(2, style.primaryMaxLines)
+        assertEquals(1, clampFloatingLyricsPrimaryMaxLines(0))
+        assertEquals(2, clampFloatingLyricsPrimaryMaxLines(3))
+    }
+
+    @Test
+    fun oldSublineModesMigrateToIndependentSwitches() {
+        // 旧单条模式：翻译优先，翻译为空时下一句接替；迁移后保持同样的候选和单条上限。
+        val single = migrateFloatingLyricsStyle(FloatingLyricsStyle(twoSublines = false))
+        assertTrue(single.sublineSwitches)
+        assertTrue(single.showTranslation)
+        assertFalse(single.showRomanization)
+        assertTrue(single.showNextLine)
+        assertFalse(single.twoSublines)
+
+        // 旧双条模式：原本就包含音译，迁移后也打开罗马音。
+        val double = migrateFloatingLyricsStyle(FloatingLyricsStyle(twoSublines = true))
+        assertTrue(double.showRomanization)
+        assertTrue(double.twoSublines)
+
+        // 已迁移过的样式不再改写用户后来关掉的开关。
+        val customized = FloatingLyricsStyle(
+            showTranslation = false,
+            showRomanization = false,
+            showNextLine = true,
+            sublineSwitches = true,
+        )
+        assertEquals(customized, migrateFloatingLyricsStyle(customized))
     }
 
     @Test

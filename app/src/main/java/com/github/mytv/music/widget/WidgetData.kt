@@ -117,7 +117,7 @@ class WidgetData private constructor(private val app: MyMusicApp) {
         NowState(
             playback = playback,
             shape = shapeFor(playback, shape, settings),
-            favorite = playback != null && favorites.any { it.key == playback.song.key },
+            favorite = playback != null && favorites.any { it.key == playback.favoriteKey },
             sleep = sleep,
         )
     }.distinctUntilChanged().stateIn(scope, SharingStarted.Eagerly, NowState(null, CoverShapeChoice.Cookie12, false, SleepTimerState()))

@@ -16,6 +16,8 @@ import com.github.mytv.music.playback.mediaCardFavoriteAction
 import com.github.mytv.music.playback.mediaCardLyricsState
 import com.github.mytv.music.ui.MusicUiState
 import com.github.mytv.music.ui.mediaCardFavoriteSong
+import com.github.mytv.music.ui.favoriteSourceSong
+import com.github.mytv.music.ui.isFavoriteForCurrentPlayback
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -40,6 +42,10 @@ class MediaCardButtonsTest {
         assertEquals(R.drawable.ic_w_fav, on[0].iconRes)
         assertEquals(CommandButton.ICON_SUBTITLES_OFF, off[1].icon)
         assertEquals(CommandButton.ICON_SUBTITLES, on[1].icon)
+        // 锁定态换锁图标，普通开关仍用系统字幕图标。
+        assertEquals(0, off[1].iconRes)
+        assertEquals(0, on[1].iconRes)
+        assertEquals(R.drawable.ic_w_lock, locked[1].iconRes)
     }
 
     @Test
@@ -72,7 +78,7 @@ class MediaCardButtonsTest {
     }
 
     @Test
-    fun mediaCardUsesTheSamePlayingSongAsTheUpstreamPlayer() {
+    fun aResolvedTrackUsesItsOriginalSourceForTheFavorite() {
         val original = Song(id = "n1", source = "netease")
         val playing = Song(id = "q1", source = "qq")
         val queue = MusicUiState(
@@ -80,11 +86,30 @@ class MediaCardButtonsTest {
             canonicalQueue = listOf(TrackMatcher.singleSource(original, "网易云")),
         )
 
-        // 上游播放页按实际歌曲 key 收藏，媒体卡片不能另写到原平台而显示不同状态。
-        assertEquals(playing, mediaCardFavoriteSong(queue, playing.key))
-        assertEquals(null, mediaCardFavoriteSong(queue, original.key))
-        assertEquals(null, mediaCardFavoriteSong(queue, null))
-        assertEquals(null, mediaCardFavoriteSong(queue.copy(queue = emptyList()), playing.key))
+        // 换源播放时 current 是实际取流源，收藏仍写回歌曲原本所属的平台。
+        assertEquals(original.key, mediaCardFavoriteSong(queue, playing.key)?.key)
+        // 队列没有主来源信息时退回实际播放的歌曲。
+        assertEquals(playing.key, mediaCardFavoriteSong(queue.copy(canonicalQueue = emptyList()), playing.key)?.key)
+        assertEquals(null, mediaCardFavoriteSong(queue, "qq:q2"))
+    }
+
+    @Test
+    fun playerDisplayAndMediaCardFavoriteUseTheSamePrimarySourceKey() {
+        val original = Song(id = "n1", source = "netease")
+        val playing = Song(id = "q1", source = "qq")
+        val queue = MusicUiState(
+            queue = listOf(playing),
+            canonicalQueue = listOf(TrackMatcher.singleSource(original, "网易云")),
+        )
+        val playerFavoriteSong = favoriteSourceSong(playing, playing, original)
+        val cardFavoriteSong = mediaCardFavoriteSong(queue, playing.key)
+        val favorites = setOf(original.key)
+
+        assertEquals(original.key, playerFavoriteSong.key)
+        assertEquals(playerFavoriteSong.key, cardFavoriteSong?.key)
+        assertTrue(isFavoriteForCurrentPlayback(playing, playing, original, favorites))
+        // 非当前歌曲不做主来源替换，避免列表里的其他版本被误写成已收藏。
+        assertFalse(isFavoriteForCurrentPlayback(Song(id = "q2", source = "qq"), playing, original, favorites))
     }
 
     @Test

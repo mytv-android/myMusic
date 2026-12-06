@@ -97,11 +97,11 @@ class WidgetActionActivity : Activity() {
             .takeUnless { it == AppWidgetManager.INVALID_APPWIDGET_ID }
 
     companion object {
-        const val ACTION_TRANSPORT = "com.github.mytv.music.widget.TRANSPORT"
-        const val ACTION_FAVORITE = "com.github.mytv.music.widget.FAVORITE"
-        const val ACTION_PLAY_LIST = "com.github.mytv.music.widget.PLAY_LIST"
-        const val ACTION_PLAY_MODE = "com.github.mytv.music.widget.PLAY_MODE"
-        const val ACTION_REFRESH_CHARTS = "com.github.mytv.music.widget.REFRESH_CHARTS"
+        const val ACTION_TRANSPORT = "com.mytv.mymusic.widget.TRANSPORT"
+        const val ACTION_FAVORITE = "com.mytv.mymusic.widget.FAVORITE"
+        const val ACTION_PLAY_LIST = "com.mytv.mymusic.widget.PLAY_LIST"
+        const val ACTION_PLAY_MODE = "com.mytv.mymusic.widget.PLAY_MODE"
+        const val ACTION_REFRESH_CHARTS = "com.mytv.mymusic.widget.REFRESH_CHARTS"
 
         const val EXTRA_COMMAND = "command"
         const val EXTRA_WIDGET_ID = "widgetId"
