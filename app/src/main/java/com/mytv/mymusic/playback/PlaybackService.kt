@@ -19,6 +19,7 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.TeeAudioProcessor
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.exoplayer.drm.DefaultDrmSessionManager
 import androidx.media3.exoplayer.drm.DrmSessionManager
 import androidx.media3.exoplayer.drm.DrmSessionManagerProvider
@@ -51,6 +52,7 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
 import com.mytv.mymusic.MyMusicApp
+import com.mytv.mymusic.ape.ApeExtractorsFactory
 import com.mytv.mymusic.R
 import com.mytv.mymusic.overlay.PlaybackIslandService
 import com.mytv.mymusic.data.native.YUNTING_LIVE_HOST
@@ -152,6 +154,7 @@ class PlaybackService : MediaSessionService() {
                         },
                     )
                 } ?: upstream,
+                ApeExtractorsFactory(DefaultExtractorsFactory()),
             ).setDrmSessionManagerProvider { mediaItem ->
                 val drm = mediaItem.localConfiguration?.drmConfiguration
                 if (drm?.scheme != C.WIDEVINE_UUID) return@setDrmSessionManagerProvider DrmSessionManager.DRM_UNSUPPORTED

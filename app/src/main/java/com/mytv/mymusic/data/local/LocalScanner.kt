@@ -16,7 +16,7 @@ import java.util.Locale
  */
 object LocalScanner {
     private val audioExtensions = setOf(
-        "mp3", "flac", "m4a", "aac", "ogg", "oga", "opus", "wav", "wave", "amr", "mka", "3gp", "mp4", "alac", "aiff", "aif",
+        "mp3", "flac", "ape", "m4a", "aac", "ogg", "oga", "opus", "wav", "wave", "amr", "mka", "3gp", "mp4", "alac", "aiff", "aif",
     )
     private val notAudioMimes = setOf("audio/x-mpegurl", "audio/mpegurl", "audio/x-scpls", "audio/x-ms-asx")
     private val skippedFolders = listOf("Ringtones/", "Notifications/", "Alarms/")

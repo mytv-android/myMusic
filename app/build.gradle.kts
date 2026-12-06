@@ -133,6 +133,8 @@ dependencies {
     implementation(libs.lyricon.subscriber)
     // 内嵌 libFLAC：系统解码器吃不下 24 位无损（酷我），FLAC 统一走这个扩展
     implementation(project(":lib-decoder-flac"))
+    // 内嵌 Monkey's Audio（APE）解码器：系统、Media3 都没有 APE
+    implementation(project(":lib-decoder-ape"))
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)
     implementation(libs.okhttp)

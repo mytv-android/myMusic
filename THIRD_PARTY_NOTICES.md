@@ -1,5 +1,13 @@
 # Third-party notices
 
+## Monkey's Audio SDK
+
+- Upstream: https://www.monkeysaudio.com/developers.html
+- Version included: 13.51 SDK (`MAC_1351_SDK.zip`)
+- License: BSD 3-Clause; the upstream license text is bundled at `lib-decoder-ape/src/main/jni/mac/License.txt`.
+- Location: `lib-decoder-ape/src/main/jni/mac`
+- Usage: APE is not supported by Android or Media3, so `lib-decoder-ape` feeds Monkey's Audio frames to this decoder through a small JNI layer. The vendored copy disables compression (`APE_SUPPORT_COMPRESS`) and keeps only the decompression path.
+
 ## music-lib
 
 - Upstream: https://github.com/guohuiyuan/music-lib
