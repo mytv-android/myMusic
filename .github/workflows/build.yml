@@ -67,11 +67,11 @@ jobs:
           # versionName 固定为 1.0，标签带上 versionCode（运行号），每次构建的发布互不覆盖
           tag="v${version}.${code}"
           mkdir -p dist
-          find app/build/outputs/apk/full/release app/build/outputs/apk/split/release -name '*.apk' -exec cp {} dist/ \;
-          universal="dist/myMusic-${version}.apk"
-          test -f "$universal"
+          asset_base="myMusic-${version}.${code}"
+          universal="dist/${asset_base}-all.apk"
+          cp "app/build/outputs/apk/full/release/myMusic-${version}.apk" "$universal"
           for abi in armeabi-v7a arm64-v8a x86 x86_64; do
-            test -f "dist/myMusic-${version}-${abi}.apk"
+            cp "app/build/outputs/apk/split/release/myMusic-${version}-${abi}.apk" "dist/${asset_base}-${abi}.apk"
           done
           apk_name=$(basename "$universal")
           sha=$(sha256sum "$universal" | awk '{print $1}')
@@ -83,16 +83,15 @@ jobs:
           legacy_apk=$(jq -n --arg url "$url" --argjson size "$size" --arg sha "$sha" \
             '{url:$url,size:$size,sha256:$sha}')
           : > dist/split-apks.jsonl
-          while IFS= read -r apk; do
+          for abi in armeabi-v7a arm64-v8a x86 x86_64; do
+            apk="dist/${asset_base}-${abi}.apk"
             base=$(basename "$apk")
-            abi=${base#myMusic-${version}-}
-            abi=${abi%.apk}
             split_sha=$(sha256sum "$apk" | awk '{print $1}')
             split_size=$(stat -c%s "$apk")
             split_url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${tag}/${base}"
             jq -n --arg abi "$abi" --arg url "$split_url" --argjson size "$split_size" --arg sha "$split_sha" \
               '{abi:$abi,apk:{url:$url,size:$size,sha256:$sha}}' >> dist/split-apks.jsonl
-          done < <(find app/build/outputs/apk/split/release -name '*.apk' | sort)
+          done
           split_apks=$(jq -s 'map({key:.abi,value:.apk}) | from_entries' dist/split-apks.jsonl)
           packages=$(jq -n --argjson legacy "$legacy_apk" --argjson split "$split_apks" \
             '{"com.mytv.mymusic":{"universal":$legacy},"com.github.mytv.music":$split}')
