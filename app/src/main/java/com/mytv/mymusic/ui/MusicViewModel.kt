@@ -4753,13 +4753,20 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private val favoriteMutex = Mutex()
     private val favoriteWrites = FavoriteWriteQueue(viewModelScope)
 
-    fun toggleFavorite(song: Song) = viewModelScope.launch { changeFavorite(song) }
+    fun toggleFavorite(song: Song) = viewModelScope.launch { changeFavorite(favoriteWriteSong(song)) }
 
-    internal fun addFavorite(song: Song) = viewModelScope.launch { changeFavorite(song, selected = true) }
+    internal fun addFavorite(song: Song) = viewModelScope.launch { changeFavorite(favoriteWriteSong(song), selected = true) }
 
     internal fun removeFavorite(song: Song): Deferred<FavoriteUndo?> = viewModelScope.async {
-        changeFavorite(song, selected = false)?.undo
+        changeFavorite(favoriteWriteSong(song), selected = false)?.undo
     }
+
+    /**
+     * 播放时 current 可能已被换成实际取流源（例如网易云的歌用 QQ 播放）。
+     * 收藏仍写回歌曲原本所属的平台；只有正在播放的这首歌才按主来源校正。
+     */
+    private fun favoriteWriteSong(song: Song): Song =
+        favoriteSourceSong(song, base.value.current, base.value.currentTrack?.primarySource?.song)
 
     internal fun undoFavorite(removal: Deferred<FavoriteUndo?>) = viewModelScope.launch {
         val undo = removal.await() ?: return@launch
@@ -8377,6 +8384,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             hasPrevious = ui.queue.size > 1,
             hasNext = index < ui.queue.lastIndex || looping || ui.listeningFeed != null,
             lyricText = ui.lyricText,
+            // 小组件的收藏图标要和 App 内一样按歌曲原平台判断。
+            favoriteKey = favoriteSourceSong(song, ui.current, ui.currentTrack?.primarySource?.song).key,
         )
     }
 
@@ -8453,7 +8462,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         awaitController()
         restoreJob?.await()
         val song = base.value.current ?: return false
-        val change = changeFavorite(song) { text ->
+        val change = changeFavorite(favoriteWriteSong(song)) { text ->
             android.widget.Toast.makeText(app, text, android.widget.Toast.LENGTH_SHORT).show()
         }
         withTimeoutOrNull(6_000) { change?.platformJob?.join() }
@@ -8462,7 +8471,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     // 设置页与媒体卡片共用锁，不能用旧命令的超时回滚覆盖较新的设置。
     internal val floatingLyricsCommandMutex = Mutex()
-    internal val mediaCardFavoriteQueueChanges = base.map { it.queue }.distinctUntilChanged()
+    // 主来源解析完成时 canonicalQueue 会变而 queue 不变，收藏状态也要跟着刷新。
+    internal val mediaCardFavoriteQueueChanges = base.map { it.queue to it.canonicalQueue }.distinctUntilChanged()
 
     internal fun isMediaCardFavorite(mediaId: String?): Boolean {
         val key = mediaCardFavoriteSong(base.value, mediaId)?.key ?: return false
@@ -10075,6 +10085,17 @@ internal fun queueRestoreAt(index: Int, size: Int): Int = index.coerceIn(0, size
 
 /** “下一首播放”插入一首不在队列里的歌：插到当前第 [current] 首后面；当前位置无效时接在队尾。 */
 internal fun queueInsertNextAt(current: Int, size: Int): Int = if (current in 0 until size) current + 1 else size
+
+/** 收藏写平台时优先用歌曲原本所属的平台，实际取流源只负责播放。 */
+internal fun favoriteSourceSong(song: Song, currentSong: Song?, primarySong: Song?): Song =
+    if (currentSong?.key == song.key && primarySong != null) primarySong else song
+
+internal fun isFavoriteForCurrentPlayback(
+    song: Song,
+    currentSong: Song?,
+    primarySong: Song?,
+    favoriteKeys: Set<String>,
+): Boolean = favoriteSourceSong(song, currentSong, primarySong).key in favoriteKeys
 
 /** 和 Player.moveMediaItem 同样的语义：先取出 [from]，再插到 [to]。 */
 internal fun <T> List<T>.moved(from: Int, to: Int): List<T> = toMutableList().apply { add(to, removeAt(from)) }
