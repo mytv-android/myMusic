@@ -25,7 +25,7 @@ jobs:
           yes | "$SDKMANAGER" --licenses > /dev/null || true
           "$SDKMANAGER" "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
       - uses: gradle/actions/setup-gradle@v4
-      - run: chmod +x ./gradlew && ./gradlew test
+      - run: chmod +x ./gradlew && ./gradlew test --no-daemon --max-workers=1 -Porg.gradle.jvmargs=-Xmx3g -Pkotlin.compiler.execution.strategy=in-process
 
   release:
     needs: test
@@ -57,7 +57,7 @@ jobs:
       - name: Build release
         env:
           VERSION_CODE: ${{ github.run_number }}
-        run: chmod +x ./gradlew && ./gradlew assembleRelease --no-daemon --max-workers=1 -Porg.gradle.jvmargs=-Xmx3g
+        run: chmod +x ./gradlew && ./gradlew assembleRelease --no-daemon --max-workers=1 -Porg.gradle.jvmargs=-Xmx3g -Pkotlin.compiler.execution.strategy=in-process
       - name: Prepare release assets
         id: apk
         run: |
