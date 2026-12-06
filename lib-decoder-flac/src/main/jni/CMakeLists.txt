@@ -52,3 +52,6 @@ target_link_libraries(flacJNI
                       PRIVATE android
                       PRIVATE FLAC
                       PRIVATE ${android_log_lib})
+
+# Android 15+ 的 16KB 页设备要求 LOAD 段按 16KB 对齐。
+target_link_options(flacJNI PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,-z,common-page-size=16384")

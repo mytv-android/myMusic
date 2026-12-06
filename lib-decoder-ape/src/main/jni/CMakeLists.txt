@@ -99,3 +99,6 @@ target_compile_options(apeJNI PRIVATE -fexceptions -frtti -Wno-unused-parameter)
 
 find_library(android_log_lib log)
 target_link_libraries(apeJNI PRIVATE ${android_log_lib})
+
+# Android 15+ 的 16KB 页设备要求 LOAD 段按 16KB 对齐。
+target_link_options(apeJNI PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,-z,common-page-size=16384")
