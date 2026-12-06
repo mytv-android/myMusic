@@ -184,6 +184,12 @@ fun floatingLyricsPrimaryTextSize(fontScale: Float): Float = 20f * clampFloating
 /** 下面那行（翻译 / 下一句 / 歌手）的字号（sp）：基准 13sp 乘同一个倍率，比例不变。 */
 fun floatingLyricsSecondaryTextSize(fontScale: Float): Float = 13f * clampFloatingLyricsFontScale(fontScale)
 
+/** 主行最多 1 行或 2 行；长句换行比横向滚动更稳。 */
+val FLOATING_LYRICS_PRIMARY_MAX_LINES = 1..2
+
+fun clampFloatingLyricsPrimaryMaxLines(value: Int): Int =
+    value.coerceIn(FLOATING_LYRICS_PRIMARY_MAX_LINES.first, FLOATING_LYRICS_PRIMARY_MAX_LINES.last)
+
 internal fun floatingLyricsCoverSeed(
     followCoverColor: Boolean,
     seed: Int,

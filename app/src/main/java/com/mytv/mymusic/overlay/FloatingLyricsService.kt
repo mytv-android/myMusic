@@ -186,6 +186,7 @@ class FloatingLyricsService : Service() {
             textSize = floatingLyricsPrimaryTextSize(style.fontScale)
             setTextColor(primaryTextColor())
             gravity = alignment
+            maxLines = clampFloatingLyricsPrimaryMaxLines(style.primaryMaxLines)
         }
         for (secondary in secondaryTexts) {
             secondary.textSize = floatingLyricsSecondaryTextSize(style.fontScale)

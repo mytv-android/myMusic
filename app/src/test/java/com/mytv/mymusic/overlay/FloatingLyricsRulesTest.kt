@@ -172,6 +172,10 @@ class FloatingLyricsRulesTest {
         assertFalse(style.sublineSwitches)
         assertFalse(style.karaoke)
         assertFalse(style.animateLines)
+        // 旧样式缺少 primaryMaxLines 时保持原来的两行上限，不会突然把长句截成一行。
+        assertEquals(2, style.primaryMaxLines)
+        assertEquals(1, clampFloatingLyricsPrimaryMaxLines(0))
+        assertEquals(2, clampFloatingLyricsPrimaryMaxLines(3))
     }
 
     @Test
