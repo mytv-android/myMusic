@@ -647,6 +647,14 @@ fun MyMusicApp(model: MusicViewModel) {
         if (timerOpen) {
             PlayerTheme { SleepTimerSheet(state, sleep, actions, onDismiss = { timerOpen = false }) }
         }
+        // 伴唱面板：播放页工具栏、电视控制条、K 歌页共用
+        if (com.github.mytv.music.ui.karaoke.KaraokeUi.sheetOpen) {
+            state.current?.let { song ->
+                PlayerTheme {
+                    com.github.mytv.music.ui.karaoke.VocalSheet(song, onDismiss = { com.github.mytv.music.ui.karaoke.KaraokeUi.sheetOpen = false })
+                }
+            }
+        }
         // 列表滑动的「加到歌单」：和播放页同一个勾选面板，默认分组同样按这首歌的音源算
         swipePlaylistSong?.let { song ->
             AddToPlaylistSheet(

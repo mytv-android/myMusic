@@ -1,5 +1,6 @@
 package com.github.mytv.music
 
+import kotlinx.coroutines.flow.first
 import android.app.Application
 import android.os.Looper
 import androidx.lifecycle.ViewModelProvider
@@ -130,6 +131,35 @@ class MyMusicApp : Application(), ViewModelStoreOwner, Configuration.Provider {
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder().build()
 
+    /**
+     * K 歌：本机偏好和伴奏来源调度。找伴奏版按这首歌的平台优先，再试网易云 / QQ / 酷狗 / 酷我里开着搜索的两个。
+     */
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    private fun initKaraoke() {
+        com.github.mytv.music.playback.karaoke.KaraokePrefs.init(this)
+        com.github.mytv.music.playback.karaoke.KaraokeSources.init(
+            context = this,
+            currentSong = { if (musicViewModelLazy.isInitialized()) musicViewModel.state.value.current else null },
+            searcher = { song ->
+                val cookies = settings.state.first().cookies
+                val searchable = repository.providers().filter { it.search }.map { it.id }.toSet()
+                (listOf(song.source) + listOf("netease", "qq", "kugou", "kuwo"))
+                    .filter { it.isNotBlank() && it in searchable }
+                    .distinct()
+                    .take(3)
+                    .flatMap { provider ->
+                        runCatching { repository.searchSongs(provider, cookies[provider].orEmpty(), "${song.name} 伴奏") }
+                            .getOrDefault(emptyList())
+                            .take(10)
+                    }
+            },
+            resolver = { candidate ->
+                val cookies = settings.state.first().cookies
+                repository.downloadUrl(candidate, cookies[candidate.source].orEmpty()).takeIf { it.isNotBlank() }
+            },
+        )
+    }
+
     override fun onCreate() {
         super.onCreate()
         // 先于仓库、数据库和后台组件安装；写报告失败也会交还 Android 原 handler。
@@ -157,6 +187,7 @@ class MyMusicApp : Application(), ViewModelStoreOwner, Configuration.Provider {
         })
         repository = MusicRepository()
         settings = SettingsStore(this)
+        initKaraoke()
         SodaProvider.configureCookieWriter { expectedCookie, updates ->
             settings.rotateCookieIfCurrent(SodaProvider.SODA_PROVIDER_ID, expectedCookie, updates)
         }

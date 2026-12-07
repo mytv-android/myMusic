@@ -457,6 +457,20 @@ These features were written from the mods' public descriptions only; none of the
 - Location: `lib-decoder-flac/src/main/jni/libflac`
 - Usage: software FLAC decoder behind the Media3 extension above. Local changes: encoder sources are excluded from the CMake target (decoder only), and `_FILE_OFFSET_BITS=32` is defined because minSdk 23's 32-bit bionic only declares `fseeko64` from API 24.
 
+## ONNX Runtime
+
+- Upstream: https://github.com/microsoft/onnxruntime (Android package `com.microsoft.onnxruntime:onnxruntime-android` 1.22.0)
+- License: MIT License
+- Location: `lib-separation/src/main/jni/include/onnxruntime_c_api.h` (header taken from the AAR); the runtime library itself is not bundled.
+- Usage: K 歌「本机分离」. When the user downloads the component, the app fetches only `jni/<abi>/libonnxruntime.so` from the published AAR and loads it at runtime through `lib-separation`'s JNI bridge (`OrtGetApiBase`).
+
+## Spleeter (2stems model) / sherpa-onnx
+
+- Upstream model: https://github.com/deezer/spleeter (MIT License, © Deezer); ONNX conversion `sherpa-onnx-spleeter-2stems-fp16` by k2-fsa (https://huggingface.co/csukuangfj/sherpa-onnx-spleeter-2stems-fp16).
+- Upstream code: https://github.com/k2-fsa/sherpa-onnx (`sherpa-onnx/csrc/offline-source-separation-spleeter-impl.h`), Apache License 2.0
+- Location: `app/src/main/java/com/github/mytv/music/playback/karaoke/SpleeterDsp.kt`
+- Usage: the two model files are downloaded on demand, not bundled. `SpleeterDsp` ports sherpa-onnx's pre/post-processing (44.1 kHz, n_fft 4096, hop 1024, 1024-bin magnitude input in 512-frame chunks, soft mask v²/(v²+a²), inverse STFT). Local changes: chunks are streamed instead of expanding the whole song's spectrum, and the two channels' vocals are summed to mono.
+
 ## Music platform brand marks
 
 The platform icons in `app/src/main/res/drawable/ic_provider_*.xml` are **monochrome vector adaptations of the platforms' real brand marks**. Their outlines are traced from the official application artwork previously sourced through Apple's public App Store Search API, with Jamendo's mark taken from the official Jamendo website icon (all retrieved 2026-11-05). The geometry is normalized to a shared 24 × 24 canvas, but the characteristic shapes, negative spaces and proportions are preserved rather than redesigned. QQ Music uses only its actual green-note silhouette (not the yellow app-icon backdrop), and Bilibili uses only the `bilibili` wordmark (not the temporary event caption).

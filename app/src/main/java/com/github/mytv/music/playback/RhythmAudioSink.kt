@@ -19,11 +19,14 @@ internal class RhythmAudioSink(
     sink: AudioSink,
     private val analyzer: RhythmAnalyzer,
     private val source: Int,
+    private val vocal: VocalMixAudioProcessor? = null,
 ) : ForwardingAudioSink(sink) {
     private val clock = analyzer.clock
 
     override fun handleBuffer(buffer: ByteBuffer, presentationTimeUs: Long, encodedAccessUnitCount: Int): Boolean {
         if (analyzer.isActiveSource(source)) analyzer.onSinkInput(presentationTimeUs, source)
+        // 伴唱按 pts 对齐人声轨；两路各管各的，不看是不是主播放器
+        vocal?.onSinkInput(presentationTimeUs)
         return super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
     }
 
@@ -61,6 +64,7 @@ internal class RhythmAudioSink(
 
     override fun setOutputStreamOffsetUs(outputStreamOffsetUs: Long) {
         super.setOutputStreamOffsetUs(outputStreamOffsetUs)
+        vocal?.onOutputStreamOffset(outputStreamOffsetUs)
         if (analyzer.isActiveSource(source)) analyzer.onOutputStreamOffset(outputStreamOffsetUs, source)
     }
 }

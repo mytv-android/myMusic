@@ -504,7 +504,7 @@ internal class CrossfadeController(
             val speed = AutomixPlanner.tempoAt(t, fade.plan.outgoingSpeed)
             if (speed != fade.speed) {
                 fade.speed = speed
-                fade.outgoing.playbackParameters = PlaybackParameters(speed)
+                fade.outgoing.playbackParameters = PlaybackParameters(speed, fade.outgoing.playbackParameters.pitch)
             }
         }
         fade.incoming.volume = incoming
@@ -656,7 +656,8 @@ internal class CrossfadeController(
         if (fading != null) {
             CrossfadeStatus.end()
             primary?.volume = 1f
-            primary?.playbackParameters = PlaybackParameters(1f, 1f)
+            // 伴唱升了调的这首放弃过渡后保持调子
+            primary?.playbackParameters = PlaybackParameters(1f, com.github.mytv.music.playback.karaoke.Karaoke.pitch)
             params.forEach { it.clear() }
         }
         if (next != null) {

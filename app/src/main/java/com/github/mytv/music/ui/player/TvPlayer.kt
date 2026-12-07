@@ -50,6 +50,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -557,6 +559,15 @@ private fun TvDock(
                 DockAction(Icons.AutoMirrored.Filled.QueueMusic, "播放队列", onOpenQueue)
                 DockAction(Icons.Filled.GridView, "海报墙", actions::openPosterWall)
                 DockAction(Icons.Filled.SwapHoriz, "换音源", onOpenSource)
+                // 伴唱开着时 primaryContainer 底，和定时、收藏一个规则
+                val vocal by com.github.mytv.music.playback.karaoke.Karaoke.state.collectAsState()
+                DockAction(
+                    Icons.Filled.Mic,
+                    if (vocal.enabled) "伴唱：人声 ${vocal.vocalPercent}%" else "伴唱",
+                    com.github.mytv.music.ui.karaoke.KaraokeUi::openSheet,
+                    vocal.enabled,
+                    state = if (vocal.enabled) "已开启" else "未开启",
+                )
                 if (quality != null) DockAction(Icons.Filled.HighQuality, "当前歌曲音质", quality.open)
                 // 收起播放页，打开第一位歌手的歌手页（专辑在歌手页里点得到）
                 val artist = if (song.isLive) "" else splitArtistNames(song.artist).firstOrNull().orEmpty()

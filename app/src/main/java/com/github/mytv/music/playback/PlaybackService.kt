@@ -1,5 +1,7 @@
 package com.github.mytv.music.playback
 
+import com.github.mytv.music.playback.karaoke.Karaoke
+import androidx.media3.common.PlaybackParameters
 import com.github.mytv.music.AppLog
 import com.github.mytv.music.data.native.MHubTls
 import com.github.mytv.music.data.subsonic.SubsonicRoutingDataSourceFactory
@@ -82,6 +84,7 @@ class PlaybackService : MediaSessionService() {
     private var crossfade: CrossfadeController? = null
     private var buttonStateJob: Job? = null
     private var audioFocusJob: Job? = null
+    private var karaokeJob: Job? = null
     private var advertisedFavoriteCommand: SessionCommand? = null
     private val notificationActions by lazy { MediaCardNotificationActions(this) }
     /** 两路播放器各自的过渡效果参数（低通 / 高通 / 回声），和音频线程共享。 */
@@ -208,6 +211,8 @@ class PlaybackService : MediaSessionService() {
                 }
             }
         mediaSourceFactory = AppleIntroMediaSourceFactory(baseFactory)
+        // 伴唱的本机分离 / 伴奏版要另起解码器读同一首，用同一套数据源
+        com.github.mytv.music.playback.karaoke.KaraokeSources.mediaSourceFactory = mediaSourceFactory
         val primary = newPlayer(SOURCE_PRIMARY)
         // 音频焦点不在这里定：等设置流到了再按「独占播放」申请（见 observeExclusivePlayback）。
         // 默认开的用户马上就申请；关掉的用户启动时不会先抢走别的应用的声音再放开。
@@ -232,6 +237,21 @@ class PlaybackService : MediaSessionService() {
             .build()
         startButtonStateUpdates(app)
         observeExclusivePlayback(app)
+        observeKaraokeKey(app)
+    }
+
+    /** 伴唱的升降调：Sonic 变音高不变速；只管当前这首，换歌时 [Karaoke] 自己归零。 */
+    private fun observeKaraokeKey(app: MyMusicApp?) {
+        if (app == null) return
+        karaokeJob = app.appScope.launch {
+            Karaoke.state.map { it.keyShift }.distinctUntilChanged().collect { semitones ->
+                val exo = player ?: return@collect
+                val pitch = Karaoke.pitchFor(semitones)
+                if (exo.playbackParameters.pitch != pitch) {
+                    exo.playbackParameters = PlaybackParameters(exo.playbackParameters.speed, pitch)
+                }
+            }
+        }
     }
 
     /**
@@ -304,6 +324,12 @@ class PlaybackService : MediaSessionService() {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 // 换歌后解码器还没报上新的格式，先撤掉上一首的实际音质，界面退回元数据
                 if (created === player) AudioFormatStatus.publish(null)
+                // 伴唱：人声轨按每一路正在放的歌认；升降调跟着会话播放器的当前歌归零
+                Karaoke.onSlotMedia(source, mediaItem?.mediaId)
+                if (created === player) {
+                    com.github.mytv.music.playback.karaoke.KaraokeSources.onCurrentItem(mediaItem)
+                    Karaoke.onCurrentMedia(mediaItem?.mediaId.orEmpty())
+                }
             }
         })
         // 真正在解的音频格式：只认当前出声的那一路（交叉淡化的另一路等换主时再补上）
@@ -343,6 +369,8 @@ class PlaybackService : MediaSessionService() {
         player?.removeListener(mediaButtonStateListener)
         player = next
         session?.setPlayer(next)
+        com.github.mytv.music.playback.karaoke.KaraokeSources.onCurrentItem(next.currentMediaItem)
+        Karaoke.onCurrentMedia(next.currentMediaItem?.mediaId.orEmpty())
         (application as? MyMusicApp)?.rhythmAnalyzer?.useSource(slot)
         equalizer?.let { controller -> attachEqualizer(next, controller) }
         (application as? MyMusicApp)?.sleepTimer?.attach(next)
@@ -481,6 +509,7 @@ class PlaybackService : MediaSessionService() {
     override fun onDestroy() {
         buttonStateJob?.cancel()
         audioFocusJob?.cancel()
+        karaokeJob?.cancel()
         PlaybackIslandService.stop(this)
         AudioFormatStatus.publish(null)
         handler.removeCallbacks(foregroundGuard)
@@ -671,21 +700,27 @@ private class RhythmRenderersFactory(
         context: Context,
         enableFloatOutput: Boolean,
         enableAudioOutputPlaybackParams: Boolean,
-    ): AudioSink = RhythmAudioSink(
-        DefaultAudioSink.Builder(context)
-            .setEnableFloatOutput(enableFloatOutput)
-            .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
-            .setAudioProcessors(
-                arrayOf(
-                    TeeAudioProcessor(analyzer.sink(source)),
-                    VolumeGainAudioProcessor(),
-                    CrossfadeAudioProcessor(crossfadeParams),
+    ): AudioSink {
+        // 伴唱减人声放最前：后面的律动分析、音量和交叉淡化都看减完的声音
+        val vocal = VocalMixAudioProcessor(source)
+        return RhythmAudioSink(
+            DefaultAudioSink.Builder(context)
+                .setEnableFloatOutput(enableFloatOutput)
+                .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
+                .setAudioProcessors(
+                    arrayOf(
+                        vocal,
+                        TeeAudioProcessor(analyzer.sink(source)),
+                        VolumeGainAudioProcessor(),
+                        CrossfadeAudioProcessor(crossfadeParams),
+                    )
                 )
-            )
-            .build(),
-        analyzer,
-        source,
-    )
+                .build(),
+            analyzer,
+            source,
+            vocal,
+        )
+    }
 
     override fun buildAudioRenderers(
         context: Context,
