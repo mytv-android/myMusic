@@ -933,7 +933,7 @@ body.idle .dscr .cr { opacity: 0; }
       <tr><td><b>点一行</b></td><td>行尾转圈、写「对齐中」：取地址、解码、和原曲对齐，通常几秒。转圈时点别的行，前一个取消。</td></tr>
       <tr><td><b>对上了</b></td><td>这行打勾、平台图标描边；0.3 秒交叉淡入换成这版（和自动找到时一样），人声比例照常调，音准线、打分照常。按歌记住，下次唱这首直接用；「自动查找」那行不再打勾。</td></tr>
       <tr><td><b>对不上</b></td><td>这行变淡、行尾写「对不上」，弹 <code>ConfirmDialog</code>「这版对不上原曲」：编曲或剪辑不一样，减不出干净的人声。按钮「换一个」「直接放这一版」。</td></tr>
-      <tr><td><b>直接放这一版</b></td><td>当前这首临时换成这版伴奏的流（照「临时切音质」保位换流，队列不动）。这时没有人声轨：人声滑块和「导唱」变灰，「原唱」= 切回原曲的流，K 歌页不出音准线、不打分；歌词仍按原曲时间走，对不上就用调音里的「歌词时间」挪。同样按歌记住。</td></tr>
+      <tr><td><b>直接放这一版</b></td><td>当前这首按原曲的时间线换成这版伴奏（刚解好的伴奏版存进人声轨缓存，播放链整段替换，进度、队列都不动，也不用重新缓冲）。这时没有人声轨：人声滑块和「导唱」变灰，「原唱」= 切回原曲的流，K 歌页不出音准线、不打分；歌词仍按原曲时间走，对不上就用调音里的「歌词时间」挪。同样按歌记住。</td></tr>
       <tr><td><b>回到自动</b></td><td>点最上面「自动查找」：清掉这首的手动选择，按自动规则重新找（就是原来的「重新查找」）。</td></tr>
       <tr><td><b>不做试听</b></td><td>原曲正在放，再开一路要管两路声音，电视遥控也不好操作；对齐结果已经说明这版能不能用。</td></tr>
     </tbody>
@@ -947,7 +947,7 @@ body.idle .dscr .cr { opacity: 0; }
       <tr><td><b>伴唱关着</b></td><td>伴唱还开着，人声 0%，听歌没有原唱</td><td>伴唱关掉，原唱完整</td></tr>
       <tr><td><b>伴唱开着（例如导唱 30%）</b></td><td>停在 K 歌里最后切的比例</td><td>回到 30%</td></tr>
       <tr><td><b>升降调</b></td><td>保留 K 歌里调过的</td><td>回到进来之前的调</td></tr>
-      <tr><td><b>K 歌里直接放了伴奏版</b></td><td>—</td><td>伴唱原来关着就切回原曲的流，进度不变</td></tr>
+      <tr><td><b>K 歌里直接放了伴奏版</b></td><td>—</td><td>伴唱原来关着就回到原曲，进度不变</td></tr>
       <tr><td><b>哪些算退出</b></td><td colspan="2">左上 ×、返回键（录音弹框选保存或不保存）、电视「再按一次退出」和控制条「结束 K 歌」、队列放完自动结束。K 歌里切歌不算退出。</td></tr>
     </tbody>
   </table></div>
@@ -956,13 +956,14 @@ body.idle .dscr .cr { opacity: 0; }
   <div class="scroll"><table>
     <thead><tr><th style="width:300px">文件</th><th>内容</th></tr></thead>
     <tbody>
-      <tr><td><code>playback/karaoke/Karaoke.kt</code></td><td>进 K 歌记下伴唱状态、<code>setStage(false)</code> 还原；「直接放」时处理器直通、不减人声</td></tr>
+      <tr><td><code>playback/karaoke/Karaoke.kt</code></td><td>进 K 歌记下伴唱状态、<code>setStage(false)</code> 还原；直接放的标记（人声只有原唱 / 伴奏两档）</td></tr>
+      <tr><td><code>playback/VocalMixAudioProcessor.kt</code>、<code>StemTrack.kt</code></td><td>立体声的伴奏版轨；直接放时按原曲时间线整段换成它，0.3 秒交叉淡化</td></tr>
       <tr><td><code>playback/karaoke/KaraokeSources.kt</code></td><td>按关键词搜伴奏、手动选一首（放宽偏移、对不上返回结果而不是静默失败）、按歌记住手动选择</td></tr>
-      <tr><td><code>playback/karaoke/InstrumentalAlign.kt</code></td><td>偏移窗口做成参数：自动 2 秒、手动 15 秒</td></tr>
+      <tr><td><code>playback/karaoke/InstrumentalAlign.kt</code></td><td>偏移窗口做成参数：自动 2 秒、手动 15 秒；采样率不同先重采样</td></tr>
       <tr><td><code>ui/karaoke/InstrumentalPicker.kt</code>（新）</td><td>选伴奏面板：自动查找、搜索框、结果行、对不上的对话框</td></tr>
       <tr><td><code>ui/karaoke/VocalSheet.kt</code>、<code>TuneSheet.kt</code></td><td>平台伴奏版一行进面板；直接放时滑块和导唱变灰；电视调音面板第一行「伴奏来源」</td></tr>
-      <tr><td><code>ui/MusicViewModel.kt</code>、<code>MyMusicApp.kt</code></td><td>当前这首保位换成伴奏版的流、换回原曲；搜索器支持自定义关键词和全部可搜平台</td></tr>
-      <tr><td>单测</td><td>手动偏移窗口能对上剪了前奏的伴奏；进出 K 歌各种组合后伴唱状态还原</td></tr>
+      <tr><td><code>MyMusicApp.kt</code></td><td>搜索器拆成「平台列表」和「按关键词搜」：自动查找取前三个平台，手动搜全部启用的平台</td></tr>
+      <tr><td>单测</td><td>手动偏移窗口能对上剪了前奏的伴奏；重采样；立体声伴奏版轨；结果排序；处理器直接放三种比例；进出 K 歌各种组合后伴唱状态还原</td></tr>
     </tbody>
   </table></div>
 </section>
