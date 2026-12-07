@@ -72,6 +72,9 @@ import com.github.mytv.music.ui.player.ToolbarIconButton
 object KaraokeUi {
     var sheetOpen by mutableStateOf(false)
 
+    /** 单曲菜单「K 歌」：导航层挂上（排到下一首、切过去、进 K 歌页），没挂时菜单里不出这一行。 */
+    var singSong: ((Song) -> Unit)? = null
+
     fun openSheet() {
         sheetOpen = true
     }
@@ -124,7 +127,7 @@ fun ToolbarVocalButton(modifier: Modifier = Modifier, compact: Boolean = false) 
     }
 }
 
-private enum class Preset(val label: String, val percent: Int) {
+internal enum class Preset(val label: String, val percent: Int) {
     Original("原唱", Karaoke.PRESET_ORIGINAL),
     Guide("导唱", Karaoke.PRESET_GUIDE),
     Accompaniment("伴奏", Karaoke.PRESET_ACCOMPANIMENT),
@@ -137,7 +140,7 @@ private enum class SourceDialog { Instrumental, Stem, Install, Live }
  * 说明不写进行里：点来源行弹对话框。
  */
 @Composable
-fun VocalSheet(song: Song, onDismiss: () -> Unit, showStageButton: Boolean = false) {
+fun VocalSheet(song: Song, onDismiss: () -> Unit, showStageButton: Boolean = true) {
     val state by Karaoke.state.collectAsState()
     val engine by KaraokeSources.engine.collectAsState()
     var dialog by remember { mutableStateOf<SourceDialog?>(null) }
@@ -194,7 +197,8 @@ fun VocalSheet(song: Song, onDismiss: () -> Unit, showStageButton: Boolean = fal
                 }
             }
             KeyRow(state.keyShift)
-            if (showStageButton) {
+            // 已经在 K 歌页里（从页里的「更多」打开）就不再给进 K 歌的按钮
+            if (showStageButton && !state.stage) {
                 Button(
                     onClick = KaraokeUi::openStage,
                     modifier = Modifier.fillMaxWidth().height(56.dp).tvFocusRing(RoundedCornerShape(28.dp)),
@@ -284,30 +288,60 @@ private fun VocalCard(state: KaraokeState, modifier: Modifier = Modifier) {
 /** 升降调：标题在左，−/数值/+ 在行尾；数值 0 写「原调」。 */
 @Composable
 internal fun KeyRow(keyShift: Int, index: Int = 0, count: Int = 1) {
-    ListRow(
+    StepRow(
         title = "升降调",
+        value = keyLabel(keyShift),
+        onMinus = { Karaoke.setKey(keyShift - 1) },
+        onPlus = { Karaoke.setKey(keyShift + 1) },
+        minusLabel = "降调",
+        plusLabel = "升调",
+        canMinus = keyShift > -Karaoke.KEY_RANGE,
+        canPlus = keyShift < Karaoke.KEY_RANGE,
+        index = index,
+        count = count,
+    )
+}
+
+/** 步进行：标题在左，−/数值/+ 在行尾。升降调、人声对齐、歌词时间共用。 */
+@Composable
+internal fun StepRow(
+    title: String,
+    value: String,
+    onMinus: () -> Unit,
+    onPlus: () -> Unit,
+    minusLabel: String,
+    plusLabel: String,
+    index: Int,
+    count: Int,
+    canMinus: Boolean = true,
+    canPlus: Boolean = true,
+    modifier: Modifier = Modifier,
+) {
+    ListRow(
+        title = title,
         index = index,
         count = count,
         onClick = null,
+        modifier = modifier,
         trailing = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilledTonalIconButton(
-                    onClick = { Karaoke.setKey(keyShift - 1) },
-                    enabled = keyShift > -Karaoke.KEY_RANGE,
+                    onClick = onMinus,
+                    enabled = canMinus,
                     modifier = Modifier.tvFocusRing(CircleShape),
-                ) { Icon(Icons.Filled.Remove, "降调") }
+                ) { Icon(Icons.Filled.Remove, minusLabel) }
                 Text(
-                    keyLabel(keyShift),
-                    Modifier.widthIn(min = 40.dp).heightIn(min = 24.dp),
+                    value,
+                    Modifier.widthIn(min = 56.dp).heightIn(min = 24.dp),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 )
                 FilledTonalIconButton(
-                    onClick = { Karaoke.setKey(keyShift + 1) },
-                    enabled = keyShift < Karaoke.KEY_RANGE,
+                    onClick = onPlus,
+                    enabled = canPlus,
                     modifier = Modifier.tvFocusRing(CircleShape),
-                ) { Icon(Icons.Filled.Add, "升调") }
+                ) { Icon(Icons.Filled.Add, plusLabel) }
             }
         },
     )

@@ -18,6 +18,8 @@ class StemTrack private constructor(
     val sampleRate: Int,
     private val samples: ShortBuffer,
     private val channel: FileChannel?,
+    /** 缓存文件；内存里现成的轨道是 null。 */
+    val file: File? = null,
 ) : Closeable {
     val frames: Int = samples.limit()
     val durationMs: Long get() = frames * 1000L / sampleRate
@@ -32,6 +34,14 @@ class StemTrack private constructor(
         val a = samples.get(index).toFloat()
         val b = samples.get(index + 1).toFloat()
         return (a + (b - a) * fraction) * SCALE
+    }
+
+    /** 从第 [start] 帧起读 [count] 帧到 [out]（越界补零）。 */
+    fun read(start: Int, out: FloatArray, count: Int) {
+        for (i in 0 until count) {
+            val index = start + i
+            out[i] = if (index in 0 until frames) samples.get(index) * SCALE else 0f
+        }
     }
 
     override fun close() {
@@ -57,7 +67,7 @@ class StemTrack private constructor(
             map.position(HEADER_BYTES)
             val pcm = map.slice().order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
             pcm.limit(minOf(frames, pcm.capacity()))
-            StemTrack(mediaId, rate, pcm, channel)
+            StemTrack(mediaId, rate, pcm, channel, file)
         }.getOrNull()
 
         /** 测试和内存里现成的人声轨。 */

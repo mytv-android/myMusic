@@ -109,7 +109,8 @@ object LyricPipeline {
     private val InterludeRegex = Regex("""^[\s♪♫♬…·.\-~～*＊]*$""")
     private val CreditRegex = Regex("""^\s*(作词|作詞|作曲|编曲|編曲|制作人|製作人|监制|監製|混音|母带|和声|吉他|贝斯|鼓|演唱|原唱|翻唱|词|曲|Lyrics|Composer|Arranger|Producer)\s*[:：]""", RegexOption.IGNORE_CASE)
 
-    private fun excludedFromSplit(text: String): Boolean {
+    /** 署名行（作词、作曲……）、间奏标记、空行和只有分隔符的行：拆双语、K 歌都跳过。 */
+    internal fun excludedFromSplit(text: String): Boolean {
         val t = text.trim()
         if (t.isEmpty()) return true
         if (Dividers.any { d -> t.replace(d, "").isBlank() }) return true

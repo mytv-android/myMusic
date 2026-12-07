@@ -6302,6 +6302,35 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     private val playNextMutex = Mutex()
 
+    /**
+     * 单曲菜单的「K 歌」：这首排到下一首并马上切过去，队列其余不动；正在放的就是它时什么也不做，
+     * 队列是空的直接起播。
+     */
+    fun singNow(song: Song) {
+        if (base.value.current?.key == song.key) return
+        val track = canonicalForSong(song)
+        viewModelScope.launch {
+            playNextMutex.withLock {
+                val player = awaitController()
+                restoreJob?.await()
+                if (player == null || controller !== player || !player.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS)) {
+                    message("播放器尚未就绪，请稍后再试")
+                    return@withLock
+                }
+                val state = base.value
+                if (state.queue.isEmpty() && player.mediaItemCount == 0) {
+                    val generation = beginPlaybackStart()
+                    startTrack(track, listOf(track), null, openPlayer = false, origin = null, emptyQueueId = state.queueId, generation = generation)
+                    return@withLock
+                }
+                if (!editPlayNext(player, listOf(track))) return@withLock
+                state.current?.let { PlayReportHub.userAction(it.source, PlayEndReason.ChangeQueue) }
+                player.seekToNextMediaItem()
+                player.play()
+            }
+        }
+    }
+
     fun playSongNext(song: Song) = playSongsNext(listOf(song))
 
     fun playSongsNext(songs: List<Song>) = playTracksNext(songs.map(::canonicalForSong), originForQueue(songs))

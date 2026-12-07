@@ -124,6 +124,8 @@ object Karaoke {
     /** 播放服务：会话播放器的当前歌。升降调只管这一首，换歌归零。 */
     fun onCurrentMedia(mediaId: String) {
         if (mediaId == state.value.mediaId) return
+        // 句子覆盖是上一首的：K 歌页给新歌算好之前按整首比例走
+        lines = null
         val current = stem
         if (current != null && current.mediaId != mediaId) {
             stem = null

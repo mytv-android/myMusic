@@ -56,6 +56,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.QueuePlayNext
 import androidx.compose.material.icons.filled.FindReplace
 import androidx.compose.material.icons.filled.SwapHoriz
@@ -236,6 +237,7 @@ class MusicActions(private val model: MusicViewModel) {
     fun moveQueueItemNext(index: Int, songKey: String) = model.moveQueueItemNext(index, songKey)
     fun playSongNext(song: Song) = model.playSongNext(song)
     fun playSongsNext(songs: List<Song>) = model.playSongsNext(songs)
+    fun singNow(song: Song) = model.singNow(song)
     fun playTracksNext(tracks: List<CanonicalTrack>) = model.playTracksNext(tracks)
     /** 一首接到队列末尾（滑动的「加到播放队列」）。 */
     fun addToQueue(song: Song) = model.addToQueue(song)
@@ -849,7 +851,11 @@ fun TrackActionsSheet(
                     browsable && song.album.isNotBlank() &&
                         com.github.mytv.music.aggregate.TrackNormalizer.keyOf(song.album) != com.github.mytv.music.aggregate.TrackNormalizer.keyOf(hideAlbum)
                 }?.let { SheetRow(Icons.Filled.Album, "查看专辑：${song.album}", false, it) }
-                val rows = listOf(SheetRow(Icons.Filled.QueuePlayNext, "下一首播放", false, onPlayNext)) + artistRows + listOfNotNull(
+                // 「K 歌」：排到下一首、切过去、进 K 歌页（入口由导航层挂上，直播不给）
+                val singRow = com.github.mytv.music.ui.karaoke.KaraokeUi.singSong?.takeIf { !song.isLive }?.let { sing ->
+                    SheetRow(Icons.Filled.Mic, "K 歌", false, action = { sing(song) })
+                }
+                val rows = listOfNotNull(SheetRow(Icons.Filled.QueuePlayNext, "下一首播放", false, onPlayNext), singRow) + artistRows + listOfNotNull(
                     albumRow,
                     onCollect?.let { SheetRow(Icons.Filled.FavoriteBorder, "收藏到账号", false, it) },
                     onRematch?.let { SheetRow(Icons.Filled.FindReplace, "换一个匹配", false, it) },

@@ -52,6 +52,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -624,6 +625,15 @@ fun MyMusicApp(model: MusicViewModel) {
                 }
                 }
             }
+            // K 歌整页：盖在播放页、海报墙之上
+            val karaokeStage by com.github.mytv.music.playback.karaoke.Karaoke.state.collectAsState()
+            AnimatedVisibility(
+                visible = karaokeStage.stage && state.current != null,
+                enter = fadeIn(),
+                exit = fadeOut(),
+            ) {
+                PlayerTheme { com.github.mytv.music.ui.karaoke.KaraokeScreen(state, position, actions) }
+            }
             // 放在播放页之上：播放页打开时的错误、“在平台打开”等提示也要看得见；同时让开底部播放条
             SnackbarHost(
                 snackbar,
@@ -646,6 +656,12 @@ fun MyMusicApp(model: MusicViewModel) {
         }
         if (timerOpen) {
             PlayerTheme { SleepTimerSheet(state, sleep, actions, onDismiss = { timerOpen = false }) }
+        }
+        SideEffect {
+            com.github.mytv.music.ui.karaoke.KaraokeUi.singSong = { song ->
+                actions.singNow(song)
+                com.github.mytv.music.ui.karaoke.KaraokeUi.openStage()
+            }
         }
         // 伴唱面板：播放页工具栏、电视控制条、K 歌页共用
         if (com.github.mytv.music.ui.karaoke.KaraokeUi.sheetOpen) {
