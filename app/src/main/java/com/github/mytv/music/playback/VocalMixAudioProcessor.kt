@@ -81,6 +81,10 @@ internal class VocalMixAudioProcessor(private val source: Int) : BaseAudioProces
     private var out = FloatArray(0)
     private var outCount = 0
 
+    // 这段流的尾巴补过零了没有。AudioProcessingPipeline 每轮都会再调一次 queueEndOfStream，
+    // 每次都补就永远有新输出、永远不结束：播放器放着无尽的静音过了结尾也不切歌
+    private var drained = false
+
     /** [RhythmAudioSink.handleBuffer]：这个缓冲开头的 pts（渲染器时间，含输出段偏移）。 */
     fun onSinkInput(presentationTimeUs: Long) {
         reportedPtsUs = presentationTimeUs
@@ -155,7 +159,8 @@ internal class VocalMixAudioProcessor(private val source: Int) : BaseAudioProces
     }
 
     override fun onQueueEndOfStream() {
-        if (!armed || channels !in 1..2) return
+        if (drained || !armed || channels !in 1..2) return
+        drained = true
         // 管线里还压着 n − hop + pos 帧真实声音，补零把它们推出来
         val pending = n - hop + pos
         ensureOut(pending + n)
@@ -166,6 +171,7 @@ internal class VocalMixAudioProcessor(private val source: Int) : BaseAudioProces
     }
 
     override fun onFlush() {
+        drained = false
         anchorPtsUs = C.TIME_UNSET
         seenPtsUs = C.TIME_UNSET
         historyL.fill(0f)
@@ -178,6 +184,7 @@ internal class VocalMixAudioProcessor(private val source: Int) : BaseAudioProces
     }
 
     override fun onReset() {
+        drained = false
         armed = false
         switching = false
         fadeGain = 1f

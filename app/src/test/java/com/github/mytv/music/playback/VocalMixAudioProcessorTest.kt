@@ -1,13 +1,17 @@
 package com.github.mytv.music.playback
 
 import androidx.media3.common.C
+import androidx.media3.common.audio.AudioProcessingPipeline
 import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.audio.BaseAudioProcessor
+import com.google.common.collect.ImmutableList
 import com.github.mytv.music.playback.karaoke.AccompanimentSource
 import com.github.mytv.music.playback.karaoke.Karaoke
 import com.github.mytv.music.playback.karaoke.SourceState
 import com.github.mytv.music.playback.karaoke.StemTrack
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.ByteBuffer
@@ -73,6 +77,46 @@ class VocalMixAudioProcessorTest {
         val expected = FloatArray(left.size - start) { music[start + it] }
         val residual = bestResidual(out.first, expected, from = rate / 2, to = out.first.size - 2048)
         assertTrue("剩余 $residual", residual < 0.005)
+    }
+
+    @Test
+    fun `ends after the tail is flushed even when end of stream is queued repeatedly`() {
+        prepare(percent = 0)
+        val (left, right) = song(1.0)
+        // 和 DefaultAudioSink 一样前面垫一个处理器：它结束后管线每轮都会再给后面的调一次 queueEndOfStream
+        val ahead = PassThrough()
+        val vocal = VocalMixAudioProcessor(0)
+        val pipeline = AudioProcessingPipeline(ImmutableList.of(ahead, vocal))
+        pipeline.configure(AudioProcessor.AudioFormat(rate, 2, C.ENCODING_PCM_FLOAT))
+        pipeline.flush(AudioProcessor.StreamMetadata.DEFAULT)
+        vocal.onOutputStreamOffset(0)
+        vocal.onSinkInput(0)
+        val input = ByteBuffer.allocateDirect(left.size * 8).order(ByteOrder.LITTLE_ENDIAN)
+        for (i in left.indices) {
+            input.putFloat(left[i])
+            input.putFloat(right[i])
+        }
+        input.flip()
+        var frames = 0L
+        // 每次最多取 100 块：坏的时候每取一次都有新的静音，不设上限会一直取下去
+        fun drain() {
+            repeat(100) {
+                val output = pipeline.output
+                if (!output.hasRemaining()) return
+                frames += output.remaining() / 8
+                output.position(output.limit())
+            }
+        }
+        while (input.hasRemaining()) {
+            pipeline.queueInput(input)
+            drain()
+        }
+        assertFalse(pipeline.isEnded)
+        pipeline.queueEndOfStream()
+        repeat(20) { drain() }
+        assertTrue("管线没有结束，已输出 $frames 帧", pipeline.isEnded)
+        // 尾巴只补一次：多出来的不超过一个分析帧
+        assertTrue("输出 $frames 帧，输入 ${left.size} 帧", frames <= left.size + 2048)
     }
 
     @Test
@@ -187,4 +231,15 @@ class VocalMixAudioProcessorTest {
     }
 
     private fun FloatArray.toPcm16(): ShortArray = ShortArray(size) { (this[it] * 32767f).toInt().toShort() }
+
+    /** 原样交出去，垫在伴唱前面。 */
+    private class PassThrough : BaseAudioProcessor() {
+        override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat = inputAudioFormat
+
+        override fun queueInput(inputBuffer: ByteBuffer) {
+            val output = replaceOutputBuffer(inputBuffer.remaining())
+            output.put(inputBuffer)
+            output.flip()
+        }
+    }
 }
