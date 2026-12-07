@@ -162,6 +162,11 @@ open class MusicRepository(
         NativeProviders.providerForSession(sessionId)?.cancelLogin(sessionId)
     }
 
+    /** 退出平台账号：通知平台清理隐藏登录页、WebView Cookie 与登录会话。 */
+    suspend fun onLogout(provider: String) {
+        NativeProviders.get(provider)?.onLogout()
+    }
+
     /** 登录账号资料；失败或平台没实现时返回 null。 */
     suspend fun accountInfo(provider: String, cookie: String): AccountInfo? =
         runCatching { requireProvider(provider).accountInfo(cookie) }.getOrNull()

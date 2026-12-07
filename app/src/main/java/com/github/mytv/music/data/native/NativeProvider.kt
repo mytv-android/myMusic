@@ -207,6 +207,9 @@ interface NativeProvider {
     /** 放弃这次扫码登录：把平台侧占用的资源（隐藏 WebView、会话）释放掉。 */
     fun cancelLogin(sessionId: String) = Unit
 
+    /** 退出平台账号：清理平台侧保留的登录页、Cookie 与会话。 */
+    suspend fun onLogout() = Unit
+
     /** 用户名 + 密码登录，返回可直接存进平台账号的 Cookie 字符串。 */
     suspend fun passwordLogin(username: String, password: String): String =
         throw UnsupportedOperationException("${info.name} 暂不支持账号密码登录")

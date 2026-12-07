@@ -9289,6 +9289,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun logout(providerId: String = settingsState.value.provider) = viewModelScope.launch {
+        app.repository.onLogout(providerId)
         resolver.clearCache()
         searchEngine.clearCache()
         app.settings.cookie(providerId, "")

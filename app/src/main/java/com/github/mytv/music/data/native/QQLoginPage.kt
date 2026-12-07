@@ -34,6 +34,31 @@ internal object QQLoginPage {
     private const val QR_READY_TIMEOUT_MS = 25_000L
     private const val EVAL_TIMEOUT_MS = 10_000L
 
+    private val LOGIN_COOKIE_URLS = listOf(
+        "https://xui.ptlogin2.qq.com/",
+        "https://ptlogin2.qq.com/",
+        "https://graph.qq.com/",
+        "https://y.qq.com/",
+        "https://u.y.qq.com/",
+    )
+    private val LOGIN_COOKIE_NAMES = listOf(
+        "p_skey",
+        "skey",
+        "p_uin",
+        "uin",
+        "euin",
+        "ptui_loginuin",
+        "pt2gguin",
+        "qrsig",
+        "pt_login_type",
+        "login_type",
+        "qm_keyst",
+        "qqmusic_key",
+        "musickey",
+        "music_key",
+        "qm_str_musicid",
+    )
+
     /** 桌面 Chrome：官方登录页按 PC 版渲染，二维码才是大的那张。 */
     const val DESKTOP_USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) " +
@@ -109,6 +134,23 @@ internal object QQLoginPage {
         val current = page ?: return
         page = null
         current.destroy()
+    }
+
+    /** 清掉 ptlogin / graph / QQ 音乐域下的登录 Cookie，避免下次扫码自动回到旧账号。 */
+    suspend fun clearLoginCookies() {
+        withContext(Dispatchers.Main) {
+            // 部分电视/车机没有 System WebView；清理失败不能阻断原生扫码兜底或退出账号。
+            runCatching {
+                val manager = CookieManager.getInstance()
+                for (url in LOGIN_COOKIE_URLS) {
+                    for (name in LOGIN_COOKIE_NAMES) {
+                        manager.setCookie(url, "$name=; Max-Age=0; Path=/; Domain=.qq.com")
+                        manager.setCookie(url, "$name=; Max-Age=0; Path=/")
+                    }
+                }
+                manager.flush()
+            }
+        }
     }
 
     private suspend fun <T> withPage(block: suspend (LoginPage) -> T): T? {

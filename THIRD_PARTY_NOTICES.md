@@ -28,6 +28,10 @@ The vendored Go source is retained as the reference for the Kotlin native port i
 
 `QQProvider.kt` sends the Web `musicu.fcg` / `music.vkey.GetVkey` request with the account `uin` in both `comm` and `param`, plus `g_tk` / `g_tk_new_20200303` derived from `qm_keyst` (or `qqmusic_key`). A request body with `uin=0` is kept only for anonymous access; sending it alongside a logged-in cookie makes QQ treat the request as anonymous and caps playback at 128 kbps. This request contract follows SPlayer-Next's QQ Music authentication fixes (`electron/main/apis/qqmusic/modules/song_url.ts`, commits `e417cd42c48fd0f76e1fd41834973bd977d34817` and `485b9918c4bf38e12df68213294e129eafe6499e`) and the credential fields documented by `L-1124/QQMusicApi`. No source code from those projects is bundled here.
 
+### QQ Music desktop search
+
+`QQProvider.kt` searches songs, albums and artists through `POST https://u.y.qq.com/cgi-bin/musicu.fcg` with `music.search.SearchCgiService` / `DoSearchForQQMusicDesktop`. The request field names, desktop `comm` values and 37-character `searchid` shape were cross-checked against LX Music Desktop's `src/renderer/utils/musicSdk/tx/musicSearch.js` and MergeMusic's `backend/search.py`; no source code from those projects is bundled here.
+
 ### Spotify additions beyond the vendored Go reference
 
 `SpotifyProvider.kt` carries two things the vendored `spotify/` package does not have, both recovered from Spotify's own web player rather than from music-lib:
