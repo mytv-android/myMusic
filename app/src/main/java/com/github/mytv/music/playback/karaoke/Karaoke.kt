@@ -89,9 +89,41 @@ object Karaoke {
         mutableState.update { it.copy(keyShift = semitones.coerceIn(-KEY_RANGE, KEY_RANGE)) }
     }
 
+    /** 进 K 歌页之前的伴唱开关、人声比例、升降调（连同当时是哪首）：退出时还原。 */
+    private data class BeforeStage(val enabled: Boolean, val vocalPercent: Int, val keyShift: Int, val mediaId: String)
+
+    @Volatile
+    private var beforeStage: BeforeStage? = null
+
+    /**
+     * 进 K 歌整页：先记下进来前的伴唱状态，伴唱没开就按 [enterPercent] 打开。
+     * 已经在页里（页里换歌、重复进）不重记，免得把页里调过的当成进来前的。
+     */
+    fun enterStage(enterPercent: Int) {
+        val now = state.value
+        if (!now.stage) beforeStage = BeforeStage(now.enabled, now.vocalPercent, now.keyShift, now.mediaId)
+        if (!now.enabled) {
+            setVocalPercent(enterPercent)
+            setEnabled(true)
+        }
+        setStage(true)
+    }
+
+    /**
+     * 开关 K 歌页。关掉（×、返回、电视「再按一次退出」、队列放完）时把伴唱还原成进来前那样：
+     * 进来前没开就关掉，开着就回到原来的人声比例；升降调回到进来前（页里换过歌就是原调）。
+     */
     fun setStage(open: Boolean) {
+        val wasOpen = state.value.stage
         mutableState.update { it.copy(stage = open) }
-        if (!open) lines = null
+        if (open) return
+        lines = null
+        val before = beforeStage ?: return
+        beforeStage = null
+        if (!wasOpen) return
+        setVocalPercent(before.vocalPercent)
+        setEnabled(before.enabled)
+        setKey(if (before.mediaId == state.value.mediaId) before.keyShift else 0)
     }
 
     /** 升降调换算成 Sonic 的音高倍数。 */

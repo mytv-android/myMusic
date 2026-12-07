@@ -83,14 +83,10 @@ object KaraokeUi {
     /** 导航层挂上：暂停着就接着放。 */
     var resume: (() -> Unit)? = null
 
-    /** 进 K 歌整页：伴唱跟着打开，人声按设置里「进 K 歌时的人声」。 */
+    /** 进 K 歌整页：伴唱跟着打开，人声按设置里「进 K 歌时的人声」；退出时还原成进来前。 */
     fun openStage() {
         sheetOpen = false
-        if (!Karaoke.state.value.enabled) {
-            Karaoke.setVocalPercent(KaraokePrefs.state.value.enterPercent)
-            Karaoke.setEnabled(true)
-        }
-        Karaoke.setStage(true)
+        Karaoke.enterStage(KaraokePrefs.state.value.enterPercent)
     }
 
     /** 伴唱面板的「开始 K 歌」：进 K 歌页，暂停着就接着放。 */
