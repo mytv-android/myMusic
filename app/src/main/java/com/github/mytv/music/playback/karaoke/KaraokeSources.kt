@@ -36,7 +36,8 @@ import kotlin.math.floor
  */
 @UnstableApi
 object KaraokeSources {
-    const val DOWNLOAD_MB = 46
+    // 和下载中那一行（按 MiB 四舍五入）对上
+    const val DOWNLOAD_MB = 45
 
     private lateinit var appContext: Context
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -195,7 +196,7 @@ object KaraokeSources {
         val tryInstrumental = instrumental || (!separate && prefs.preferInstrumental)
         val trySeparate = engineReady && !instrumental
         if (!tryInstrumental && !trySeparate) return
-        val item = currentItem?.takeIf { it.mediaId == mediaId } ?: return
+        val playing = currentItem?.takeIf { it.mediaId == mediaId } ?: return
         val factory = mediaSourceFactory ?: return
         val song = currentSong()
         val work = File(appContext.cacheDir, "karaoke").apply { mkdirs() }
@@ -203,6 +204,14 @@ object KaraokeSources {
         if (trySeparate) Karaoke.updateSource(AccompanimentSource.Stem, SourceStatus(SourceState.Working), mediaId)
         if (tryInstrumental) Karaoke.updateSource(AccompanimentSource.Instrumental, SourceStatus(SourceState.Working), mediaId)
         try {
+            // 会话里这一项刚换上时地址可能还空着（播放器解析完才补上），拿空地址去解只会打开 ""：自己取一次
+            val item = if (playing.localConfiguration?.uri?.toString().isNullOrBlank()) {
+                val url = song?.takeIf { it.key == mediaId }?.let { runCatching { resolver(it) }.getOrNull() }
+                    ?: error("取不到原曲的播放地址")
+                playing.buildUpon().setUri(url).build()
+            } else {
+                playing
+            }
             val decoded = PcmCapture(appContext, factory).decode(item, originalFile) { fraction ->
                 if (trySeparate) {
                     Karaoke.updateSource(

@@ -134,7 +134,8 @@ internal class StageResult(
         fun of(song: Song, session: KaraokeSession, take: Take?, next: Song?): StageResult? {
             val scores = session.scores
             if (scores.isEmpty() && take == null) return null
-            val best = scores.maxByOrNull { it.score }
+            // 一句都没唱上分时不点名「唱得最好的一句」
+            val best = scores.filter { it.score > 0 }.maxByOrNull { it.score }
             val bestLine = best?.let { session.lines.getOrNull(it.line)?.text }
             return StageResult(
                 song = song,

@@ -357,12 +357,16 @@ fun KaraokeScreen(state: MusicUiState, position: State<Long>, actions: MusicActi
             session.settled = true
             val info = session.takeInfo(song, audio.alignMs, latestPrefs.reverb)
             val next = latestSong.takeIf { it.key != session.songKey }
-            if (recorder == null && (!wanted || session.scores.isEmpty())) return@onDispose
+            // 录音收尾要几秒：有分数先出结算，录音存好再补上「保存录音」「试听」
+            val early = if (wanted) StageResult.of(info.song, session, null, next) else null
+            if (early != null) result = early
+            if (recorder == null) return@onDispose
             TakeSaver.launch(Dispatchers.Main.immediate) {
-                val take = recorder?.let { saveTake(app, it, info) }
+                val take = saveTake(app, recorder, info)
                 if (!alive.value) return@launch
                 if (wanted) {
-                    StageResult.of(info.song, session, take, next)?.let { result = it }
+                    // 先出的结算已经被关掉或换掉了就不再弹回来
+                    if (take != null && result === early) StageResult.of(info.song, session, take, next)?.let { result = it }
                 } else if (take != null) {
                     snackbar.showSnackbar("录音已存到「我的 › K 歌录音」")
                 }
@@ -375,10 +379,16 @@ fun KaraokeScreen(state: MusicUiState, position: State<Long>, actions: MusicActi
         session.settled = true
         KaraokeRequests.markSung(song)
         val recorder = audio.detach()
+        // 就地结算等于这次唱完了：录音键跟着复位，否则关掉结算页后还亮着「录音中」却什么都没在录
+        audio.recordOn = false
         val info = session.takeInfo(song, audio.alignMs, prefs.reverb)
+        // 有分数先出结算，录音存好再补上
+        val early = StageResult.of(song, session, null, null)
+        if (early != null) result = early
+        if (recorder == null) return
         scope.launch {
-            val take = recorder?.let { saveTake(app, it, info) }
-            StageResult.of(song, session, take, null)?.let { result = it }
+            val take = saveTake(app, recorder, info) ?: return@launch
+            if (result === early) StageResult.of(song, session, take, null)?.let { result = it }
         }
     }
     // 队列放完停在结尾：等一会儿确认没有下一首接上，再就地结算
@@ -580,6 +590,8 @@ fun KaraokeScreen(state: MusicUiState, position: State<Long>, actions: MusicActi
                     if (shown.next == null) {
                         actions.seek(0)
                         session.restart(0)
+                        // 上一遍录了音，再唱一次也接着录
+                        if (shown.take != null) audio.recordOn = true
                         restartRecorder(keepLong = false)
                         if (!state.playing) actions.transport("play")
                     } else {

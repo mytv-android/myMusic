@@ -49,7 +49,8 @@ internal class PcmCapture(private val context: Context, private val factory: Med
                 player?.release()
                 player = null
                 runCatching { out.close() }
-                thread.quitSafely()
+                // release 还会往这个线程补发几条事件，排在它们后面再停，免得刷「dead thread」
+                handler.post { thread.quitSafely() }
                 if (!continuation.isActive) return
                 if (error != null) {
                     continuation.resumeWithException(error)
@@ -173,7 +174,9 @@ private class CaptureSink(base: AudioSink, private val out: BufferedOutputStream
 
     override fun isEnded(): Boolean = ended
 
-    override fun hasPendingData(): Boolean = false
+    // Media3 1.11 的 DecoderAudioRenderer.isReady 只看这里：报 false 渲染器永远不就绪，
+    // 读完的短文件退回独立时钟按真实时长走，长文件缓冲到 50 秒后位置不动、整个卡死。收完之前一直报有数据
+    override fun hasPendingData(): Boolean = !ended
 
     override fun play() = Unit
 
