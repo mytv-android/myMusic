@@ -420,7 +420,7 @@ internal fun ScoreCard(session: KaraokeSession, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun ScoreBar(label: String, value: Int?) {
+internal fun ScoreBar(label: String, value: Int?) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         LinearProgressIndicator(

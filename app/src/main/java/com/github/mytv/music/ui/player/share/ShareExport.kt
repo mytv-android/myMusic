@@ -41,7 +41,7 @@ internal suspend fun writeShareCache(context: Context, bitmap: Bitmap, name: Str
 }
 
 /** 系统分享面板：PNG + 附带文字；ClipData 让面板顶上有缩略图，也一并授权读。 */
-internal fun shareImageIntent(context: Context, file: File, text: String): Intent {
+internal fun shareImageIntent(context: Context, file: File, text: String, title: String = "分享歌词"): Intent {
     val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
     val send = Intent(Intent.ACTION_SEND).apply {
         type = "image/png"
@@ -50,7 +50,7 @@ internal fun shareImageIntent(context: Context, file: File, text: String): Inten
         clipData = ClipData.newRawUri(null, uri)
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
-    return Intent.createChooser(send, "分享歌词")
+    return Intent.createChooser(send, title)
 }
 
 /**

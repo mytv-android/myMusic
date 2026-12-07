@@ -1,5 +1,8 @@
 package com.github.mytv.music.ui.library
 
+import androidx.compose.runtime.collectAsState
+import com.github.mytv.music.playback.karaoke.TakeStore
+import androidx.compose.material.icons.filled.Mic
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -172,6 +175,7 @@ class LibraryNav(
     val openWelfare: () -> Unit,
     val openKugouWelfare: () -> Unit = {},
     val openLocalMusic: () -> Unit = {},
+    val openKaraokeTakes: () -> Unit = {},
 )
 
 /**
@@ -285,6 +289,7 @@ private fun PhoneLibrary(
     menu: NewMenu,
     providers: List<ProviderInfo> = emptyList(),
 ) {
+    val karaokeTakes = TakeStore.takes.collectAsState().value.size
     val window = LocalAppWindow.current
     val settled = rememberSettled()
     val conflictIds = sync.conflicts.map { it.playlistId }.toSet()
@@ -324,7 +329,7 @@ private fun PhoneLibrary(
                     tileHeight = if (window.isPhone) 100.dp else 112.dp,
                 )
             }
-            libraryEntryItems(soda, kugou, listen, sync, nav)
+            libraryEntryItems(soda, kugou, listen, sync, nav, karaokeTakes)
             item(key = "plHead", contentType = "section") { PlaylistsHead(playlists, menu) }
             playlistSourcesHeader(playlists, providers)
             playlistItems(playlists, covers, sync, conflictIds, settled, null, onOpen = nav.openPlaylist, onCreate = menu.onCreate, providers = providers)
@@ -411,10 +416,25 @@ private fun LazyListScope.libraryEntryItems(
     listen: ListenTaskState,
     sync: SyncUiState,
     nav: LibraryNav,
+    karaokeTakes: Int,
 ) {
-    // 本地音乐是音乐库，单独一行；两个会员入口另成一组
+    // 本地音乐是音乐库，单独一行（有 K 歌录音时和它一组）；两个会员入口另成一组
+    val localCount = if (karaokeTakes > 0) 2 else 1
     item(key = "localMusic", contentType = "card") {
-        LocalMusicEntryRow(nav.openLocalMusic, index = 0, count = 1, modifier = Modifier.padding(top = 12.dp))
+        LocalMusicEntryRow(nav.openLocalMusic, index = 0, count = localCount, modifier = Modifier.padding(top = 12.dp))
+    }
+    if (karaokeTakes > 0) {
+        item(key = "karaokeTakes", contentType = "card") {
+            ListRow(
+                title = "K 歌录音",
+                index = 1,
+                count = 2,
+                onClick = nav.openKaraokeTakes,
+                icon = Icons.Filled.Mic,
+                iconTone = IconTone.Secondary,
+                value = "$karaokeTakes 条",
+            )
+        }
     }
     item(key = "welfare", contentType = "card") {
         WelfareEntryCard(soda, listen.todayMinutes, nav.openWelfare, index = 0, count = 2, modifier = Modifier.padding(top = 12.dp))
@@ -509,6 +529,7 @@ private fun TabletLibrary(
     detailPane: @Composable (playlistId: String, onClosed: () -> Unit) -> Unit,
     providers: List<ProviderInfo> = emptyList(),
 ) {
+    val karaokeTakes = TakeStore.takes.collectAsState().value.size
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     val visible = playlists.visible.values
     val selected = selectedId?.takeIf { id -> visible.any { group -> group.any { it.id == id } } }
@@ -573,7 +594,7 @@ private fun TabletLibrary(
                         }
                     }
                 }
-                libraryEntryItems(soda, kugou, listen, sync, nav)
+                libraryEntryItems(soda, kugou, listen, sync, nav, karaokeTakes)
                 item(key = "plHead", contentType = "section") { PlaylistsHead(playlists, menu) }
                 playlistSourcesHeader(playlists, providers)
                 playlistItems(playlists, covers, sync, conflictIds, settled, selected, onOpen = { selectedId = it }, onCreate = menu.onCreate, providers = providers)
@@ -627,6 +648,7 @@ private fun TvLibrary(
     nav: LibraryNav,
     menu: NewMenu,
 ) {
+    val karaokeTakes = TakeStore.takes.collectAsState().value.size
     val window = LocalAppWindow.current
     val first = remember { FocusRequester() }
     var newOpen by remember { mutableStateOf(false) }
@@ -699,6 +721,17 @@ private fun TvLibrary(
                     ) {
                         Text("本地音乐", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                         Text(rememberLocalEntrySummary(), style = MaterialTheme.typography.bodyMedium, maxLines = 2)
+                    }
+                    if (karaokeTakes > 0) {
+                        TvTile(
+                            modifier = Modifier.width(170.dp),
+                            container = MaterialTheme.colorScheme.secondaryContainer,
+                            content = MaterialTheme.colorScheme.onSecondaryContainer,
+                            onClick = nav.openKaraokeTakes,
+                        ) {
+                            Text("K 歌录音", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                            Text("$karaokeTakes 条", style = MaterialTheme.typography.bodyMedium)
+                        }
                     }
                     TvTile(
                         modifier = Modifier.width(220.dp),

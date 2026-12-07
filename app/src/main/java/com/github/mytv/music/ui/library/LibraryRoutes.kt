@@ -7,11 +7,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.platform.LocalContext
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavType
 import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
+import com.github.mytv.music.playback.karaoke.TakeStore
 import com.github.mytv.music.ui.AppNav
+import com.github.mytv.music.ui.karaoke.KaraokeTakesScreen
+import com.github.mytv.music.ui.karaoke.TakeEditor
 import com.github.mytv.music.ui.TvExitBackHandler
 import com.github.mytv.music.ui.components.LocalAppSnackbar
 import com.github.mytv.music.ui.local.LOCAL_MUSIC_ROUTE
@@ -47,8 +52,12 @@ fun NavGraphBuilder.libraryRoutes(app: AppNav) {
                 openWelfare = { app.navigate("welfare") },
                 openKugouWelfare = { app.navigate("kugouWelfare") },
                 openLocalMusic = { app.navigate(LOCAL_MUSIC_ROUTE) },
+                openKaraokeTakes = { app.navigate("karaokeTakes") },
             )
         }
+        // 「K 歌录音」入口有录音才出现：进「我的」时读一下录音目录
+        val context = LocalContext.current
+        LaunchedEffect(Unit) { TakeStore.refresh(context.applicationContext) }
         // 「我的」页的入口卡也要显示任务进度，进页面就把服务端状态读回来
         LaunchedEffect(Unit) {
             app.model.ensureSodaWelfareLoaded()
@@ -77,6 +86,30 @@ fun NavGraphBuilder.libraryRoutes(app: AppNav) {
     ) { entry ->
         val id = entry.arguments?.getString("playlistId").orEmpty()
         LocalPlaylistHost(app, id, embedded = false, onBack = app::back)
+    }
+    composable("karaokeTakes") {
+        KaraokeTakesScreen(onBack = app::back, onOpen = { take -> app.navigate("karaokeTake/${take.id}") })
+    }
+    composable(
+        "karaokeTake/{takeId}",
+        arguments = listOf(navArgument("takeId") { type = NavType.StringType }),
+    ) { entry ->
+        val id = entry.arguments?.getString("takeId").orEmpty()
+        val takes by TakeStore.takes.collectAsState()
+        val state by app.model.state.collectAsState()
+        val playing by rememberUpdatedState(state.playing)
+        val context = LocalContext.current
+        // 进程重建后录音列表是空的：先读一遍
+        LaunchedEffect(Unit) { if (takes.isEmpty()) TakeStore.refresh(context.applicationContext) }
+        // 删掉以后列表里没了也别闪成空页：记住找到过的那条
+        val kept = remember(id) { arrayOfNulls<com.github.mytv.music.playback.karaoke.Take>(1) }
+        takes.firstOrNull { it.id == id }?.let { kept[0] = it }
+        val take = kept[0] ?: return@composable
+        TakeEditor(
+            initial = take,
+            onBack = app::back,
+            pauseMain = { if (playing) app.actions.transport("play") },
+        )
     }
     composable("favorites") {
         val state by app.model.state.collectAsState()

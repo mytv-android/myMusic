@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.github.mytv.music.playback.karaoke.AccompanimentSource
 import com.github.mytv.music.playback.karaoke.KaraokePrefs
 import com.github.mytv.music.playback.karaoke.LineScore
 import com.github.mytv.music.playback.karaoke.PitchNote
@@ -78,6 +79,19 @@ internal class KaraokeSession(val songKey: String) {
     val trail = MicTrail()
     var scorer by mutableStateOf<Scorer?>(null)
 
+    // 结算和录音用：换歌那一刻 Karaoke 的状态已经归零，这里记着这首最后的样子
+    var keyShift = 0
+    var accompaniment: AccompanimentSource? = null
+
+    /** 唱到了结尾附近（没按「切歌」）：换歌或播完时出结算页。 */
+    var reachedEnd = false
+
+    /** 按了「切歌」：这首不出结算。 */
+    var skipped = false
+
+    /** 这首的结算页已经出过。 */
+    var settled = false
+
     /** 歌词时间偏移（毫秒，正数 = 往后挪），只对这首歌，按歌记住。 */
     var lyricOffset by mutableIntStateOf(KaraokePrefs.lyricOffsetMs(songKey))
         private set
@@ -115,5 +129,9 @@ internal class KaraokeSession(val songKey: String) {
         total = scorer?.total
         if (scores.isEmpty()) summary = null
         judge = null
+        // 跳回去重唱：结尾要重新唱到；还在结尾附近的话下一次进度就会再标上
+        reachedEnd = false
+        settled = false
+        skipped = false
     }
 }

@@ -411,7 +411,7 @@ fun PlayerToolbar(
     )
 }
 
-/** 工具栏里的普通图标项。[selected] 时图标染主色，不铺底色（歌词页里的“歌词”）。 */
+/** 工具栏里的普通图标项。[selected] 时图标染主色，不铺底色（歌词页里的“歌词”）；[tint] 给了就用它（录音中的红色）。 */
 @Composable
 fun ToolbarIconButton(
     icon: ImageVector,
@@ -419,6 +419,7 @@ fun ToolbarIconButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     selected: Boolean = false,
+    tint: Color = Color.Unspecified,
 ) {
     Surface(
         onClick = onClick,
@@ -431,7 +432,11 @@ fun ToolbarIconButton(
             },
         shape = CircleShape,
         color = Color.Transparent,
-        contentColor = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+        contentColor = when {
+            tint != Color.Unspecified -> tint
+            selected -> MaterialTheme.colorScheme.primary
+            else -> MaterialTheme.colorScheme.onSurface
+        },
     ) {
         Box(contentAlignment = Alignment.Center) { Icon(icon, null) }
     }

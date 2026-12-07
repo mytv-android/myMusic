@@ -5,17 +5,13 @@ import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.AudioProcessor.UnhandledAudioFormatException
 import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
-import com.github.mytv.music.playback.karaoke.Fft
+import com.github.mytv.music.playback.karaoke.CenterExtractor
 import com.github.mytv.music.playback.karaoke.Karaoke
 import com.github.mytv.music.playback.karaoke.StemTrack
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.ceil
 import kotlin.math.exp
-import kotlin.math.floor
-import kotlin.math.sin
 
 /**
  * 伴唱：处理链最前面一级，输出 = 原曲 − (1 − 人声比例) × 人声轨。
@@ -41,19 +37,11 @@ internal class VocalMixAudioProcessor(private val source: Int) : BaseAudioProces
     // 短时傅里叶变换
     private var n = 0
     private var hop = 0
-    private var fft: Fft? = null
-    private var window = FloatArray(0)
+    private var extractor: CenterExtractor? = null
     private var frameL = FloatArray(0)
     private var frameR = FloatArray(0)
-    private var specRe = FloatArray(0)
-    private var specIm = FloatArray(0)
-    private var centerRe = FloatArray(0)
-    private var centerIm = FloatArray(0)
-    private var maskSmooth = FloatArray(0)
     private var ola = FloatArray(0)
     private var pos = 0
-    private var binLo = 0
-    private var binHi = 0
 
     // 直通时也记着最近 n 帧，开伴唱时拿来垫进分析帧
     private var historyL = FloatArray(0)
@@ -120,23 +108,14 @@ internal class VocalMixAudioProcessor(private val source: Int) : BaseAudioProces
         channels = inputAudioFormat.channelCount
         rate = inputAudioFormat.sampleRate
         floatPcm = encoding == C.ENCODING_PCM_FLOAT
-        n = if (rate > 64_000) 4096 else 2048
+        n = CenterExtractor.frameSize(rate)
         hop = n / 2
-        if (fft?.n != n) fft = Fft(n)
-        // sqrt-sine：分析、合成各乘一次，50% 重叠相加正好还原
-        window = FloatArray(n) { sin(PI * (it + 0.5) / n).toFloat() }
+        extractor = CenterExtractor(n, rate)
         frameL = FloatArray(n)
         frameR = FloatArray(n)
-        specRe = FloatArray(n)
-        specIm = FloatArray(n)
-        centerRe = FloatArray(n)
-        centerIm = FloatArray(n)
-        maskSmooth = FloatArray(n / 2 + 1)
         ola = FloatArray(n)
         historyL = FloatArray(n)
         historyR = FloatArray(n)
-        binLo = ceil(LOW_HZ * n / rate).toInt().coerceAtLeast(1)
-        binHi = floor(HIGH_HZ * n / rate).toInt().coerceAtMost(n / 2 - 1)
         fadeStep = 1f / (FADE_SECONDS * rate)
         stemStep = 1f / (STEM_FADE_SECONDS * rate)
         removalCoefficient = (1.0 - exp(-1.0 / (REMOVAL_SMOOTH_SECONDS * rate))).toFloat()
@@ -289,7 +268,7 @@ internal class VocalMixAudioProcessor(private val source: Int) : BaseAudioProces
     private fun resetPipeline(fromHistory: Boolean) {
         pos = 0
         ola.fill(0f)
-        maskSmooth.fill(0f)
+        extractor?.reset()
         if (fromHistory) {
             // 最近 n − hop 帧垫进分析帧的前段（新样本从 n − hop 开始写）
             val keep = n - hop
@@ -360,64 +339,9 @@ internal class VocalMixAudioProcessor(private val source: Int) : BaseAudioProces
 
     /** 估一帧的中置成分，合成后叠进 [ola]。 */
     private fun analyzeCenter() {
-        val fft = fft ?: return
-        for (m in 0 until n) {
-            val w = window[m]
-            specRe[m] = frameL[m] * w
-            specIm[m] = frameR[m] * w
-        }
-        fft.transform(specRe, specIm)
-        centerRe.fill(0f)
-        centerIm.fill(0f)
-        var mid = 0.0
-        var side = 0.0
-        val half = n / 2
-        for (k in 0..half) {
-            val nk = (n - k) % n
-            val zr = specRe[k]
-            val zi = specIm[k]
-            val cr = specRe[nk]
-            val ci = -specIm[nk]
-            // 左右两路实信号打包成一次复数 FFT 后拆开
-            val lr = (zr + cr) * 0.5f
-            val li = (zi + ci) * 0.5f
-            val rr = (zi - ci) * 0.5f
-            val ri = -(zr - cr) * 0.5f
-            if (k < binLo || k > binHi) continue
-            val sr = lr + rr
-            val si = li + ri
-            val dr = lr - rr
-            val di = li - ri
-            mid += (sr * sr + si * si).toDouble()
-            side += (dr * dr + di * di).toDouble()
-            val cross = lr * rr + li * ri
-            val power = lr * lr + li * li + rr * rr + ri * ri
-            val similarity = if (power > 1e-12f) 2f * cross / power else 0f
-            // 只要明显居中的：相似度 0.5 以下不取，往上平方增长
-            val raw = if (similarity <= 0.5f) 0f else ((similarity - 0.5f) * 2f).let { it * it }
-            val mask = maskSmooth[k] * MASK_MEMORY + raw * (1f - MASK_MEMORY)
-            maskSmooth[k] = mask
-            val edge = edgeTaper(k)
-            val cRe = mask * edge * sr * 0.5f
-            val cIm = mask * edge * si * 0.5f
-            centerRe[k] = cRe
-            centerIm[k] = cIm
-            if (k in 1 until half) {
-                centerRe[n - k] = cRe
-                centerIm[n - k] = -cIm
-            }
-        }
-        fft.transform(centerRe, centerIm, inverse = true)
-        val scale = 1f / n
-        for (m in 0 until n) ola[m] += centerRe[m] * scale * window[m]
-        detectMono(mid, side)
-    }
-
-    private fun edgeTaper(k: Int): Float {
-        val fromLow = k - binLo
-        val fromHigh = binHi - k
-        val edge = minOf(fromLow, fromHigh)
-        return if (edge >= EDGE_BINS) 1f else (edge + 1f) / (EDGE_BINS + 1f)
+        val extractor = extractor ?: return
+        extractor.analyze(frameL, frameR, ola)
+        detectMono(extractor.mid, extractor.side)
     }
 
     private fun detectMono(mid: Double, side: Double) {
@@ -468,10 +392,6 @@ internal class VocalMixAudioProcessor(private val source: Int) : BaseAudioProces
         (value * 32768f).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
 
     internal companion object {
-        const val LOW_HZ = 120.0
-        const val HIGH_HZ = 8000.0
-        const val EDGE_BINS = 4
-        const val MASK_MEMORY = 0.5f
         const val FADE_SECONDS = 0.008f
         const val STEM_FADE_SECONDS = 0.3f
         const val REMOVAL_SMOOTH_SECONDS = 0.08

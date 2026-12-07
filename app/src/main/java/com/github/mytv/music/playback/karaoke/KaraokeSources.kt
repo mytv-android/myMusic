@@ -151,6 +151,9 @@ object KaraokeSources {
 
     fun cachedEntries(): List<StemCache.Entry> = StemCache.entries(appContext)
 
+    /** 录音合成要重新取原曲：和找伴奏版用同一个取地址的办法。 */
+    internal suspend fun resolveUrl(song: Song): String? = runCatching { resolver(song) }.getOrNull()
+
     fun deleteCached(entry: StemCache.Entry) {
         scope.launch {
             StemCache.delete(entry)
