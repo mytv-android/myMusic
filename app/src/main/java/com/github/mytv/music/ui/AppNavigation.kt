@@ -662,6 +662,7 @@ fun MyMusicApp(model: MusicViewModel) {
                 actions.singNow(song)
                 com.github.mytv.music.ui.karaoke.KaraokeUi.openStage()
             }
+            com.github.mytv.music.ui.karaoke.KaraokeUi.resume = actions::ensurePlaying
         }
         // 伴唱面板：播放页工具栏、电视控制条、K 歌页共用
         if (com.github.mytv.music.ui.karaoke.KaraokeUi.sheetOpen) {

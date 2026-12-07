@@ -79,6 +79,9 @@ object KaraokeUi {
         sheetOpen = true
     }
 
+    /** 导航层挂上：暂停着就接着放。 */
+    var resume: (() -> Unit)? = null
+
     /** 进 K 歌整页：伴唱跟着打开，人声按设置里「进 K 歌时的人声」。 */
     fun openStage() {
         sheetOpen = false
@@ -87,6 +90,12 @@ object KaraokeUi {
             Karaoke.setEnabled(true)
         }
         Karaoke.setStage(true)
+    }
+
+    /** 伴唱面板的「开始 K 歌」：进 K 歌页，暂停着就接着放。 */
+    fun startSinging() {
+        openStage()
+        resume?.invoke()
     }
 }
 
@@ -200,7 +209,7 @@ fun VocalSheet(song: Song, onDismiss: () -> Unit, showStageButton: Boolean = tru
             // 已经在 K 歌页里（从页里的「更多」打开）就不再给进 K 歌的按钮
             if (showStageButton && !state.stage) {
                 Button(
-                    onClick = KaraokeUi::openStage,
+                    onClick = KaraokeUi::startSinging,
                     modifier = Modifier.fillMaxWidth().height(56.dp).tvFocusRing(RoundedCornerShape(28.dp)),
                 ) {
                     Icon(Icons.Filled.Mic, null)

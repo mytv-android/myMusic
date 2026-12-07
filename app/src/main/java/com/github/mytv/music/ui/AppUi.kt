@@ -238,6 +238,7 @@ class MusicActions(private val model: MusicViewModel) {
     fun playSongNext(song: Song) = model.playSongNext(song)
     fun playSongsNext(songs: List<Song>) = model.playSongsNext(songs)
     fun singNow(song: Song) = model.singNow(song)
+    fun ensurePlaying() = model.ensurePlaying()
     fun playTracksNext(tracks: List<CanonicalTrack>) = model.playTracksNext(tracks)
     /** 一首接到队列末尾（滑动的「加到播放队列」）。 */
     fun addToQueue(song: Song) = model.addToQueue(song)

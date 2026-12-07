@@ -6303,11 +6303,27 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private val playNextMutex = Mutex()
 
     /**
-     * 单曲菜单的「K 歌」：这首排到下一首并马上切过去，队列其余不动；正在放的就是它时什么也不做，
+     * 进 K 歌页：暂停着就接着放。按了「开始 K 歌」还停在暂停的舞台上，得再按一下播放。
+     * 已经在放、或缓冲着等放的不动；队列还没装进播放器时按播放键的路子先恢复。
+     */
+    fun ensurePlaying() {
+        val player = controller
+        if (player != null && player.mediaItemCount > 0) {
+            if (!player.playWhenReady) player.play()
+        } else {
+            transport("play")
+        }
+    }
+
+    /**
+     * 单曲菜单的「K 歌」：这首排到下一首并马上切过去，队列其余不动；正在放的就是它时只管接着放，
      * 队列是空的直接起播。
      */
     fun singNow(song: Song) {
-        if (base.value.current?.key == song.key) return
+        if (base.value.current?.key == song.key) {
+            ensurePlaying()
+            return
+        }
         val track = canonicalForSong(song)
         viewModelScope.launch {
             playNextMutex.withLock {
@@ -6323,9 +6339,30 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     startTrack(track, listOf(track), null, openPlayer = false, origin = null, emptyQueueId = state.queueId, generation = generation)
                     return@withLock
                 }
-                if (!editPlayNext(player, listOf(track))) return@withLock
+                val keys = track.sources.map { it.song.key }.toSet() + song.key
+                val sleeping = dormant
+                if (sleeping != null && player.mediaItemCount == 0) {
+                    // 从磁盘接上的队列还没装进播放器：先装队列再跳，装队列那一下会把位置盖回原来那首。
+                    // 改成插进休眠队列，按恢复的路子先解析这一首、一次装好
+                    val existing = sleeping.songs.indexOfFirst { it.key in keys }
+                    val at = if (existing >= 0) existing else sleeping.index + 1
+                    if (existing < 0) {
+                        val tracks = (state.canonicalQueue.takeIf { state.queue === sleeping.songs && it.size == sleeping.songs.size }
+                            ?: sleeping.songs.map(::canonicalForSong)).toMutableList().apply { add(at, track) }
+                        val songs = sleeping.songs.toMutableList().apply { add(at, preferredSong(track)) }
+                        dormant = sleeping.copy(songs = songs)
+                        base.update { it.copy(queue = songs, canonicalQueue = tracks) }
+                    }
+                    watchResume(launchResume(at, 0L))
+                    return@withLock
+                }
+                // 马上就切过去，不报「已安排下一首播放」
+                if (!editPlayNext(player, listOf(track), announce = false)) return@withLock
+                // 刚插进去时控制器缓存的可用命令里还没有「下一首」，seekToNextMediaItem 会被静默丢掉；按下标跳
+                val target = base.value.queue.indexOfFirst { it.key in keys }
+                if (target < 0) return@withLock
                 state.current?.let { PlayReportHub.userAction(it.source, PlayEndReason.ChangeQueue) }
-                player.seekToNextMediaItem()
+                player.seekTo(target, 0)
                 player.play()
             }
         }
@@ -6359,7 +6396,12 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun editPlayNext(player: MediaController, requested: List<CanonicalTrack>, started: Boolean = false): Boolean {
+    private fun editPlayNext(
+        player: MediaController,
+        requested: List<CanonicalTrack>,
+        started: Boolean = false,
+        announce: Boolean = true,
+    ): Boolean {
         if (!player.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS)) {
             message("播放器尚未就绪，请稍后再试")
             return false
@@ -6407,6 +6449,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             }
             base.update { it.copy(queue = songs, canonicalQueue = tracks) }
         }
+        if (!announce) return true
         val text = when {
             started && picks.isEmpty() -> "已播放「${state.queue[current].title}」"
             started -> "已开始播放所选 ${picks.size + 1} 首"
