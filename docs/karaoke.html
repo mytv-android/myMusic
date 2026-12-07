@@ -519,6 +519,16 @@ body.idle .dscr .cr { opacity: 0; }
 .adlg .acts { display: flex; justify-content: flex-end; margin-top: 22px; }
 .adlg .acts span { padding: 10px 12px; font: 500 14px/20px var(--body); color: var(--pl-primary); }
 .lt .licon { width: 48px; height: 48px; border-radius: 24px; display: grid; place-items: center; background: var(--md-secondary-container); color: var(--md-on-secondary-container); flex: none; }
+/* 12 选伴奏：OutlinedTextField（照 CollectionSearchField）、ProviderIcon（圆角方块、单色标）、行尾箭头 */
+.dfield { display: flex; align-items: center; gap: 12px; height: 56px; padding: 0 12px; border: 1px solid var(--pl-outline); border-radius: 4px; color: var(--pl-on-surface-variant); flex: none; }
+.dfield span { flex: 1; min-width: 0; font-size: 16px; color: var(--pl-on-surface); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dfield.focus { outline: 3px solid var(--pl-on-surface); outline-offset: 2px; }
+.dseg .pvi { width: 40px; height: 40px; border-radius: 11px; display: grid; place-items: center; flex: none; background: var(--pl-surface-container-highest); color: var(--pl-on-surface-variant); font: 700 13px/1 var(--body); }
+.dseg .pvi.on { background: var(--pl-primary-container); color: var(--pl-on-primary-container); box-shadow: inset 0 0 0 1.5px var(--pl-primary); }
+.dseg .tx b.one { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dseg .chev { display: grid; color: var(--pl-on-surface-variant); flex: none; margin-left: -4px; }
+.dseg .cur .chev { color: var(--pl-on-secondary-container); }
+.adlg .acts { gap: 4px; }
 .lt .lfill { white-space: nowrap; }
 </style>
 </head>
@@ -590,6 +600,7 @@ body.idle .dscr .cr { opacity: 0; }
   <nav class="toc">
     <a href="#s1"><b>01</b>结论</a><a href="#s2"><b>02</b>现有基础</a><a href="#s3"><b>03</b>伴奏从哪来</a><a href="#s4"><b>04</b>伴唱</a><a href="#s5"><b>05</b>K 歌页</a>
     <a href="#s6"><b>06</b>音准线与打分</a><a href="#s7"><b>07</b>调音</a><a href="#s8"><b>08</b>成绩与录音</a><a href="#s9"><b>09</b>电视 KTV</a><a href="#s10"><b>10</b>入口与设置</a><a href="#s11"><b>11</b>实现与分期</a>
+    <a href="#s12"><b>12</b>补充：选伴奏 · 退出还原</a>
   </nav>
 </header>
 
@@ -897,6 +908,63 @@ body.idle .dscr .cr { opacity: 0; }
     <li><b>平台伴奏版对齐：</b>不同版本混音减出来不是人声，互相关峰值不够就放弃，宁可本机分离。</li>
     <li><b>APK 体积：</b>每个 ABI 约 +10 MB（原生库）；模型不进包。</li>
   </ul>
+</section>
+
+<!-- 12 -->
+<section class="block" id="s12">
+  <div class="block-head"><span class="kicker">12</span><h2>补充（用过之后）：手动选伴奏，退出 K 歌还原</h2></div>
+  <p class="sub">2026-12-07 用下来的两条。<strong>平台伴奏版</strong>现在全靠自动：只搜「歌名 伴奏」、最多 3 个平台，要求同名、同歌手、时长差 ≤ 2 秒，对齐过了才用，用户插不上手——改成能自己搜、自己挑。<strong>退出 K 歌</strong>之后伴唱停在 K 歌里的「伴奏 0%」，回到听歌还是没有人声——改成退出时还原成进 K 歌之前的样子。</p>
+
+  <h3>平台伴奏版：自己搜、自己挑</h3>
+  <div class="scroll"><table>
+    <thead><tr><th style="width:150px">地方</th><th>现在</th><th>改后</th></tr></thead>
+    <tbody>
+      <tr><td><b>伴唱面板 · 平台伴奏版</b></td><td>点了弹对话框，只有「重新查找」</td><td>行尾加箭头，点进「选伴奏」面板（<code>AdaptiveSheet</code>，叠在伴唱面板上，关掉回到伴唱面板）</td></tr>
+      <tr><td><b>搜什么</b></td><td>固定搜「歌名 伴奏」；当前平台加网易云 / QQ / 酷狗 / 酷我里取 3 个，每个前 10 条</td><td>搜索框（照 <code>CollectionSearchField</code>）预填「歌名 伴奏」，可以改：加「KTV」「Inst.」、换成别名。当前平台加设置里能搜索的平台并行搜，每个前 10 条</td></tr>
+      <tr><td><b>结果怎么排</b></td><td>只留同名同歌手、时长差 ≤ 2 秒的，用户看不到</td><td>全部列出：自动认得出的伴奏版在前，其余按和原曲的时长差排。行尾写时长，面板副标题带原曲时长，一眼能比</td></tr>
+      <tr><td><b>对齐</b></td><td>偏移 ≤ 2 秒、相关 ≥ 0.6 才用，对不上静默放弃</td><td>手动选的偏移放宽到 ≤ 15 秒（剪过前奏的版本也能对上）；相关不够时弹框，让用户决定换一个还是直接放这一版</td></tr>
+      <tr><td><b>电视</b></td><td>只能从播放页控制条的「伴唱」进伴唱面板；K 歌页里进不去</td><td>同一个面板。电视 K 歌页没有「更多」，调音面板（菜单键）第一行加「伴奏来源」，点进伴唱面板</td></tr>
+    </tbody>
+  </table></div>
+  <div id="pick-devs" style="margin-top:22px"></div>
+  <div class="scroll" style="margin-top:22px"><table>
+    <thead><tr><th style="width:150px">操作</th><th>结果</th></tr></thead>
+    <tbody>
+      <tr><td><b>点一行</b></td><td>行尾转圈、写「对齐中」：取地址、解码、和原曲对齐，通常几秒。转圈时点别的行，前一个取消。</td></tr>
+      <tr><td><b>对上了</b></td><td>这行打勾、平台图标描边；0.3 秒交叉淡入换成这版（和自动找到时一样），人声比例照常调，音准线、打分照常。按歌记住，下次唱这首直接用；「自动查找」那行不再打勾。</td></tr>
+      <tr><td><b>对不上</b></td><td>这行变淡、行尾写「对不上」，弹 <code>ConfirmDialog</code>「这版对不上原曲」：编曲或剪辑不一样，减不出干净的人声。按钮「换一个」「直接放这一版」。</td></tr>
+      <tr><td><b>直接放这一版</b></td><td>当前这首临时换成这版伴奏的流（照「临时切音质」保位换流，队列不动）。这时没有人声轨：人声滑块和「导唱」变灰，「原唱」= 切回原曲的流，K 歌页不出音准线、不打分；歌词仍按原曲时间走，对不上就用调音里的「歌词时间」挪。同样按歌记住。</td></tr>
+      <tr><td><b>回到自动</b></td><td>点最上面「自动查找」：清掉这首的手动选择，按自动规则重新找（就是原来的「重新查找」）。</td></tr>
+      <tr><td><b>不做试听</b></td><td>原曲正在放，再开一路要管两路声音，电视遥控也不好操作；对齐结果已经说明这版能不能用。</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>退出 K 歌：伴唱回到进来之前</h3>
+  <p class="sub">原因：进 K 歌时 <code>KaraokeUi.openStage()</code> 会打开伴唱、人声设成「进 K 歌时的人声」（默认伴奏 0%）；退出只清了 K 歌页标记（<code>Karaoke.setStage(false)</code>），伴唱没还原。改成进 K 歌时记下伴唱开关、人声比例和升降调；所有退出路径都走 <code>setStage(false)</code>，在那里还原。</p>
+  <div class="scroll"><table>
+    <thead><tr><th style="width:190px">进 K 歌之前</th><th>现在退出后</th><th>改后退出后</th></tr></thead>
+    <tbody>
+      <tr><td><b>伴唱关着</b></td><td>伴唱还开着，人声 0%，听歌没有原唱</td><td>伴唱关掉，原唱完整</td></tr>
+      <tr><td><b>伴唱开着（例如导唱 30%）</b></td><td>停在 K 歌里最后切的比例</td><td>回到 30%</td></tr>
+      <tr><td><b>升降调</b></td><td>保留 K 歌里调过的</td><td>回到进来之前的调</td></tr>
+      <tr><td><b>K 歌里直接放了伴奏版</b></td><td>—</td><td>伴唱原来关着就切回原曲的流，进度不变</td></tr>
+      <tr><td><b>哪些算退出</b></td><td colspan="2">左上 ×、返回键（录音弹框选保存或不保存）、电视「再按一次退出」和控制条「结束 K 歌」、队列放完自动结束。K 歌里切歌不算退出。</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>改动</h3>
+  <div class="scroll"><table>
+    <thead><tr><th style="width:300px">文件</th><th>内容</th></tr></thead>
+    <tbody>
+      <tr><td><code>playback/karaoke/Karaoke.kt</code></td><td>进 K 歌记下伴唱状态、<code>setStage(false)</code> 还原；「直接放」时处理器直通、不减人声</td></tr>
+      <tr><td><code>playback/karaoke/KaraokeSources.kt</code></td><td>按关键词搜伴奏、手动选一首（放宽偏移、对不上返回结果而不是静默失败）、按歌记住手动选择</td></tr>
+      <tr><td><code>playback/karaoke/InstrumentalAlign.kt</code></td><td>偏移窗口做成参数：自动 2 秒、手动 15 秒</td></tr>
+      <tr><td><code>ui/karaoke/InstrumentalPicker.kt</code>（新）</td><td>选伴奏面板：自动查找、搜索框、结果行、对不上的对话框</td></tr>
+      <tr><td><code>ui/karaoke/VocalSheet.kt</code>、<code>TuneSheet.kt</code></td><td>平台伴奏版一行进面板；直接放时滑块和导唱变灰；电视调音面板第一行「伴奏来源」</td></tr>
+      <tr><td><code>ui/MusicViewModel.kt</code>、<code>MyMusicApp.kt</code></td><td>当前这首保位换成伴奏版的流、换回原曲；搜索器支持自定义关键词和全部可搜平台</td></tr>
+      <tr><td>单测</td><td>手动偏移窗口能对上剪了前奏的伴奏；进出 K 歌各种组合后伴唱状态还原</td></tr>
+    </tbody>
+  </table></div>
 </section>
 </main>
 <footer>
@@ -1268,7 +1336,9 @@ function vocalBody(o = {}) {
   const val = t => `<span class="val">${t}</span>`, chk = `<span class="chk">${ico('check')}</span>`;
   // 每行只有一行标题，状态放右边（勾、进度、按钮）；不写解释性小字
   const rows = [
-    ['note', st === 'platform' ? 'QQ 音乐伴奏版' : '平台伴奏版', st === 'platform' ? 'cur' : 'dim', st === 'platform' ? chk : val('没找到')],
+    // o.pick：12 节改后，这一行能点进「选伴奏」，不再变淡，行尾加箭头
+    ['note', st === 'platform' ? 'QQ 音乐伴奏版' : '平台伴奏版', st === 'platform' ? 'cur' : o.pick ? '' : 'dim',
+      (st === 'platform' ? chk : val(o.pickVal || '没找到')) + (o.pick ? `<span class="chev">${ico('chev', 's20')}</span>` : '')],
     ['eq', '本机分离', st === 'live' ? 'dim' : '', st === 'sep' ? `${val('42%')}<span class="ring"></span>` : st === 'live' ? `<span class="dtonal sm">${ico('download', 's18')}35 MB</span>` : val('已分离')],
     ['sync', '实时消人声', st === 'sep' || st === 'live' ? 'cur' : '', st === 'sep' || st === 'live' ? chk : ''],
   ];
@@ -1543,6 +1613,80 @@ devBlock($('#tv-devs'), [
   cap.innerHTML = '<b style="color:var(--ink);display:block">设置 › K 歌</b>左：组件已装好，可删除；分离缓存能点进去按歌清理。右：组件下载中，进度条画在这一行里，右边写「22 / 35 MB」、可取消。每行一行标题，数值放右边，不写说明小字。分组、行高、图标底色都照现有设置页的 <code>s-seg</code> 分段列表。';
   host.appendChild(cap);
 }
+
+/* ================= 12 选伴奏 ================= */
+// 示例搜索结果：第一条歌手写成「林间工作室」，自动规则（同歌手）漏掉了；第三条时长差 4 秒也被自动规则滤掉
+const PICKS = [
+  { p: 'QQ', name: '晚风信笺 (Inst.)', artist: '林间工作室', dur: '3:48' },
+  { p: '网', name: '晚风信笺 (伴奏)', artist: '伴奏小站', dur: '3:41' },
+  { p: '酷', name: '晚风信笺 伴奏版', artist: '林间', dur: '3:52' },
+  { p: '我', name: '晚风信笺 (KTV 版)', artist: 'K 歌之王', dur: '3:47' },
+  { p: '网', name: '晚风信笺 (钢琴版)', artist: '白键', dur: '3:20' },
+  { p: 'QQ', name: '晚风信笺 (Live)', artist: '林间', dur: '4:05' },
+];
+const pickHead = (close = false) => `<div class="sh-head"><div><h5>选伴奏</h5><p>${SONG.title} · ${SONG.artist} · 3:48</p></div>${close ? `<span class="ib">${ico('close')}</span>` : ''}</div>`;
+/** o.auto：自动查找那行的状态（'cur' 打勾，否则写在行尾）；o.cur 用着的一行；o.busy 对齐中；o.fail 对不上；o.focus 电视焦点 */
+function pickBody(o = {}) {
+  const val = t => `<span class="val">${t}</span>`, chk = `<span class="chk">${ico('check')}</span>`;
+  // o.order：换了关键词后结果顺序不同（按显示顺序列下标）
+  const rows = (o.order ? o.order.map(i => PICKS[i]) : PICKS).slice(0, o.n ?? PICKS.length).map((r, i) => {
+    const cls = [i === o.cur ? 'cur' : '', i === o.fail ? 'dim' : '', o.focus === i ? 'focus' : ''].filter(Boolean).join(' ');
+    const tail = i === o.busy ? `${val('对齐中')}<span class="ring"></span>` : i === o.cur ? chk : i === o.fail ? val('对不上') : val(r.dur);
+    return `<div class="${cls}"><span class="pvi${i === o.cur ? ' on' : ''}">${r.p}</span><div class="tx"><b class="one">${r.name}</b><small>${r.artist}</small></div>${tail}</div>`;
+  }).join('');
+  return `<div class="sh-body">
+    <div class="dseg"><div class="one${o.auto === 'cur' ? ' cur' : ''}${o.focus === 'auto' ? ' focus' : ''}"><span class="ic">${ico('sync', 's20')}</span><div class="tx"><b>自动查找</b></div>${o.auto === 'cur' ? chk : o.auto ? val(o.auto) : ''}</div></div>
+    <div class="dfield${o.focus === 'field' ? ' focus' : ''}">${ico('search')}<span>${o.query || SONG.title + ' 伴奏'}</span>${ico('close')}</div>
+    <div class="dlabel">搜索结果</div>
+    <div class="dseg">${rows}</div></div>`;
+}
+// 照 ConfirmDialog：标题、正文、右下两个文字按钮
+const alertDlg2 = (title, text, acts) => `<div class="kscrim" style="z-index:28;background:rgb(0 0 0/.5)"></div><div class="adlg"><h6>${title}</h6><p>${text}</p><div class="acts">${acts.map(a => `<span>${a}</span>`).join('')}</div></div>`;
+function pPhone(o = {}) {
+  const sheet = o.vocal
+    ? `${vocalHead()}${vocalBody({ state: 'live', v: 0, pick: true, pickVal: '没对上' })}`
+    : `${pickHead()}${pickBody(o)}`;
+  const dlg = o.dlg ? alertDlg2('这版对不上原曲', '编曲或剪辑和原曲不一样，减不出干净的人声。直接放这一版的话，人声比例不能调，也没有音准线和打分。', ['换一个', '直接放这一版']) : '';
+  return { kind: 'phone', chrome: phoneLyricsChrome({}) + `<div class="kscrim"></div><div class="ksheet bottom" style="top:34px"><div class="grab"></div>${sheet}</div>${dlg}`, S: classicPhone, o };
+}
+function pWide(kind, o = {}) {
+  const classic = { classic: kind === 'land' ? { x: 110, cy: 180, top: 60, bottom: 340, size: 22 } : kind === 'tab' ? { x: 170, cy: 400, top: 80, bottom: 760, size: 34 } : { x: 452, cy: 350, top: 80, bottom: 640, size: 26 } };
+  const side = kind === 'book' ? 'side start' : 'side';
+  const top = kind === 'land' ? 'top:8px;bottom:8px;' : '';
+  return { kind, chrome: (kind === 'land' ? '' : statusBar()) + wideChrome(kind) + `<div class="kscrim" style="background:rgb(0 0 0/.32)"></div><div class="ksheet ${side}" style="${top}${kind === 'book' ? 'width:393px;' : ''}"><div class="sh-scroll" style="height:100%;overflow:hidden"><div style="margin-top:-${o.scroll ?? 0}px">${pickHead(true)}${pickBody(o)}</div></div>${kind === 'land' ? '<span class="sbthumb"></span>' : ''}</div>`, S: classic, o };
+}
+function pTable(o = {}) {
+  const t = vTable({ closed: true });
+  t.chrome += `<div class="kscrim" style="background:rgb(0 0 0/.32)"></div><div class="ksheet side" style="width:400px">${pickHead(true)}${pickBody(o)}</div>`;
+  return t;
+}
+function pTv(o = {}) {
+  const S = { classic: { x: 72, cy: 300, top: 120, bottom: 470, size: 30 } };
+  const chrome = `<div class="tvnow"><span class="cv" style="background-image:url(${COVER.url})"></span><div><b>${SONG.title}</b><span>${SONG.artist}</span></div></div>
+    <div class="kscrim" style="background:rgb(0 0 0/.25)"></div><div class="ksheet tv"><div style="transform:scale(.8);transform-origin:0 0;width:450px">${pickHead(true)}${pickBody(o)}</div></div>`;
+  return { kind: 'tv', chrome, S, o };
+}
+/** 电视 K 歌页的调音面板：第一行多一个「伴奏来源」，点进伴唱面板 */
+function tTvSource() {
+  const k = kTv({});
+  const body = tuneBody({}).replace('<div class="sh-body">', `<div class="sh-body"><div class="dseg"><div class="one focus"><span class="ic">${ico('note', 's20')}</span><div class="tx"><b>伴奏来源</b></div><span class="val">实时消人声</span><span class="chev">${ico('chev', 's20')}</span></div></div>`);
+  k.chrome += `<div class="kscrim" style="background:rgb(0 0 0/.25)"></div><div class="ksheet tv"><div style="transform:scale(.86);transform-origin:0 0;width:418px">${tuneHead(true)}${body}</div></div>`;
+  return k;
+}
+devBlock($('#pick-devs'), [
+  { label: '手机', kind: 'phone', frames: [pPhone({ vocal: true }), pPhone({ auto: '没对上', busy: 0 }), pPhone({ auto: '没对上', fail: 2, dlg: true })],
+    cap: '<b>手机竖屏</b>左：伴唱面板里「平台伴奏版」不再变淡，行尾是状态加箭头（这首自动找的那版没对上）。中：点进「选伴奏」，副标题带原曲时长 3:48；最上面「自动查找」，下面搜索框预填「晚风信笺 伴奏」，结果每行是平台图标、歌名、歌手，行尾时长。第一条歌手写成「林间工作室」，自动规则要求同歌手，把它漏了——点它，行尾转圈「对齐中」。右：点了时长差 4 秒的酷狗那版，对不上，行变淡写「对不上」，弹框给「换一个」「直接放这一版」。' },
+  { label: '手机横屏', kind: 'land', frames: [pWide('land', { auto: '没对上', cur: 0, scroll: 70 })],
+    cap: '<b>手机横屏</b>右侧面板整列可滚（图里已经滚过标题行）。对上了：第一条打勾、平台图标描边，伴奏已经换成它，「自动查找」那行不再打勾。' },
+  { label: '平板', kind: 'tab', frames: [pWide('tab', { auto: 'cur', query: '晚风信笺 KTV', order: [3, 1, 2, 0, 4] })],
+    cap: '<b>平板</b>右侧 400dp 面板。这首自动就找到了（「自动查找」打勾），用户想换个版本，把关键词改成「晚风信笺 KTV」再搜；点任何一条都按上面的规则对齐。' },
+  { label: '折叠屏 · 书本', kind: 'book', frames: [pWide('book', { auto: '没找到', busy: 3 })],
+    cap: '<b>书本姿态</b>和伴唱面板一样放左页，右页歌词照常滚。自动查找写「没找到」，手动点了酷我的 KTV 版，正在对齐。' },
+  { label: '折叠屏 · 桌面', kind: 'table', frames: [pTable({ auto: '没对上', cur: 0 })],
+    cap: '<b>桌面姿态</b>和伴唱面板一样在右侧整高，左边露出下半屏的按钮组。' },
+  { label: '电视', kind: 'tv', frames: [tTvSource(), pTv({ auto: '没对上', focus: 0, n: 4 })],
+    cap: '<b>电视</b>上：K 歌页按菜单键开调音面板，第一行「伴奏来源」（右边是正在用的来源），点进伴唱面板，再从「平台伴奏版」进选伴奏。下：右侧面板，焦点落在第一条结果（关键词已经预填并搜好，不用打字）；要改关键词就把焦点移到搜索框按确认，用系统键盘或遥控器语音，和电视搜索页一样。' },
+]);
 
 /* ================= 演示开关 ================= */
 $('.demo-bar [data-act="reduce"]').onclick = e => { REDUCE = !REDUCE; e.target.classList.toggle('on', REDUCE); };
