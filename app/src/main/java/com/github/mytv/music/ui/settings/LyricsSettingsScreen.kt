@@ -1,5 +1,6 @@
 package com.github.mytv.music.ui.settings
 
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -636,6 +637,23 @@ internal fun LyricsSettingsScreen(
         }
         item(key = "lyriconNote", contentType = "note") {
             SettingsNote("需要先安装并激活词幕核心服务。发送默认开启，接收默认关闭；连不上词幕不影响应用内歌词和播放。")
+        }
+        item(key = "superLyricHead", contentType = "sectionHeader") { SectionLabel("SuperLyric") }
+        item(key = "superLyricSwitch", contentType = "switch") {
+            val supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+            SwitchRow(
+                title = "发送歌词到 SuperLyric",
+                checked = state.superLyricEnabled && supported,
+                onCheckedChange = actions::setSuperLyricEnabled,
+                index = 0,
+                count = 1,
+                summary = if (supported) {
+                    "发送当前歌曲、逐行 / 逐字歌词、翻译和罗马音。需要安装并激活 SuperLyric 模块，状态栏歌词客户端选择 SuperLyric 来源；播放进度由模块读取系统媒体会话。"
+                } else {
+                    "需要 Android 8.0 及以上"
+                },
+                enabled = supported,
+            )
         }
         item(key = "metadataHead", contentType = "sectionHeader") { SectionLabel("歌词与封面补全") }
         item(key = "metadataFallback", contentType = "switch") {

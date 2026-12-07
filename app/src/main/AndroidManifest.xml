@@ -69,6 +69,10 @@
         </intent>
     </queries>
 
+    <!-- SuperLyricApi 4.0 的 AAR minSdk 是 26；myMusic 仍支持 23，低版本不加载发布器。
+         这里只放行 manifest merge，运行时是否可用由 SuperLyricLoader 判断。 -->
+    <uses-sdk tools:overrideLibrary="com.hchen.superlyricapi" />
+
     <!-- 明文流量：酷狗/酷我/QQ/网易/咪咕/5sing 的接口和 CDN 大量只有 http://，且 SodaM
          签名服务地址由用户自填（可能是局域网机器），域名列不全，只能全局放行。
          minSdk 23 低于 NSC 生效的 API 24，所以两个都要留着：API 23 只认 usesCleartextTraffic，

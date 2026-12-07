@@ -2389,6 +2389,7 @@ fun LicensesScreen(onBack: () -> Unit, embedded: Boolean = false) {
         "LX Music / QuickJS" to "自定义音源使用落雪音乐移动版的自定义源协议适配层（Apache-2.0）与 QuickJS Wrapper 2.4.0（Apache-2.0）。pdone 音源合集仅作为导入入口，应用不内置其中的脚本。",
         "MaterialKolor、Haze" to "动态配色（MIT）与模糊效果（Apache-2.0）。",
         "Lyricon / 词幕" to "使用官方 Provider / Subscriber SDK 0.1.70 与本机词幕服务互通歌曲、歌词和播放状态（Apache-2.0）。",
+        "SuperLyric" to "使用官方 SuperLyricApi 4.0 将当前歌曲、逐行 / 逐字歌词、翻译和罗马音发布到本机 SuperLyric 服务（LGPL-2.1-or-later）。",
         "YesPlayMusic" to "歌词背景“律动”的分频段自适应增益与频谱通量鼓点检测参考其 MIT 实现；音频分析改由本机 ExoPlayer PCM 完成。",
         "Roboto Flex 字体" to "拉丁字母和数字使用 Roboto Flex（SIL Open Font License 1.1），应用内为只含字重轴和拉丁字符的子集。",
         "folia-major（Folia）" to "全屏歌词动画的模式接口照 Folium v1.x 文档设计；虹光、52Hz 移植自它的官方样例模组；队列和歌单的海报墙参考它的 Lattice 版块布局。均为 AGPL-3.0。",

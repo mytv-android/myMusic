@@ -181,6 +181,9 @@ import com.github.mytv.music.data.update.updatePromptFor
 import com.github.mytv.music.lyricon.LyriconController
 import com.github.mytv.music.lyricon.LyriconMapper
 import com.github.mytv.music.lyricon.LyriconTrackInput
+import com.github.mytv.music.superlyric.SuperLyricLoader
+import com.github.mytv.music.superlyric.SuperLyricSink
+import com.github.mytv.music.superlyric.SuperLyricTrackInput
 import com.github.mytv.music.playback.ActualAudioFormat
 import com.github.mytv.music.playback.AppleWidevineDrmCallback
 import com.github.mytv.music.playback.SpotifyWidevineDrmCallback
@@ -338,6 +341,7 @@ data class MusicUiState(
     val playbackIslandMode: PlaybackIslandMode = PlaybackIslandMode.Off,
     val lyriconProviderEnabled: Boolean = true,
     val lyriconSubscriberEnabled: Boolean = false,
+    val superLyricEnabled: Boolean = false,
     /** Apple Music 匿名歌词是否走第三方中转；见 [setThirdPartyLyrics]。 */
     val thirdPartyLyrics: Boolean = true,
     /** 公共歌词 / 封面补全总开关，见 CommunityMetadata。 */
@@ -747,6 +751,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private val lyricon = LyriconController(application)
     internal val lyriconSubscription = lyricon.subscription
 
+    // SuperLyricApi 4.0 要求 Android 8.0；低版本只保留接口类型，不加载 AAR 实现。
+    private val superLyric: SuperLyricSink? = SuperLyricLoader.createIfSupported()
+
     val syncState = app.sync.state
     val syncEvents = app.sync.events
     val updateState = app.update.state
@@ -867,6 +874,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             playbackIslandMode = settings.playbackIslandMode,
             lyriconProviderEnabled = settings.lyriconProviderEnabled,
             lyriconSubscriberEnabled = settings.lyriconSubscriberEnabled,
+            superLyricEnabled = settings.superLyricEnabled,
             thirdPartyLyrics = settings.thirdPartyLyrics,
             metadataFallback = settings.metadataFallback,
             rhythmIntensity = settings.rhythmIntensity,
@@ -1010,6 +1018,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         startLyricon()
+        startSuperLyric()
         startFloatingLyrics()
         startPlaybackIsland()
         viewModelScope.launch {
@@ -6533,6 +6542,27 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun startSuperLyric() {
+        val publisher = superLyric ?: return
+        viewModelScope.launch {
+            _settingsReady.first { it }
+            combine(base, settingsState) { ui, settings ->
+                val song = ui.current
+                SuperLyricTrackInput(
+                    song = song,
+                    durationMs = ui.duration,
+                    lyricsRaw = ui.lyrics,
+                    lyricsReady = song != null && ui.lyricsKey == song.key,
+                    lyricText = settings.lyricText,
+                    subline = settings.lyricStage.subline,
+                    enabled = settings.superLyricEnabled,
+                )
+            }.distinctUntilChanged().collectLatest { input ->
+                publisher.update(input)
+            }
+        }
+    }
+
     private var lyricsJob: Job? = null
 
     /** 取回来的一首歌词，和顺手补到的封面（公共兜底给的；没有就是空串）。 */
@@ -8775,6 +8805,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setLyriconProviderEnabled(value: Boolean) = viewModelScope.launch { app.settings.lyriconProviderEnabled(value) }
     fun setLyriconSubscriberEnabled(value: Boolean) = viewModelScope.launch { app.settings.lyriconSubscriberEnabled(value) }
+    fun setSuperLyricEnabled(value: Boolean) = viewModelScope.launch { app.settings.superLyricEnabled(value) }
     fun setRhythmIntensity(value: RhythmIntensity) = viewModelScope.launch { app.settings.rhythmIntensity(value) }
     fun setCoverShape(value: CoverShapeChoice) = viewModelScope.launch { app.settings.coverShape(value) }
     fun setTvAmbientClock(value: Boolean) = viewModelScope.launch { app.settings.tvAmbientClock(value) }
@@ -9911,6 +9942,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         mediaOutputRoute.close()
         runCatching { connectivityManager?.unregisterNetworkCallback(qualityNetworkCallback) }
         lyricon.destroy()
+        superLyric?.destroy()
         progressJob?.cancel()
         aggregateSearchJob?.cancel()
         collectionSearchJob?.cancel()

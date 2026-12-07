@@ -170,6 +170,8 @@ dependencies {
     implementation(libs.androidx.media3.session)
     implementation(libs.lyricon.provider)
     implementation(libs.lyricon.subscriber)
+    // SuperLyricApi 4.0 的 AAR 要求 Android 8.0；应用仍支持 6.0，低版本由 Manifest + 运行时判断禁用。
+    implementation(libs.superlyric.api)
     // 内嵌 libFLAC：系统解码器吃不下 24 位无损（酷我），FLAC 统一走这个扩展
     implementation(project(":lib-decoder-flac"))
     // 内嵌 Monkey's Audio（APE）解码器：系统、Media3 都没有 APE

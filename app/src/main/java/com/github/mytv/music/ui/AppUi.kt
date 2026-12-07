@@ -339,6 +339,7 @@ class MusicActions(private val model: MusicViewModel) {
     fun setFloatingLyricsFontScale(value: Float) = model.setFloatingLyricsFontScale(value)
     fun setLyriconProviderEnabled(value: Boolean) = model.setLyriconProviderEnabled(value)
     fun setLyriconSubscriberEnabled(value: Boolean) = model.setLyriconSubscriberEnabled(value)
+    fun setSuperLyricEnabled(value: Boolean) = model.setSuperLyricEnabled(value)
     fun setRhythmIntensity(value: com.github.mytv.music.data.RhythmIntensity) = model.setRhythmIntensity(value)
     fun setCoverShape(value: com.github.mytv.music.data.CoverShapeChoice) = model.setCoverShape(value)
     fun setTvAmbientClock(value: Boolean) = model.setTvAmbientClock(value)

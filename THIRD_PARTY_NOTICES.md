@@ -434,6 +434,14 @@ These features were written from the mods' public descriptions only; none of the
 - Usage: the Provider SDK publishes myMusic's current song, timed and word-by-word lyrics, translation and playback position to Lyricon; the Subscriber SDK receives the active player's corresponding state. Integration follows the official documentation at https://tomakino.github.io/lyricon/zh-cn/developer/provider/ and https://tomakino.github.io/lyricon/zh-cn/developer/subscriber/.
 - Distribution: the SDK AARs and their lyric model dependency are resolved from Maven Central and packaged by Gradle. No upstream source files, images or other assets are vendored in this repository. The Android 6.0–8.0 no-op behaviour is provided by the SDK; the Binder / SharedMemory bridge requires Android 8.1 or later.
 
+## SuperLyric / SuperLyricApi
+
+- Upstream: https://github.com/HChenX/SuperLyric and https://github.com/HChenX/SuperLyricApi
+- Version: SuperLyricApi 4.0
+- License: GNU Lesser General Public License v2.1 or later (LGPL-2.1-or-later in the source headers; the repository metadata lists LGPL-2.1), https://www.gnu.org/licenses/old-licenses/lgpl-2.1.txt
+- Usage: the official Publisher API sends myMusic's current song, full timed and word-by-word lyrics, translation and phonetic text to the locally installed SuperLyric service. Playback state and progress are read from the system MediaSession by SuperLyric.
+- Distribution: the AAR is resolved from JitPack and packaged by Gradle. No upstream source files, images or other assets are vendored in this repository. The AAR declares `minSdk 26`; myMusic keeps `minSdk 23`, allows the library only during manifest merge, and does not load the publisher on Android 6.0–7.x.
+
 ## Media3 FLAC decoder extension
 
 - Upstream: https://github.com/androidx/media (`libraries/decoder_flac`, tag 1.11.1)
