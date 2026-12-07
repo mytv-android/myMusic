@@ -26,6 +26,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -91,6 +93,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
@@ -1185,6 +1188,15 @@ private fun SourceRow(
     val scheme = MaterialTheme.colorScheme
     val name = provider.name
     val shape = if (moving) RoundedCornerShape(16.dp) else segmentShape(index, count)
+    // 整段已启用列表是外层 LazyColumn 的一个 item，行换位后列表不会自己滚；
+    // 每挪一次把正在移动的行拉回可视区，否则挪到上方就看不见它去哪了
+    val bringIntoView = remember { BringIntoViewRequester() }
+    LaunchedEffect(moving, index) {
+        if (moving) {
+            withFrameNanos { }
+            bringIntoView.bringIntoView()
+        }
+    }
     // 拿起时上下键在这一行上挪，左右键不离开它；没拿起就不拦按键
     val moveKeys = if (tv && moving) {
         Modifier.onPreviewKeyEvent { event ->
@@ -1208,6 +1220,7 @@ private fun SourceRow(
     Row(
         Modifier
             .fillMaxWidth()
+            .bringIntoViewRequester(bringIntoView)
             .heightIn(min = 64.dp)
             .then(if (tv) Modifier.tvFocusRing(shape, scale = 1.02f) else Modifier)
             .clip(shape)
