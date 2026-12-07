@@ -6421,6 +6421,60 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     /** 一首接到播放队列末尾（滑动的「加到播放队列」）；队列空着就直接放，已经在队列里只提示。 */
     fun addToQueue(song: Song) = enqueueSongs(listOf(song))
 
+    /** 电视点歌台的搜索：聚合搜索跑完拿最终分组，不动搜索页的状态。 */
+    suspend fun searchForKaraoke(query: String): List<CanonicalTrack> {
+        val providers = enabledProviders()
+        if (providers.isEmpty()) return emptyList()
+        var groups = emptyList<CanonicalTrack>()
+        searchEngine.search(query, providers).collect { update ->
+            when (update) {
+                is SearchUpdate.Groups -> groups = update.groups
+                is SearchUpdate.FromCache -> groups = update.groups
+                is SearchUpdate.Completed -> if (update.groups.isNotEmpty()) groups = update.groups
+                else -> Unit
+            }
+        }
+        return groups
+    }
+
+    /** 点歌台点「唱过」里的一首，同 [orderTrack]。 */
+    fun orderSong(song: Song, next: Boolean): String = orderTrack(canonicalForSong(song), next)
+
+    /**
+     * 点歌台点歌：[next] 时顶到下一首，否则接到队尾。已经在队列后面的，顶歌就挪到下一首、点歌只提示；
+     * 已经唱过（在当前这首前面）的从原位置移出再接上。返回给手机看的话。
+     */
+    fun orderTrack(track: CanonicalTrack, next: Boolean): String {
+        val state = base.value
+        val title = track.title
+        val keys = track.sources.mapTo(mutableSetOf()) { it.song.key }
+        val current = state.queue.indexOfFirst { it.key == state.current?.key }
+        var at = state.queue.indexOfFirst { it.key in keys }
+        if (at < 0) at = state.canonicalQueue.indexOfFirst { it.id == track.id }
+        if (at >= 0 && at == current) return "「$title」正在唱"
+        if (at > current) {
+            if (!next) return "「$title」已经点过了"
+            moveQueueItemNext(at, state.queue[at].key)
+            return "「$title」顶到下一首"
+        }
+        // 唱过的：先从前面移出来，再按新点的放
+        if (at >= 0) removeQueueIndex(at, state.queue[at].key) ?: return "「$title」排不进去，请稍后再试"
+        if (next) {
+            playTracksNext(listOf(track))
+            return "「$title」顶到下一首"
+        }
+        val player = controller
+        if (player == null || base.value.queue.isEmpty()) {
+            playTrack(track, openPlayer = false)
+            return "已点「$title」"
+        }
+        materializeDormant(player)
+        val song = preferredSong(track)
+        player.addMediaItem(mediaItem(song))
+        base.value = base.value.copy(queue = base.value.queue + song, canonicalQueue = base.value.canonicalQueue + track)
+        return "已点「$title」"
+    }
+
     /**
      * 播放队列里移出第 [index] 首（[songKey] 给了就按它核对，位置变了按歌找回）。正在放的这首不能移：
      * 停播、跳歌不该由一次滑动触发，返回 null 并提示。返回值交给撤销（[restoreQueueItem]）。

@@ -80,7 +80,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import coil3.compose.AsyncImage
+import com.github.mytv.music.MyMusicApp
 import com.github.mytv.music.data.Song
+import com.github.mytv.music.data.sync.KaraokePanelHandlers
 import com.github.mytv.music.playback.karaoke.AccompanimentSource
 import com.github.mytv.music.playback.karaoke.AudioRoutes
 import com.github.mytv.music.playback.karaoke.Karaoke
@@ -105,6 +107,7 @@ import com.github.mytv.music.ui.components.Posture
 import com.github.mytv.music.ui.components.RequestKeepScreenOn
 import com.github.mytv.music.ui.components.WavySeekBar
 import com.github.mytv.music.ui.components.tvFocusRing
+import com.github.mytv.music.ui.library.currentSyncSetupTheme
 import com.github.mytv.music.ui.player.BackdropScrim
 import com.github.mytv.music.ui.player.LyricsBackdrop
 import com.github.mytv.music.ui.player.PlayerToolbar
@@ -349,6 +352,7 @@ fun KaraokeScreen(state: MusicUiState, position: State<Long>, actions: MusicActi
     DisposableEffect(session) {
         onDispose {
             val recorder = audio.detach()
+            if (session.reachedEnd) KaraokeRequests.markSung(song)
             val wanted = session.reachedEnd && !session.skipped && !session.settled
             session.settled = true
             val info = session.takeInfo(song, audio.alignMs, latestPrefs.reverb)
@@ -369,6 +373,7 @@ fun KaraokeScreen(state: MusicUiState, position: State<Long>, actions: MusicActi
     fun settleHere() {
         if (session.settled) return
         session.settled = true
+        KaraokeRequests.markSung(song)
         val recorder = audio.detach()
         val info = session.takeInfo(song, audio.alignMs, prefs.reverb)
         scope.launch {
@@ -431,7 +436,21 @@ fun KaraokeScreen(state: MusicUiState, position: State<Long>, actions: MusicActi
             Karaoke.setStage(false)
         }
     }
-    BackHandler(enabled = result == null && editing == null, onBack = exit)
+    val tv = remember { TvStageState() }
+    val tvBack: () -> Unit = {
+        val now = SystemClock.uptimeMillis()
+        when {
+            tv.awake -> tv.awake = false
+            // 录音开着：直接问存不存
+            audio.recordedMs >= MIN_TAKE_MS -> exit()
+            now - tv.backArmedAt < BACK_AGAIN_MS -> exit()
+            else -> {
+                tv.backArmedAt = now
+                scope.launch { snackbar.showSnackbar("再按一次退出 K 歌") }
+            }
+        }
+    }
+    BackHandler(enabled = result == null && editing == null, onBack = if (window.isTv) tvBack else exit)
 
     val index = state.queue.indexOfFirst { it.key == song.key }
     val next = if (index >= 0 && !state.shuffle) state.queue.getOrNull(index + 1) else null
@@ -471,6 +490,35 @@ fun KaraokeScreen(state: MusicUiState, position: State<Long>, actions: MusicActi
     )
     val tolerance = prefs.score.toleranceCents.takeIf { it > 0f } ?: ScoreLevel.Standard.toleranceCents
 
+    // ---------- 电视：手机扫码点歌 ----------
+    var queueOpen by remember { mutableStateOf(false) }
+    var qrOpen by remember { mutableStateOf(false) }
+    val panelUrl = if (window.isTv) {
+        RequestLocalNetworkOnce()
+        val theme = currentSyncSetupTheme()
+        val device = remember(app) { (app as MyMusicApp).localLibrary.deviceName }
+        val latestState by rememberUpdatedState(state)
+        val latestKaraoke by rememberUpdatedState(karaoke)
+        val latestControls by rememberUpdatedState(controls)
+        val latestTheme by rememberUpdatedState(theme)
+        val panel = rememberKaraokePanel(
+            snapshot = { panelSnapshot(device, latestTheme, latestState, position.value, latestKaraoke) },
+            handlers = remember(actions) {
+                KaraokePanelHandlers(
+                    search = { query -> withContext(Dispatchers.Main.immediate) { actions.searchForKaraoke(query) } },
+                    command = { command ->
+                        withContext(Dispatchers.Main.immediate) {
+                            runPanelCommand(command, latestState, latestKaraoke, latestControls, actions)
+                        }
+                    },
+                )
+            },
+        )
+        (panel as? KaraokePanelUi.Ready)?.url
+    } else {
+        null
+    }
+
     val tabletop = window.posture == Posture.Tabletop
     val book = window.posture == Posture.Book && window.widthDp >= 600
     val layout = when {
@@ -502,7 +550,21 @@ fun KaraokeScreen(state: MusicUiState, position: State<Long>, actions: MusicActi
         val lane: @Composable ColumnScope.(Dp, TextUnit, TextUnit) -> Unit = { laneHeight, size, bigSize ->
             LaneAndLyrics(session, now, karaoke.keyShift, tolerance, laneHeight, size, bigSize, prefs.showTranslation, lyricsReady)
         }
-        when (layout) {
+        if (window.isTv) {
+            TvKaraokeStage(
+                c = controls,
+                tv = tv,
+                position = position,
+                duration = state.duration,
+                actions = actions,
+                lane = lane,
+                panelUrl = panelUrl,
+                mic = micStatus(routes.second, granted),
+                covered = result != null || editing != null,
+                onOpenQueue = { queueOpen = true },
+                onOpenQr = { qrOpen = true },
+            )
+        } else when (layout) {
             StageLayout.Phone -> PhoneStage(controls, position, state.duration, actions, lane)
             StageLayout.Landscape -> LandscapeStage(controls, lane)
             StageLayout.Tablet -> SideStage(controls, position, state.duration, actions, lane, cover = 128.dp, column = 384.dp, laneHeight = 236.dp, size = 44.sp, bigSize = 50.sp)
@@ -584,6 +646,12 @@ fun KaraokeScreen(state: MusicUiState, position: State<Long>, actions: MusicActi
         }
         InfoDialog(title, message) { audio.notice = null }
     }
+    if (queueOpen) {
+        KaraokeQueueSheet(state.queue, state.current, actions) { queueOpen = false }
+    }
+    if (qrOpen && panelUrl != null) {
+        KaraokeQrSheet(panelUrl) { qrOpen = false }
+    }
     if (measureFailed) {
         InfoDialog("没测出来", "话筒没听清提示音。把音量调大、话筒靠近喇叭，再测一次。") { measureFailed = false }
     }
@@ -630,7 +698,7 @@ private fun InfoDialog(title: String, message: String, onDismiss: () -> Unit) {
 }
 
 /** 各排法共用的数据和动作。 */
-private class StageControls(
+internal class StageControls(
     val song: Song,
     val karaoke: KaraokeState,
     val session: KaraokeSession,
@@ -770,7 +838,7 @@ private fun SideStage(
                 )
                 Column(Modifier.weight(1f)) {
                     Text(c.song.name, style = if (cover > 110.dp) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(subtitle(c.song, c.karaoke.keyShift, c.recording), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(stageSubtitle(c.song, c.karaoke.keyShift, c.recording), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             if (c.session.scoring) ScoreCard(c.session)
@@ -826,7 +894,7 @@ private fun StageHeader(c: StageControls, modifier: Modifier = Modifier) {
         IconButton(onClick = c.onExit, modifier = Modifier.tvFocusRing(CircleShape)) { Icon(Icons.Filled.Close, "退出 K 歌") }
         Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
             Text(c.song.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(subtitle(c.song, c.karaoke.keyShift, c.recording), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(stageSubtitle(c.song, c.karaoke.keyShift, c.recording), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (c.session.scoring) ScoreRing(c.session.total, Modifier.padding(horizontal = 4.dp))
         StageMore(c)
@@ -933,7 +1001,7 @@ private fun NextChip(next: Song?, queued: Int, modifier: Modifier = Modifier) {
 
 /** 歌手 · 升降调 · 录音中（红字）。 */
 @Composable
-private fun subtitle(song: Song, keyShift: Int, recording: Boolean): AnnotatedString {
+internal fun stageSubtitle(song: Song, keyShift: Int, recording: Boolean): AnnotatedString {
     val error = MaterialTheme.colorScheme.error
     return buildAnnotatedString {
         append(listOfNotNull(song.artist.takeIf { it.isNotBlank() }, keyShift.takeIf { it != 0 }?.let(::keyName)).joinToString(" · "))

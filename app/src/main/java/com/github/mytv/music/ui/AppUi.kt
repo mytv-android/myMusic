@@ -244,6 +244,10 @@ class MusicActions(private val model: MusicViewModel) {
     /** 播放队列移出一首；正在放的不能移，返回 null。返回值交给 [restoreQueueItem] 撤销。 */
     fun removeQueueIndex(index: Int, songKey: String? = null): QueueRemoval? = model.removeQueueIndex(index, songKey)
     fun restoreQueueItem(removal: QueueRemoval) = model.restoreQueueItem(removal)
+    /** 电视点歌台：聚合搜索、点歌（[next] 是顶歌），返回给手机看的话。 */
+    suspend fun searchForKaraoke(query: String): List<CanonicalTrack> = model.searchForKaraoke(query)
+    fun orderTrack(track: CanonicalTrack, next: Boolean): String = model.orderTrack(track, next)
+    fun orderSong(song: Song, next: Boolean): String = model.orderSong(song, next)
     /** 播放进度（每 100ms），只在需要画进度的叶子里读，见 MusicViewModel.position。 */
     val position: kotlinx.coroutines.flow.StateFlow<Long> get() = model.position
     fun clearQueue() = model.clearQueue()
