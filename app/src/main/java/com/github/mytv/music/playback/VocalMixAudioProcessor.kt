@@ -22,6 +22,9 @@ import kotlin.math.exp
  *   估出来就是整首歌，所以检测到单声道就停用（报给 [Karaoke.reportLive]）；
  * - [StemTrack]：平台伴奏版或本机分离换算出的人声轨，按 pts 对齐取样。准备好后 0.3 秒淡过去。
  *
+ * 「直接放」的平台伴奏版（立体声 [StemTrack]，对不上原曲、减不出人声时用户自己选的）：不算人声，
+ * 按同一条时间线整段换成伴奏版，人声比例只分两档（≥ 50% 原曲、其余伴奏版），同样 0.3 秒淡过去。
+ *
  * 伴唱关着时原样直通、零延迟；开着时多一个跳步（约 23ms）的延迟。开关切换时先 8ms 淡出、
  * 换路、再 8ms 淡入，听不到咔哒。时间：[RhythmAudioSink] 在每个缓冲进来时报 pts（[onSinkInput]），
  * 这里按采样数往后推，跳转（flush）后重新对齐；无缝接下一首时按输出段偏移换算回歌曲时间。
@@ -70,6 +73,10 @@ internal class VocalMixAudioProcessor(private val source: Int) : BaseAudioProces
     private var stemStep = 0f
     private var removal = 0f
     private var removalCoefficient = 0f
+
+    // 直接放的伴奏版；淡出那 0.3 秒还要接着读它
+    private var direct: StemTrack? = null
+    private var directMix = 0f
 
     // 单声道检测
     private var midEnergy = 0.0
@@ -199,6 +206,9 @@ internal class VocalMixAudioProcessor(private val source: Int) : BaseAudioProces
     }
 
     private fun onNewStream() {
+        // 上一首的伴奏版不能淡进这一首
+        direct = null
+        directMix = 0f
         midEnergy = 0.0
         sideEnergy = 0.0
         analyzedFrames = 0
@@ -296,12 +306,19 @@ internal class VocalMixAudioProcessor(private val source: Int) : BaseAudioProces
 
     private fun processFrame() {
         val firstIndex = totalIn - n
-        val stem = Karaoke.stemFor(source)?.takeIf { !holdStem() }
+        val track = Karaoke.stemFor(source)?.takeIf { !holdStem() }
+        val stem = track?.takeIf { !it.direct }
+        val directNow = track?.takeIf { it.direct }
+        if (directNow != null) direct = directNow
         val stemTarget = if (stem != null) 1f else 0f
-        val needLive = liveOk && (stemMix < 1f || stemTarget < 1f)
+        val directTarget = if (directNow != null) 1f else 0f
+        val needLive = liveOk && (stemMix < 1f || stemTarget < 1f) && (directMix < 1f || directTarget < 1f)
         if (needLive) analyzeCenter()
         val timeUs = songTimeUs(firstIndex)
-        val target = if (timeUs == C.TIME_UNSET) 0f else Karaoke.removalAt(timeUs / 1000)
+        val asked = if (timeUs == C.TIME_UNSET) 0f else Karaoke.removalAt(timeUs / 1000)
+        // 直接放时只有原曲 / 伴奏版两档
+        val target = if (directNow != null) (if (asked >= 0.5f) 1f else 0f) else asked
+        val playing = direct
         val want = Karaoke.armed
         for (m in 0 until hop) {
             stemMix = when {
@@ -309,10 +326,15 @@ internal class VocalMixAudioProcessor(private val source: Int) : BaseAudioProces
                 stemMix > stemTarget -> (stemMix - stemStep).coerceAtLeast(0f)
                 else -> stemMix
             }
+            directMix = when {
+                directMix < directTarget -> (directMix + stemStep).coerceAtMost(1f)
+                directMix > directTarget -> (directMix - stemStep).coerceAtLeast(0f)
+                else -> directMix
+            }
             val live = if (needLive) ola[m] else 0f
             var vocal = live * (1f - stemMix)
-            if (stemMix > 0f && stem != null && timeUs != C.TIME_UNSET) {
-                val t = (timeUs + m * 1_000_000L / rate) / 1_000_000.0
+            val t = if (timeUs != C.TIME_UNSET) (timeUs + m * 1_000_000L / rate) / 1_000_000.0 else -1.0
+            if (stemMix > 0f && stem != null && t >= 0.0) {
                 vocal += stem.sampleAt(t) * stemMix
             }
             removal += (target - removal) * removalCoefficient
@@ -322,8 +344,18 @@ internal class VocalMixAudioProcessor(private val source: Int) : BaseAudioProces
                 fadeGain = (fadeGain + fadeStep).coerceAtMost(1f)
             }
             val g = fadeGain.coerceAtLeast(0f)
-            emit((frameL[m] - removal * vocal) * g, (frameR[m] - removal * vocal) * g)
+            var outL = frameL[m] - removal * vocal
+            var outR = frameR[m] - removal * vocal
+            if (directMix > 0f && playing != null && t >= 0.0) {
+                // 原曲 ↔ 伴奏版按人声比例两档淡入淡出，整体再和上面的人声轨路线按 directMix 交叉淡化
+                val dL = frameL[m] + removal * (playing.sampleAt(t, 0) - frameL[m])
+                val dR = frameR[m] + removal * (playing.sampleAt(t, 1) - frameR[m])
+                outL += (dL - outL) * directMix
+                outR += (dR - outR) * directMix
+            }
+            emit(outL * g, outR * g)
         }
+        if (directMix <= 0f && directNow == null) direct = null
         // 往前挪一个跳步
         System.arraycopy(frameL, hop, frameL, 0, n - hop)
         System.arraycopy(frameR, hop, frameR, 0, n - hop)
@@ -335,6 +367,8 @@ internal class VocalMixAudioProcessor(private val source: Int) : BaseAudioProces
             armed = false
             fadeGain = 0f
             stemMix = 0f
+            directMix = 0f
+            direct = null
             removal = 0f
         }
     }

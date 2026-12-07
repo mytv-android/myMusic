@@ -745,6 +745,7 @@ fun ConfirmDialog(
     danger: Boolean = false,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
+    dismissLabel: String = "取消",
 ) {
     AppAlertDialog(
         onDismissRequest = onDismiss,
@@ -758,7 +759,7 @@ fun ConfirmDialog(
                 Text(confirmLabel, color = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss, modifier = Modifier.tvFocusRing(CircleShape)) { Text("取消") } },
+        dismissButton = { TextButton(onClick = onDismiss, modifier = Modifier.tvFocusRing(CircleShape)) { Text(dismissLabel) } },
     )
 }
 

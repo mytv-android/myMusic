@@ -115,7 +115,7 @@ fun ToolbarVocalButton(modifier: Modifier = Modifier, compact: Boolean = false) 
             .animateContentSize(MaterialTheme.motionScheme.fastSpatialSpec())
             .tvFocusRing(CircleShape)
             .semantics {
-                contentDescription = "伴唱：人声 ${state.vocalPercent}%"
+                contentDescription = "伴唱：人声 ${state.effectivePercent}%"
                 role = Role.Button
             },
         shape = CircleShape,
@@ -128,7 +128,7 @@ fun ToolbarVocalButton(modifier: Modifier = Modifier, compact: Boolean = false) 
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Icon(Icons.Filled.Mic, null, Modifier.size(20.dp))
-            Text("${state.vocalPercent}%", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            Text("${state.effectivePercent}%", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
         }
     }
 }
@@ -139,17 +139,18 @@ internal enum class Preset(val label: String, val percent: Int) {
     Accompaniment("伴奏", Karaoke.PRESET_ACCOMPANIMENT),
 }
 
-private enum class SourceDialog { Instrumental, Stem, Install, Live }
+private enum class SourceDialog { Stem, Install, Live }
 
 /**
  * 伴唱面板：首行开关，人声卡（比例 + 三档预设），伴奏来源三行（行尾是状态），升降调，进 K 歌。
- * 说明不写进行里：点来源行弹对话框。
+ * 说明不写进行里：点来源行弹对话框；「平台伴奏版」点进选伴奏面板（[InstrumentalPicker]）。
  */
 @Composable
 fun VocalSheet(song: Song, onDismiss: () -> Unit, showStageButton: Boolean = true) {
     val state by Karaoke.state.collectAsState()
     val engine by KaraokeSources.engine.collectAsState()
     var dialog by remember { mutableStateOf<SourceDialog?>(null) }
+    var picking by remember { mutableStateOf(false) }
     val window = LocalAppWindow.current
     val sliderFocus = remember { FocusRequester() }
     AdaptiveSheet(
@@ -168,7 +169,7 @@ fun VocalSheet(song: Song, onDismiss: () -> Unit, showStageButton: Boolean = tru
                 index = 0,
                 count = 1,
             )
-            VocalCard(state, Modifier.then(if (window.isTv) Modifier.focusRequester(sliderFocus) else Modifier))
+            VocalCard(state, sliderFocus.takeIf { window.isTv })
             Column {
                 SectionLabel("伴奏来源", Modifier.padding(top = 0.dp))
                 SegmentedGroup {
@@ -176,10 +177,9 @@ fun VocalSheet(song: Song, onDismiss: () -> Unit, showStageButton: Boolean = tru
                         title = "平台伴奏版",
                         index = 0,
                         count = 3,
-                        onClick = { dialog = SourceDialog.Instrumental },
+                        onClick = { picking = true },
                         value = instrumentalLabel(state),
                         selected = state.active == AccompanimentSource.Instrumental,
-                        showChevron = false,
                     )
                     ListRow(
                         title = "本机分离",
@@ -218,13 +218,6 @@ fun VocalSheet(song: Song, onDismiss: () -> Unit, showStageButton: Boolean = tru
         if (window.isTv) TvDefaultFocus(sliderFocus)
     }
     when (dialog) {
-        SourceDialog.Instrumental -> ConfirmDialog(
-            title = "平台伴奏版",
-            message = "在各平台找这首歌的伴奏版，时长和波形都对得上才用，人声去得最干净。",
-            confirmLabel = "重新查找",
-            onConfirm = { dialog = null; KaraokeSources.findInstrumental(force = true) },
-            onDismiss = { dialog = null },
-        )
         SourceDialog.Install -> ConfirmDialog(
             title = "下载本机分离组件",
             message = "约 ${KaraokeSources.DOWNLOAD_MB} MB，只下载一次。之后每首歌在本机分离出人声，分离好的会缓存，再唱不用重来。",
@@ -252,11 +245,14 @@ fun VocalSheet(song: Song, onDismiss: () -> Unit, showStageButton: Boolean = tru
         )
         null -> Unit
     }
+    if (picking) InstrumentalPicker(song) { picking = false }
 }
 
+/** 直接放平台伴奏版时没有人声轨：滑块和「导唱」变灰，只剩原唱（原曲）/ 伴奏（伴奏版）两档。 */
 @Composable
-private fun VocalCard(state: KaraokeState, modifier: Modifier = Modifier) {
-    val preset = Preset.entries.firstOrNull { it.percent == state.vocalPercent }
+private fun VocalCard(state: KaraokeState, focus: FocusRequester? = null) {
+    val percent = state.effectivePercent
+    val preset = Preset.entries.firstOrNull { it.percent == percent }
     Column(
         Modifier
             .fillMaxWidth()
@@ -267,18 +263,21 @@ private fun VocalCard(state: KaraokeState, modifier: Modifier = Modifier) {
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("人声", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
-            Text("${state.vocalPercent}%", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("$percent%", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         val change = { value: Float ->
             if (!state.enabled) Karaoke.setEnabled(true)
             Karaoke.setVocalPercent(value.toInt())
         }
         Slider(
-            value = state.vocalPercent.toFloat(),
+            value = percent.toFloat(),
             onValueChange = change,
+            enabled = !state.direct,
             valueRange = 0f..100f,
             // 遥控器一下 ±5%，按住加速；M3 滑块自己一步只有 1%
-            modifier = modifier
+            // 电视默认焦点：滑块；直接放时滑块不能动，落到选中的那一档
+            modifier = Modifier
+                .then(if (focus != null && !state.direct) Modifier.focusRequester(focus) else Modifier)
                 .fillMaxWidth()
                 .then(if (LocalAppWindow.current.isTv) Modifier.tvSliderKeys(state.vocalPercent.toFloat(), 5f, 0f..100f, change) else Modifier)
                 .tvFocusRing(RoundedCornerShape(12.dp))
@@ -293,6 +292,8 @@ private fun VocalCard(state: KaraokeState, modifier: Modifier = Modifier) {
             },
             label = { it.label },
             modifier = Modifier.fillMaxWidth(),
+            selectedFocus = focus?.takeIf { state.direct },
+            enabled = { !state.direct || it != Preset.Guide },
         )
     }
 }

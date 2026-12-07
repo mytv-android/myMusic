@@ -132,7 +132,8 @@ class MyMusicApp : Application(), ViewModelStoreOwner, Configuration.Provider {
         get() = Configuration.Builder().build()
 
     /**
-     * K 歌：本机偏好和伴奏来源调度。找伴奏版按这首歌的平台优先，再试网易云 / QQ / 酷狗 / 酷我里开着搜索的两个。
+     * K 歌：本机偏好和伴奏来源调度。找伴奏版按这首歌的平台优先，再按设置里启用的平台顺序
+     * （自动查找只取前三个，选伴奏面板里手动搜全部）。
      */
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     private fun initKaraoke() {
@@ -140,18 +141,16 @@ class MyMusicApp : Application(), ViewModelStoreOwner, Configuration.Provider {
         com.github.mytv.music.playback.karaoke.KaraokeSources.init(
             context = this,
             currentSong = { if (musicViewModelLazy.isInitialized()) musicViewModel.state.value.current else null },
-            searcher = { song ->
-                val cookies = settings.state.first().cookies
-                val searchable = repository.providers().filter { it.search }.map { it.id }.toSet()
-                (listOf(song.source) + listOf("netease", "qq", "kugou", "kuwo"))
+            providers = { song ->
+                val searchable = repository.providers().filter { it.search }.map { it.id }
+                val enabled = settings.state.first().aggregation.enabledOrDefault(searchable)
+                (listOf(song.source) + enabled.ifEmpty { listOf("netease", "qq", "kugou", "kuwo") })
                     .filter { it.isNotBlank() && it in searchable }
                     .distinct()
-                    .take(3)
-                    .flatMap { provider ->
-                        runCatching { repository.searchSongs(provider, cookies[provider].orEmpty(), "${song.name} 伴奏") }
-                            .getOrDefault(emptyList())
-                            .take(10)
-                    }
+            },
+            search = { provider, query ->
+                val cookies = settings.state.first().cookies
+                repository.searchSongs(provider, cookies[provider].orEmpty(), query)
             },
             resolver = { candidate ->
                 val cookies = settings.state.first().cookies

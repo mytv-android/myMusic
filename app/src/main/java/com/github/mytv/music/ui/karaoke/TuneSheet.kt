@@ -14,6 +14,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Speaker
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.LinearProgressIndicator
@@ -39,6 +40,7 @@ import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.github.mytv.music.playback.karaoke.AccompanimentSource
 import com.github.mytv.music.playback.karaoke.DuetPart
 import com.github.mytv.music.playback.karaoke.Karaoke
 import com.github.mytv.music.playback.karaoke.KaraokePrefs
@@ -67,6 +69,7 @@ private val MIC_GAIN_RANGE = 0.5f..2f
 /**
  * 调音面板：话筒音量（带电平）、耳返、混响、升降调、人声对齐（可自动测）、歌词时间、打分难度、对唱声部、录音、翻译、外放关导唱。
  * 各项只有标题和数值。人声对齐按输出设备记；歌词时间只对这首歌。耳返开不了时整行变淡，点了弹对话框说原因。
+ * 电视 K 歌页没有「更多」：第一行多一个「伴奏来源」（行尾是正在用的来源），点进伴唱面板（[onSource]）。
  */
 @Composable
 internal fun TuneSheet(
@@ -80,6 +83,7 @@ internal fun TuneSheet(
     onMonitorUnavailable: () -> Unit,
     onMeasure: () -> Unit,
     onRecord: (Boolean) -> Unit,
+    onSource: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val prefs by KaraokePrefs.state.collectAsState()
@@ -92,7 +96,18 @@ internal fun TuneSheet(
             Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            MicCard(mic, session.micOn, prefs.micGain, Modifier.then(if (window.isTv) Modifier.focusRequester(first) else Modifier))
+            if (window.isTv) {
+                ListRow(
+                    title = "伴奏来源",
+                    index = 0,
+                    count = 1,
+                    onClick = onSource,
+                    modifier = Modifier.focusRequester(first),
+                    icon = Icons.Filled.MusicNote,
+                    value = sourceName(karaoke.active),
+                )
+            }
+            MicCard(mic, session.micOn, prefs.micGain)
             MonitorRow(
                 on = prefs.monitor && monitorAvailable,
                 latencyMs = audio.monitorLatency.takeIf { it > 0 },
@@ -195,6 +210,14 @@ internal fun TuneSheet(
         }
         if (window.isTv) TvDefaultFocus(first)
     }
+}
+
+/** 正在用的伴奏来源，和伴唱面板里三行的名字一样。 */
+private fun sourceName(active: AccompanimentSource?): String = when (active) {
+    AccompanimentSource.Instrumental -> "平台伴奏版"
+    AccompanimentSource.Stem -> "本机分离"
+    AccompanimentSource.Live -> "实时消人声"
+    null -> "无"
 }
 
 /** 耳返：行尾是实测延迟和开关；开不了时整行变淡，点了说原因。 */

@@ -32,7 +32,16 @@ data class KaraokeState(
     val instrumental: SourceStatus = SourceStatus(),
     /** K 歌整页开着。 */
     val stage: Boolean = false,
-)
+    /**
+     * 平台伴奏版是「直接放」的那种：对不上原曲、减不出人声，处理器整段换成伴奏版。
+     * 这时人声比例只有原唱 / 伴奏两档，没有音准线和打分。
+     */
+    val direct: Boolean = false,
+) {
+    /** 实际听到的人声比例：直接放时只有 100（原曲）和 0（伴奏版）两档。 */
+    val effectivePercent: Int
+        get() = if (direct) (if (vocalPercent >= 50) Karaoke.PRESET_ORIGINAL else Karaoke.PRESET_ACCOMPANIMENT) else vocalPercent
+}
 
 /**
  * K 歌 / 伴唱的会话状态。界面改它，音频线程（[com.github.mytv.music.playback.VocalMixAudioProcessor]）
@@ -171,6 +180,7 @@ object Karaoke {
                 stem = SourceStatus(),
                 instrumental = SourceStatus(),
                 active = AccompanimentSource.Live,
+                direct = false,
             )
         }
         if (mediaId.isNotEmpty()) onMediaChanged?.invoke(mediaId)
@@ -187,7 +197,7 @@ object Karaoke {
         }
     }
 
-    /** 人声轨准备好了（或清掉）：处理器会在 0.3 秒里从实时消人声淡到它。 */
+    /** 人声轨准备好了（或清掉）：处理器会在 0.3 秒里从实时消人声淡到它。立体声的轨道是直接放的伴奏版。 */
     fun attachStem(track: StemTrack?, kind: AccompanimentSource) {
         val old = stem
         if (track != null && track.mediaId != state.value.mediaId) {
@@ -199,8 +209,8 @@ object Karaoke {
         mutableState.update {
             val status = SourceStatus(if (track != null) SourceState.Ready else SourceState.Idle)
             when (kind) {
-                AccompanimentSource.Instrumental -> it.copy(instrumental = status)
-                AccompanimentSource.Stem -> it.copy(stem = status)
+                AccompanimentSource.Instrumental -> it.copy(instrumental = status, direct = track?.direct == true)
+                AccompanimentSource.Stem -> it.copy(stem = status, direct = false)
                 AccompanimentSource.Live -> it
             }.withActive(track?.let { kind })
         }

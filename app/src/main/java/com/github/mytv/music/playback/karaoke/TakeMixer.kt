@@ -176,7 +176,10 @@ class TakeMixer(private val context: Context, initial: Take) : Closeable {
         }
     }
 
-    /** 伴奏 = 原曲 − 比例 × 人声，对方的句子留原唱；升降调时整段过一遍 Sonic。 */
+    /**
+     * 伴奏 = 原曲 − 比例 × 人声，对方的句子留原唱；升降调时整段过一遍 Sonic。
+     * 直接放的伴奏版（立体声轨）不减人声：按比例两档在原曲和伴奏版之间换，和播放时一样。
+     */
     private suspend fun writeAccompaniment(original: PcmFile, stem: StemTrack?, center: Pcm?, target: File) {
         val rate = original.sampleRate
         val removal = 1f - take.vocalPercent / 100f
@@ -211,7 +214,10 @@ class TakeMixer(private val context: Context, initial: Take) : Closeable {
                 coroutineContext.ensureActive()
                 val count = minOf(block.toLong(), original.frames - start).toInt()
                 original.readStereo(start, count, left, right)
-                if (stem != null) {
+                val direct = stem?.takeIf { it.direct }
+                if (direct != null) {
+                    java.util.Arrays.fill(vocal, 0, count, 0f)
+                } else if (stem != null) {
                     for (i in 0 until count) vocal[i] = stem.sampleAt((start + i).toDouble() / rate)
                 } else {
                     center?.readMono(start, count, vocal)
@@ -221,8 +227,15 @@ class TakeMixer(private val context: Context, initial: Take) : Closeable {
                     val ms = (start + i) * 1000 / rate
                     while (keep < keeps.size && keeps[keep].second <= ms) keep++
                     val r = if (keep < keeps.size && ms >= keeps[keep].first) 0f else removal
-                    bytes.putShort(toPcm16(left[i] - r * vocal[i]))
-                    bytes.putShort(toPcm16(right[i] - r * vocal[i]))
+                    if (direct != null) {
+                        val seconds = (start + i).toDouble() / rate
+                        val useDirect = r >= 0.5f
+                        bytes.putShort(toPcm16(if (useDirect) direct.sampleAt(seconds, 0) else left[i]))
+                        bytes.putShort(toPcm16(if (useDirect) direct.sampleAt(seconds, 1) else right[i]))
+                    } else {
+                        bytes.putShort(toPcm16(left[i] - r * vocal[i]))
+                        bytes.putShort(toPcm16(right[i] - r * vocal[i]))
+                    }
                 }
                 bytes.flip()
                 if (sonic != null) {

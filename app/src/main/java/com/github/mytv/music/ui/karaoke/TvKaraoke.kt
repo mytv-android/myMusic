@@ -152,14 +152,14 @@ internal class TvStageState {
 /** 原唱 ↔ 伴奏（遥控器上键、控制条第一项）：伴奏时切原唱，其余（原唱、导唱、别的比例）都切伴奏。 */
 internal fun toggleAccompaniment(karaoke: KaraokeState) {
     if (!karaoke.enabled) Karaoke.setEnabled(true)
-    val accompaniment = karaoke.enabled && karaoke.vocalPercent == Karaoke.PRESET_ACCOMPANIMENT
+    val accompaniment = karaoke.enabled && karaoke.effectivePercent == Karaoke.PRESET_ACCOMPANIMENT
     Karaoke.setVocalPercent(if (accompaniment) Karaoke.PRESET_ORIGINAL else Karaoke.PRESET_ACCOMPANIMENT)
 }
 
 /** 人声比例对应的名字；不是三档之一时写百分比。 */
 internal fun vocalName(karaoke: KaraokeState): String = when {
     !karaoke.enabled -> "原唱"
-    else -> Preset.entries.firstOrNull { it.percent == karaoke.vocalPercent }?.label ?: "人声 ${karaoke.vocalPercent}%"
+    else -> Preset.entries.firstOrNull { it.percent == karaoke.effectivePercent }?.label ?: "人声 ${karaoke.vocalPercent}%"
 }
 
 /** 右下角的话筒状态。 */
@@ -525,7 +525,7 @@ private fun ElapsedTime(position: State<Long>) {
 /** 原唱 / 伴奏切换：写着现在是哪个，伴奏时 primaryContainer 底；按一下和遥控器上键同一个动作。 */
 @Composable
 private fun VocalChip(karaoke: KaraokeState, modifier: Modifier = Modifier) {
-    val accompaniment = karaoke.enabled && karaoke.vocalPercent == Karaoke.PRESET_ACCOMPANIMENT
+    val accompaniment = karaoke.enabled && karaoke.effectivePercent == Karaoke.PRESET_ACCOMPANIMENT
     Surface(
         onClick = { toggleAccompaniment(karaoke) },
         modifier = modifier.height(48.dp).tvFocusRing(CircleShape).semantics { role = Role.Button },

@@ -224,8 +224,9 @@ fun KaraokeScreen(state: MusicUiState, position: State<Long>, actions: MusicActi
         }
     }
 
-    // 参考音高：人声轨（平台伴奏版或本机分离）就绪才有；实时消人声的人声估计混着乐器，不拿来打分
-    val stemKind = karaoke.active?.takeIf { it != AccompanimentSource.Live }
+    // 参考音高：人声轨（平台伴奏版或本机分离）就绪才有；实时消人声的人声估计混着乐器，不拿来打分；
+    // 直接放的伴奏版没有人声轨
+    val stemKind = karaoke.active?.takeIf { it != AccompanimentSource.Live && !karaoke.direct }
     LaunchedEffect(session, stemKind, karaoke.mediaId) {
         session.notes = emptyList()
         if (stemKind == null || karaoke.mediaId != song.key) return@LaunchedEffect
@@ -639,6 +640,10 @@ fun KaraokeScreen(state: MusicUiState, position: State<Long>, actions: MusicActi
             },
             onMeasure = measure,
             onRecord = setRecording,
+            onSource = {
+                tuneOpen = false
+                KaraokeUi.openSheet()
+            },
             onDismiss = { tuneOpen = false },
         )
     }
@@ -934,12 +939,12 @@ private fun StageMore(c: StageControls) {
     }
 }
 
-/** 原唱 / 导唱 / 伴奏三档；人声比例不是三档之一时都不选中。 */
+/** 原唱 / 导唱 / 伴奏三档；人声比例不是三档之一时都不选中。直接放伴奏版时导唱变灰。 */
 @Composable
 private fun VocalToggle(karaoke: KaraokeState, modifier: Modifier = Modifier, compact: Boolean = false) {
     ConnectedToggleGroup(
         options = Preset.entries,
-        selected = Preset.entries.firstOrNull { it.percent == karaoke.vocalPercent }.takeIf { karaoke.enabled },
+        selected = Preset.entries.firstOrNull { it.percent == karaoke.effectivePercent }.takeIf { karaoke.enabled },
         onSelect = { choice ->
             if (!karaoke.enabled) Karaoke.setEnabled(true)
             Karaoke.setVocalPercent(choice.percent)
@@ -947,6 +952,7 @@ private fun VocalToggle(karaoke: KaraokeState, modifier: Modifier = Modifier, co
         label = { it.label },
         modifier = modifier,
         compact = compact,
+        enabled = { !karaoke.direct || it != Preset.Guide },
     )
 }
 

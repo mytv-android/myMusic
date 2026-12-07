@@ -128,6 +128,47 @@ class VocalMixAudioProcessorTest {
         assertEquals(SourceState.Unavailable, Karaoke.state.value.live.state)
     }
 
+    @Test
+    fun `plays the direct instrumental instead of the original`() {
+        val (left, right, directL, directR) = withDirect(percent = 0)
+        assertTrue(Karaoke.state.value.direct)
+        val out = run(left, right)
+        val l = bestResidual(out.first, directL, from = (rate * 0.8).toInt(), to = out.first.size - 2048)
+        val r = bestResidual(out.second, directR, from = (rate * 0.8).toInt(), to = out.second.size - 2048)
+        assertTrue("左 $l 右 $r", l < 0.005 && r < 0.005)
+    }
+
+    @Test
+    fun `direct instrumental has only two levels so guide plays the instrumental`() {
+        val (left, right, directL, _) = withDirect(percent = Karaoke.PRESET_GUIDE)
+        assertEquals(Karaoke.PRESET_ACCOMPANIMENT, Karaoke.state.value.effectivePercent)
+        val out = run(left, right)
+        val residual = bestResidual(out.first, directL, from = (rate * 0.8).toInt(), to = out.first.size - 2048)
+        assertTrue("剩余 $residual", residual < 0.005)
+    }
+
+    @Test
+    fun `direct instrumental at original percent keeps the original`() {
+        val (left, right, _, _) = withDirect(percent = Karaoke.PRESET_ORIGINAL)
+        val out = run(left, right)
+        val residual = bestResidual(out.first, left, from = (rate * 0.8).toInt(), to = out.first.size - 2048)
+        assertTrue("剩余 $residual", residual < 0.005)
+    }
+
+    /** 原曲左右、直接放的伴奏版左右（另一套音高，立体声交错存）。 */
+    private fun withDirect(percent: Int): List<FloatArray> {
+        val id = prepare(percent)
+        val (left, right) = song(2.5)
+        val directL = FloatArray(left.size) { (0.2 * sin(2 * PI * 330.0 * it / rate)).toFloat() }
+        val directR = FloatArray(left.size) { (0.15 * sin(2 * PI * 660.0 * it / rate)).toFloat() }
+        val interleaved = ShortArray(left.size * 2) {
+            val v = if (it % 2 == 0) directL[it / 2] else directR[it / 2]
+            (v * 32767f).toInt().toShort()
+        }
+        Karaoke.attachStem(StemTrack.ofSamples(id, rate, interleaved, channels = 2), AccompanimentSource.Instrumental)
+        return listOf(left, right, directL, directR)
+    }
+
     private fun residualWithStem(percent: Int, keep: Float): Double {
         val id = prepare(percent)
         val (music, vocal) = parts(2.5)

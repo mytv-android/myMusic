@@ -38,31 +38,72 @@ internal class PcmFile(file: File, val sampleRate: Int) : Closeable {
     }
 
     override fun close() = raf.close()
+
+    /** 线性插值重采样成 [rate] 写到 [target]（同样 16 位立体声），平台之间 44.1k / 48k 常常不一样。 */
+    fun resampleTo(rate: Int, target: File, cancelled: () -> Boolean = { false }) {
+        val ratio = sampleRate.toDouble() / rate
+        val total = (frames / ratio).toLong()
+        val block = 8192
+        val need = (block * ratio).toInt() + 3
+        val srcL = FloatArray(need)
+        val srcR = FloatArray(need)
+        val out = ByteBuffer.allocate(block * 4).order(ByteOrder.LITTLE_ENDIAN)
+        RandomAccessFile(target, "rw").use { writer ->
+            writer.setLength(0)
+            var start = 0L
+            while (start < total) {
+                if (cancelled()) return
+                val count = minOf(block.toLong(), total - start).toInt()
+                val from = kotlin.math.floor(start * ratio).toLong()
+                readStereo(from, need, srcL, srcR)
+                out.clear()
+                for (i in 0 until count) {
+                    val position = (start + i) * ratio - from
+                    val index = position.toInt().coerceIn(0, need - 2)
+                    val fraction = (position - index).toFloat()
+                    out.putShort(pcm16(srcL[index] + (srcL[index + 1] - srcL[index]) * fraction))
+                    out.putShort(pcm16(srcR[index] + (srcR[index + 1] - srcR[index]) * fraction))
+                }
+                writer.write(out.array(), 0, count * 4)
+                start += count
+            }
+        }
+    }
+
+    private fun pcm16(value: Float): Short =
+        (value * 32768f).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
 }
 
 /**
  * 平台伴奏版和原曲对齐（两者同一采样率，按单声道算），全程分块读文件，不把整首放进内存。
  *
- * 先用 10ms 一格的响度包络在 ±2 秒里粗找偏移，再在粗偏移附近 ±10ms 用样本做互相关精调，
+ * 先用 10ms 一格的响度包络在 ±[maxOffsetSeconds] 秒里粗找偏移，再在粗偏移附近 ±10ms 用样本做互相关精调，
  * 最后最小二乘求伴奏的增益（原曲 ≈ 增益 × 伴奏 + 人声）。相关峰不够高（不是同一版编曲）、
- * 偏移超过 2 秒或增益离谱都不用。
+ * 偏移超出窗口或增益离谱都不用。自动查找窗口 2 秒；手动挑的放宽到 15 秒，剪过前奏的版本也能对上。
  */
 internal object InstrumentalAlign {
     /** [offset] 为正表示伴奏要往后挪：原曲第 i 个样本对伴奏第 i − offset 个。 */
     data class Result(val offset: Int, val gain: Float, val correlation: Float)
 
-    private const val MAX_OFFSET_SECONDS = 2
+    const val AUTO_OFFSET_SECONDS = 2
+    const val MANUAL_OFFSET_SECONDS = 15
     private const val MIN_CORRELATION = 0.6
 
-    fun align(original: PcmFile, instrumental: PcmFile, cancelled: () -> Boolean = { false }): Result? {
+    fun align(
+        original: PcmFile,
+        instrumental: PcmFile,
+        maxOffsetSeconds: Int = AUTO_OFFSET_SECONDS,
+        cancelled: () -> Boolean = { false },
+    ): Result? {
         val rate = original.sampleRate
         val hop = rate / 100
         val a = envelope(original, hop)
         val b = envelope(instrumental, hop)
-        val maxLag = MAX_OFFSET_SECONDS * 100
+        val maxLag = maxOffsetSeconds * 100
         var bestLag = 0
         var best = -1.0
         for (lag in -maxLag..maxLag) {
+            if (lag % 200 == 0 && cancelled()) return null
             val c = normalizedCorrelation(a, b, lag)
             if (c > best) {
                 best = c
@@ -99,7 +140,7 @@ internal object InstrumentalAlign {
                 bestOffset = offset
             }
         }
-        if (abs(bestOffset) > MAX_OFFSET_SECONDS * rate || cancelled()) return null
+        if (abs(bestOffset) > maxOffsetSeconds * rate || cancelled()) return null
         // 增益：整首最小二乘，分块读
         val block = rate * 4
         val o = FloatArray(block)

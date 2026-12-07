@@ -31,7 +31,7 @@ internal fun panelSnapshot(
         playing = state.playing,
         positionMs = positionMs.coerceAtLeast(0L),
         durationMs = state.duration.coerceAtLeast(0L),
-        vocal = if (karaoke.enabled) karaoke.vocalPercent else Karaoke.PRESET_ORIGINAL,
+        vocal = if (karaoke.enabled) karaoke.effectivePercent else Karaoke.PRESET_ORIGINAL,
         key = karaoke.keyShift,
         queue = upcoming.map { it.panel() },
         sung = KaraokeRequests.sung().map { it.panel() },

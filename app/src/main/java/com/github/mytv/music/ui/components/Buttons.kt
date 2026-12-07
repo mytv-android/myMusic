@@ -148,6 +148,8 @@ fun <T> ConnectedToggleGroup(
     icon: ((T) -> ImageVector?)? = null,
     selectedFocus: FocusRequester? = null,
     compact: Boolean = false,
+    /** 某个选项此刻不能选（变灰、点不动）。 */
+    enabled: (T) -> Boolean = { true },
 ) {
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
@@ -170,7 +172,7 @@ fun <T> ConnectedToggleGroup(
         // 换行分支也量一次：转屏、开合折叠屏变宽后要能切回连接式
         WrapToggleGroup(
             modifier.fillMaxWidth().onSizeChanged { width = it.width },
-            options, selected, onSelect, label, icon, selectedFocus, compact,
+            options, selected, onSelect, label, icon, selectedFocus, compact, enabled,
         )
         return
     }
@@ -183,6 +185,7 @@ fun <T> ConnectedToggleGroup(
             ToggleButton(
                 checked = checked,
                 onCheckedChange = { onSelect(option) },
+                enabled = enabled(option),
                 modifier = Modifier
                     .weight(1f)
                     .height(48.dp)
@@ -221,6 +224,7 @@ private fun <T> WrapToggleGroup(
     icon: ((T) -> ImageVector?)?,
     selectedFocus: FocusRequester?,
     compact: Boolean,
+    enabled: (T) -> Boolean,
 ) {
     FlowRow(
         modifier,
@@ -232,6 +236,7 @@ private fun <T> WrapToggleGroup(
             ToggleButton(
                 checked = checked,
                 onCheckedChange = { onSelect(option) },
+                enabled = enabled(option),
                 modifier = Modifier
                     .height(48.dp)
                     .then(if (checked && selectedFocus != null) Modifier.focusRequester(selectedFocus) else Modifier)
