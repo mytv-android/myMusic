@@ -1,13 +1,11 @@
 package com.github.mytv.music
 
-import com.github.mytv.music.data.update.LEGACY_PACKAGE_NAME
 import com.github.mytv.music.data.update.UpdateApk
 import com.github.mytv.music.data.update.UpdateManifest
 import com.github.mytv.music.data.update.selectApk
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -47,6 +45,17 @@ class UpdateManifestTest {
     }
 
     @Test
+    fun requiresExactly64HexCharactersForSha256() {
+        val valid = "8b0f9c4e".repeat(8)
+        assertTrue(UpdateApk(sha256 = valid).hasValidSha256())
+        assertTrue(UpdateApk(sha256 = valid.uppercase()).hasValidSha256())
+        assertFalse(UpdateApk(sha256 = valid.dropLast(1)).hasValidSha256())
+        assertFalse(UpdateApk(sha256 = valid + "0").hasValidSha256())
+        assertFalse(UpdateApk(sha256 = "g".repeat(64)).hasValidSha256())
+        assertFalse(UpdateApk(sha256 = " $valid").hasValidSha256())
+    }
+
+    @Test
     fun ignoresUnknownFieldsForForwardCompatibility() {
         val raw = """
             {
@@ -66,7 +75,7 @@ class UpdateManifestTest {
     }
 
     @Test
-    fun selectsSplitApkInDeviceAbiOrder() {
+    fun selectsPreferredAbiButDoesNotRejectUnknownAbi() {
         val arm32 = UpdateApk(url = "arm32.apk", size = 1, sha256 = "a")
         val arm64 = UpdateApk(url = "arm64.apk", size = 2, sha256 = "b")
         val manifest = UpdateManifest(
@@ -80,16 +89,32 @@ class UpdateManifestTest {
 
         assertEquals(arm64, manifest.selectApk("com.github.mytv.music", listOf("arm64-v8a", "armeabi-v7a")))
         assertEquals(arm32, manifest.selectApk("com.github.mytv.music", listOf("armeabi-v7a", "arm64-v8a")))
-        assertNull(manifest.selectApk("com.github.mytv.music", listOf("x86")))
+        assertEquals(arm32, manifest.selectApk("com.github.mytv.music", listOf("x86")))
     }
 
     @Test
-    fun keepsLegacyTopLevelApkForOldInstalls() {
+    fun fallsBackToFirstPackageWithoutRejectingPackageMismatch() {
+        val first = UpdateApk(url = "first.apk", size = 1, sha256 = "a")
+        val second = UpdateApk(url = "second.apk", size = 2, sha256 = "b")
+        val manifest = UpdateManifest(
+            packages = mapOf(
+                "example.other" to mapOf(
+                    "arm64-v8a" to first,
+                    "x86_64" to second,
+                ),
+            ),
+        )
+
+        assertEquals(first, manifest.selectApk("com.github.mytv.music", listOf("x86")))
+    }
+
+    @Test
+    fun usesTopLevelApkWithoutPackageOrAbiRestrictions() {
         val legacy = UpdateApk(url = "universal.apk", size = 3, sha256 = "c")
         val manifest = UpdateManifest(apk = legacy)
 
-        assertEquals(legacy, manifest.selectApk(LEGACY_PACKAGE_NAME, listOf("arm64-v8a")))
-        assertNull(manifest.selectApk("com.github.mytv.music", listOf("arm64-v8a")))
+        assertEquals(legacy, manifest.selectApk("com.mytv.mymusic", listOf("arm64-v8a")))
+        assertEquals(legacy, manifest.selectApk("com.github.mytv.music", listOf("x86")))
     }
 
     @Test

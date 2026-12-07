@@ -1,7 +1,6 @@
 package com.github.mytv.music.data.update
 
 import android.content.Context
-import android.content.pm.PackageInfo
 import android.content.pm.PackageInstaller
 import android.os.Build
 
@@ -39,25 +38,6 @@ object UpdateInstallPolicy {
         PackageInstaller.STATUS_FAILURE_STORAGE -> "存储空间不足"
         PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> "与当前系统不兼容"
         else -> "安装失败${message.takeIf { it.isNotBlank() }?.let { "：$it" }.orEmpty()}"
-    }
-
-    /** 当前安装包与已安装版本的证书摘要；空列表表示系统没有给出可比较的证书。 */
-    fun signatureDigests(info: PackageInfo): List<String> {
-        val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            info.signingInfo?.apkContentsSigners
-        } else {
-            @Suppress("DEPRECATION")
-            info.signatures
-        }
-        return signatures.orEmpty()
-            .map { sha256(it.toByteArray()) }
-            .distinct()
-            .sorted()
-    }
-
-    fun sameSignatures(current: PackageInfo, archive: PackageInfo): Boolean {
-        val installed = signatureDigests(current)
-        return installed.isNotEmpty() && installed == signatureDigests(archive)
     }
 
     fun sha256(bytes: ByteArray): String {

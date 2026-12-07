@@ -55,17 +55,21 @@ data class UpdateApk(
     val url: String = "",
     @SerialName("size") val size: Long = 0,
     @SerialName("sha256") val sha256: String = "",
-)
+) {
+    internal fun hasValidSha256(): Boolean =
+        sha256.length == 64 && sha256.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
+}
 
-internal const val LEGACY_PACKAGE_NAME = "com.mytv.mymusic"
-
-/** 顶层 apk 永远留给旧包；新包按包名与设备 ABI 顺序选择分拆包。 */
+/** 包名与 ABI 只用于优先选择；没有匹配项时回退，由系统安装器决定能否安装。 */
 internal fun UpdateManifest.selectApk(packageName: String, supportedAbis: List<String>): UpdateApk? {
-    packages[packageName]?.let { variants ->
+    val variants = packages[packageName]?.takeIf { it.isNotEmpty() }
+        ?: packages.values.firstOrNull { it.isNotEmpty() }
+    if (variants != null) {
         supportedAbis.firstNotNullOfOrNull { variants[it] }?.let { return it }
         variants["universal"]?.let { return it }
+        variants.values.firstOrNull()?.let { return it }
     }
-    return apk.takeIf { packageName == LEGACY_PACKAGE_NAME && it.url.isNotBlank() }
+    return apk.takeIf { it.url.isNotBlank() }
 }
 
 data class UpdateInfo(
@@ -152,9 +156,6 @@ class UpdateRepository(
                 ?: throw IOException("检查更新失败：所有线路均不可用")
             settings.lastUpdateCheck(System.currentTimeMillis())
             val current = currentPackageInfo() ?: throw IOException("无法读取当前版本")
-            if (manifest.minSdk > 0 && Build.VERSION.SDK_INT < manifest.minSdk) {
-                throw IOException("这个更新需要 Android ${manifest.minSdk} 或更高版本")
-            }
             if (manifest.versionCode <= current.code) {
                 _state.update {
                     it.copy(
@@ -170,9 +171,9 @@ class UpdateRepository(
                 return@withContext true
             }
             val updateApk = manifest.selectApk(context.packageName, Build.SUPPORTED_ABIS.toList())
-                ?: throw IOException("更新清单没有适用于当前应用与设备 ABI 的安装包")
-            if (updateApk.url.isBlank() || updateApk.sha256.isBlank()) {
-                throw IOException("更新清单缺少安装包地址或校验信息")
+                ?: throw IOException("更新清单缺少安装包")
+            if (updateApk.url.isBlank() || updateApk.size <= 0L || !updateApk.hasValidSha256()) {
+                throw IOException("更新清单缺少安装包地址、大小或合法的 SHA-256")
             }
             val info = UpdateInfo(
                 versionCode = manifest.versionCode,
@@ -244,13 +245,15 @@ class UpdateRepository(
                 if (downloadCancelled) break
                 _state.update { it.copy(progress = 0f) }
                 try {
-                    downloadFrom(route.urlFor(info.url) ?: continue, target, info)
+                    val url = route.urlFor(info.url) ?: throw IOException("不支持此下载地址")
+                    downloadFrom(url, target, info)
                     downloaded = true
                     break
                 } catch (error: Exception) {
                     activeCall = null
                     target.delete()
-                    lastError = error
+                    Log.w(TAG, "更新包下载失败（${route.label}）", error)
+                    lastError = IOException("线路 ${route.label}：${error.message ?: "下载失败"}", error)
                 }
             }
             if (!downloaded) throw lastError ?: IOException("下载已取消")
@@ -428,7 +431,7 @@ class UpdateRepository(
 
     private fun verifyApk(file: File, info: UpdateInfo) {
         if (!file.isFile || file.length() <= 0L) throw IOException("更新包不存在或为空")
-        if (info.size > 0 && file.length() != info.size) {
+        if (file.length() != info.size) {
             throw IOException("更新包大小与发布清单不一致，已拒绝安装")
         }
         val actualSha256 = file.inputStream().use { input ->
@@ -445,40 +448,16 @@ class UpdateRepository(
             throw IOException("更新包 SHA-256 校验失败，已拒绝安装")
         }
 
-        val current = context.packageManager.getPackageInfo(context.packageName, archiveInfoFlags())
-            ?: throw IOException("无法读取当前版本")
-        val currentCode = if (Build.VERSION.SDK_INT >= 28) current.longVersionCode else current.versionCode.toLong()
-        if (info.versionCode <= currentCode) throw IOException("更新清单版本不高于当前版本，已拒绝安装")
-        val archive = context.packageManager.getPackageArchiveInfo(file.absolutePath, archiveInfoFlags())
-            ?: throw IOException("无法读取更新包信息")
-        if (archive.packageName != context.packageName) {
-            throw IOException("更新包包名与当前应用不一致，已拒绝安装")
-        }
-        val archiveCode = if (Build.VERSION.SDK_INT >= 28) archive.longVersionCode else archive.versionCode.toLong()
-        if (archiveCode != info.versionCode) {
-            throw IOException("更新包版本号与清单不一致，已拒绝安装")
-        }
-        if (archiveCode <= currentCode) {
-            throw IOException("更新包版本号不高于当前版本，已拒绝安装")
-        }
-        val archiveApplication = archive.applicationInfo ?: throw IOException("无法读取更新包兼容性信息")
+        val archive = runCatching {
+            context.packageManager.getPackageArchiveInfo(file.absolutePath, 0)
+        }.getOrNull() ?: return
+        val archiveApplication = archive.applicationInfo ?: return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
             archiveApplication.minSdkVersion > Build.VERSION.SDK_INT
         ) {
             throw IOException("更新包需要 Android ${archiveApplication.minSdkVersion} 或更高版本")
         }
-        if (!UpdateInstallPolicy.sameSignatures(current, archive)) {
-            throw IOException("更新包签名证书与当前应用不一致，已拒绝安装")
-        }
     }
-
-    private fun archiveInfoFlags(): Int =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            PackageManager.GET_SIGNING_CERTIFICATES
-        } else {
-            @Suppress("DEPRECATION")
-            PackageManager.GET_SIGNATURES
-        }
 
     fun canInstallPackages(): Boolean = UpdateInstallPolicy.canInstallPackages(context)
 

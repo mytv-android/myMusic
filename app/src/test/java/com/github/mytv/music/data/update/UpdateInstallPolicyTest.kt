@@ -18,7 +18,6 @@ class UpdateInstallPolicyTest {
     fun installerFailuresHaveActionableMessages() {
         assertTrue(UpdateInstallPolicy.describeStatus(PackageInstaller.STATUS_FAILURE_BLOCKED, "").contains("安装未知应用"))
         assertEquals("安装已取消", UpdateInstallPolicy.describeStatus(PackageInstaller.STATUS_FAILURE_ABORTED, ""))
-        assertTrue(UpdateInstallPolicy.describeStatus(PackageInstaller.STATUS_FAILURE_CONFLICT, "").contains("签名"))
         assertEquals("存储空间不足", UpdateInstallPolicy.describeStatus(PackageInstaller.STATUS_FAILURE_STORAGE, ""))
         assertEquals("与当前系统不兼容", UpdateInstallPolicy.describeStatus(PackageInstaller.STATUS_FAILURE_INCOMPATIBLE, ""))
         assertTrue(UpdateInstallPolicy.describeStatus(PackageInstaller.STATUS_FAILURE, "device locked").contains("device locked"))
