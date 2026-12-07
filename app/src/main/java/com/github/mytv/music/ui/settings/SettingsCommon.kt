@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
@@ -84,6 +85,7 @@ internal enum class SettingsSection(
     Playback("settings/playback", "播放与换源", "播放音量、切歌过渡、换源模式与平台顺序", Icons.Filled.SwapHoriz, IconTone.Primary),
     Report("settings/report", "播放上报", "把播放记录回传给平台，推荐跟着口味走", Icons.Filled.Analytics, IconTone.Primary),
     Equalizer("settings/equalizer", "均衡器", "本机播放音效，不影响下载文件", Icons.Filled.GraphicEq, IconTone.Primary),
+    Karaoke("settings/karaoke", "K 歌", "伴奏分离组件、演唱与录音", Icons.Filled.Mic, IconTone.Primary),
     Sources("settings/sources", "音乐源", "启用哪些平台、按什么顺序", Icons.Filled.Tune, IconTone.Primary),
     LxSources("settings/sources/custom", "自定义音源", "导入、启用和更新落雪脚本", Icons.Filled.Code, IconTone.Secondary),
     Search("settings/search", "搜索与浏览", "默认浏览来源", Icons.Filled.Search, IconTone.Primary),
@@ -110,7 +112,7 @@ internal enum class SettingsSection(
     companion object {
         /** 设置首页 / 双栏左栏的三组。 */
         val groups = listOf(
-            listOf(Appearance, Lyrics, Playback, Report, Equalizer, Sources, Search, Swipe),
+            listOf(Appearance, Lyrics, Playback, Report, Equalizer, Karaoke, Sources, Search, Swipe),
             listOf(Accounts, Sync, LocalMusic, InputPanel),
             listOf(Storage, About),
         )

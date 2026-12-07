@@ -90,6 +90,7 @@ internal fun settingsOverview(
     downloadsBytes: Long,
     localMusic: String = "",
     rtl: Boolean = false,
+    karaoke: String = "",
 ): SettingsOverview {
     val appearance = state.appearance
     val eqLabel = EqPresets.byId(equalizer.presetId)?.label ?: "自定义"
@@ -120,6 +121,7 @@ internal fun settingsOverview(
             },
             SettingsSection.Report to if (state.playReportEnabled) "已开启" else "已关闭",
             SettingsSection.Equalizer to "$eqLabel · ${if (equalizer.enabled) "已开启" else "已关闭"}",
+            SettingsSection.Karaoke to karaoke,
             SettingsSection.Sources to sourceSummary(state),
             SettingsSection.Search to "默认${providerName(state.providers, state.providerId)}",
             SettingsSection.Swipe to swipeSummary(state.swipe, rtl),

@@ -100,6 +100,7 @@ private fun SectionContent(
             val equalizer by app.model.equalizerState.collectAsState()
             EqualizerScreen(state, equalizer, actions, onBack, embedded)
         }
+        SettingsSection.Karaoke -> KaraokeSettingsScreen(onBack, embedded)
         SettingsSection.Sources -> {
             val state by app.model.state.collectAsState()
             SourcesSettingsScreen(state, actions, onBack, embedded, onOpen)
@@ -213,9 +214,10 @@ private fun rememberSettingsOverview(app: AppNav, cacheTick: Int): SettingsOverv
         value = app.model.mediaCacheSize()
     }
     val localMusic = rememberLocalSettingsSummary()
+    val karaoke = rememberKaraokeSettingsSummary()
     val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
-    return remember(state, sync, update, equalizer, cacheBytes, downloadsBytes, localMusic, rtl) {
-        settingsOverview(state, sync, update, equalizer, cacheBytes, downloadsBytes, localMusic, rtl)
+    return remember(state, sync, update, equalizer, cacheBytes, downloadsBytes, localMusic, karaoke, rtl) {
+        settingsOverview(state, sync, update, equalizer, cacheBytes, downloadsBytes, localMusic, rtl, karaoke)
     }
 }
 

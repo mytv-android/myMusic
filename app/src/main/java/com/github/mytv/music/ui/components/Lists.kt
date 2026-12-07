@@ -277,6 +277,8 @@ fun ListRow(
     singleLine: Boolean = false,
     leading: @Composable (() -> Unit)? = null,
     trailing: @Composable (RowScope.() -> Unit)? = null,
+    /** 标题下面的附加内容（下载进度条之类），在 [summary] 之后。 */
+    below: @Composable (() -> Unit)? = null,
 ) {
     val shape = if (selected) RoundedCornerShape(Outer) else segmentShape(index, count)
     val background = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow
@@ -320,6 +322,7 @@ fun ListRow(
                     color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            below?.invoke()
         }
         if (value.isNotBlank()) {
             Text(value, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.End)
