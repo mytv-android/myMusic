@@ -91,6 +91,7 @@ import com.github.mytv.music.ui.components.SectionLabel
 import com.github.mytv.music.ui.components.SegmentGap
 import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.library.Tag
+import com.github.mytv.music.ui.player.stage.tvSliderKeys
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -285,6 +286,7 @@ internal fun TakeEditor(initial: Take, onBack: () -> Unit, pauseMain: () -> Unit
                     value = "${(take.voiceGain * 100).roundToInt()}%",
                     slider = take.voiceGain,
                     range = 0f..2f,
+                    step = 0.05f,
                     onChange = { take = take.copy(voiceGain = (it * 20).roundToInt() / 20f) },
                 )
                 SliderCard(
@@ -293,6 +295,7 @@ internal fun TakeEditor(initial: Take, onBack: () -> Unit, pauseMain: () -> Unit
                     value = "${(take.musicGain * 100).roundToInt()}%",
                     slider = take.musicGain,
                     range = 0f..1.5f,
+                    step = 0.05f,
                     onChange = { take = take.copy(musicGain = (it * 20).roundToInt() / 20f) },
                 )
                 SliderCard(
@@ -301,6 +304,7 @@ internal fun TakeEditor(initial: Take, onBack: () -> Unit, pauseMain: () -> Unit
                     value = msLabel(take.nudgeMs),
                     slider = take.nudgeMs.toFloat(),
                     range = -NUDGE_RANGE_MS.toFloat()..NUDGE_RANGE_MS.toFloat(),
+                    step = 10f,
                     onChange = { take = take.copy(nudgeMs = ((it / 10).roundToInt() * 10)) },
                 )
                 Column {
@@ -398,8 +402,10 @@ private fun SliderCard(
     value: String,
     slider: Float,
     range: ClosedFloatingPointRange<Float>,
+    step: Float,
     onChange: (Float) -> Unit,
 ) {
+    val tv = LocalAppWindow.current.isTv
     Column(
         Modifier
             .fillMaxWidth()
@@ -416,7 +422,12 @@ private fun SliderCard(
             value = slider,
             onValueChange = onChange,
             valueRange = range,
-            modifier = Modifier.fillMaxWidth().semantics { contentDescription = title },
+            // 遥控器一下走 [step]：M3 滑块自己的一步只有 1%，取整后等于没动
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(if (tv) Modifier.tvSliderKeys(slider, step, range, onChange) else Modifier)
+                .tvFocusRing(RoundedCornerShape(12.dp))
+                .semantics { contentDescription = title },
         )
     }
 }

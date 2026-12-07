@@ -66,6 +66,7 @@ import com.github.mytv.music.ui.components.SectionLabel
 import com.github.mytv.music.ui.components.SegmentedGroup
 import com.github.mytv.music.ui.components.SwitchRow
 import com.github.mytv.music.ui.components.tvFocusRing
+import com.github.mytv.music.ui.player.stage.tvSliderKeys
 import com.github.mytv.music.ui.player.ToolbarIconButton
 
 /** 面板开关：播放页工具栏、电视控制条、K 歌页都从这里打开同一个面板。 */
@@ -272,14 +273,20 @@ private fun VocalCard(state: KaraokeState, modifier: Modifier = Modifier) {
             Text("人声", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
             Text("${state.vocalPercent}%", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        val change = { value: Float ->
+            if (!state.enabled) Karaoke.setEnabled(true)
+            Karaoke.setVocalPercent(value.toInt())
+        }
         Slider(
             value = state.vocalPercent.toFloat(),
-            onValueChange = { value ->
-                if (!state.enabled) Karaoke.setEnabled(true)
-                Karaoke.setVocalPercent(value.toInt())
-            },
+            onValueChange = change,
             valueRange = 0f..100f,
-            modifier = modifier.fillMaxWidth().semantics { contentDescription = "人声比例" },
+            // 遥控器一下 ±5%，按住加速；M3 滑块自己一步只有 1%
+            modifier = modifier
+                .fillMaxWidth()
+                .then(if (LocalAppWindow.current.isTv) Modifier.tvSliderKeys(state.vocalPercent.toFloat(), 5f, 0f..100f, change) else Modifier)
+                .tvFocusRing(RoundedCornerShape(12.dp))
+                .semantics { contentDescription = "人声比例" },
         )
         ConnectedToggleGroup(
             options = Preset.entries,

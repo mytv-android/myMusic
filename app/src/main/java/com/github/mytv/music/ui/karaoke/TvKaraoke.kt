@@ -3,6 +3,8 @@ package com.github.mytv.music.ui.karaoke
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -33,6 +35,8 @@ import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.FastForward
+import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Mic
@@ -67,6 +71,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -118,9 +123,16 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
 
 /** 控制条多久没按键自己收起。 */
 private const val DOCK_HIDE_MS = 8_000L
+
+/** 环境态下遥控器操作的回执停留多久；连按时重新计时。 */
+private const val HINT_MS = 1_200L
+
+/** 环境态下按上键、左右键的回执：每按一次是一个新对象，提示据此重新计时。 */
+private class StageHint(val icon: ImageVector, val text: String, val detail: String? = null)
 
 /** 两次返回键算「再按一次退出」的间隔，和提示条露出的时间一样长。 */
 internal const val BACK_AGAIN_MS = 4_000L
@@ -185,6 +197,8 @@ internal fun TvKaraokeStage(
     val idleFocus = remember { FocusRequester() }
     val chipFocus = remember { FocusRequester() }
     var swallowUp by remember { mutableStateOf(false) }
+    // 控制条收起时按键没有别的地方能看出结果：切到了原唱还是伴奏、跳到了哪
+    var hint by remember { mutableStateOf<StageHint?>(null) }
     LaunchedEffect(tv.awake, covered) {
         if (covered) return@LaunchedEffect
         if (tv.awake) chipFocus.requestFocusWithRetry() else idleFocus.requestFocusWithRetry()
@@ -209,6 +223,13 @@ internal fun TvKaraokeStage(
                     return@onPreviewKeyEvent false
                 }
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                if (swallowUp) {
+                    // 唤出那一下按住不放：后面的重复按下也不给刚拿到焦点的按钮
+                    if (center && event.nativeKeyEvent.repeatCount > 0) return@onPreviewKeyEvent true
+                    // 新的一次按下：那下抬起常常送不到这里（焦点正从空闲点交给控制条），
+                    // 留着不清就会吞掉这次的抬起，控制条上第一次按哪个都没反应
+                    swallowUp = false
+                }
                 tv.touch(System.currentTimeMillis())
                 if (event.key == Key.Menu) {
                     c.onTune()
@@ -220,9 +241,20 @@ internal fun TvKaraokeStage(
                         swallowUp = true
                         tv.awake = true
                     }
-                    event.key == Key.DirectionLeft -> actions.seek(seekStepTarget(position.value, -TvSeekStepMs, latestDuration))
-                    event.key == Key.DirectionRight -> actions.seek(seekStepTarget(position.value, TvSeekStepMs, latestDuration))
-                    event.key == Key.DirectionUp -> toggleAccompaniment(c.karaoke)
+                    event.key == Key.DirectionLeft || event.key == Key.DirectionRight -> {
+                        val step = if (event.key == Key.DirectionRight) TvSeekStepMs else -TvSeekStepMs
+                        val target = seekStepTarget(position.value, step, latestDuration)
+                        actions.seek(target)
+                        hint = StageHint(
+                            if (step > 0) Icons.Filled.FastForward else Icons.Filled.FastRewind,
+                            "${abs(step) / 1_000} 秒",
+                            if (latestDuration > 0) "${formatTime(target)} / ${formatTime(latestDuration)}" else formatTime(target),
+                        )
+                    }
+                    event.key == Key.DirectionUp -> {
+                        toggleAccompaniment(c.karaoke)
+                        hint = StageHint(Icons.Filled.Mic, vocalName(Karaoke.state.value))
+                    }
                     event.key == Key.DirectionDown -> onOpenQueue()
                     else -> return@onPreviewKeyEvent false
                 }
@@ -258,6 +290,7 @@ internal fun TvKaraokeStage(
                 }
                 MicPill(mic, Modifier.align(Alignment.BottomEnd).padding(end = 56.dp, bottom = 30.dp))
                 ThinProgress(position, duration, Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp))
+                StageHintChip(hint, Modifier.align(Alignment.BottomCenter).padding(bottom = 40.dp))
             }
         }
         AnimatedVisibility(
@@ -267,6 +300,39 @@ internal fun TvKaraokeStage(
             exit = slideOutVertically { it / 2 } + fadeOut(),
         ) {
             StageDock(c, position, duration, actions, chipFocus, qr = panelUrl != null, onOpenQueue = onOpenQueue, onOpenQr = onOpenQr)
+        }
+    }
+}
+
+/** 底部正中的回执：和电视播放页快进快退的提示同一个样子，停 [HINT_MS] 后淡掉。 */
+@Composable
+private fun StageHintChip(hint: StageHint?, modifier: Modifier = Modifier) {
+    val alpha = remember { Animatable(0f) }
+    var shown by remember { mutableStateOf<StageHint?>(null) }
+    LaunchedEffect(hint) {
+        if (hint == null) return@LaunchedEffect
+        shown = hint
+        alpha.snapTo(1f)
+        delay(HINT_MS)
+        alpha.animateTo(0f, tween(400))
+        shown = null
+    }
+    val current = shown ?: return
+    Surface(
+        modifier.graphicsLayer { this.alpha = alpha.value },
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.92f),
+    ) {
+        Row(
+            Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(current.icon, null, Modifier.size(26.dp), tint = MaterialTheme.colorScheme.primary)
+            Text(current.text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            current.detail?.let {
+                Text(it, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
 }
@@ -494,6 +560,9 @@ private fun StageDockAction(icon: ImageVector, label: String, onClick: () -> Uni
     }
 }
 
+/** 顶歌、删歌后焦点回到第 [index] 位；队列还没刷新时那一位还是点的那首（[from]），换成别的歌再拿。 */
+private class Refocus(val index: Int, val from: String, val button: Boolean)
+
 /**
  * 已点：正在唱的一首在最上面，后面是队列。点一行马上唱这首；右边顶歌（插到下一首）、删除。
  * 点歌人的称呼来自手机点歌台。
@@ -504,6 +573,15 @@ internal fun KaraokeQueueSheet(queue: List<Song>, current: Song?, actions: Music
     val upcoming = if (index >= 0) queue.withIndex().drop(index + 1) else emptyList()
     val count = upcoming.size + if (current != null) 1 else 0
     val firstFocus = remember { FocusRequester() }
+    // 行的 key 带下标，顶歌、删歌后焦点所在的行会重建，焦点就跑到右上角的关闭键；电视上连着顶几首要一路按回来
+    var refocus by remember { mutableStateOf<Refocus?>(null) }
+    // 随机播放时顶歌可能不改列表顺序，那一位一直等不到新歌；过一会儿作废，免得之后换歌时焦点被拽走
+    LaunchedEffect(refocus) {
+        if (refocus != null) {
+            delay(3_000)
+            refocus = null
+        }
+    }
     AdaptiveSheet(onDismiss = onDismiss, title = "已点", subtitle = if (upcoming.isEmpty()) "" else "${upcoming.size} 首") {
         LazyColumn(
             Modifier.fillMaxWidth(),
@@ -525,6 +603,19 @@ internal fun KaraokeQueueSheet(queue: List<Song>, current: Song?, actions: Music
             }
             itemsIndexed(upcoming, key = { _, item -> "q${item.index}:${item.value.key}" }) { i, (at, song) ->
                 val by = KaraokeRequests.by(song.key)
+                // 顶 / 删在可点的整行里面：方向键的二维搜索跳不进子项，电视上只能靠这里指路——
+                // 行上按右进第一个按钮，第一个按钮上按左回到行
+                val rowFocus = remember { FocusRequester() }
+                val buttonFocus = remember { FocusRequester() }
+                val backToRow = Modifier.focusRequester(buttonFocus).focusProperties { left = rowFocus }
+                LaunchedEffect(refocus, i, song.key) {
+                    val pending = refocus ?: return@LaunchedEffect
+                    if (pending.index != i || pending.from == song.key) return@LaunchedEffect
+                    // 顶歌后留在这一位的「顶」上；第一位没有「顶」，落在行上。
+                    // 拿到焦点再清 refocus：它是这个 effect 的 key，先清会把还在等帧的请求取消掉
+                    (if (pending.button && i > 0) buttonFocus else rowFocus).requestFocusWithRetry()
+                    refocus = null
+                }
                 ListRow(
                     title = song.title,
                     index = i + if (current != null) 1 else 0,
@@ -533,17 +624,33 @@ internal fun KaraokeQueueSheet(queue: List<Song>, current: Song?, actions: Music
                         actions.playQueueIndex(at)
                         onDismiss()
                     },
-                    modifier = if (i == 0) Modifier.focusRequester(firstFocus) else Modifier,
+                    modifier = (if (i == 0) Modifier.focusRequester(firstFocus) else Modifier)
+                        .focusRequester(rowFocus)
+                        .focusProperties { right = buttonFocus },
                     summary = listOf(song.artist, by.takeIf { it.isNotBlank() }?.let { "$it 点的" }).filter { !it.isNullOrBlank() }.joinToString(" · "),
                     showChevron = false,
                     leading = { Cover(song.cover, song.title, 40.dp, corner = 8.dp) },
                     trailing = {
                         if (i > 0) {
-                            IconButton(onClick = { actions.moveQueueItemNext(at, song.key) }, modifier = Modifier.tvFocusRing(CircleShape)) {
+                            IconButton(
+                                onClick = {
+                                    refocus = Refocus(i, song.key, button = true)
+                                    if (actions.moveQueueItemNext(at, song.key) == null) refocus = null
+                                },
+                                modifier = backToRow.tvFocusRing(CircleShape),
+                            ) {
                                 Icon(Icons.Filled.VerticalAlignTop, "顶歌")
                             }
                         }
-                        IconButton(onClick = { actions.removeQueueIndex(at, song.key) }, modifier = Modifier.tvFocusRing(CircleShape)) {
+                        IconButton(
+                            onClick = {
+                                // 删的是最后一首就落到上一首
+                                val stay = if (i < upcoming.lastIndex) i else i - 1
+                                refocus = if (stay >= 0) Refocus(stay, song.key, button = false) else null
+                                if (actions.removeQueueIndex(at, song.key) == null) refocus = null
+                            },
+                            modifier = (if (i == 0) backToRow else Modifier).tvFocusRing(CircleShape),
+                        ) {
                             Icon(Icons.Filled.Delete, "删除")
                         }
                     },

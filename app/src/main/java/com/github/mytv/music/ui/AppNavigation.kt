@@ -449,7 +449,10 @@ fun MyMusicApp(model: MusicViewModel) {
     val playerVisible = state.playerOpen && state.current != null
     // 队列海报墙在主界面之上、播放页之下；播放页可以盖在墙上，关掉回到墙
     val posterVisible = state.posterOpen && state.current != null
-    val covered = playerVisible || posterVisible
+    // K 歌整页盖在最上面：底下的主界面、海报墙、播放页都算被挡住，不拿焦点也不接遥控器
+    val karaokeStage by com.github.mytv.music.playback.karaoke.Karaoke.state.collectAsState()
+    val karaokeVisible = karaokeStage.stage && state.current != null
+    val covered = playerVisible || posterVisible || karaokeVisible
     // 更新胶囊要让开的那一截：播放页上报的控件区（测量里量的，已含它自己的底边让位）加系统导航栏——
     // 电视播放页不套 safeDrawing、量到的就是整屏坐标，不用再加；底部播放条不铺在内容上，多出来的是整条高度；
     // 海报墙让开右下角的按钮；其余就是普通底栏
@@ -591,7 +594,7 @@ fun MyMusicApp(model: MusicViewModel) {
                         favorites = favorites,
                         playlists = playlists,
                         actions = actions,
-                        active = !playerVisible,
+                        active = !playerVisible && !karaokeVisible,
                         focusReady = { !playerComposed.value },
                         onOpenQueue = { queueOpen = true },
                     )
@@ -618,7 +621,10 @@ fun MyMusicApp(model: MusicViewModel) {
                         onClose = actions::closePlayer,
                         onOpenQueue = { queueOpen = true },
                         onOpenTimer = { timerOpen = true },
-                        sheetOpen = queueOpen || timerOpen || state.qualityPicker.open,
+                        // K 歌整页盖在上面时播放页也算被挡住：不进环境模式、不抢焦点，否则遥控器的上键落到底下切了歌
+                        sheetOpen = queueOpen || timerOpen || state.qualityPicker.open ||
+                            karaokeVisible || com.github.mytv.music.ui.karaoke.KaraokeUi.sheetOpen,
+                        covered = karaokeVisible,
                         lyricsRequest = lyricsRequest,
                         onLyricsRequestHandled = model::consumeLyricsView,
                     )
@@ -626,9 +632,8 @@ fun MyMusicApp(model: MusicViewModel) {
                 }
             }
             // K 歌整页：盖在播放页、海报墙之上
-            val karaokeStage by com.github.mytv.music.playback.karaoke.Karaoke.state.collectAsState()
             AnimatedVisibility(
-                visible = karaokeStage.stage && state.current != null,
+                visible = karaokeVisible,
                 enter = fadeIn(),
                 exit = fadeOut(),
             ) {

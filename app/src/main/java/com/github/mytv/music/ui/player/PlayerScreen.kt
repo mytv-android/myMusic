@@ -160,6 +160,7 @@ import kotlin.coroutines.cancellation.CancellationException
  * [TabletopPlayer]，控件不自动隐藏。只在播放页本来就开着时换排法，半开不会自己打开播放页。
  *
  * @param sheetOpen 播放页上开着队列、定时或当前曲音质面板（换源面板从 [MusicUiState.sourcePickerTrack] 自己判断）：期间不进入空闲。
+ * @param covered 上面盖着 K 歌整页：电视上平时封住的焦点出口要放开，否则那一页拿不到焦点、遥控器的键还落在播放页。
  */
 @Composable
 fun PlayerScreen(
@@ -172,6 +173,7 @@ fun PlayerScreen(
     onOpenQueue: () -> Unit,
     onOpenTimer: () -> Unit,
     sheetOpen: Boolean = false,
+    covered: Boolean = false,
     lyricsRequest: Boolean = false,
     onLyricsRequestHandled: () -> Unit = {},
 ) {
@@ -404,8 +406,8 @@ fun PlayerScreen(
                 clip = backProgress > 0f
             }
             .background(MaterialTheme.colorScheme.surface)
-            // 电视上焦点不能跑到播放页下面的页面里
-            .then(if (window.isTv) Modifier.focusProperties { onExit = { cancelFocusChange() } }.focusGroup() else Modifier)
+            // 电视上焦点不能跑到播放页下面的页面里；盖着 K 歌整页时让它走
+            .then(if (window.isTv) Modifier.focusProperties { onExit = { if (!covered) cancelFocusChange() } }.focusGroup() else Modifier)
             .wakeOnInput(
                 idle,
                 consumeKeyWhenIdle = window.isTv,

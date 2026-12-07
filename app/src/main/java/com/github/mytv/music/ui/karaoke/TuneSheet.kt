@@ -54,12 +54,15 @@ import com.github.mytv.music.ui.components.LocalAppWindow
 import com.github.mytv.music.ui.components.SectionLabel
 import com.github.mytv.music.ui.components.SegmentedGroup
 import com.github.mytv.music.ui.components.SwitchRow
+import com.github.mytv.music.ui.components.tvFocusRing
+import com.github.mytv.music.ui.player.stage.tvSliderKeys
 import kotlin.math.roundToInt
 
 private const val ALIGN_STEP_MS = 10
 private const val ALIGN_RANGE_MS = 300
 private const val LYRIC_STEP_MS = 100
 private const val LYRIC_RANGE_MS = 5_000
+private val MIC_GAIN_RANGE = 0.5f..2f
 
 /**
  * 调音面板：话筒音量（带电平）、耳返、混响、升降调、人声对齐（可自动测）、歌词时间、打分难度、对唱声部、录音、翻译、外放关导唱。
@@ -237,15 +240,21 @@ private fun MicCard(mic: MicEngine, on: Boolean, gain: Float, modifier: Modifier
                 drawStopIndicator = {},
             )
         }
+        val change = { value: Float ->
+            val rounded = (value * 20).roundToInt() / 20f
+            mic.gain = rounded
+            KaraokePrefs.update { it.copy(micGain = rounded) }
+        }
         Slider(
             value = gain,
-            onValueChange = { value ->
-                val rounded = (value * 20).roundToInt() / 20f
-                mic.gain = rounded
-                KaraokePrefs.update { it.copy(micGain = rounded) }
-            },
-            valueRange = 0.5f..2f,
-            modifier = modifier.fillMaxWidth().semantics { contentDescription = "话筒音量" },
+            onValueChange = change,
+            valueRange = MIC_GAIN_RANGE,
+            // 遥控器一下 ±5%：M3 滑块自己的一步只有 1%，取整到 5% 后等于没动
+            modifier = modifier
+                .fillMaxWidth()
+                .then(if (LocalAppWindow.current.isTv) Modifier.tvSliderKeys(gain, 0.05f, MIC_GAIN_RANGE, change) else Modifier)
+                .tvFocusRing(RoundedCornerShape(12.dp))
+                .semantics { contentDescription = "话筒音量" },
         )
     }
 }
