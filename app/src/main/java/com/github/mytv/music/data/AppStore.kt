@@ -269,9 +269,12 @@ internal fun decodePresets(raw: String?): List<StagePreset> {
 
 private val presetJson = Json { ignoreUnknownKeys = true }
 
-/** 每首歌记下的随机结果和速度（最近 [LYRIC_MEMORY_LIMIT] 首）。 */
+/**
+ * 每首歌记下的随机结果、速度和歌词延迟（最近 [LYRIC_MEMORY_LIMIT] 首）。
+ * [offsetMs] 正数让歌词晚出现、负数提前，只对这一首生效。
+ */
 @Serializable
-data class LyricMemoryEntry(val mode: String = "", val bpm: Float = 0f)
+data class LyricMemoryEntry(val mode: String = "", val bpm: Float = 0f, val offsetMs: Long = 0L)
 
 const val LYRIC_MEMORY_LIMIT = 2000
 
@@ -1135,7 +1138,8 @@ class SettingsStore(private val context: Context) {
             val kept = LinkedHashMap<String, LyricMemoryEntry>()
             for ((key, entry) in memory) {
                 if (entry.mode.isNotEmpty()) forgotten[key] = entry.mode
-                if (entry.bpm > 0f) kept[key] = entry.copy(mode = "")
+                // 速度和歌词延迟不属于随机结果，留着
+                if (entry.bpm > 0f || entry.offsetMs != 0L) kept[key] = entry.copy(mode = "")
             }
             it[lyricVisualizerMemoryKey] = json.encodeToString<Map<String, LyricMemoryEntry>>(kept)
         }

@@ -24,8 +24,26 @@ data class ParsedLyrics(
     val synced: Boolean,
 )
 
-object LyricsParser {
-    private val lineTimeRegex = Regex("""\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?]""")
+/**
+ * 整首歌词的时间轴平移 [deltaMs]（正数＝歌词晚出现），逐字时间一起移，不早于 0。
+ * 没有同步时间轴的歌词原样返回；只用于播放页显示，不写回原文。
+ */
+fun ParsedLyrics.offsetBy(deltaMs: Long): ParsedLyrics {
+    if (deltaMs == 0L || !synced) return this
+    return copy(
+        lines = lines.map { line ->
+            line.copy(
+                timeMs = (line.timeMs + deltaMs).coerceAtLeast(0L),
+                words = line.words.map { word ->
+                    val start = (word.startMs + deltaMs).coerceAtLeast(0L)
+                    word.copy(startMs = start, endMs = (word.endMs + deltaMs).coerceAtLeast(start + 1L))
+                },
+            )
+        },
+    )
+}
+
+object LyricsParser {    private val lineTimeRegex = Regex("""\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?]""")
     // 逐字标签：<起>文字</止>；只有起标签的来源（旧增强 LRC）仍按下一个字或行尾推算结束时间。
     private val wordTimeRegex = Regex("""<(/?)(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?>""")
     private val offsetRegex = Regex("""\[offset:([+-]?\d+)]""", RegexOption.IGNORE_CASE)
