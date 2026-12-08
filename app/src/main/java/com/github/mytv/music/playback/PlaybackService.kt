@@ -3,6 +3,7 @@ package com.github.mytv.music.playback
 import com.github.mytv.music.playback.karaoke.Karaoke
 import androidx.media3.common.PlaybackParameters
 import com.github.mytv.music.AppLog
+import com.github.mytv.music.data.AudioOutputMode
 import com.github.mytv.music.data.native.MHubTls
 import com.github.mytv.music.data.subsonic.SubsonicRoutingDataSourceFactory
 import androidx.media3.common.AudioAttributes
@@ -18,6 +19,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.audio.AudioCapabilities
 import androidx.media3.exoplayer.audio.AudioRendererEventListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
@@ -84,7 +86,11 @@ class PlaybackService : MediaSessionService() {
     private var crossfade: CrossfadeController? = null
     private var buttonStateJob: Job? = null
     private var audioFocusJob: Job? = null
+    private var audioOutputJob: Job? = null
     private var karaokeJob: Job? = null
+    /** 音频输出方式；每次格式协商（换歌、换源、换解码器）现读，见 [RhythmAudioSink.getFormatSupport]。 */
+    @Volatile
+    private var audioOutputMode = AudioOutputMode.Auto
     private var advertisedFavoriteCommand: SessionCommand? = null
     private val notificationActions by lazy { MediaCardNotificationActions(this) }
     /** 两路播放器各自的过渡效果参数（低通 / 高通 / 回声），和音频线程共享。 */
@@ -237,6 +243,7 @@ class PlaybackService : MediaSessionService() {
             .build()
         startButtonStateUpdates(app)
         observeExclusivePlayback(app)
+        observeAudioOutputMode(app)
         observeKaraokeKey(app)
     }
 
@@ -265,6 +272,20 @@ class PlaybackService : MediaSessionService() {
                 .map { it.exclusivePlayback }
                 .distinctUntilChanged()
                 .collect { exclusive -> player?.setAudioAttributes(MEDIA_ATTRIBUTES, exclusive) }
+        }
+    }
+
+    /**
+     * 音频输出方式：只更新这里记的值。真正生效在格式协商时——渲染器每换一首 / 换一个流都会
+     * 重新问一遍 [RhythmAudioSink]，所以改完在下一首（或重新起播）按新模式走，不用重建播放器。
+     */
+    private fun observeAudioOutputMode(app: MyMusicApp?) {
+        if (app == null) return
+        audioOutputJob = app.appScope.launch {
+            app.settings.state
+                .map { it.audioOutputMode }
+                .distinctUntilChanged()
+                .collect { audioOutputMode = it }
         }
     }
 
@@ -306,8 +327,13 @@ class PlaybackService : MediaSessionService() {
         app?.let {
             builder.setRenderersFactory(
                 // FLAC 统一用内嵌的 libFLAC，绕开厂商 24 位解码器的卡死/静音；其它格式不受影响
-                RhythmRenderersFactory(this, it.rhythmAnalyzer, source, crossfadeParams[source])
-                    .apply { setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER) },
+                RhythmRenderersFactory(
+                    this,
+                    it.rhythmAnalyzer,
+                    source,
+                    crossfadeParams[source],
+                    modeProvider = { audioOutputMode },
+                ).apply { setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER) },
             )
         }
         val created = builder.build()
@@ -509,6 +535,7 @@ class PlaybackService : MediaSessionService() {
     override fun onDestroy() {
         buttonStateJob?.cancel()
         audioFocusJob?.cancel()
+        audioOutputJob?.cancel()
         karaokeJob?.cancel()
         PlaybackIslandService.stop(this)
         AudioFormatStatus.publish(null)
@@ -695,6 +722,7 @@ private class RhythmRenderersFactory(
     private val analyzer: RhythmAnalyzer,
     private val source: Int,
     private val crossfadeParams: CrossfadeParams,
+    private val modeProvider: () -> AudioOutputMode,
 ) : DefaultRenderersFactory(context) {
     override fun buildAudioSink(
         context: Context,
@@ -703,23 +731,51 @@ private class RhythmRenderersFactory(
     ): AudioSink {
         // 伴唱减人声放最前：后面的律动分析、音量和交叉淡化都看减完的声音
         val vocal = VocalMixAudioProcessor(source)
-        return RhythmAudioSink(
-            DefaultAudioSink.Builder(context)
-                .setEnableFloatOutput(enableFloatOutput)
-                .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
-                .setAudioProcessors(
-                    arrayOf(
-                        vocal,
-                        TeeAudioProcessor(analyzer.sink(source)),
-                        VolumeGainAudioProcessor(),
-                        CrossfadeAudioProcessor(crossfadeParams),
-                    )
+        // 底层 sink 的能力里带上基础直通编码（见 passthroughCapabilities）；是否真的直通由
+        // RhythmAudioSink 在格式协商时按设置和设备实时能力决定。
+        // 带 Context 的 Builder 会忽略 setAudioCapabilities、自己监听 HDMI，只能用不带 Context 的版本。
+        @Suppress("DEPRECATION")
+        val sink = DefaultAudioSink.Builder()
+            .setAudioCapabilities(passthroughCapabilities(context))
+            .setEnableFloatOutput(enableFloatOutput)
+            .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
+            .setAudioProcessors(
+                arrayOf(
+                    vocal,
+                    TeeAudioProcessor(analyzer.sink(source)),
+                    VolumeGainAudioProcessor(),
+                    CrossfadeAudioProcessor(crossfadeParams),
                 )
-                .build(),
-            analyzer,
-            source,
-            vocal,
-        )
+            )
+            .build()
+        return RhythmAudioSink(sink, analyzer, source, vocal, context, modeProvider)
+    }
+
+    /**
+     * 底层 sink 的音频能力：设备上报的 PCM 编码照旧保留；AC-3 / E-AC-3 / DTS 这三样基础压缩
+     * 编码强制带上（电视漏报、或数字音频输出没打开时也能试直通）。JOC、DTS-HD、TrueHD 这些
+     * 高阶编码只在设备自己上报时加入——强行声明一个只支持 E-AC-3 的设备能放 JOC，AudioTrack
+     * 初始化会直接失败，反而比退回基础层更糟。
+     */
+    @Suppress("DEPRECATION")
+    private fun passthroughCapabilities(context: Context): AudioCapabilities {
+        val device = runCatching { AudioCapabilities.getCapabilities(context) }
+            .getOrDefault(AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES)
+        val encodings = buildList {
+            add(C.ENCODING_PCM_16BIT)
+            if (device.supportsEncoding(C.ENCODING_PCM_FLOAT)) add(C.ENCODING_PCM_FLOAT)
+            if (device.supportsEncoding(C.ENCODING_PCM_24BIT)) add(C.ENCODING_PCM_24BIT)
+            if (device.supportsEncoding(C.ENCODING_PCM_32BIT)) add(C.ENCODING_PCM_32BIT)
+            add(C.ENCODING_AC3)
+            add(C.ENCODING_E_AC3)
+            add(C.ENCODING_DTS)
+            if (device.supportsEncoding(C.ENCODING_DTS_HD)) add(C.ENCODING_DTS_HD)
+            if (device.supportsEncoding(C.ENCODING_DOLBY_TRUEHD)) add(C.ENCODING_DOLBY_TRUEHD)
+            if (device.supportsEncoding(C.ENCODING_E_AC3_JOC)) add(C.ENCODING_E_AC3_JOC)
+            if (device.supportsEncoding(C.ENCODING_AC4)) add(C.ENCODING_AC4)
+            if (device.supportsEncoding(C.ENCODING_DTS_UHD_P2)) add(C.ENCODING_DTS_UHD_P2)
+        }
+        return AudioCapabilities(encodings.toIntArray(), 10)
     }
 
     override fun buildAudioRenderers(

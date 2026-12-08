@@ -139,6 +139,7 @@ import com.github.mytv.music.data.CrossfadeMode
 import com.github.mytv.music.data.HapticStrength
 import com.github.mytv.music.data.INTERFACE_SCALE_RANGE
 import com.github.mytv.music.data.PlaybackIslandMode
+import com.github.mytv.music.data.AudioOutputMode
 import com.github.mytv.music.data.AudioQualityNetwork
 import com.github.mytv.music.data.native.AudioQuality
 import com.github.mytv.music.data.ProviderInfo
@@ -785,6 +786,24 @@ internal fun PlaybackSettingsScreen(
         item(key = "volumeHead", contentType = "sectionHeader") { SectionLabel("播放音量") }
         item(key = "volume", contentType = "slider") {
             PlayerVolumeCard(state.playerVolume) { actions.setPlayerVolume(it) }
+        }
+        item(key = "audioOutHead", contentType = "sectionHeader") { SectionLabel("音频输出") }
+        item(key = "audioOutMode", contentType = "toggleGroup") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                ConnectedToggleGroup(
+                    options = AudioOutputMode.entries,
+                    selected = state.audioOutputMode,
+                    onSelect = { actions.setAudioOutputMode(it) },
+                    label = { it.label },
+                    modifier = Modifier.widthIn(max = 480.dp).fillMaxWidth(),
+                )
+                SettingsNote(
+                    "自动：按电视和音响上报的能力决定是否直通。直通：杜比全景声（E-AC-3）、AC-3、DTS 等压缩音轨" +
+                        "原样送给音响解码，需要电视的数字音频输出设为「自动 / 透传」；如果音响没有声音，说明电视或" +
+                        "连接不支持，退回自动即可。无损 FLAC 不在 HDMI 的压缩格式里，任何档位都只能解码成 PCM。" +
+                        "PCM：全部在电视上解码，可以继续用电视的音效。切换后从下一首开始生效。",
+                )
+            }
         }
         item(key = "exclusiveHead", contentType = "sectionHeader") { SectionLabel("播放控制") }
         item(key = "exclusive", contentType = "switch") {

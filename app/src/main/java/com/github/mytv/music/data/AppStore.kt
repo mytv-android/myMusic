@@ -296,6 +296,24 @@ enum class CrossfadeMode(val label: String) {
 }
 
 /**
+ * 音频输出方式。
+ * - [Auto]：按电视 / 音响上报的能力决定，支持的压缩环绕声直接直通；
+ * - [Passthrough]：AC-3、E-AC-3、DTS 这类基础压缩音轨即使设备没上报也尝试直通，
+ *   高阶编码（JOC、DTS-HD、TrueHD）仍要求设备自己上报；
+ * - [Pcm]：全部在电视上解码成 PCM 再输出，能继续用电视的音效和均衡。
+ *
+ * 无损 FLAC 不在 IEC61937 里，任何档位都只能解码成 PCM 送出。
+ */
+enum class AudioOutputMode(val label: String) {
+    Auto("自动"),
+    Passthrough("直通"),
+    Pcm("PCM"),
+}
+
+private fun String?.toAudioOutputMode(): AudioOutputMode =
+    AudioOutputMode.entries.firstOrNull { it.name == this } ?: AudioOutputMode.Auto
+
+/**
  * GitHub 加速镜像；空串是源站直连。
  *
  * 2026-11-23 实测（Release 资产 / `api.github.com` / raw 三类端点，成都教育网出口）：
@@ -434,6 +452,7 @@ class SettingsStore(private val context: Context) {
     private val playerVolumeKey = intPreferencesKey("player_volume")
     /** 是否申请系统音频焦点（独占播放）；关掉后其它应用出声时继续播放。 */
     private val exclusivePlaybackKey = booleanPreferencesKey("exclusive_playback")
+    private val audioOutputModeKey = stringPreferencesKey("audio_output_mode")
     private val audioQualityKey = stringPreferencesKey("audio_quality")
     /** 移动网络单独的音质偏好；空串表示跟随 Wi-Fi 偏好（兼容只有单一偏好的旧版本）。 */
     private val audioQualityMobileKey = stringPreferencesKey("audio_quality_mobile")
@@ -576,6 +595,7 @@ class SettingsStore(private val context: Context) {
             volumeNormalization = values[volumeNormalizationKey] ?: false,
             playerVolume = (values[playerVolumeKey] ?: 100).coerceIn(0, 100),
             exclusivePlayback = values[exclusivePlaybackKey] ?: true,
+            audioOutputMode = values[audioOutputModeKey].toAudioOutputMode(),
             audioQuality = values[audioQualityKey] ?: "auto",
             audioQualityMobile = values[audioQualityMobileKey] ?: "",
             showBottomNav = values[showBottomNavKey] ?: true,
@@ -678,6 +698,8 @@ class SettingsStore(private val context: Context) {
     suspend fun playerVolume(value: Int) =
         context.dataStore.edit { it[playerVolumeKey] = value.coerceIn(0, 100) }
     suspend fun exclusivePlayback(value: Boolean) = context.dataStore.edit { it[exclusivePlaybackKey] = value }
+    suspend fun audioOutputMode(value: AudioOutputMode) =
+        context.dataStore.edit { it[audioOutputModeKey] = value.name }
     suspend fun audioQuality(value: String) = context.dataStore.edit { it[audioQualityKey] = value }
     suspend fun audioQualityMobile(value: String) = context.dataStore.edit { it[audioQualityMobileKey] = value }
     suspend fun showBottomNav(value: Boolean) = context.dataStore.edit { it[showBottomNavKey] = value }
@@ -1395,6 +1417,8 @@ data class AppSettings(
      * 会暂停本应用；关掉后不申请焦点，其它应用出声时继续播放，可能两边同时出声。
      */
     val exclusivePlayback: Boolean = true,
+    /** 音频输出方式：自动 / 直通 / PCM，见 [AudioOutputMode]。 */
+    val audioOutputMode: AudioOutputMode = AudioOutputMode.Auto,
     /**
      * 播放音质偏好：`auto` 或某个 `AudioQuality.id`。作为 Wi-Fi / 有线等不计费网络的偏好，
      * 也是移动网络没单独设置时的兜底。平台不支持所选档位时按 auto 处理。

@@ -398,6 +398,9 @@ data class MusicUiState(
     val playerVolume: Int = 100,
     /** 独占播放：是否申请系统音频焦点，见 [AppSettings.exclusivePlayback]。 */
     val exclusivePlayback: Boolean = true,
+    /** 音频输出方式，见 [AppSettings.audioOutputMode]。 */
+    val audioOutputMode: com.github.mytv.music.data.AudioOutputMode =
+        com.github.mytv.music.data.AudioOutputMode.Auto,
     /** 播放音质偏好（AudioQuality.id）；平台不支持所选档位时按 auto 取。 */
     val audioQuality: String = AudioQuality.Auto.id,
     /** 移动网络单独的音质偏好；空串表示跟随 [audioQuality]。 */
@@ -916,6 +919,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             volumeNormalization = settings.volumeNormalization,
             playerVolume = settings.playerVolume,
             exclusivePlayback = settings.exclusivePlayback,
+            audioOutputMode = settings.audioOutputMode,
             audioQuality = settings.audioQuality,
             audioQualityMobile = settings.audioQualityMobile,
             showBottomNav = settings.showBottomNav,
@@ -8753,6 +8757,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { app.settings.playerVolume(value) }
     fun setExclusivePlayback(value: Boolean) =
         viewModelScope.launch { app.settings.exclusivePlayback(value) }
+    fun setAudioOutputMode(value: com.github.mytv.music.data.AudioOutputMode) =
+        viewModelScope.launch { app.settings.audioOutputMode(value) }
     /**
      * 当前网络下生效的音质偏好。设置页、换源解析和播放取流都从这里取，
      * 避免「界面显示一档、实际按另一档取流」。
