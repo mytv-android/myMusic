@@ -3,4 +3,7 @@
     <!-- 小组件第一次画出来之前的占位（initialLayout）：品牌松绿种子色的 surfaceContainer 和 primary -->
     <color name="widget_loading_surface">#FFE9EFEC</color>
     <color name="widget_loading_ink">#FF006B5F</color>
+    <!-- 启动屏兜底色：品牌松绿种子、柔和风格、对比度 0 的 surface（Appearance 默认值）。
+         设置加载后 MainActivity 按真实外观重算，见 Theme.appColorScheme -->
+    <color name="splash_surface">#FFF6FAF8</color>
 </resources>

@@ -4,6 +4,7 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -20,7 +21,10 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -38,7 +42,11 @@ import com.github.mytv.music.ui.components.LocalDarkBarsRequests
 import com.github.mytv.music.ui.components.LocalKeepScreenOnRequests
 import com.github.mytv.music.ui.theme.LayoutMode
 import com.github.mytv.music.ui.theme.MyMusicTheme
+import com.github.mytv.music.ui.theme.appColorScheme
+import com.github.mytv.music.ui.theme.effectiveDark
+import com.github.mytv.music.ui.theme.effectiveSeed
 import com.github.mytv.music.ui.theme.isTelevision
+import com.github.mytv.music.ui.theme.wallpaperSeed
 
 class MainActivity : ComponentActivity() {
     private val model get() = (application as com.github.mytv.music.MyMusicApp).musicViewModel
@@ -54,7 +62,12 @@ class MainActivity : ComponentActivity() {
     private var barsDark = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val splashScreen = installSplashScreen()
         super.onCreate(savedInstanceState)
+        // 设置加载完成前不收起启动屏，避免先按默认外观画一帧再跳走
+        splashScreen.setKeepOnScreenCondition { !model.settingsReady.value }
+        // 启动主题换成 Theme.MyMusic 后窗口底色回到系统默认，先垫成启动屏同色；设置就绪后按真实主题刷新（见 setContent）
+        window.setBackgroundDrawable(ColorDrawable(getColor(R.color.splash_surface)))
         // ViewModel 是进程级的，activity 退出后它还在：全新启动时收起上次留下的播放页
         model.onUiLaunched(fresh = savedInstanceState == null)
         if (savedInstanceState == null) {
@@ -80,6 +93,22 @@ class MainActivity : ComponentActivity() {
             val fold by fold.collectAsState()
             // 电视固定深色；播放页、海报墙、详情页的海报视图固定深色，打开时系统栏图标跟着变浅
             val tvDevice = remember { isTelevision() }
+            // 启动屏收起后窗口底色要和界面首帧的 surface 一致；换主题、封面种子、深浅后跟着刷新
+            val ready by model.settingsReady.collectAsState()
+            val context = LocalContext.current
+            val wallpaperSeed = remember(context) { context.wallpaperSeed() }
+            val systemDark = isSystemInDarkTheme()
+            LaunchedEffect(ready, state.appearance, state.coverSeed, tvDevice, systemDark, wallpaperSeed) {
+                if (!ready) return@LaunchedEffect
+                val appearance = state.appearance
+                val cover = state.coverSeed.takeIf { it != 0 }?.let { androidx.compose.ui.graphics.Color(it) }
+                val surface = appColorScheme(
+                    seed = appearance.effectiveSeed(cover, wallpaperSeed),
+                    dark = appearance.effectiveDark(systemDark, tvDevice),
+                    appearance = appearance,
+                ).surface
+                window.setBackgroundDrawable(ColorDrawable(surface.toArgb()))
+            }
             // 手动布局模式同时锁定屏幕方向；自动保持系统默认
             LaunchedEffect(state.appearance.layout) {
                 requestedOrientation = when (state.appearance.layout) {

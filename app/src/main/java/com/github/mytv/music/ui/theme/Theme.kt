@@ -24,6 +24,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import com.materialkolor.dynamiccolor.ColorSpec
+import com.materialkolor.material3.dynamicColorScheme
 import com.materialkolor.material3.ktx.animateColorScheme
 import com.materialkolor.material3.rememberDynamicColorScheme
 import com.github.mytv.music.R
@@ -110,24 +111,12 @@ fun MyMusicTheme(appearance: Appearance, coverSeed: Color?, content: @Composable
     val scaledDensity = remember(density, appearance.interfaceScale, appearance.fontScale) {
         appDensity(density, appearance.interfaceScale, appearance.fontScale)
     }
-    // 电视固定深色：客厅环境暗，浅色界面刺眼
     val physicalTv = remember(context) { context.isTelevision() }
     val tv = physicalTv || appearance.layout == LayoutMode.Tv
-    val dark = tv || appearance.isDark(isSystemInDarkTheme())
-    val seed = when (appearance.colorSource) {
-        ColorSource.Cover -> coverSeed ?: appearance.lastSeed.takeIf { it != 0 }?.let(::Color) ?: BrandSeed
-        ColorSource.Wallpaper -> remember(context) { context.wallpaperSeed() } ?: BrandSeed
-        ColorSource.Brand -> BrandSeed
-        ColorSource.Custom -> Color(appearance.customSeed)
-    }
-    val scheme = rememberDynamicColorScheme(
-        seedColor = seed,
-        isDark = dark,
-        isAmoled = appearance.amoled,
-        style = appearance.browseStyle.palette,
-        contrastLevel = appearance.contrast.toDouble(),
-        specVersion = ColorSpec.SpecVersion.SPEC_2025,
-    )
+    val dark = appearance.effectiveDark(isSystemInDarkTheme(), physicalTv)
+    val wallpaperSeed = remember(context) { context.wallpaperSeed() }
+    val seed = remember(appearance, coverSeed, wallpaperSeed) { appearance.effectiveSeed(coverSeed, wallpaperSeed) }
+    val scheme = remember(seed, dark, appearance) { appColorScheme(seed, dark, appearance) }
     CompositionLocalProvider(
         LocalAppearance provides appearance,
         LocalDensity provides scaledDensity,
@@ -143,6 +132,29 @@ fun MyMusicTheme(appearance: Appearance, coverSeed: Color?, content: @Composable
         }
     }
 }
+
+/** 当前外观实际生效的深浅：电视固定深色。主题和启动窗口底色共用这一份判断。 */
+internal fun Appearance.effectiveDark(systemDark: Boolean, physicalTv: Boolean): Boolean =
+    physicalTv || layout == LayoutMode.Tv || isDark(systemDark)
+
+/** 当前外观实际生效的种子色；封面取色还没取到时用上次的，再退到品牌色。 */
+internal fun Appearance.effectiveSeed(coverSeed: Color?, wallpaperSeed: Color?): Color = when (colorSource) {
+    ColorSource.Cover -> coverSeed ?: lastSeed.takeIf { it != 0 }?.let(::Color) ?: BrandSeed
+    ColorSource.Wallpaper -> wallpaperSeed ?: BrandSeed
+    ColorSource.Brand -> BrandSeed
+    ColorSource.Custom -> Color(customSeed)
+}
+
+/** App 主题配色。启动窗口底色也用这同一份算法，界面首帧的 surface 和它一致。 */
+internal fun appColorScheme(seed: Color, dark: Boolean, appearance: Appearance): ColorScheme =
+    dynamicColorScheme(
+        seedColor = seed,
+        isDark = dark,
+        isAmoled = appearance.amoled,
+        style = appearance.browseStyle.palette,
+        contrastLevel = appearance.contrast.toDouble(),
+        specVersion = ColorSpec.SpecVersion.SPEC_2025,
+    )
 
 /**
  * 播放页固定深色，用同一个种子色生成彩度更高的 Vibrant 配色。

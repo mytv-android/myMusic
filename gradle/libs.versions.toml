@@ -7,6 +7,8 @@ targetSdk = "37"
 buildTools = "37.0.0"
 minSdk = "23"
 coreKtx = "1.19.1"
+# 启动屏：系统首帧只能用资源色，运行时接管见 MainActivity/Theme
+splashscreen = "1.2.0"
 activityCompose = "1.13.0"
 lifecycle = "2.11.0"
 navigationCompose = "2.9.8"
@@ -45,6 +47,7 @@ checkerQual = "3.42.0"
 
 [libraries]
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
+androidx-core-splashscreen = { module = "androidx.core:core-splashscreen", version.ref = "splashscreen" }
 androidx-annotation = { module = "androidx.annotation:annotation", version.ref = "annotation" }
 checker-qual = { module = "org.checkerframework:checker-qual", version.ref = "checkerQual" }
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activityCompose" }

@@ -2,6 +2,15 @@
 <resources>
     <style name="Theme.MyMusic" parent="android:Theme.Material.Light.NoActionBar" />
 
+    <!-- 冷启动启动屏。系统首帧只能用资源颜色，取默认品牌外观算出的 surface；
+         postSplashScreenTheme 之后由 MainActivity 用同一套配色函数算真实 surface 接管窗口底色 -->
+    <style name="Theme.MyMusic.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/splash_surface</item>
+        <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+        <item name="postSplashScreenTheme">@style/Theme.MyMusic</item>
+        <item name="android:windowBackground">@color/splash_surface</item>
+    </style>
+
     <!-- 组件点击的透明跳板：无窗口背景、无动画、不弹启动预览，点组件时桌面上不闪界面 -->
     <style name="Theme.MyMusic.WidgetAction" parent="@android:style/Theme.Translucent.NoTitleBar">
         <item name="android:windowBackground">@android:color/transparent</item>

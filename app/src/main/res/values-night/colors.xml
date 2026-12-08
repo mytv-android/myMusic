@@ -2,4 +2,6 @@
 <resources>
     <color name="widget_loading_surface">#FF1A2120</color>
     <color name="widget_loading_ink">#FF83D5C6</color>
+    <!-- 启动屏兜底色：深色 surface，见 values/colors.xml -->
+    <color name="splash_surface">#FF0A0F0E</color>
 </resources>
