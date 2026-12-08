@@ -148,12 +148,20 @@
                 <data android:mimeType="audio/*" />
                 <data android:mimeType="application/ogg" />
             </intent-filter>
+            <!-- 歌单和脚本用具体 MIME，不能用 */*：声明 */* 后系统会把本应用列进所有文件的
+                 「打开方式」，连 .apk 都算；这里只认可能落到这几种文件的类型（octet-stream
+                 是 .lxmc 和猜不出类型的 .json 常见的上报值），路径规则再把扩展名卡一遍。 -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:scheme="content" />
                 <data android:scheme="file" />
-                <data android:mimeType="*/*" />
+                <data android:mimeType="application/json" />
+                <data android:mimeType="text/plain" />
+                <data android:mimeType="text/javascript" />
+                <data android:mimeType="application/javascript" />
+                <data android:mimeType="application/x-javascript" />
+                <data android:mimeType="application/octet-stream" />
                 <data android:pathPattern=".*\\.lxmc" />
                 <data android:pathPattern=".*\\.json" />
                 <data android:pathPattern=".*\\.js" />
