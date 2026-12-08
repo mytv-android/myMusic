@@ -84,6 +84,27 @@ class LocalSongStorageTest {
     }
 
     @Test
+    fun forStorageDropsLxScriptIdentity() {
+        // 洛雪整体当一个平台：存档不记这次命中的脚本和档位，重播时按平台重新解析
+        val song = Song(
+            id = "123",
+            name = "晴天",
+            source = "netease",
+            extra = mapOf(
+                "songmid" to "123",
+                "lx_source" to "星澜聚合音源",
+                "lx_source_id" to "lx_abc",
+                "lx_quality" to "320k",
+            ),
+        )
+        val stored = song.forStorage()
+        assertEquals(mapOf("songmid" to "123"), stored.extra)
+        // 平台身份和展示字段原样保留
+        assertEquals("123", stored.id)
+        assertEquals("netease", stored.source)
+    }
+
+    @Test
     fun syncV2CarriesLocalKeysAsOrdinaryTracks() {
         val song = LocalLibrary.songOf(row, null, LocalTitlePolicy.FillGaps).forStorage()
         val track = SyncTrack(

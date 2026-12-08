@@ -1656,10 +1656,18 @@ class LocalLibrary(
  * ExoPlayer 报 403；下载也是同一条地址，于是「下载失败：403 Forbidden」。
  * 本地歌放云端副本时的临时地址（网易云盘签名地址、WebDAV 地址）同理。下次播放按解析链
  * 重新找，不能让它跟着歌单进同步文件。
+ *
+ * 洛雪整个算一个平台：`lx_source` / `lx_source_id` / `lx_quality` 是这一次解析命中的脚本和档位，
+ * 不写进存档。重播时照常按平台重新解析，脚本顺序、失败跳过都按当时的设置算。
  */
 fun Song.forStorage(): Song {
     val stripUrl = url.isNotEmpty()
     val stripCover = source == LOCAL_SOURCE && cover.isNotBlank() && !cover.startsWith("http")
-    if (!stripUrl && !stripCover) return this
-    return copy(url = if (stripUrl) "" else url, cover = if (stripCover) "" else cover)
+    val stripLx = extra.keys.any { it.startsWith("lx_") }
+    if (!stripUrl && !stripCover && !stripLx) return this
+    return copy(
+        url = if (stripUrl) "" else url,
+        cover = if (stripCover) "" else cover,
+        extra = if (stripLx) extra.filterKeys { !it.startsWith("lx_") } else extra,
+    )
 }
