@@ -201,7 +201,6 @@ internal fun TabletopPlayer(
                         ToolbarSleepButton(sleep, onOpenTimer)
                         com.github.mytv.music.ui.karaoke.ToolbarVocalButton(compact = true)
                         ToolbarSourceButton(onOpenSource)
-                        MoreMenu(song, deepLink, actions, floatingLyrics, LocalFloatingLyricsLocked.current, onOpenSource, onLyricsMode, onAddToPlaylist)
                     }
                 },
             ),
