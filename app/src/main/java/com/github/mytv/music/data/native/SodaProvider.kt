@@ -651,8 +651,6 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
                 append(JsonPrimitive(preference).toString())
                 append("}")
             }
-            append(",\"count\":")
-            append(SODA_FEED_BATCH)
             append("}")
         }
         val body = NativeHttp.postJson(
@@ -4249,7 +4247,6 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
         const val SODA_PC_ALBUM_PATH = "/luna/pc/albums"
         /** 播放前的业务校验：版权状态 + 风控结果。 */
         const val SODA_MCHECK_PATH = "/luna/pc/mcheck"
-        const val SODA_FEED_BATCH = 10
         const val HOT_SONG_TOP_LIST_ID = "7036274230471712007"
         const val DEFAULT_HOT_SONG_LIMIT = 100
         const val MAX_HOT_SONG_LIMIT = 200
