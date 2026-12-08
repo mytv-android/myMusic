@@ -5,6 +5,7 @@ import com.github.mytv.music.data.LyricAutoSwitch
 import com.github.mytv.music.data.LyricStagePrefs
 import com.github.mytv.music.data.LyricSubline
 import com.github.mytv.music.data.StageBackdropStyle
+import com.github.mytv.music.data.StageSpectrumStyle
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -35,6 +36,7 @@ class AnimationDraftTest {
             visualizer = "vinyl",
             auto = LyricAutoSwitch.Tempo,
             spectrum = true,
+            spectrumStyle = StageSpectrumStyle.Bars,
             tempoRules = DefaultTempoRules.mapIndexed { i, r -> if (i == 0) r.copy(mode = "rush") else r },
             pluginSettings = mapOf("rush" to mapOf("align" to "center")),
             // 下面这些不是草稿字段，不该被写回
@@ -46,6 +48,7 @@ class AnimationDraftTest {
         assertEquals("vinyl", result.visualizer)
         assertEquals(LyricAutoSwitch.Tempo, result.auto)
         assertTrue(result.spectrum)
+        assertEquals(StageSpectrumStyle.Bars, result.spectrumStyle)
         assertEquals("rush", result.tempoRules[0].mode)
         assertEquals(mapOf("rush" to mapOf("align" to "center")), result.pluginSettings)
         assertEquals(saved.pins, result.pins)
@@ -103,6 +106,7 @@ class AnimationDraftTest {
             randomPool = setOf("rush", "vinyl", "aurora", "rings", "miside", "wave"),
             tempoRules = DefaultTempoRules.mapIndexed { i, r -> if (i == 0) r.copy(mode = "rush") else r },
             spectrum = true,
+            spectrumStyle = StageSpectrumStyle.Ribbon,
             pluginSettings = mapOf("rush" to mapOf("align" to "center", "size" to "1.2", "expressive" to "true")),
         )
         assertEquals(
@@ -112,6 +116,7 @@ class AnimationDraftTest {
                 "随机池：10 个 → 6 个",
                 "「慢」：黑胶唱片 → Rush",
                 "频谱：关 → 开",
+                "频谱样式：流波 → 丝带",
                 "「Rush」的设置：改了 3 项",
             ),
             animationDiff(saved, draft),

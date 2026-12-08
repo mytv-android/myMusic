@@ -311,7 +311,6 @@ internal fun LyricsSettingsScreen(
                     onCheckedChange = { on -> actions.setLyricStage { it.copy(spectrum = on) } },
                     index = 2,
                     count = 3,
-                    summary = "全屏歌词页左下角",
                 )
             }
         }

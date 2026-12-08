@@ -760,7 +760,7 @@ class StageDisplay(
     /** 横向的舞台（平板、电视、横屏）。 */
     val wide: Boolean,
     val insets: StageInsets,
-    /** 安全区底部再让出的高度（像素）：频谱卡片开着时是卡片那一截，文字和宿主副行都不压它。 */
+    /** 安全区底部再让出的高度（像素）：频谱舞台开着时是它那一截，文字和宿主副行都不压它。 */
     val reserveBottom: Float = 0f,
     /** 舞台接收拖动和点按：只有 [LyricVisualizer.interactive] 的模式、不在电视上、不是缩略图时为 true。 */
     val touch: Boolean = false,

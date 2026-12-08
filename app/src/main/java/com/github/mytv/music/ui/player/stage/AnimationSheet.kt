@@ -131,6 +131,7 @@ import com.github.mytv.music.data.LyricStagePrefs
 import com.github.mytv.music.data.Song
 import com.github.mytv.music.data.StageBackdropStyle
 import com.github.mytv.music.data.StagePreset
+import com.github.mytv.music.data.StageSpectrumStyle
 import com.github.mytv.music.data.TEMPO_RULE_OPEN_END
 import com.github.mytv.music.data.TempoRule
 import com.github.mytv.music.ui.MusicActions
@@ -371,8 +372,16 @@ internal fun AnimationSheet(
                     onCheckedChange = { on -> draft.update { it.copy(spectrum = on) } },
                     index = 0,
                     count = 1,
-                    summary = "全屏歌词页左下角显示 48 段频谱、响度和峰值频率；经典模式不显示",
                 )
+                AnimatedVisibility(d.spectrum) {
+                    ConnectedToggleGroup(
+                        options = StageSpectrumStyle.entries,
+                        selected = d.spectrumStyle,
+                        onSelect = { style -> draft.update { p -> p.copy(spectrumStyle = style) } },
+                        label = { it.spectrumLabel },
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    )
+                }
 
                 SectionLabel("背景")
                 ConnectedToggleGroup(

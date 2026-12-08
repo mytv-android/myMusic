@@ -119,6 +119,9 @@ enum class LyricAutoSwitch { Fixed, Random, Tempo }
  */
 enum class StageBackdropStyle { Latent, LatentStill, Cover, Nomand, Geometric, Solid }
 
+/** 全屏歌词底部的频谱画法：平滑面积、圆角光柱、双层丝带。 */
+enum class StageSpectrumStyle { Flow, Bars, Ribbon }
+
 /** Nomand 的图片效果，顺序照上游的设置卡。 */
 @Serializable
 enum class NomandEffect { Dithering, FlutedGlass, PaperTexture, HalftoneDots, LensDistortion }
@@ -220,6 +223,7 @@ data class LyricStagePrefs(
     val auto: LyricAutoSwitch = LyricAutoSwitch.Fixed,
     val tempoRules: List<TempoRule> = DefaultTempoRules,
     val spectrum: Boolean = false,
+    val spectrumStyle: StageSpectrumStyle = StageSpectrumStyle.Flow,
     /** Folia 歌词模组的宿主背景，见 [StageBackdropStyle]。 */
     val backdrop: StageBackdropStyle = StageBackdropStyle.Latent,
     /** 漫游背景的效果与调参，见 [NomandBackdropPrefs]。 */
@@ -523,6 +527,7 @@ class SettingsStore(private val context: Context) {
     private val lyricVisualizerMemoryKey = stringPreferencesKey("lyric_visualizer_memory")
     private val lyricPluginSettingsKey = stringPreferencesKey("lyric_plugin_settings")
     private val lyricSpectrumKey = booleanPreferencesKey("lyric_spectrum")
+    private val lyricSpectrumStyleKey = stringPreferencesKey("lyric_spectrum_style")
     private val lyricStageBackdropKey = stringPreferencesKey("lyric_stage_backdrop")
     private val lyricNomandKey = stringPreferencesKey("lyric_nomand")
     private val lyricSublineKey = stringPreferencesKey("lyric_subline")
@@ -1024,6 +1029,7 @@ class SettingsStore(private val context: Context) {
         tempoRules = runCatching { json.decodeFromString<List<TempoRule>>(values[lyricTempoRulesKey] ?: "") }
             .getOrNull()?.takeIf { it.size == DefaultTempoRules.size } ?: DefaultTempoRules,
         spectrum = values[lyricSpectrumKey] ?: false,
+        spectrumStyle = StageSpectrumStyle.entries.firstOrNull { it.name == values[lyricSpectrumStyleKey] } ?: StageSpectrumStyle.Flow,
         backdrop = StageBackdropStyle.entries.firstOrNull { it.name == values[lyricStageBackdropKey] } ?: StageBackdropStyle.Latent,
         nomand = runCatching { json.decodeFromString<NomandBackdropPrefs>(values[lyricNomandKey].orEmpty()) }
             .getOrNull()?.sanitized() ?: NomandBackdropPrefs(),
@@ -1046,6 +1052,7 @@ class SettingsStore(private val context: Context) {
         it[lyricVisualizerAutoKey] = value.auto.name
         it[lyricTempoRulesKey] = json.encodeToString(value.tempoRules)
         it[lyricSpectrumKey] = value.spectrum
+        it[lyricSpectrumStyleKey] = value.spectrumStyle.name
         it[lyricStageBackdropKey] = value.backdrop.name
         it[lyricNomandKey] = json.encodeToString(value.nomand.sanitized())
         it[lyricSublineKey] = value.subline.name

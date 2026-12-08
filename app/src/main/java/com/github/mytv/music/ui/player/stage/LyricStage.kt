@@ -92,7 +92,7 @@ import kotlin.math.roundToInt
  *   [classic] 是必传的：哪种排法退回经典都得有字，横屏手机曾经因为宽布局没传它而整页空白。
  * - 其他模式：一个帧循环（电视限 30 帧）推进 [StageClock]、当前句和律动；模式切换时交叉淡入淡出。
  *   页面不在组合里时循环自然停；暂停时只在跳转后更新一次时间；减少动态效果时不跑循环，只在换句时更新。
- * - 宿主副行（翻译或罗马音）画在安全区底部，开着频谱时往上让 70dp；频谱图层在左下角。
+ * - 宿主副行（翻译或罗马音）画在安全区底部；开着频谱时往上让出底部全宽频谱舞台。
  * - 自己画背景的模式在等歌词时（加载中、换歌后新歌词还没到）留在模式里画空场，不退回经典：
  *   这时宿主流光背景已经停了，经典会落在一块素底上，等歌词到了又闪回模式背景。
  * - [seek] 接到播放器，只有 [LyricVisualizer.interactive] 的模式用它（点一句跳过去）。
@@ -148,6 +148,7 @@ internal fun LyricStage(
         // 安全区由排法在测量阶段写好、再量舞台，这里（舞台的测量阶段）读到的已经是这一帧的值
         val textHeight = maxHeight - with(density) { (insets.top + insets.bottom).toDp() }
         val waiting = stale || (loading && (lyrics.raw.isBlank() || !lyrics.synced))
+        val spectrumHeight = spectrumStageHeight(maxHeight.value.roundToInt(), LocalAppWindow.current.isTv)
         // 画 Latent 的模式等歌词时也留在模式里：不然每次换歌都要在 Latent 和经典流光之间闪一下
         val holdInMode = waiting && (!mode.hostBackground || mode.paintsLatent)
         val usesClassic = stageUsesClassic(mode, textHeight, noLyrics, lyrics.synced, holdInMode)
@@ -156,7 +157,7 @@ internal fun LyricStage(
             classic(Modifier.fillMaxSize().stageSafePadding(adjusted))
         } else {
             Crossfade(mode, Modifier.fillMaxSize(), fade, label = "lyricStageMode") { shown ->
-                StageHost(shown, lyrics, waiting, position, playing, song, prefs, textSp, adjusted, edgeFade, seek)
+                StageHost(shown, lyrics, waiting, position, playing, song, prefs, textSp, adjusted, spectrumHeight, edgeFade, seek)
             }
         }
         if (tag != null) StageTagChip(tag, insets)
@@ -376,6 +377,7 @@ private fun StageHost(
     prefs: LyricStagePrefs,
     textSp: Float,
     insets: StageInsets,
+    spectrumHeight: Dp,
     edgeFade: Dp,
     seek: (Long) -> Unit,
 ) {
@@ -398,8 +400,8 @@ private fun StageHost(
     if (wantsAudio) RhythmFeed(analyzer, playing)
 
     val colors = rememberStageColors(song.cover)
-    // 频谱卡片开着时安全区底部让出卡片那一截（卡片本身按原来的安全区摆）
-    val reserve = if (prefs.spectrum && audio != null) with(LocalDensity.current) { SpectrumReserve.toPx() } else 0f
+    // 频谱从安全区底部向上铺，文字和宿主副行让出整个舞台高度及一小段间距
+    val reserve = if (prefs.spectrum && audio != null) with(LocalDensity.current) { (spectrumHeight + SpectrumGap).toPx() } else 0f
     val touch = mode.interactive && !tv
     val display = remember(textSp, reduceMotion, tv, window.widthDp, window.heightDp, insets, reserve, touch) {
         StageDisplay(
@@ -439,7 +441,7 @@ private fun StageHost(
         if (!mode.hostBackground) mode.Background(ctx, Modifier.fillMaxSize().bleedToWindowEdges())
         mode.Stage(ctx, Modifier.fillMaxSize())
         if (mode.hostSubtitles) HostSubtitle(ctx, mode)
-        if (prefs.spectrum && audio != null) SpectrumLayer(audio, clock, insets)
+        if (prefs.spectrum && audio != null) SpectrumLayer(audio, clock, insets, colors, prefs.spectrumStyle, spectrumHeight)
         StageSemantics(ctx)
     }
 }
@@ -644,6 +646,6 @@ private fun StageSemantics(ctx: LyricStageContext) {
 /** 舞台标签（约 32dp 高）加和文字的间距。 */
 private val StageTagReserve = 42.dp
 
-/** 频谱卡片 60dp 高、离安全区底 8dp，再留 2dp。 */
-private val SpectrumReserve = 70.dp
+/** 频谱舞台和歌词之间的留白。 */
+private val SpectrumGap = 14.dp
 private const val JITTER_MS = 120L

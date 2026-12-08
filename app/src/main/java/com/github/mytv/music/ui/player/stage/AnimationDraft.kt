@@ -35,6 +35,7 @@ internal fun LyricStagePrefs.withDraft(draft: LyricStagePrefs): LyricStagePrefs 
         auto = draft.auto,
         tempoRules = draft.tempoRules,
         spectrum = draft.spectrum,
+        spectrumStyle = draft.spectrumStyle,
         backdrop = draft.backdrop,
         nomand = draft.nomand,
         pluginSettings = draft.pluginSettings,
@@ -91,6 +92,7 @@ internal fun animationDiff(saved: LyricStagePrefs, draft: LyricStagePrefs): List
         }
     }
     if (saved.spectrum != draft.spectrum) out += "频谱：${onOff(saved.spectrum)} → ${onOff(draft.spectrum)}"
+    if (saved.spectrumStyle != draft.spectrumStyle) out += "频谱样式：${saved.spectrumStyle.spectrumLabel} → ${draft.spectrumStyle.spectrumLabel}"
     if (saved.backdrop != draft.backdrop) out += "背景：${saved.backdrop.backdropLabel} → ${draft.backdrop.backdropLabel}"
     if (saved.nomand != draft.nomand) {
         val before = saved.nomand

@@ -344,7 +344,7 @@ class LyricStageTest {
     }
 
     @Test
-    fun safeRectLeavesRoomForTheSpectrumCard() {
+    fun safeRectLeavesRoomForTheSpectrumStage() {
         val insets = StageInsets().apply { set(top = 100f, bottom = 50f, start = 20f, end = 30f) }
         val plain = StageDisplay(30f, reduceMotion = false, tv = false, wide = false, insets = insets)
         val reserved = StageDisplay(30f, reduceMotion = false, tv = false, wide = false, insets = insets, reserveBottom = 70f)
@@ -355,7 +355,7 @@ class LyricStageTest {
         assertEquals(100f, safe.top, 0f)
         assertEquals(20f, safe.left, 0f)
         assertEquals(370f, safe.right, 0f)
-        // 舞台矮到放不下卡片时安全区收成一条线，不会倒过来
+        // 舞台矮到放不下频谱时安全区收成一条线，不会倒过来
         val tiny = reserved.safeRect(Size(400f, 200f))
         assertEquals(tiny.top, tiny.bottom, 0f)
     }

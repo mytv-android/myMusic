@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -33,6 +34,7 @@ import com.github.mytv.music.data.LyricStagePrefs
 import com.github.mytv.music.data.Song
 import com.github.mytv.music.ui.player.blobColorCache
 import com.github.mytv.music.ui.player.coverBlobColors
+import kotlin.math.sin
 
 /**
  * 动画面板里的缩略图：用模式自己的 [LyricVisualizer.Stage] 按“减少动态效果”画一张静帧（没有帧循环、不开律动），
@@ -52,6 +54,21 @@ internal fun StagePreview(mode: LyricVisualizer, song: Song?, prefs: LyricStageP
             .background(scheme.surface),
     ) {
         val textSp = (maxWidth.value / CARD_DP_PER_TEXT_SP).coerceIn(MIN_PREVIEW_TEXT_SP, if (big) BIG_PREVIEW_TEXT_SP else PREVIEW_TEXT_SP)
+        val previewSpectrum = big && prefs.spectrum
+        val previewSpectrumHeight = 56.dp
+        val density = LocalDensity.current
+        val spectrumReserve = if (previewSpectrum) with(density) { (previewSpectrumHeight + 8.dp).toPx() } else 0f
+        val previewAudio = remember(previewSpectrum) {
+            if (!previewSpectrum) return@remember null
+            StageAudio().apply {
+                power = 0.58f
+                live = true
+                for (i in bands.indices) {
+                    val tail = 1f - i.toFloat() / bands.size * 0.55f
+                    bands[i] = (0.16f + 0.7f * (0.5f + 0.5f * sin(i * 0.53f)) * tail).coerceIn(0f, 1f)
+                }
+            }
+        }
         if (mode.id == ClassicVisualizer.id) {
             PreviewBackdrop(colors)
             ClassicPreview(textSp / PREVIEW_TEXT_SP)
@@ -60,7 +77,7 @@ internal fun StagePreview(mode: LyricVisualizer, song: Song?, prefs: LyricStageP
         val insets = remember { StageInsets() }
         val raw = prefs.settingsFor(mode.id)
         val font = com.github.mytv.music.ui.player.LocalLyricFont.current
-        val ctx = remember(mode, song, colors, raw, prefs.subline, textSp, font) {
+        val ctx = remember(mode, song, colors, raw, prefs.subline, textSp, font, spectrumReserve) {
             // 能拖动的列表类模式（Rush）在缩略图里看得到上下句，多给一句“上一句”；其它模式的缩略图照旧只有两句
             val lines = if (mode.interactive) SAMPLE_LIST_LINES else SAMPLE_LINES
             val current = if (mode.interactive) 1 else 0
@@ -73,7 +90,7 @@ internal fun StagePreview(mode: LyricVisualizer, song: Song?, prefs: LyricStageP
                 lineIndex = mutableIntStateOf(current),
                 paused = mutableStateOf(false),
                 colors = colors,
-                display = StageDisplay(textSp, reduceMotion = true, tv = false, wide = true, insets = insets),
+                display = StageDisplay(textSp, reduceMotion = true, tv = false, wide = true, insets = insets, reserveBottom = spectrumReserve),
                 settings = SettingValues(mode.settings, raw),
                 audio = null,
                 subline = prefs.subline,
@@ -105,6 +122,7 @@ internal fun StagePreview(mode: LyricVisualizer, song: Song?, prefs: LyricStageP
             }
             mode.Stage(ctx, Modifier.fillMaxSize())
             if (mode.hostSubtitles) HostSubtitle(ctx, mode)
+            if (previewAudio != null) SpectrumLayer(previewAudio, ctx.clock, insets, colors, prefs.spectrumStyle, previewSpectrumHeight)
         }
     }
 }
