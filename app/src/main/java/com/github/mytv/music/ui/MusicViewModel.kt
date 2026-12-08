@@ -535,6 +535,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
      * 全是默认设置；界面这时候组合会按默认的启动页、主题画一帧再跳走，外壳要等这个变成 true。
      */
     private val _settingsReady = MutableStateFlow(false)
+    // 设置页与媒体卡片共用锁，不能用旧命令的超时回滚覆盖较新的设置。
+    // 必须声明在 init 之前：设置已就绪时 startFloatingLyrics 在构造途中就同步走到这里（Main.immediate 不挂起）
+    internal val floatingLyricsCommandMutex = Mutex()
     val settingsReady: StateFlow<Boolean> = _settingsReady.asStateFlow()
     private var controller: MediaController? = null
     /**
@@ -8628,8 +8631,6 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         return true
     }
 
-    // 设置页与媒体卡片共用锁，不能用旧命令的超时回滚覆盖较新的设置。
-    internal val floatingLyricsCommandMutex = Mutex()
     // 主来源解析完成时 canonicalQueue 会变而 queue 不变，收藏状态也要跟着刷新。
     internal val mediaCardFavoriteQueueChanges = base.map { it.queue to it.canonicalQueue }.distinctUntilChanged()
 
