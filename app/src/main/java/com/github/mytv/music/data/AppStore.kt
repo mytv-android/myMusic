@@ -455,6 +455,7 @@ class SettingsStore(private val context: Context) {
     private val playerVolumeKey = intPreferencesKey("player_volume")
     /** 是否申请系统音频焦点（独占播放）；关掉后其它应用出声时继续播放。 */
     private val exclusivePlaybackKey = booleanPreferencesKey("exclusive_playback")
+    private val autoPlayLastKey = booleanPreferencesKey("auto_play_last")
     private val audioOutputModeKey = stringPreferencesKey("audio_output_mode")
     private val audioQualityKey = stringPreferencesKey("audio_quality")
     /** 移动网络单独的音质偏好；空串表示跟随 Wi-Fi 偏好（兼容只有单一偏好的旧版本）。 */
@@ -598,6 +599,7 @@ class SettingsStore(private val context: Context) {
             volumeNormalization = values[volumeNormalizationKey] ?: false,
             playerVolume = (values[playerVolumeKey] ?: 100).coerceIn(0, 100),
             exclusivePlayback = values[exclusivePlaybackKey] ?: true,
+            autoPlayLast = values[autoPlayLastKey] ?: false,
             audioOutputMode = values[audioOutputModeKey].toAudioOutputMode(),
             audioQuality = values[audioQualityKey] ?: "auto",
             audioQualityMobile = values[audioQualityMobileKey] ?: "",
@@ -701,6 +703,7 @@ class SettingsStore(private val context: Context) {
     suspend fun playerVolume(value: Int) =
         context.dataStore.edit { it[playerVolumeKey] = value.coerceIn(0, 100) }
     suspend fun exclusivePlayback(value: Boolean) = context.dataStore.edit { it[exclusivePlaybackKey] = value }
+    suspend fun autoPlayLast(value: Boolean) = context.dataStore.edit { it[autoPlayLastKey] = value }
     suspend fun audioOutputMode(value: AudioOutputMode) =
         context.dataStore.edit { it[audioOutputModeKey] = value.name }
     suspend fun audioQuality(value: String) = context.dataStore.edit { it[audioQualityKey] = value }
@@ -1421,6 +1424,10 @@ data class AppSettings(
      * 会暂停本应用；关掉后不申请焦点，其它应用出声时继续播放，可能两边同时出声。
      */
     val exclusivePlayback: Boolean = true,
+    /**
+     * 打开 App 时自动接着放上次听到的位置。默认关：队列和位置仍会恢复，只是停在原地等用户按播放。
+     */
+    val autoPlayLast: Boolean = false,
     /** 音频输出方式：自动 / 直通 / PCM，见 [AudioOutputMode]。 */
     val audioOutputMode: AudioOutputMode = AudioOutputMode.Auto,
     /**

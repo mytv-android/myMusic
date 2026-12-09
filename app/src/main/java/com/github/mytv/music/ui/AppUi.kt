@@ -390,6 +390,7 @@ class MusicActions(private val model: MusicViewModel) {
     fun setVolumeNormalization(value: Boolean) = model.setVolumeNormalization(value)
     fun setPlayerVolume(value: Int) = model.setPlayerVolume(value)
     fun setExclusivePlayback(value: Boolean) = model.setExclusivePlayback(value)
+    fun setAutoPlayLast(value: Boolean) = model.setAutoPlayLast(value)
     fun setAudioOutputMode(value: AudioOutputMode) = model.setAudioOutputMode(value)
     fun setAudioQuality(network: AudioQualityNetwork, value: String) = model.setAudioQuality(network, value)
     fun toggleAggregateProvider(id: String) = model.toggleAggregateProvider(id)

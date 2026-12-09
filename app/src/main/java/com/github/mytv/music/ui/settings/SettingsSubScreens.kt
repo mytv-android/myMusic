@@ -819,6 +819,17 @@ internal fun PlaybackSettingsScreen(
                 icon = Icons.Filled.Headphones,
             )
         }
+        item(key = "autoPlayLast", contentType = "switch") {
+            SwitchRow(
+                title = "启动时自动播放",
+                checked = state.autoPlayLast,
+                onCheckedChange = { actions.setAutoPlayLast(it) },
+                index = 1,
+                count = 1,
+                summary = "打开 App 后自动接着放上次听到的位置；关闭时队列和进度仍会恢复，按播放再开始",
+                icon = Icons.Filled.History,
+            )
+        }
         if (!television) {
             item(key = "islandHead", contentType = "sectionHeader") { SectionLabel("播放岛") }
             item(key = "islandMode", contentType = "toggleGroup") {

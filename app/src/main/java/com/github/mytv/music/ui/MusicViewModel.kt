@@ -398,6 +398,8 @@ data class MusicUiState(
     val playerVolume: Int = 100,
     /** 独占播放：是否申请系统音频焦点，见 [AppSettings.exclusivePlayback]。 */
     val exclusivePlayback: Boolean = true,
+    /** 打开 App 时自动接着放上次的位置，见 [AppSettings.autoPlayLast]。 */
+    val autoPlayLast: Boolean = false,
     /** 音频输出方式，见 [AppSettings.audioOutputMode]。 */
     val audioOutputMode: com.github.mytv.music.data.AudioOutputMode =
         com.github.mytv.music.data.AudioOutputMode.Auto,
@@ -593,6 +595,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
      */
     private var dormant: SavedPlayback? = null
     private var restoreJob: Deferred<Unit>? = null
+
+    /** 本次是全新启动，队列从磁盘接上后是否自动开播；还要看磁盘上的 [autoPlayLastOnDisk]。 */
+    private var autoPlayOnLaunch = false
+    private var autoPlayLastOnDisk = false
 
     /**
      * 播放是被系统打断的（离开应用时自动暂停、屏保期间别的声音抢了焦点），回到前台要接着放；
@@ -919,6 +925,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             volumeNormalization = settings.volumeNormalization,
             playerVolume = settings.playerVolume,
             exclusivePlayback = settings.exclusivePlayback,
+            autoPlayLast = settings.autoPlayLast,
             audioOutputMode = settings.audioOutputMode,
             audioQuality = settings.audioQuality,
             audioQualityMobile = settings.audioQualityMobile,
@@ -8291,7 +8298,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         try {
             if (base.value.queue.isNotEmpty()) return
             // 先等设置读出来：音源的 Cookie 要用
-            app.settings.state.first()
+            autoPlayLastOnDisk = app.settings.state.first().autoPlayLast
             val saved = app.queueStore.load() ?: return
             if (base.value.queue.isNotEmpty() || base.value.queueId != queueId || (controller?.mediaItemCount ?: 0) > 0) return
             applyDormant(saved)
@@ -8299,6 +8306,14 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             WidgetHub.authoritative.value = true
             startPersistence()
         }
+        maybeAutoPlayOnLaunch()
+    }
+
+    /** 全新启动、设置允许、队列已恢复：接着上次听的地方开播。恢复晚于界面启动时由这里补上。 */
+    private fun maybeAutoPlayOnLaunch() {
+        if (!autoPlayOnLaunch || dormant == null || !autoPlayLastOnDisk) return
+        autoPlayOnLaunch = false
+        launchResume()
     }
 
     private fun applyDormant(saved: SavedPlayback) {
@@ -8559,9 +8574,13 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     /** MainActivity 每次创建时调；[fresh] 是全新启动（不是旋转重建），收起上次留下的播放页和海报墙。 */
     fun onUiLaunched(fresh: Boolean) {
-        if (fresh) base.update { it.copy(playerOpen = false, posterOpen = false) }
+        if (fresh) {
+            base.update { it.copy(playerOpen = false, posterOpen = false) }
+            autoPlayOnLaunch = true
+        }
         connectController()
         uiLaunched.value = true
+        maybeAutoPlayOnLaunch()
     }
 
     fun openFromWidget(target: WidgetTarget) {
@@ -8757,6 +8776,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { app.settings.playerVolume(value) }
     fun setExclusivePlayback(value: Boolean) =
         viewModelScope.launch { app.settings.exclusivePlayback(value) }
+    fun setAutoPlayLast(value: Boolean) =
+        viewModelScope.launch { app.settings.autoPlayLast(value) }
     fun setAudioOutputMode(value: com.github.mytv.music.data.AudioOutputMode) =
         viewModelScope.launch { app.settings.audioOutputMode(value) }
     /**
