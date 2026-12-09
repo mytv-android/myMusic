@@ -1,0 +1,1007 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>听歌统计与年度回顾 · myMusic 设计方案</title>
+<meta name="description" content="本机记录每首歌的播放次数与真实收听时长；今天、本周、本月、今年四档统计；周报与年报回顾；JSON / CSV 导出与 AI 动态 HTML 年报提示词。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700;800;900&family=Roboto+Flex:opsz,wdth,wght@8..144,100..125,300..900&display=swap" rel="stylesheet">
+<style>
+:root {
+  --page: #f4f1f2; --paper: #ffffff; --ink: #1d1b20; --muted: #6b6772; --line: #e4e0e3;
+  --red: #c8102e; --soft-red: #fbe9ec; --dark: #151318; --green: #1b6b3a;
+  --body: "Roboto Flex", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  --mono: ui-monospace, "Cascadia Code", "SF Mono", Consolas, monospace;
+  --spring: cubic-bezier(.3,1.35,.4,1);
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 15px/1.7 var(--body); -webkit-font-smoothing: antialiased; }
+h1, h2, h3, h4, h5, h6, p { margin: 0; }
+svg { display: block; }
+button { font: inherit; }
+.page-head, main, footer { width: min(1220px, calc(100% - 40px)); margin-inline: auto; }
+.page-head { padding: 62px 0 30px; }
+.doc-label { color: var(--red); font-size: 13px; font-weight: 800; letter-spacing: .16em; }
+h1 { max-width: 1000px; margin-top: 14px; font-size: clamp(38px, 5.8vw, 72px); line-height: 1.08; letter-spacing: -.045em; font-weight: 900; text-wrap: balance; }
+h1 em { font-style: normal; color: var(--red); }
+.lede { max-width: 920px; margin-top: 24px; color: var(--muted); font-size: 17px; line-height: 1.85; }
+.lede strong { color: var(--ink); font-weight: 700; }
+.chips { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 26px; }
+.chip2 { display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 999px; background: var(--paper); color: var(--muted); font-size: 13px; }
+.chip2 b { color: var(--ink); font-weight: 700; }
+.chip2 .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--red); }
+nav.toc { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 22px; font-size: 13.5px; }
+nav.toc a { color: var(--muted); text-decoration: none; } nav.toc a:hover { color: var(--red); }
+nav.toc a b { color: var(--red); font: 700 12px var(--mono); margin-right: 4px; }
+section.block { padding: 46px 0; border-top: 1px solid var(--line); }
+.block-head { display: flex; align-items: baseline; gap: 14px; margin-bottom: 8px; }
+.kicker { color: var(--red); font-size: 13px; font-weight: 800; letter-spacing: .14em; }
+h2 { font-size: clamp(24px, 3vw, 31px); line-height: 1.25; letter-spacing: -.025em; font-weight: 800; }
+.sub { margin: 10px 0 22px; color: var(--muted); font-size: 14.5px; line-height: 1.8; max-width: 940px; }
+.sub strong { color: var(--ink); font-weight: 700; }
+h3 { margin: 30px 0 12px; font-size: 18px; font-weight: 750; letter-spacing: -.01em; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; margin-top: 20px; }
+.tile { padding: 18px 18px 15px; background: var(--paper); border: 1px solid var(--line); border-radius: 18px; }
+.tile b { display: block; font-size: 22px; line-height: 1.25; letter-spacing: -.02em; font-weight: 850; }
+.tile span { display: block; margin-top: 6px; color: var(--muted); font-size: 13px; line-height: 1.6; }
+table { width: 100%; border-collapse: collapse; background: var(--paper); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; font-size: 13.5px; }
+th, td { padding: 11px 14px; border-top: 1px solid var(--line); text-align: left; vertical-align: top; line-height: 1.65; }
+thead th { border-top: 0; background: #faf7f8; color: var(--muted); font-size: 12.5px; font-weight: 700; }
+td code, p code, li code, .sub code, figcaption code, .note code { font-family: var(--mono); font-size: 12px; background: #f1edf1; border-radius: 6px; padding: 1px 6px; }
+.scroll { overflow-x: auto; border-radius: 16px; }
+.scroll table { min-width: 760px; }
+pre { margin: 12px 0 0; padding: 16px 18px; background: var(--dark); color: #d9d5df; border-radius: 16px; overflow: auto; font: 12.5px/1.75 var(--mono); }
+pre .c { color: #8c8797; } pre .k { color: #a9d8d6; } pre .n { color: #f2c98a; } pre .s { color: #ffb6c1; }
+.note { margin-top: 14px; padding: 14px 16px; border-left: 3px solid var(--red); background: #fbf6f7; border-radius: 0 14px 14px 0; color: var(--muted); font-size: 13.5px; line-height: 1.75; }
+.note b { color: var(--ink); }
+.note.plain { border-left-color: #cfcad4; background: #f7f5f7; }
+ul.clean { margin: 10px 0 0; padding-left: 20px; color: var(--muted); font-size: 14px; line-height: 1.85; }
+ul.clean b { color: var(--ink); }
+.yes { color: var(--green); font-weight: 700; } .no { color: var(--red); font-weight: 700; } .adj { color: #8a5a00; font-weight: 700; }
+.flow { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 18px; counter-reset: s; }
+.step { position: relative; padding: 16px 14px 14px; background: var(--paper); border: 1px solid var(--line); border-radius: 18px; }
+.step::before { counter-increment: s; content: counter(s); display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--ink); color: #fff; font: 800 12px/1 var(--body); margin-bottom: 10px; }
+.step b { display: block; font-size: 15px; }
+.step span { display: block; margin-top: 4px; color: var(--muted); font-size: 12.5px; line-height: 1.6; }
+.step small { display: block; margin-top: 8px; font-size: 11.5px; color: #8f8b95; }
+.phases { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 8px; }
+.phase { padding: 16px; background: var(--paper); border: 1px solid var(--line); border-radius: 18px; }
+.phase header { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.phase .tag { font: 700 11px var(--mono); padding: 2px 7px; border-radius: 999px; background: var(--soft-red); color: var(--red); }
+.phase h3 { margin: 0; font-size: 15px; }
+.phase ul { margin: 0; padding-left: 16px; color: var(--muted); font-size: 12.5px; line-height: 1.7; }
+footer { padding: 34px 0 70px; border-top: 1px solid var(--line); color: #8f8b95; font-size: 12.5px; line-height: 1.8; }
+footer b { color: var(--muted); font-weight: 700; }
+.checklist { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 22px; margin-top: 12px; padding: 0; list-style: none; }
+.checklist li { position: relative; padding-left: 26px; color: var(--muted); font-size: 13.5px; line-height: 1.7; }
+.checklist li::before { content: "✓"; position: absolute; left: 0; top: 0; color: var(--green); font-weight: 900; }
+.checklist b { color: var(--ink); }
+
+/* ═════════ 设备画布：M3E 浅色令牌（种子色 #006b5f，同 expressive-redesign）═════════ */
+.screens { --md-primary:#206a5f;--md-on-primary:#e2fff8;--md-primary-container:#a9f0e2;--md-on-primary-container:#095c52;
+  --md-secondary:#4b645f;--md-on-secondary:#e3fff8;--md-secondary-container:#cde8e1;--md-on-secondary-container:#3e5751;
+  --md-tertiary:#336577;--md-tertiary-container:#afe2f6;--md-on-tertiary-container:#1d5364;
+  --md-error:#a83836;--md-error-container:#fa746f;--md-on-error-container:#6e0a12;
+  --md-surface:#f6faf8;--md-surface-container-lowest:#ffffff;--md-surface-container-low:#eef5f2;--md-surface-container:#e7f0ec;
+  --md-surface-container-high:#e1eae7;--md-surface-container-highest:#dae5e1;
+  --md-on-surface:#2a3532;--md-on-surface-variant:#56615e;--md-outline:#727d7a;--md-outline-variant:#a9b4b1;
+  --md-inverse-surface:#0c0f0e;--md-inverse-on-surface:#9c9e9d;--md-inverse-primary:#b6fdef;
+  display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; margin: 10px 0 6px; }
+.dev { margin: 0; display: grid; gap: 10px; width: 372px; max-width: 100%; }
+.dev figcaption { color: var(--muted); font-size: 12.5px; line-height: 1.65; }
+.dev figcaption b { display: block; color: var(--ink); font-size: 13.5px; margin-bottom: 2px; }
+.lp { position: relative; width: 372px; height: 780px; padding: 10px; border-radius: 50px; background: #17191b; box-shadow: 0 18px 40px -18px rgb(0 0 0 / .45), inset 0 0 0 2px #34383c; flex: none; }
+.ls { position: relative; width: 352px; height: 760px; border-radius: 41px; overflow: hidden; background: var(--md-surface); color: var(--md-on-surface); font-size: 14px; line-height: 1.4; }
+.st { position: absolute; top: 0; left: 0; right: 0; height: 32px; display: flex; align-items: center; justify-content: space-between; padding: 0 26px; font-size: 13px; font-weight: 600; z-index: 30; background: var(--md-surface); }
+.sc { position: absolute; inset: 32px 0 0 0; overflow-y: auto; scrollbar-width: none; padding-bottom: 96px; }
+.sc::-webkit-scrollbar { display: none; }
+.navpill { position: absolute; left: 50%; bottom: 8px; width: 108px; height: 4px; margin-left: -54px; border-radius: 2px; background: var(--md-on-surface); opacity: .4; z-index: 40; }
+.bar { height: 56px; padding: 0 4px; display: flex; align-items: center; }
+.bar .sp { flex: 1; }
+.ib { width: 48px; height: 48px; display: grid; place-items: center; color: var(--md-on-surface-variant); border-radius: 50%; position: relative; flex: none; border: 0; background: none; }
+.ib svg { width: 24px; height: 24px; fill: currentColor; }
+.big { padding: 4px 20px 14px; }
+.big h5 { font-size: 30px; line-height: 1.15; font-weight: 800; letter-spacing: -.5px; }
+.big p { margin-top: 4px; font-size: 14px; color: var(--md-on-surface-variant); }
+.gut { padding: 0 16px; }
+.lbl { font-size: 16px; font-weight: 700; padding: 20px 4px 8px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.lbl .mini { font-size: 12px; font-weight: 600; color: var(--md-on-surface-variant); }
+.seg { display: flex; flex-direction: column; gap: 2px; }
+.seg > * { border-radius: 4px; }
+.seg > :first-child { border-top-left-radius: 16px; border-top-right-radius: 16px; }
+.seg > :last-child { border-bottom-left-radius: 16px; border-bottom-right-radius: 16px; }
+.one { border-radius: 16px !important; }
+/* ListRow */
+.lr { display: flex; align-items: center; gap: 14px; min-height: 64px; padding: 10px 12px 10px 16px; background: var(--md-surface-container-low); }
+.lr.sel { background: var(--md-secondary-container); border-radius: 999px !important; }
+.ti { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; flex: none; background: var(--md-secondary-container); color: var(--md-on-secondary-container); }
+.ti svg { width: 22px; height: 22px; fill: currentColor; }
+.ti.pri { background: var(--md-primary-container); color: var(--md-on-primary-container); }
+.ti.ter { background: var(--md-tertiary-container); color: var(--md-on-tertiary-container); }
+.ti.sq { border-radius: 12px; }
+.tx { flex: 1; min-width: 0; }
+.tx b { display: block; font-size: 16px; font-weight: 500; line-height: 22px; }
+.tx small { display: block; font-size: 13.5px; line-height: 19px; color: var(--md-on-surface-variant); }
+.val { font-size: 13.5px; color: var(--md-on-surface-variant); flex: none; }
+.chev { color: var(--md-on-surface-variant); flex: none; }
+.chev svg { width: 24px; height: 24px; fill: currentColor; }
+/* 按钮 / 分段 / 筛选 */
+.btn { height: 40px; padding: 0 16px; border-radius: 20px; border: 0; display: inline-flex; align-items: center; justify-content: center; gap: 8px; font-size: 14px; font-weight: 600; background: var(--md-primary); color: var(--md-on-primary); white-space: nowrap; }
+.btn.h48 { height: 48px; border-radius: 24px; padding: 0 22px; }
+.btn.ton { background: var(--md-secondary-container); color: var(--md-on-secondary-container); }
+.btn.out { background: none; color: var(--md-on-surface-variant); box-shadow: inset 0 0 0 1px var(--md-outline-variant); }
+.btn.txt { background: none; color: var(--md-primary); padding: 0 12px; }
+.btn.wide { width: 100%; }
+.btn svg { width: 18px; height: 18px; fill: currentColor; }
+.ctg { display: flex; gap: 2px; }
+.ctg button { flex: 1; min-width: 0; height: 48px; border: 0; background: var(--md-surface-container); color: var(--md-on-surface-variant); font-size: 14px; font-weight: 600; border-radius: 8px; transition: border-radius .35s var(--spring), background .2s; white-space: nowrap; padding: 0 6px; }
+.ctg button:first-child { border-radius: 24px 8px 8px 24px; } .ctg button:last-child { border-radius: 8px 24px 24px 8px; }
+.ctg button.on { background: var(--md-primary); color: var(--md-on-primary); border-radius: 24px; }
+.fc { height: 32px; padding: 0 12px; border-radius: 8px; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 500; color: var(--md-on-surface-variant); box-shadow: inset 0 0 0 1px var(--md-outline-variant); white-space: nowrap; flex: none; border: 0; background: none; }
+.fc svg { width: 16px; height: 16px; fill: currentColor; }
+.fc.on { background: var(--md-secondary-container); color: var(--md-on-secondary-container); box-shadow: none; }
+/* Bento / 我的 */
+.bento { display: flex; gap: 8px; }
+.bento .fav { flex: 1.2; border-radius: 28px; padding: 14px 16px; background: var(--md-primary-container); color: var(--md-on-primary-container); display: flex; flex-direction: column; justify-content: space-between; min-height: 152px; position: relative; }
+.bento .hb { width: 48px; height: 48px; border-radius: 50%; background: var(--md-primary); color: var(--md-on-primary); display: grid; place-items: center; }
+.bento .hb svg { width: 24px; height: 24px; fill: currentColor; }
+.bento .fav b { display: block; font-size: 32px; font-weight: 900; line-height: 1.1; }
+.bento .fav small { font-size: 13px; }
+.bento .col { flex: 1; display: flex; flex-direction: column; gap: 8px; }
+.bento .sm { flex: 1; border-radius: 28px; padding: 12px 16px; display: flex; flex-direction: column; justify-content: space-between; }
+.bento .sm b { font-size: 15px; font-weight: 700; }
+.bento .sm span { font-size: 13px; }
+/* 统计卡 / 图表 */
+.hero { margin-top: 12px; border-radius: 28px; padding: 18px 18px 16px; background: var(--md-primary-container); color: var(--md-on-primary-container); }
+.hero small { display: block; font-size: 13px; font-weight: 700; opacity: .8; }
+.hero b { display: block; margin-top: 2px; font-size: 38px; line-height: 1.08; letter-spacing: -.035em; font-weight: 900; }
+.hero > span { display: block; margin-top: 4px; font-size: 13.5px; }
+.hero .hs { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-top: 14px; padding-top: 12px; border-top: 1px solid rgb(9 92 82 / .18); }
+.hero .hs span { font-size: 12.5px; white-space: nowrap; } .hero .hs b { display: inline; font-size: 15px; font-weight: 800; }
+.bars { display: flex; align-items: flex-end; gap: 7px; height: 118px; padding: 10px 2px 0; }
+.bars .col { flex: 1; min-width: 0; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 6px; }
+.bars .fill { width: 100%; border-radius: 7px 7px 3px 3px; background: var(--md-primary-container); min-height: 5px; }
+.bars .col.on .fill { background: var(--md-primary); }
+.bars small { font-size: 10.5px; color: var(--md-on-surface-variant); white-space: nowrap; }
+.bars .col.on small { color: var(--md-on-surface); font-weight: 800; }
+.bars.months { height: 126px; gap: 4px; }
+.hours { display: flex; align-items: flex-end; gap: 3px; height: 74px; padding-top: 6px; }
+.hours i { flex: 1; display: block; border-radius: 3px 3px 1px 1px; background: var(--md-tertiary-container); min-height: 3px; }
+.hours i.hot { background: var(--md-tertiary); }
+.hours-x { display: flex; justify-content: space-between; margin-top: 4px; font-size: 10px; color: var(--md-on-surface-variant); }
+.heat { display: grid; grid-auto-flow: column; grid-template-rows: repeat(7, 1fr); gap: 1.5px; margin-top: 6px; height: 58px; }
+.heat i { display: block; border-radius: 1.5px; background: var(--md-surface-container-highest); }
+.heat i.l1 { background: #c9ece4; } .heat i.l2 { background: #8fd8ca; } .heat i.l3 { background: #4cae9e; } .heat i.l4 { background: var(--md-primary); }
+.heat-legend { display: flex; justify-content: flex-end; align-items: center; gap: 4px; margin-top: 6px; font-size: 10px; color: var(--md-on-surface-variant); }
+.heat-legend i { width: 8px; height: 8px; border-radius: 2px; display: block; }
+/* 排行 */
+.rank { display: flex; align-items: center; gap: 10px; min-height: 62px; padding: 8px 10px; background: var(--md-surface-container-low); }
+.rank .no { width: 18px; text-align: center; font-size: 13px; font-weight: 800; color: var(--md-on-surface-variant); font-variant-numeric: tabular-nums; flex: none; }
+.rank .cv { width: 44px; height: 44px; border-radius: 12px; flex: none; display: grid; place-items: center; color: #fff; font-size: 17px; font-weight: 900; background: linear-gradient(135deg,#4cae9e,#206a5f); }
+.rank .cv svg { width: 20px; height: 20px; fill: currentColor; opacity: .9; }
+.rank .tx b { font-size: 15px; }
+.rank .tx small { font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rank .num { flex: none; text-align: right; font-size: 12px; color: var(--md-on-surface-variant); line-height: 1.45; font-variant-numeric: tabular-nums; }
+.rank .num b { display: block; font-size: 14px; color: var(--md-on-surface); }
+.artists { display: flex; gap: 10px; overflow: hidden; padding-bottom: 4px; }
+.acard { width: 92px; flex: none; text-align: center; }
+.acard .av { width: 76px; height: 76px; margin: 0 auto; border-radius: 50%; display: grid; place-items: center; font-size: 26px; font-weight: 900; color: var(--md-on-primary-container); background: var(--md-primary-container); }
+.acard b { display: block; margin-top: 6px; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.acard span { display: block; font-size: 11px; color: var(--md-on-surface-variant); }
+.recap-card { margin-top: 18px; border-radius: 24px; padding: 16px; background: var(--md-tertiary-container); color: var(--md-on-tertiary-container); }
+.recap-card b { display: block; font-size: 17px; font-weight: 800; }
+.recap-card p { margin-top: 4px; font-size: 13px; line-height: 1.5; }
+.recap-card .acts { display: flex; gap: 8px; margin-top: 12px; }
+.recap-card .btn { background: var(--md-tertiary); color: #fff; }
+.recap-card .btn.ton { background: rgb(255 255 255 / .34); color: inherit; }
+.stack { display: flex; flex-direction: column; gap: 2px; }
+/* 底部导航 / 迷你播放条 */
+.mplayer { position: absolute; left: 8px; right: 8px; bottom: 72px; height: 58px; border-radius: 18px; background: var(--md-surface-container-high); display: flex; align-items: center; gap: 10px; padding: 6px 8px 6px 10px; z-index: 24; }
+.mplayer .cv { width: 44px; height: 44px; border-radius: 12px; background: linear-gradient(135deg,#4cae9e,#206a5f); display: grid; place-items: center; color: #fff; flex: none; }
+.mplayer .cv svg { width: 20px; height: 20px; fill: currentColor; }
+.mplayer .tx b { font-size: 13.5px; } .mplayer .tx small { font-size: 11.5px; }
+.mplayer .ib { width: 40px; height: 40px; }
+.bnav { position: absolute; left: 0; right: 0; bottom: 0; height: 72px; background: var(--md-surface-container); display: flex; justify-content: space-around; padding: 6px 6px 0; z-index: 22; }
+.bnav span { display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 11px; font-weight: 500; color: var(--md-on-surface-variant); width: 70px; }
+.bnav span i { width: 52px; height: 32px; border-radius: 16px; display: grid; place-items: center; }
+.bnav span i svg { width: 24px; height: 24px; fill: currentColor; }
+.bnav span.on { color: var(--md-on-surface); font-weight: 800; }
+.bnav span.on i { background: var(--md-secondary-container); color: var(--md-on-secondary-container); }
+/* 底部面板 */
+.scrim { position: absolute; inset: 0; background: rgb(0 0 0 / .32); z-index: 25; }
+.sheet { position: absolute; left: 0; right: 0; bottom: 0; z-index: 26; background: var(--md-surface-container-low); border-radius: 28px 28px 0 0; display: flex; flex-direction: column; }
+.sheet .grab { width: 32px; height: 4px; border-radius: 2px; background: var(--md-on-surface-variant); opacity: .6; margin: 12px auto 4px; flex: none; }
+.sheet .hd { padding: 6px 24px 8px; flex: none; }
+.sheet .hd h5 { font-size: 22px; font-weight: 600; line-height: 28px; }
+.sheet .hd p { margin-top: 2px; font-size: 13.5px; color: var(--md-on-surface-variant); }
+.sheet .bd { padding: 4px 16px 24px; }
+.info { padding: 12px 16px; border-radius: 16px; background: var(--md-surface-container-high); color: var(--md-on-surface-variant); font-size: 13px; line-height: 1.55; }
+.info b { color: var(--md-on-surface); }
+.chipsrow { display: flex; gap: 8px; overflow: hidden; padding: 12px 0 4px; }
+/* 年度回顾（深色封面色） */
+.recap { background: radial-gradient(120% 90% at 85% 0%, #1d6f63 0%, #0d2b27 58%, #081514 100%); color: #e9fffb; }
+.recap .st { background: transparent; color: #cfeae5; }
+.recap .sc { padding-bottom: 112px; }
+.recap .bar { color: #dff7f2; }
+.recap .kicker2 { padding: 18px 20px 0; font-size: 12px; font-weight: 800; letter-spacing: .18em; color: #8fd8ca; }
+.recap .year { padding: 4px 20px 0; font-size: 64px; line-height: .95; font-weight: 900; letter-spacing: -.05em; }
+.recap .year span { display: block; font-size: 15px; font-weight: 600; letter-spacing: 0; color: #a9d8d2; margin-top: 8px; }
+.recap .total { padding: 18px 20px 0; }
+.recap .total b { display: block; font-size: 34px; font-weight: 900; letter-spacing: -.03em; }
+.recap .total small { display: block; margin-top: 2px; font-size: 13px; color: #a9d8d2; }
+.recap .rc { margin: 12px 16px 0; border-radius: 22px; padding: 14px 16px; background: rgb(255 255 255 / .08); border: 1px solid rgb(255 255 255 / .09); }
+.recap .rc .cap { font-size: 11.5px; font-weight: 700; letter-spacing: .08em; color: #8fd8ca; }
+.recap .rc b { display: block; margin-top: 2px; font-size: 21px; font-weight: 800; line-height: 1.3; }
+.recap .rc p { margin-top: 2px; font-size: 12.5px; color: #b9d9d4; }
+.recap .rc .row { display: flex; align-items: center; gap: 12px; margin-top: 6px; }
+.recap .rc .cv { width: 52px; height: 52px; border-radius: 14px; background: linear-gradient(135deg,#4cae9e,#206a5f); display: grid; place-items: center; flex: none; }
+.recap .rc .cv svg { width: 24px; height: 24px; fill: #fff; }
+.recap .recap-btns { display: flex; gap: 8px; margin: 18px 16px 0; }
+.recap .recap-btns .btn { flex: 1; background: #a9f0e2; color: #06231f; }
+.recap .recap-btns .btn.ghost { background: rgb(255 255 255 / .1); color: #e9fffb; box-shadow: inset 0 0 0 1px rgb(255 255 255 / .28); }
+.recap .navpill { background: #fff; opacity: .5; }
+/* ═════════ 平板 / 横屏 / 折叠 / 电视 ═════════ */
+.scrollx { overflow-x: auto; padding-bottom: 6px; }
+.wd { flex: none; transform-origin: top left; }
+.dev.wide { width: auto; max-width: 100%; }
+.wframe { position: relative; background: #17191b; padding: 10px; border-radius: 30px; box-shadow: 0 18px 40px -18px rgb(0 0 0 / .45), inset 0 0 0 2px #34383c; }
+.wscreen { position: relative; overflow: hidden; background: var(--md-surface); color: var(--md-on-surface); font-size: 13px; line-height: 1.4; display: flex; }
+.rail { width: 76px; flex: none; background: var(--md-surface-container-low); display: flex; flex-direction: column; align-items: center; padding: 14px 0 10px; gap: 4px; border-right: 1px solid var(--md-outline-variant); }
+.rail .logo { width: 40px; height: 40px; border-radius: 14px; background: var(--md-primary-container); color: var(--md-on-primary-container); display: grid; place-items: center; margin-bottom: 8px; }
+.rail .logo svg { width: 24px; height: 24px; fill: currentColor; }
+.rail .ritem { width: 60px; padding: 6px 0; border-radius: 16px; display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 10px; color: var(--md-on-surface-variant); }
+.rail .ritem i { width: 44px; height: 30px; border-radius: 15px; display: grid; place-items: center; }
+.rail .ritem svg { width: 22px; height: 22px; fill: currentColor; }
+.rail .ritem.on { color: var(--md-on-surface); font-weight: 800; }
+.rail .ritem.on i { background: var(--md-secondary-container); color: var(--md-on-secondary-container); }
+.rail .sp { flex: 1; }
+.wbody { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.wtop { height: 54px; display: flex; align-items: center; gap: 8px; padding: 0 10px 0 18px; }
+.wtop h5 { font-size: 22px; font-weight: 800; letter-spacing: -.4px; }
+.wtop .sp { flex: 1; }
+.wgrid { flex: 1; min-height: 0; overflow: hidden; padding: 4px 18px 18px; display: grid; gap: 14px; }
+.wcard { border-radius: 24px; background: var(--md-surface-container-low); padding: 14px 16px; }
+.wcard h6 { font-size: 14px; font-weight: 800; display: flex; align-items: center; justify-content: space-between; }
+.wcard h6 span { font-size: 11.5px; font-weight: 600; color: var(--md-on-surface-variant); }
+.whero { border-radius: 24px; padding: 16px; background: var(--md-primary-container); color: var(--md-on-primary-container); }
+.whero small { font-size: 11.5px; font-weight: 700; opacity: .8; }
+.whero b { display: block; font-size: 32px; line-height: 1.1; font-weight: 900; letter-spacing: -.03em; margin-top: 2px; }
+.whero span { font-size: 12px; }
+.whero .hs { display: flex; gap: 16px; margin-top: 10px; padding-top: 8px; border-top: 1px solid rgb(9 92 82 / .18); font-size: 11.5px; }
+.whero .hs b { display: inline; font-size: 14px; }
+.wrow { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 6px 8px; background: var(--md-surface-container-lowest); border-radius: 12px; }
+.wrow .no { width: 16px; text-align: center; font-size: 11px; font-weight: 800; color: var(--md-on-surface-variant); }
+.wrow .cv { width: 34px; height: 34px; border-radius: 9px; background: linear-gradient(135deg,#4cae9e,#206a5f); display: grid; place-items: center; color: #fff; flex: none; }
+.wrow .cv svg { width: 16px; height: 16px; fill: currentColor; }
+.wrow .tx b { font-size: 13px; } .wrow .tx small { font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wrow .num { font-size: 11px; color: var(--md-on-surface-variant); text-align: right; flex: none; }
+.wrow .num b { display: block; font-size: 12.5px; color: var(--md-on-surface); }
+.wbars { display: flex; align-items: flex-end; gap: 6px; height: 96px; padding-top: 10px; }
+.wbars .col { flex: 1; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 4px; }
+.wbars .fill { width: 100%; border-radius: 5px 5px 2px 2px; background: var(--md-primary-container); min-height: 4px; }
+.wbars .col.on .fill { background: var(--md-primary); }
+.wbars small { font-size: 9.5px; color: var(--md-on-surface-variant); }
+.whours { display: flex; align-items: flex-end; gap: 2px; height: 54px; padding-top: 4px; }
+.whours i { flex: 1; border-radius: 2px 2px 1px 1px; background: var(--md-tertiary-container); min-height: 3px; }
+.whours i.hot { background: var(--md-tertiary); }
+.wheat { display: grid; grid-auto-flow: column; grid-template-rows: repeat(7, 1fr); gap: 3px; height: 78px; }
+.wheat i { border-radius: 2px; background: var(--md-surface-container-highest); }
+.wheat i.l1 { background: #c9ece4; } .wheat i.l2 { background: #8fd8ca; } .wheat i.l3 { background: #4cae9e; } .wheat i.l4 { background: var(--md-primary); }
+.wrecap { border-radius: 22px; padding: 14px; background: var(--md-tertiary-container); color: var(--md-on-tertiary-container); }
+.wrecap b { display: block; font-size: 15px; font-weight: 800; }
+.wrecap p { margin-top: 3px; font-size: 11.5px; line-height: 1.45; }
+.wrecap .btn { height: 34px; padding: 0 12px; font-size: 12px; margin-top: 10px; background: var(--md-tertiary); color: #fff; }
+.hinge { width: 2px; flex: none; background: linear-gradient(90deg,#c9cecc,#eef4f2,#c9cecc); box-shadow: 0 0 10px rgb(0 0 0 / .12); position: relative; }
+.hinge::after { content: ""; position: absolute; left: -5px; right: -5px; top: 0; bottom: 0; background: linear-gradient(90deg,transparent,rgb(0 0 0 / .07),transparent); }
+/* 电视深色令牌 */
+.tvdark { --md-primary:#9ef2e2;--md-on-primary:#003731;--md-primary-container:#005048;--md-on-primary-container:#b6fdef;
+  --md-secondary-container:#33413e;--md-on-secondary-container:#cfe8e2;--md-tertiary:#8fd8ca;--md-tertiary-container:#164d47;--md-on-tertiary-container:#b6fdef;
+  --md-surface:#101413;--md-surface-container-low:#191f1e;--md-surface-container:#202827;--md-surface-container-high:#28312f;--md-surface-container-highest:#313a38;
+  --md-on-surface:#e1e5e3;--md-on-surface-variant:#a7b3b0;--md-outline:#72807c;--md-outline-variant:#3d4845;background:var(--md-surface);color:var(--md-on-surface); }
+.tv-grid { display: grid; grid-template-columns: 1.15fr .85fr; gap: 22px; padding: 6px 30px 22px; }
+.tv-focus { outline: 3px solid var(--md-primary); outline-offset: 2px; border-radius: 16px; }
+.tvdark .wrow { background: var(--md-surface-container); }
+.tvdark .wrow .tx b { color: var(--md-on-surface); }
+.tvdark .wrow .tx small, .tvdark .wrow .num { color: var(--md-on-surface-variant); }
+.tvdark .wrow .num b { color: var(--md-on-surface); }
+.tv-hint { position: absolute; left: 0; right: 0; bottom: 0; height: 34px; display: flex; align-items: center; justify-content: center; gap: 22px; font-size: 11.5px; color: var(--md-on-surface-variant); background: rgb(16 20 19 / .82); }
+.tv-hint b { color: var(--md-on-surface); }
+@media (max-width: 980px) { .flow, .phases { grid-template-columns: 1fr 1fr; } .checklist { grid-template-columns: 1fr; } }
+@media (max-width: 640px) { .flow, .phases { grid-template-columns: 1fr; } .lp { transform: scale(.86); transform-origin: top left; margin-bottom: -110px; } .dev { width: 320px; } }
+</style>
+</head>
+<body>
+
+<svg style="display:none" aria-hidden="true">
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="M9.29 6.71a1 1 0 0 0 0 1.42L13.17 12l-3.88 3.88a1 1 0 1 0 1.42 1.42l4.59-4.59a1 1 0 0 0 0-1.42L10.7 6.7a1 1 0 0 0-1.41.01z"/></symbol>
+  <symbol id="i-chart" viewBox="0 0 24 24"><path d="M3.5 18.49l6-6.01 4 4L22 6.92l-1.41-1.41-7.09 7.97-4-4L2 16.99z"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><path d="M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"/></symbol>
+  <symbol id="i-dl" viewBox="0 0 24 24"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></symbol>
+  <symbol id="i-share" viewBox="0 0 24 24"><path d="M18 16.08c-.76 0-1.44.3-1.96.77L8.91 12.7c.05-.23.09-.46.09-.7s-.04-.47-.09-.7l7.05-4.11c.54.5 1.25.81 2.04.81 1.66 0 3-1.34 3-3s-1.34-3-3-3-3 1.34-3 3c0 .24.04.47.09.7L8.04 9.81C7.5 9.31 6.79 9 6 9c-1.66 0-3 1.34-3 3s1.34 3 3 3c.79 0 1.5-.31 2.04-.81l7.12 4.16c-.05.21-.08.43-.08.65 0 1.61 1.31 2.92 2.92 2.92s2.92-1.31 2.92-2.92-1.31-2.92-2.92-2.92z"/></symbol>
+  <symbol id="i-note" viewBox="0 0 24 24"><path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/></symbol>
+  <symbol id="i-history" viewBox="0 0 24 24"><path d="M13 3a9 9 0 0 0-9 9H1l3.89 3.89.07.14L9 12H6c0-3.87 3.13-7 7-7s7 3.13 7 7-3.13 7-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42A8.954 8.954 0 0 0 13 21a9 9 0 0 0 0-18zm-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8H12z"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><path d="M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zm.5-13H11v6l5.25 3.15.75-1.23-4.5-2.67z"/></symbol>
+  <symbol id="i-person" viewBox="0 0 24 24"><path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></symbol>
+  <symbol id="i-calendar" viewBox="0 0 24 24"><path d="M20 3h-1V1h-2v2H7V1H5v2H4c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 18H4V8h16v13z"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M6 2c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6H6zm7 7V3.5L18.5 9H13z"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><path d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.1-9H8.9V6c0-1.71 1.39-3.1 3.1-3.1 1.71 0 3.1 1.39 3.1 3.1v2z"/></symbol>
+  <symbol id="i-spark" viewBox="0 0 24 24"><path d="M19 9l1.25-2.75L23 5l-2.75-1.25L19 1l-1.25 2.75L15 5l2.75 1.25L19 9zm-7.5.5L9 4 6.5 9.5 1 12l5.5 2.5L9 20l2.5-5.5L17 12l-5.5-2.5zM19 15l-1.25 2.75L15 19l2.75 1.25L19 23l1.25-2.75L23 19l-2.75-1.25L19 15z"/></symbol>
+  <symbol id="i-head" viewBox="0 0 24 24"><path d="M12 1c-4.97 0-9 4.03-9 9v7c0 1.66 1.34 3 3 3h3v-8H5v-2c0-3.87 3.13-7 7-7s7 3.13 7 7v2h-4v8h3c1.66 0 3-1.34 3-3v-7c0-4.97-4.03-9-9-9z"/></symbol>
+  <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/></symbol>
+  <symbol id="i-lib" viewBox="0 0 24 24"><path d="M20 2H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-2 5h-3v5.5a2.5 2.5 0 0 1-5 0 2.5 2.5 0 0 1 2.5-2.5c.57 0 1.08.19 1.5.51V5h4v2zM4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6z"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><path d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></symbol>
+  <symbol id="i-queue" viewBox="0 0 24 24"><path d="M15 6H3v2h12V6zm0 4H3v2h12v-2zM3 16h8v-2H3v2zM17 6v8.18c-.31-.11-.65-.18-1-.18-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3V8h3V6h-5z"/></symbol>
+  <symbol id="i-set" viewBox="0 0 24 24"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.488.488 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></symbol>
+  <symbol id="i-tv" viewBox="0 0 24 24"><path d="M21 3H3c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h5v2h8v-2h5c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 14H3V5h18v12z"/></symbol>
+  <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z"/></symbol>
+</svg>
+
+<header class="page-head">
+  <div class="doc-label">设 计 方 案 · 2 0 2 6 - 1 2 - 0 9</div>
+  <h1>每一首歌听了多少，<em>让数据自己说</em></h1>
+  <p class="lede">
+    这次要做的是一条从<strong>本机记录</strong>到<strong>年度回顾</strong>再到<strong>导出给 AI 生成动态网页</strong>的链路：播放器照常播歌，后台记下每一次真实播放和每一段真实收听时长；「我的」里多一个<strong>听歌统计</strong>，看今天、本周、本月、今年；周报和年报在应用内先有一版能看能分享的回顾；真正花哨的动态 HTML 年报交给用户自己的 AI，应用只负责把数据整理成一份<strong>结构清楚、字段稳定、能直接喂给模型</strong>的 JSON。
+  </p>
+  <div class="chips">
+    <span class="chip2"><span class="dot"></span>记录位置：<b>本机 Room，不上传</b></span>
+    <span class="chip2">新页面 <b>2</b> 个：听歌统计、年度回顾</span>
+    <span class="chip2">导出 <b>JSON / CSV</b> · 可选区间</span>
+    <span class="chip2">AI 只做表现层，<b>数字全部来自导出文件</b></span>
+  </div>
+  <nav class="toc">
+    <a href="#verdict"><b>00</b>结论</a>
+    <a href="#rules"><b>01</b>记录规则与口径</a>
+    <a href="#entry"><b>02</b>「我的」入口</a>
+    <a href="#stats"><b>03</b>统计页</a>
+    <a href="#recap"><b>04</b>周报与年报</a>
+    <a href="#export"><b>05</b>导出与 AI</a>
+    <a href="#devices"><b>06</b>全设备</a>
+    <a href="#storage"><b>07</b>存储与隐私</a>
+    <a href="#build"><b>08</b>实现拆分</a>
+  </nav>
+</header>
+
+<main>
+
+<section class="block" id="verdict">
+  <div class="block-head"><span class="kicker">00</span><h2>结论</h2></div>
+  <p class="sub">
+    统计这件事分成两层：<strong>记录</strong>是应用自己的事，必须准确、安静、崩溃也不丢太多；<strong>讲故事</strong>是表现层的事，应用内给一版克制的回顾就够，真正想要朋友圈那种动态长页，交给用户自己的 AI 更好——模型擅长排版和动画，应用擅长拿到干净的数据。两边通过一份 JSON 对接，应用不需要接任何模型接口，也不需要把听歌数据传到任何服务器。
+  </p>
+  <div class="tiles">
+    <div class="tile"><b>记录在本机</b><span>新增一张 <code>play_events</code> 表，一次连续播放一行，存歌名、歌手、专辑、平台、开始时间、真实播放时长和是否自然播完。不上传、不跨设备同步。</span></div>
+    <div class="tile"><b>统计页看当下</b><span>今天 / 本周 / 本月 / 今年四档。总时长、播放次数、Top 歌曲 / 歌手 / 专辑、每日趋势、24 小时分布、年度热力图。</span></div>
+    <div class="tile"><b>回顾页负责晒</b><span>周报和年报用大数字卡片呈现，复用现有的分享图片能力导出 9:16 图片；也可以直接把数据交给 AI。</span></div>
+    <div class="tile"><b>导出是主交付</b><span>JSON 含汇总 + 每一次播放的原始记录；CSV 一行一次播放。附一段可直接复制的 AI 提示词，生成单文件动态 HTML。</span></div>
+  </div>
+  <div class="note"><b>不做的：</b>不接在线音乐平台的听歌排行（各平台口径不同、接口也不稳定）；不做账号、不做云端同步；不在应用内调用任何 AI 服务。统计只反映<strong>这台设备上的 myMusic</strong>，换设备或重装后从零开始，导出文件是唯一的迁移方式。</div>
+</section>
+
+<section class="block" id="rules">
+  <div class="block-head"><span class="kicker">01</span><h2>记录规则与口径</h2></div>
+  <p class="sub">
+    播放器每 100ms 喂一帧进度（<code>startProgress</code>），现有的听歌计时已经只算真正播出来的部分：暂停不算、拖动进度条不算、单个 tick 的进度差超过上限也不认。统计记录直接复用这套判断，不另起一套计时。一次播放从<strong>起播</strong>开始，到<strong>切歌 / 自然播完 / 暂停超时</strong>结束，写一行。
+  </p>
+
+  <div class="scroll">
+    <table>
+      <thead><tr><th style="width:26%">事件</th><th>记录行为</th></tr></thead>
+      <tbody>
+        <tr><td>开始播放</td><td>新建一个会话：记下 <code>started_at</code>（墙钟时间）、歌曲快照、平台、时长；数据库先插入一行 <code>played_ms = 0</code> 的记录，之后每 10 秒更新一次。</td></tr>
+        <tr><td>播放中</td><td>进度差 &gt; 0 且 ≤ 5 秒时累加到 <code>played_ms</code>；暂停、后退、拖动造成的跳变不计入。</td></tr>
+        <tr><td>切歌 / 停止</td><td>结束会话，<code>completed = 0</code>。用户主动下一首、上一首、换队列、关闭播放器都走这里。</td></tr>
+        <tr><td>自然播完</td><td>结束会话，<code>completed = 1</code>。播放器自动接下一首也算自然播完；用户点下一首 / 上一首 / 换队列走上一行，记 <code>completed = 0</code>。</td></tr>
+        <tr><td>暂停</td><td>先落盘当前时长，会话暂时保留；暂停超过 5 分钟再恢复，旧会话结束、新会话另起一次，避免“午休回来接着放”被算成一次超长播放。</td></tr>
+        <tr><td>单曲循环</td><td>播放位置从结尾跳回开头超过 5 秒，判定为新的一次播放：结束旧会话，立刻开始新会话。</td></tr>
+        <tr><td>进程被杀</td><td>最多丢最后 10 秒。下次启动时清理 <code>played_ms &lt; 1000</code> 的空行，不污染榜单。</td></tr>
+        <tr><td>直播 / 电台</td><td>没有总时长，时长照常累计，不判断“自然播完”，<code>completed = 0</code>；30 秒以上计一次播放。</td></tr>
+        <tr><td>本地音乐</td><td><code>source = local</code>，和平台歌一样记录。同一首歌从平台播和从本机播分开统计，导出里能看出来源。</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>什么算「播放一次」</h3>
+  <p class="sub" style="margin-bottom:12px">
+    起播就记一行，但榜单上的“播放次数”只算<strong>有效播放</strong>：实际播放时长 ≥ <code>min(30 秒, 歌曲时长的 50%)</code>，且至少 5 秒。一首 4 分钟的歌听满 30 秒算一次；一首 40 秒的短歌听满 20 秒算一次；直播听满 30 秒算一次。原始记录里每行都保留 <code>played_ms</code> 和 <code>counted</code>，导出后 AI 可以按自己的口径重新算。
+  </p>
+  <div class="note plain"><b>时长口径：</b>所有真实播出来的时间都计入总时长，不设门槛。倍速播放按媒体进度计时，1.5 倍速听 3 分钟记 3 分钟，不按真实经过的 2 分钟记。<b>跨零点：</b>一次播放按开始时刻归到当天，最多差一首歌的长度；不做逐秒切分，避免为一年里少数几次深夜跨天把表结构复杂化。</div>
+
+  <h3>表结构</h3>
+  <pre><span class="c">// AppDatabase version 14，新增一张表；其余表不动</span>
+<span class="k">@Entity</span>(tableName = <span class="s">"play_events"</span>, indices = [Index(<span class="s">"started_at"</span>), Index(<span class="s">"track_key"</span>), Index(<span class="s">"day"</span>)])
+data class PlayEventEntity(
+    <span class="k">@PrimaryKey</span>(autoGenerate = true) val id: Long = 0,
+    <span class="k">@ColumnInfo</span>(name = <span class="s">"track_key"</span>) val trackKey: String,   <span class="c">// "netease:186016"，与 Song.key 一致</span>
+    val source: String,                                <span class="c">// 平台 id；本地音乐是 "local"</span>
+    val title: String,
+    val artist: String,
+    val album: String,
+    <span class="k">@ColumnInfo</span>(name = <span class="s">"album_id"</span>) val albumId: String,
+    val cover: String,
+    <span class="k">@ColumnInfo</span>(name = <span class="s">"duration_ms"</span>) val durationMs: Long,
+    <span class="k">@ColumnInfo</span>(name = <span class="s">"started_at"</span>) val startedAt: Long, <span class="c">// epoch ms，起播时刻</span>
+    val day: String,                                  <span class="c">// yyyy-MM-dd，按本机时区</span>
+    val hour: Int,                                    <span class="c">// 0..23，起播小时</span>
+    <span class="k">@ColumnInfo</span>(name = <span class="s">"played_ms"</span>) val playedMs: Long,
+    val completed: Boolean,
+)</pre>
+  <p class="sub" style="margin-top:12px">
+    歌名、歌手这些快照跟着记录一起存，不靠 <code>track_key</code> 回查：歌单会变、平台会下架、本地文件会被删，统计页和导出文件仍然读得出当时听的是什么。专辑按 <code>artist + album</code> 聚合，避免不同歌手的同名专辑被合并。
+  </p>
+</section>
+
+<section class="block" id="entry">
+  <div class="block-head"><span class="kicker">02</span><h2>「我的」入口</h2></div>
+  <p class="sub">
+    入口放在「我的」页三张磁贴下面、本地音乐上面，单独一行：<strong>听歌统计</strong>，右侧直接写本周时长。这样不用点进去就知道这周听了多久；最近播放那张小磁贴只管“最近听了什么”，两者不混。这一行沿用现有 <code>ListRow</code> 的圆角和图标容器，不新增样式。
+  </p>
+  <div class="screens">
+    <figure class="dev"><div class="lp"><div class="ls">
+      <div class="st"><span>9:41</span><span>5G ▮▮ 86%</span></div>
+      <div class="sc">
+        <div class="bar"><span class="sp"></span><span class="ib"><svg><use href="#i-cloud"/></svg></span><span class="ib"><svg><use href="#i-set"/></svg></span></div>
+        <div class="big"><h5>我的</h5><p>已同步到 GitHub Gist · 3 分钟前</p></div>
+        <div class="gut">
+          <div class="bento">
+            <div class="fav">
+              <span class="hb"><svg><use href="#i-heart"/></svg></span>
+              <div><b>32</b><small>首喜欢的歌</small></div>
+            </div>
+            <div class="col">
+              <div class="sm" style="background:var(--md-tertiary-container);color:var(--md-on-tertiary-container)"><b>最近播放</b><span>今天 18 首</span></div>
+              <div class="sm" style="background:var(--md-secondary-container);color:var(--md-on-secondary-container)"><b>下载</b><span>12 首</span></div>
+            </div>
+          </div>
+          <div style="margin-top:12px" class="seg">
+            <div class="lr one newmark"><span class="ti pri"><svg><use href="#i-chart"/></svg></span><div class="tx"><b>听歌统计</b><small>今天 1 小时 42 分 · 本周 8 小时 12 分</small></div><span class="val">本周 8 小时</span><span class="chev"><svg><use href="#i-chev"/></svg></span></div>
+          </div>
+          <div style="margin-top:8px" class="seg">
+            <div class="lr one"><span class="ti"><svg><use href="#i-folder"/></svg></span><div class="tx"><b>本地音乐</b><small>128 首 · 已上传 96 首</small></div><span class="chev"><svg><use href="#i-chev"/></svg></span></div>
+          </div>
+          <div style="margin-top:8px" class="seg">
+            <div class="lr"><span class="ti pri"><svg><use href="#i-note"/></svg></span><div class="tx"><b>汽水天天送会员</b><small>今天已听 42 分钟</small></div><span class="val">去领取</span><span class="chev"><svg><use href="#i-chev"/></svg></span></div>
+            <div class="lr"><span class="ti ter"><svg><use href="#i-note"/></svg></span><div class="tx"><b>酷狗概念版一日 VIP</b><small>今日已领取</small></div><span class="val">已完成</span><span class="chev"><svg><use href="#i-chev"/></svg></span></div>
+          </div>
+          <div class="lbl">歌单 <span class="mini">12 个<svg style="width:16px;height:16px;fill:currentColor;display:inline;vertical-align:-3px"><use href="#i-chev"/></svg></span></div>
+          <div class="seg">
+            <div class="lr"><div class="tx"><b>通勤</b><small>32 首 · 来自网易云</small></div><span class="chev"><svg><use href="#i-chev"/></svg></span></div>
+            <div class="lr"><div class="tx"><b>晚间循环</b><small>58 首</small></div><span class="chev"><svg><use href="#i-chev"/></svg></span></div>
+          </div>
+        </div>
+      </div>
+      <div class="navpill"></div>
+    </div></div>
+    <figcaption><b>① 我的 · 新增一行</b>一行就够：标题、副标题两行说明、右侧本周时长。不抢最近播放磁贴的位置，也不和会员入口混在一起。</figcaption></figure>
+
+    <figure class="dev" style="width:auto;flex:1;min-width:300px;max-width:520px">
+      <div style="background:var(--paper);border:1px solid var(--line);border-radius:22px;padding:18px 20px;font-size:13.5px;color:var(--muted);line-height:1.8">
+        <b style="color:var(--ink);font-size:14.5px">为什么不是设置里的一个开关</b>
+        <ul class="clean" style="margin-top:6px">
+          <li><b>统计是内容，不是配置。</b>用户会反复来看，放在设置里会被埋掉。</li>
+          <li><b>入口只出现一次。</b>「我的」列表已经很长，不再往设置里复制一个入口。</li>
+          <li><b>副标题承担最重要的两个数：</b>今天和本周。不想点进去的人也能得到答案。</li>
+          <li><b>空数据：</b>没听过歌时这一行仍然显示，副标题写“开始播放后自动记录”，不显示 0 小时。</li>
+          <li><b>电视：</b>「我的」页同样的位置，焦点可以落到这一行；点开是 10 英尺版统计页。</li>
+        </ul>
+        <b style="color:var(--ink);font-size:14.5px;display:block;margin-top:12px">要不要开关</b>
+        <p>不提供独立开关，也不跟播放上报的总开关联动：关掉上报时，本机统计仍然记录（它不联网，和不希望被平台记录不是一回事）。想彻底不要记录，统计页底部有“停止记录听歌统计”和“清空统计”两个操作——前者只停止后续记录，后者删除已有记录。默认记录。</p>
+      </div>
+    </figure>
+  </div>
+</section>
+
+<section class="block" id="stats">
+  <div class="block-head"><span class="kicker">03</span><h2>统计页</h2></div>
+  <p class="sub">
+    顶部四档时间：<strong>今天 / 本周 / 本月 / 今年</strong>。下面的模块按“先回答总量、再回答听什么、最后回答什么时候听”排列。所有图表用 Compose Canvas 画，不加图表库；颜色全部取当前 <code>MaterialTheme</code> 的 container 色，深色主题和封面取色都能跟着变。
+  </p>
+
+  <div class="screens">
+    <figure class="dev"><div class="lp"><div class="ls">
+      <div class="st"><span>9:41</span><span>5G ▮▮ 86%</span></div>
+      <div class="sc">
+        <div class="bar"><span class="ib"><svg><use href="#i-back"/></svg></span><span class="sp"></span><span class="ib"><svg><use href="#i-dl"/></svg></span><span class="ib"><svg><use href="#i-more"/></svg></span></div>
+        <div class="big"><h5>听歌统计</h5><p>本机记录 · 2026 年已听 214 天</p></div>
+        <div class="gut">
+          <div class="ctg"><button>今天</button><button class="on">本周</button><button>本月</button><button>今年</button></div>
+          <div class="hero">
+            <small>听歌时长</small>
+            <b>8 小时 12 分</b>
+            <span>本周 128 次播放 · 76 首歌</span>
+            <div class="hs"><span><b>7</b> 天都有听</span><span>日均 <b>1 小时 10 分</b></span></div>
+          </div>
+          <div class="lbl">本周每日 <span class="mini">按时长</span></div>
+          <div class="bars" data-bars="38,54,22,66,80,100,47" data-labels="一,二,三,四,五,六,日" data-on="5"></div>
+          <div class="lbl">最常听 <span class="mini">按时长 ▾</span></div>
+          <div class="seg">
+            <div class="rank"><span class="no">1</span><span class="cv"><svg><use href="#i-note"/></svg></span><div class="tx"><b>晴天</b><small>周杰伦 · 叶惠美</small></div><div class="num"><b>1 小时 12 分</b>12 次</div></div>
+            <div class="rank"><span class="no">2</span><span class="cv" style="background:linear-gradient(135deg,#7cc7b7,#336577)"><svg><use href="#i-note"/></svg></span><div class="tx"><b>反方向的钟</b><small>周杰伦 · 范特西</small></div><div class="num"><b>58 分</b>9 次</div></div>
+            <div class="rank"><span class="no">3</span><span class="cv" style="background:linear-gradient(135deg,#a9c7f0,#2f5fd0)"><svg><use href="#i-note"/></svg></span><div class="tx"><b>普通朋友</b><small>陶喆 · I'm OK</small></div><div class="num"><b>41 分</b>7 次</div></div>
+            <div class="rank" style="border-radius:0 0 16px 16px"><span class="no">4</span><span class="cv" style="background:linear-gradient(135deg,#e8b6c2,#a83855)"><svg><use href="#i-note"/></svg></span><div class="tx"><b>后来</b><small>刘若英 · 我等你</small></div><div class="num"><b>36 分</b>6 次</div></div>
+          </div>
+          <div class="lbl">常听的歌手</div>
+          <div class="artists">
+            <div class="acard"><div class="av">周</div><b>周杰伦</b><span>2 小时 41 分</span></div>
+            <div class="acard"><div class="av" style="background:var(--md-tertiary-container);color:var(--md-on-tertiary-container)">陶</div><b>陶喆</b><span>1 小时 08 分</span></div>
+            <div class="acard"><div class="av" style="background:var(--md-secondary-container);color:var(--md-on-secondary-container)">刘</div><b>刘若英</b><span>48 分</span></div>
+            <div class="acard"><div class="av" style="background:var(--md-surface-container-highest);color:var(--md-on-surface-variant)">陈</div><b>陈奕迅</b><span>35 分</span></div>
+          </div>
+          <div class="lbl">听歌时段</div>
+          <div class="hours" data-hours="0,0,0,0,0,0,0,2,8,18,12,15,22,26,18,12,20,34,44,52,60,76,96,58"></div>
+          <div class="hours-x"><span>0 点</span><span>6 点</span><span>12 点</span><span>18 点</span><span>23 点</span></div>
+          <div class="recap-card">
+            <b>本周回顾已经生成</b>
+            <p>5 首歌循环、最晚听到 00:12、周六听得最多。可以分享图片，也可以把数据交给 AI 做动态年报。</p>
+            <div class="acts"><span class="btn h48">看看本周</span><span class="btn ton h48">导出</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="mplayer"><span class="cv"><svg><use href="#i-note"/></svg></span><div class="tx"><b>晴天</b><small>周杰伦</small></div><span class="ib"><svg><use href="#i-pause"/></svg></span></div>
+      <div class="bnav"><span><i><svg><use href="#i-chart"/></svg></i>榜单</span><span><i><svg><use href="#i-queue"/></svg></i>歌单</span><span><i><svg><use href="#i-search"/></svg></i>搜索</span><span class="on"><i><svg><use href="#i-lib"/></svg></i>我的</span></div>
+      <div class="navpill"></div>
+    </div></div>
+    <figcaption><b>② 本周</b>总量 → 趋势 → 听什么 → 什么时候听。榜单默认按时长排，右上角可切“按次数”；点一首直接播，长按走现有的歌曲操作面板。底部始终有迷你播放条，不挡统计。</figcaption></figure>
+
+    <figure class="dev"><div class="lp"><div class="ls">
+      <div class="st"><span>9:41</span><span>5G ▮▮ 86%</span></div>
+      <div class="sc">
+        <div class="bar"><span class="ib"><svg><use href="#i-back"/></svg></span><span class="sp"></span><span class="ib"><svg><use href="#i-dl"/></svg></span><span class="ib"><svg><use href="#i-more"/></svg></span></div>
+        <div class="big"><h5>听歌统计</h5><p>本机记录 · 2026 年已听 214 天</p></div>
+        <div class="gut">
+          <div class="ctg"><button>今天</button><button>本周</button><button>本月</button><button class="on">今年</button></div>
+          <div class="hero">
+            <small>2026 年听歌时长</small>
+            <b>268 小时 41 分</b>
+            <span>相当于 11.2 天 · 4,182 次播放</span>
+            <div class="hs"><span><b>1,036</b> 首歌</span><span><b>328</b> 位歌手</span><span><b>214</b> 天有听</span></div>
+          </div>
+          <div class="lbl">每月时长 <span class="mini">2026</span></div>
+          <div class="bars months" data-bars="52,66,74,61,83,78,92,71,86,95,88,64" data-labels="1,2,3,4,5,6,7,8,9,10,11,12" data-on="10"></div>
+          <div class="lbl">听歌日历 <span class="mini">越深听得越久</span></div>
+          <div class="heat" data-heat="364"></div>
+          <div class="heat-legend"><span>少</span><i style="background:#dae5e1"></i><i style="background:#c9ece4"></i><i style="background:#8fd8ca"></i><i style="background:#4cae9e"></i><i style="background:#206a5f"></i><span>多</span></div>
+          <div class="lbl">常听的歌手</div>
+          <div class="seg">
+            <div class="rank"><span class="no">1</span><div class="av" style="width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:var(--md-primary-container);color:var(--md-on-primary-container);font-weight:900">周</div><div class="tx"><b>周杰伦</b><small>521 次 · 31 小时</small></div><div class="num"><b>11.5%</b>占比</div></div>
+            <div class="rank"><span class="no">2</span><div class="av" style="width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:var(--md-tertiary-container);color:var(--md-on-tertiary-container);font-weight:900">陶</div><div class="tx"><b>陶喆</b><small>386 次 · 22 小时</small></div><div class="num"><b>8.2%</b>占比</div></div>
+            <div class="rank" style="border-radius:0 0 16px 16px"><span class="no">3</span><div class="av" style="width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:var(--md-secondary-container);color:var(--md-on-secondary-container);font-weight:900">陈</div><div class="tx"><b>陈奕迅</b><small>342 次 · 19 小时</small></div><div class="num"><b>7.1%</b>占比</div></div>
+          </div>
+          <div class="lbl">平台分布</div>
+          <div class="stack">
+            <div class="lr one" style="padding:10px 14px"><div class="tx"><b>网易云音乐</b><small>41% · 110 小时</small></div><span class="val">最多</span></div>
+            <div class="lr one" style="padding:10px 14px"><div class="tx"><b>汽水音乐</b><small>23% · 62 小时</small></div></div>
+            <div class="lr one" style="padding:10px 14px"><div class="tx"><b>QQ 音乐</b><small>18% · 48 小时</small></div></div>
+            <div class="lr one" style="padding:10px 14px"><div class="tx"><b>本地音乐</b><small>9% · 24 小时</small></div></div>
+          </div>
+          <div class="recap-card" style="background:var(--md-primary-container);color:var(--md-on-primary-container)">
+            <b>你的 2026 年度回顾</b>
+            <p>268 小时、1,036 首歌、最晚听到 02:47。打开看完整回顾，或导出数据让 AI 生成动态年报。</p>
+            <div class="acts"><span class="btn h48" style="background:var(--md-primary);color:var(--md-on-primary)">打开年度回顾</span><span class="btn ton h48">导出数据</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="mplayer"><span class="cv"><svg><use href="#i-note"/></svg></span><div class="tx"><b>晴天</b><small>周杰伦</small></div><span class="ib"><svg><use href="#i-pause"/></svg></span></div>
+      <div class="bnav"><span><i><svg><use href="#i-chart"/></svg></i>榜单</span><span><i><svg><use href="#i-queue"/></svg></i>歌单</span><span><i><svg><use href="#i-search"/></svg></i>搜索</span><span class="on"><i><svg><use href="#i-lib"/></svg></i>我的</span></div>
+      <div class="navpill"></div>
+    </div></div>
+    <figcaption><b>③ 今年</b>年度用月柱 + 365 天热力图代替周柱；平台分布放在歌手之后，不抢“听什么”的位置。热力图每格一周的某一天，列从年初排到年尾。</figcaption></figure>
+
+    <figure class="dev" style="width:auto;flex:1;min-width:300px;max-width:520px">
+      <div style="background:var(--paper);border:1px solid var(--line);border-radius:22px;padding:18px 20px;font-size:13.5px;color:var(--muted);line-height:1.8">
+        <b style="color:var(--ink);font-size:14.5px">数字怎么读</b>
+        <ul class="clean" style="margin-top:6px">
+          <li><b>总时长</b>是主视觉，播放次数是副标题：大多数人对“听了多久”有感觉，对“几次”没有。</li>
+          <li><b>“有效播放”才进榜单</b>，但总时长包含所有实际收听，所以“听了 8 小时、只算了 100 次”是正常的。</li>
+          <li><b>歌手 / 专辑</b>按快照里的原字符串聚合；同一歌手的不同写法（“周杰伦” / “周杰伦、方文山”）暂时分开，导出里保留原名，AI 可以自己归并。</li>
+          <li><b>平台分布</b>按 <code>source</code> 聚合；洛雪命中的脚本仍按实际来源记，不把整个洛雪合并成一个“洛雪”。</li>
+          <li><b>空状态：</b>今天还没听时，顶部写“今天还没有播放”，不画空图表；本周 / 今年有数据就照常显示。</li>
+        </ul>
+        <b style="color:var(--ink);font-size:14.5px;display:block;margin-top:12px">性能</b>
+        <p>所有聚合都是 SQL 的 <code>SUM / COUNT / GROUP BY</code>，走 <code>started_at</code> 和 <code>day</code> 的索引。一年 3 万行在这个量级上查询是毫秒级；页面加载时一次取回汇总和 Top 20，不把整年记录读进内存。热力图只查每天的总秒数，365 行。</p>
+        <b style="color:var(--ink);font-size:14.5px;display:block;margin-top:12px">刷新</b>
+        <p>页面打开时查一次；播放器正在播时，回到底部再进来会重新查。不做每秒刷新，统计不是实时仪表盘。</p>
+      </div>
+    </figure>
+  </div>
+</section>
+
+<section class="block" id="recap">
+  <div class="block-head"><span class="kicker">04</span><h2>周报与年报</h2></div>
+  <p class="sub">
+    统计页是“查数据”，回顾页是“讲故事”。周报是 7 天的小结，年报是 365 天的长页。应用内这一版保持克制：一屏封面 + 若干张事实卡片，复用现有的分享图片管线导出 9:16 图片，够发朋友圈；想要逐帧动画、滚动叙事、音乐可视化，点最下面的<strong>交给 AI 生成动态 HTML</strong>。
+  </p>
+
+  <div class="screens">
+    <figure class="dev"><div class="lp"><div class="ls recap">
+      <div class="st"><span>9:41</span><span>5G ▮▮ 86%</span></div>
+      <div class="sc">
+        <div class="bar"><span class="ib"><svg><use href="#i-back"/></svg></span><span class="sp"></span><span class="ib"><svg><use href="#i-share"/></svg></span><span class="ib"><svg><use href="#i-more"/></svg></span></div>
+        <div class="kicker2">2 0 2 6 年 度 回 顾</div>
+        <div class="year">2026<span>这一年，你把耳朵交给了谁</span></div>
+        <div class="total"><small>总听歌时长</small><b>268 小时 41 分</b><small>相当于 11.2 天，4,182 次播放，1,036 首歌</small></div>
+        <div class="rc">
+          <div class="cap">年度歌曲</div>
+          <div class="row"><span class="cv"><svg><use href="#i-note"/></svg></span><div><b style="margin:0">晴天</b><p>周杰伦 · 叶惠美 · 87 次 · 6 小时 12 分</p></div></div>
+        </div>
+        <div class="rc"><div class="cap">年度歌手</div><b>周杰伦</b><p>521 次 · 31 小时 · 占全年 11.5%</p></div>
+        <div class="rc" style="display:flex;gap:12px">
+          <div style="flex:1"><div class="cap">最晚的一次</div><b style="font-size:17px">02:47</b><p>11 月 3 日</p></div>
+          <div style="flex:1"><div class="cap">最常听的时段</div><b style="font-size:17px">22:00</b><p>438 次在 22 点开始播放</p></div>
+        </div>
+        <div class="rc"><div class="cap">这一年你发现了</div><b>312 首第一次听的歌</b><p>其中 46 首在之后又听了 3 次以上</p></div>
+        <div class="rc"><div class="cap">最长连续听歌</div><b>19 天</b><p>从 3 月 8 日到 3 月 26 日</p></div>
+        <div class="recap-btns"><span class="btn h48">分享图片</span><span class="btn ghost h48">交给 AI</span></div>
+        <div style="padding:10px 20px 0;font-size:11.5px;color:#8fb7b1;line-height:1.6">应用只在本机汇总这些数字；分享图片和导出数据都由你主动触发。</div>
+      </div>
+      <div class="navpill"></div>
+    </div></div>
+    <figcaption><b>④ 年度回顾</b>深色封面用当前封面的取色做渐变，和播放页同一套取色逻辑。卡片顺序固定：总量 → 歌曲 → 歌手 → 时间习惯 → 新发现 → 连续天数。周报用同一模板，日期范围换成本周，卡片减到 4 张。</figcaption></figure>
+
+    <figure class="dev" style="width:auto;flex:1;min-width:300px;max-width:520px">
+      <div style="background:var(--paper);border:1px solid var(--line);border-radius:22px;padding:18px 20px;font-size:13.5px;color:var(--muted);line-height:1.8">
+        <b style="color:var(--ink);font-size:14.5px">回顾页的边界</b>
+        <ul class="clean" style="margin-top:6px">
+          <li><b>只陈述事实，不评价。</b>“你听了 268 小时”而不是“你真是音乐发烧友”。避免用户觉得被算法定性。</li>
+          <li><b>不生成主观文案。</b>应用内不调用模型，所有句子是固定模板 + 数字；想听“人话”就让 AI 写。</li>
+          <li><b>周报/年报按自然周 / 自然年</b>，不做“过去 365 天滚动”两套口径，避免统计页和回顾页数字对不上。</li>
+          <li><b>分享图片复用现有管线：</b><code>ShareImages</code> 直接画 9:16 位图，不截屏；深色封面和 App 主题无关，保证分享出去好看。</li>
+          <li><b>没有数据：</b>本周没听就不给周报入口，避免出现一张全是 0 的卡片。</li>
+        </ul>
+        <b style="color:var(--ink);font-size:14.5px;display:block;margin-top:12px">和统计页共用一份聚合</b>
+        <p>回顾页不重新算一套数：<code>StatsSummary(period)</code> 是唯一入口，统计页、周报、年报都从它取数。区别只在展示组件，这样“统计页写 8 小时 12 分、周报写 8 小时”这类偏差不会出现。</p>
+        <b style="color:var(--ink);font-size:14.5px;display:block;margin-top:12px">AI 入口</b>
+        <p>“交给 AI”不是直接跳到一个聊天窗口，而是打开导出面板：选区间、复制提示词、导出 JSON。用户自己决定发给哪个模型；应用不持有任何 API Key。</p>
+      </div>
+    </figure>
+  </div>
+</section>
+
+<section class="block" id="export">
+  <div class="block-head"><span class="kicker">05</span><h2>导出与 AI</h2></div>
+  <p class="sub">
+    导出面板从统计页右上角和回顾页底部进入。文件写到公共的 <code>Download/myMusic</code>，和导出的音频同一个目录，复用现有的 MediaStore 写入逻辑；Android 10 以下才需要存储权限。JSON 是主格式，CSV 给表格用户，AI 提示词一键复制。
+  </p>
+
+  <div class="screens">
+    <figure class="dev"><div class="lp"><div class="ls">
+      <div class="st"><span>9:41</span><span>5G ▮▮ 86%</span></div>
+      <div class="sc" style="padding-bottom:0">
+        <div class="bar"><span class="ib"><svg><use href="#i-back"/></svg></span><span class="sp"></span></div>
+        <div class="big"><h5>听歌统计</h5><p>本机记录 · 2026 年已听 214 天</p></div>
+        <div class="gut"><div class="hero"><small>本周听歌时长</small><b>8 小时 12 分</b><span>128 次播放 · 76 首歌</span></div></div>
+      </div>
+      <div class="scrim"></div>
+      <div class="sheet" style="max-height:620px">
+        <div class="grab"></div>
+        <div class="hd"><h5>导出听歌数据</h5><p>本机生成；不会上传到任何服务器</p></div>
+        <div class="bd">
+          <div class="chipsrow"><span class="fc on"><svg><use href="#i-check"/></svg>本周</span><span class="fc">本月</span><span class="fc">今年</span><span class="fc">全部</span></div>
+          <div class="seg" style="margin-top:6px">
+            <div class="lr"><span class="ti pri"><svg><use href="#i-file"/></svg></span><div class="tx"><b>JSON · 完整记录 + 汇总</b><small>字段稳定，适合直接喂给 AI</small></div><span class="val">2.8 MB</span><span class="chev"><svg><use href="#i-chev"/></svg></span></div>
+            <div class="lr"><span class="ti"><svg><use href="#i-file"/></svg></span><div class="tx"><b>CSV · 一行一次播放</b><small>Excel、Numbers 可直接打开</small></div><span class="val">1.1 MB</span><span class="chev"><svg><use href="#i-chev"/></svg></span></div>
+            <div class="lr"><span class="ti ter"><svg><use href="#i-copy"/></svg></span><div class="tx"><b>复制 AI 提示词</b><small>连同 JSON 一起发给任意支持文件上传的 AI</small></div><span class="chev"><svg><use href="#i-chev"/></svg></span></div>
+            <div class="lr"><span class="ti"><svg><use href="#i-file"/></svg></span><div class="tx"><b>查看数据结构</b><small>schema 1 · 字段说明和示例</small></div><span class="chev"><svg><use href="#i-chev"/></svg></span></div>
+          </div>
+          <div class="info" style="margin-top:12px"><b>保存到 Download/myMusic</b><br>文件名带日期，例如 <code>myMusic-stats-2026-12-09.json</code>。重复导出会覆盖同名文件。应用内不调用 AI，也不会上传。</div>
+          <div style="display:flex;gap:8px;margin-top:14px"><span class="btn out h48" style="flex:1">只复制提示词</span><span class="btn h48" style="flex:1.35">导出 JSON</span></div>
+          <div style="text-align:center;margin-top:10px"><span class="btn txt">清空统计…</span></div>
+        </div>
+      </div>
+      <div class="navpill"></div>
+    </div></div>
+    <figcaption><b>⑤ 导出面板</b>区间默认跟统计页当前选择走，打开面板不改统计页状态。四行都是现有 <code>ListRow</code>；“清空统计”是文字按钮，点了还要二次确认。电视上没有公共下载目录可浏览时，提示“文件已保存，可在手机的文件管理里找到”。</figcaption></figure>
+
+    <figure class="dev" style="width:auto;flex:1;min-width:300px;max-width:620px">
+      <div style="background:var(--paper);border:1px solid var(--line);border-radius:22px;padding:18px 20px;font-size:13.5px;color:var(--muted);line-height:1.8">
+        <b style="color:var(--ink);font-size:14.5px">文件格式</b>
+        <p style="margin-top:4px">JSON 顶层固定五个键：<code>app</code>、<code>schema</code>、<code>exported_at</code>、<code>range</code>、<code>summary</code>、<code>plays</code>。以后加字段只加不改，<code>schema</code> 递增；AI 提示词里会写明“忽略不认识的字段”。</p>
+        <pre style="font-size:11px"><span class="k">"summary"</span>: {
+  <span class="s">"total_ms"</span>: 967410000,
+  <span class="s">"plays"</span>: 4182,
+  <span class="s">"counted_plays"</span>: 3917,
+  <span class="s">"songs"</span>: 1036,
+  <span class="s">"artists"</span>: 328,
+  <span class="s">"active_days"</span>: 214,
+  <span class="s">"longest_streak_days"</span>: 19,
+  <span class="s">"top_songs"</span>: [ … ],
+  <span class="s">"top_artists"</span>: [ … ],
+  <span class="s">"daily"</span>: [ { <span class="s">"date"</span>: <span class="s">"2026-12-09"</span>, <span class="s">"ms"</span>: 29520000, <span class="s">"plays"</span>: 128 } ],
+  <span class="s">"hourly"</span>: [ 0, 0, … 24 项 ],
+  <span class="s">"weekday"</span>: [ … 7 项 ]
+}</pre>
+        <pre style="font-size:11px"><span class="k">"plays"</span>: [
+  {
+    <span class="s">"started_at"</span>: <span class="s">"2026-12-09T22:14:03+08:00"</span>,
+    <span class="s">"day"</span>: <span class="s">"2026-12-09"</span>, <span class="s">"hour"</span>: 22,
+    <span class="s">"track"</span>: { <span class="s">"key"</span>: <span class="s">"netease:186016"</span>, <span class="s">"source"</span>: <span class="s">"netease"</span>,
+               <span class="s">"title"</span>: <span class="s">"晴天"</span>, <span class="s">"artist"</span>: <span class="s">"周杰伦"</span>,
+               <span class="s">"album"</span>: <span class="s">"叶惠美"</span>, <span class="s">"duration_ms"</span>: 269000,
+               <span class="s">"cover"</span>: <span class="s">"https://…"</span> },
+    <span class="s">"played_ms"</span>: 241000,
+    <span class="s">"completed"</span>: true,
+    <span class="s">"counted"</span>: true
+  }
+]</pre>
+        <p style="margin-top:10px">CSV 列：<code>started_at,day,hour,track_key,source,title,artist,album,duration_ms,played_ms,completed,counted</code>。UTF-8 带 BOM，Excel 打开中文不乱码。</p>
+      </div>
+    </figure>
+  </div>
+
+  <h3>可以直接复制的 AI 提示词</h3>
+  <p class="sub" style="margin-bottom:10px">年报和“把 JSON 丢给 AI”之间差的就是这一段。应用里点“复制提示词”复制下面这份，用户自己粘贴到任意支持文件上传的对话里，再附上导出的 JSON。</p>
+  <pre><span class="c">你是我的听歌数据可视化设计师。附件是我用 myMusic 导出的听歌数据（schema 1），
+里面 summary 是汇总，plays 是每一次播放的原始记录。</span>
+
+请生成一个<span class="s">单文件动态 HTML 年度报告</span>，要求：
+1. 只使用附件里的数字，不要编造；没有的字段就不展示。
+2. 1080×1920 竖屏，长滚动，适合手机打开和截图分享；中文。
+3. 所有 CSS / JS 内联，不引用任何外部库、字体或图片；封面用 CSS 渐变。
+4. 至少包含：总时长、播放次数、歌曲数、歌手数、活跃天数、连续天数、
+   Top 10 歌曲、Top 10 歌手、月度趋势、24 小时分布、星期分布、
+   最晚的一次播放、平台分布、第一次听的歌。
+5. 有进入动画和滚动视差；数字用等宽字体；Top 列表用封面颜色块，不用网络图片。
+6. 最后生成一个完整的 index.html，双击就能打开。
+
+如果我要的是周报，把时间范围换成 range 里的区间，模块减到 6 个，
+尺寸改成 1080×1350；其余规则不变。</pre>
+
+  <div class="note"><b>为什么不在应用里直接生成动态 HTML：</b>模型和模板都需要持续迭代，内置一套就意味着每次改样式都要发版；用户手里的 AI 更懂自己想要什么风格，也能随时重做。应用把“数据准、字段全、口径写清楚”做好，表现层交给更擅长的人。</div>
+</section>
+
+<section class="block" id="devices">
+  <div class="block-head"><span class="kicker">06</span><h2>全设备</h2></div>
+  <p class="sub">
+    统计页不是手机专属：平板和电视用同一份聚合数据，只换布局。电视固定深色、10 英尺可读、遥控焦点明显；折叠屏书本姿态左栏放周期和榜单，右栏放图表；桌面姿态铺成完整仪表盘。导出在电视上仍然可用，文件落在同一个下载目录。
+  </p>
+
+  <div class="scrollx"><div class="screens">
+    <figure class="dev wide"><div class="wframe" style="width:880px;height:560px"><div class="wscreen" style="height:540px;border-radius:22px">
+      <div class="rail">
+        <span class="logo"><svg><use href="#i-note"/></svg></span>
+        <span class="ritem"><i><svg><use href="#i-chart"/></svg></i>榜单</span>
+        <span class="ritem"><i><svg><use href="#i-queue"/></svg></i>歌单</span>
+        <span class="ritem"><i><svg><use href="#i-search"/></svg></i>搜索</span>
+        <span class="ritem on"><i><svg><use href="#i-lib"/></svg></i>我的</span>
+        <span class="sp"></span>
+        <span class="ritem"><i><svg><use href="#i-set"/></svg></i>设置</span>
+      </div>
+      <div class="wbody">
+        <div class="wtop"><h5>听歌统计</h5><span class="sp"></span><span class="ib"><svg><use href="#i-dl"/></svg></span></div>
+        <div class="wgrid" style="grid-template-columns:1.25fr .75fr">
+          <div style="display:flex;flex-direction:column;gap:12px;min-height:0">
+            <div style="display:flex;gap:10px"><div class="ctg" style="flex:1"><button>今天</button><button class="on">本周</button><button>本月</button><button>今年</button></div></div>
+            <div class="whero"><small>本周听歌时长</small><b>8 小时 12 分</b><span>128 次播放 · 76 首歌 · 7 天都有听</span><div class="hs"><span><b>1 小时 10 分</b> 日均</span><span><b>2 小时 04 分</b> 最长</span><span><b>周六</b> 听得最多</span></div></div>
+            <div class="wcard" style="flex:1"><h6>本周每日 <span>按时长</span></h6><div class="wbars" data-bars="38,54,22,66,80,100,47" data-labels="一,二,三,四,五,六,日" data-on="5"></div></div>
+            <div class="wcard"><h6>听歌时段 <span>高峰 22:00</span></h6><div class="whours" data-hours="0,0,0,0,0,0,0,2,8,18,12,15,22,26,18,12,20,34,44,52,60,76,96,58"></div></div>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:12px;min-height:0">
+            <div class="wcard" style="flex:1;display:flex;flex-direction:column;gap:6px">
+              <h6>最常听 <span>按时长 ▾</span></h6>
+              <div class="wrow"><span class="no">1</span><span class="cv"><svg><use href="#i-note"/></svg></span><div class="tx"><b>晴天</b><small>周杰伦 · 叶惠美</small></div><div class="num"><b>1 小时 12 分</b>12 次</div></div>
+              <div class="wrow"><span class="no">2</span><span class="cv" style="background:linear-gradient(135deg,#7cc7b7,#336577)"><svg><use href="#i-note"/></svg></span><div class="tx"><b>反方向的钟</b><small>周杰伦 · 范特西</small></div><div class="num"><b>58 分</b>9 次</div></div>
+              <div class="wrow"><span class="no">3</span><span class="cv" style="background:linear-gradient(135deg,#a9c7f0,#2f5fd0)"><svg><use href="#i-note"/></svg></span><div class="tx"><b>普通朋友</b><small>陶喆 · I'm OK</small></div><div class="num"><b>41 分</b>7 次</div></div>
+            </div>
+            <div class="wcard"><h6>常听的歌手</h6><div style="display:flex;gap:10px;margin-top:8px"><div class="acard" style="width:74px"><div class="av" style="width:56px;height:56px;font-size:20px">周</div><b>周杰伦</b><span>2 小时 41 分</span></div><div class="acard" style="width:74px"><div class="av" style="width:56px;height:56px;font-size:20px;background:var(--md-tertiary-container);color:var(--md-on-tertiary-container)">陶</div><b>陶喆</b><span>1 小时 08 分</span></div><div class="acard" style="width:74px"><div class="av" style="width:56px;height:56px;font-size:20px;background:var(--md-secondary-container);color:var(--md-on-secondary-container)">刘</div><b>刘若英</b><span>48 分</span></div></div></div>
+            <div class="wrecap"><b>本周回顾</b><p>5 首歌循环、最晚听到 00:12、周六听得最多。</p><span class="btn">打开回顾</span></div>
+          </div>
+        </div>
+      </div>
+    </div></div>
+    <figcaption><b>⑥ 平板 · 竖屏</b>导航栏沿用现有 <code>TabletNavRail</code>；内容两栏：左边总量和趋势，右边榜单和歌手。两栏各自滚动，不整页滚。折叠屏桌面姿态就是这一版铺宽。</figcaption></figure>
+  </div></div>
+
+  <div class="scrollx" style="margin-top:22px"><div class="screens">
+    <figure class="dev wide"><div class="wframe" style="width:760px;height:370px"><div class="wscreen" style="height:350px;border-radius:22px">
+      <div class="wbody">
+        <div class="wtop" style="height:48px"><span class="ib" style="width:40px;height:40px"><svg><use href="#i-back"/></svg></span><h5 style="font-size:19px">听歌统计</h5><span class="sp"></span><span class="ib" style="width:40px;height:40px"><svg><use href="#i-dl"/></svg></span></div>
+        <div style="padding:0 16px 14px;display:grid;grid-template-columns:1.1fr .95fr .95fr;gap:12px;min-height:0">
+          <div style="display:flex;flex-direction:column;gap:8px">
+            <div class="ctg" style="height:38px"><button style="height:38px">今天</button><button style="height:38px" class="on">本周</button><button style="height:38px">本月</button><button style="height:38px">今年</button></div>
+            <div class="whero" style="padding:12px"><small>本周时长</small><b style="font-size:26px">8 小时 12 分</b><span>128 次 · 76 首歌</span><div class="hs"><span><b>1 小时 10 分</b> 日均</span><span><b>周六</b> 最多</span></div></div>
+            <div class="wcard" style="flex:1;padding:10px 12px"><h6 style="font-size:12px">本周每日</h6><div class="wbars" style="height:76px" data-bars="38,54,22,66,80,100,47" data-labels="一,二,三,四,五,六,日" data-on="5"></div></div>
+          </div>
+          <div class="wcard" style="display:flex;flex-direction:column;gap:5px;padding:12px">
+            <h6 style="font-size:12px">最常听</h6>
+            <div class="wrow" style="min-height:42px"><span class="no">1</span><span class="cv" style="width:30px;height:30px"><svg><use href="#i-note"/></svg></span><div class="tx"><b style="font-size:12px">晴天</b><small style="font-size:10px">周杰伦</small></div><div class="num" style="font-size:10px"><b style="font-size:11px">1 小时 12 分</b>12 次</div></div>
+            <div class="wrow" style="min-height:42px"><span class="no">2</span><span class="cv" style="width:30px;height:30px;background:linear-gradient(135deg,#7cc7b7,#336577)"><svg><use href="#i-note"/></svg></span><div class="tx"><b style="font-size:12px">反方向的钟</b><small style="font-size:10px">周杰伦</small></div><div class="num" style="font-size:10px"><b style="font-size:11px">58 分</b>9 次</div></div>
+            <div class="wrow" style="min-height:42px"><span class="no">3</span><span class="cv" style="width:30px;height:30px;background:linear-gradient(135deg,#a9c7f0,#2f5fd0)"><svg><use href="#i-note"/></svg></span><div class="tx"><b style="font-size:12px">普通朋友</b><small style="font-size:10px">陶喆</small></div><div class="num" style="font-size:10px"><b style="font-size:11px">41 分</b>7 次</div></div>
+            <div class="wrow" style="min-height:42px"><span class="no">4</span><span class="cv" style="width:30px;height:30px;background:linear-gradient(135deg,#e8b6c2,#a83855)"><svg><use href="#i-note"/></svg></span><div class="tx"><b style="font-size:12px">后来</b><small style="font-size:10px">刘若英</small></div><div class="num" style="font-size:10px"><b style="font-size:11px">36 分</b>6 次</div></div>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:8px">
+            <div class="wcard" style="flex:1;padding:10px 12px"><h6 style="font-size:12px">听歌时段</h6><div class="whours" style="height:50px" data-hours="0,0,0,0,0,0,0,2,8,18,12,15,22,26,18,12,20,34,44,52,60,76,96,58"></div><p style="font-size:10px;color:var(--md-on-surface-variant);margin-top:4px">高峰 22:00 · 438 分钟</p></div>
+            <div class="wrecap" style="padding:10px 12px"><b style="font-size:13px">本周回顾</b><p style="font-size:10.5px">5 首歌循环 · 最晚 00:12</p><span class="btn" style="height:30px;margin-top:8px;font-size:11px">打开</span></div>
+          </div>
+        </div>
+      </div>
+    </div></div>
+    <figcaption><b>⑦ 手机横屏</b>三栏：左边周期和趋势，中间榜单，右边时段和回顾。标题栏压到 48dp；图表高度缩到 76dp，仍保留一屏全部关键信息。底部不放导航，返回键退出。</figcaption></figure>
+
+    <figure class="dev wide"><div class="wframe" style="width:760px;height:540px"><div class="wscreen" style="height:520px;border-radius:22px">
+      <div style="width:248px;flex:none;background:var(--md-surface-container-low);display:flex;flex-direction:column;padding:14px 12px;gap:10px">
+        <div style="display:flex;align-items:center;gap:8px"><span class="ib" style="width:38px;height:38px"><svg><use href="#i-back"/></svg></span><b style="font-size:18px">听歌统计</b></div>
+        <div class="seg"><div class="lr sel" style="min-height:52px"><div class="tx"><b>今天</b><small>1 小时 42 分</small></div></div><div class="lr" style="min-height:52px"><div class="tx"><b>本周</b><small>8 小时 12 分</small></div></div><div class="lr" style="min-height:52px"><div class="tx"><b>本月</b><small>34 小时 08 分</small></div></div><div class="lr" style="min-height:52px"><div class="tx"><b>今年</b><small>268 小时 41 分</small></div></div></div>
+        <div class="lbl" style="padding:8px 4px 2px">最常听</div>
+        <div class="seg" style="gap:2px">
+          <div class="rank" style="min-height:52px;padding:6px 8px;gap:8px"><span class="no">1</span><span class="cv" style="width:34px;height:34px;border-radius:9px"><svg><use href="#i-note"/></svg></span><div class="tx"><b style="font-size:13px">晴天</b><small style="font-size:11px">周杰伦</small></div><div class="num" style="font-size:10px"><b style="font-size:12px">1 小时 12 分</b></div></div>
+          <div class="rank" style="min-height:52px;padding:6px 8px;gap:8px"><span class="no">2</span><span class="cv" style="width:34px;height:34px;border-radius:9px;background:linear-gradient(135deg,#7cc7b7,#336577)"><svg><use href="#i-note"/></svg></span><div class="tx"><b style="font-size:13px">反方向的钟</b><small style="font-size:11px">周杰伦</small></div><div class="num" style="font-size:10px"><b style="font-size:12px">58 分</b></div></div>
+          <div class="rank" style="min-height:52px;padding:6px 8px;gap:8px"><span class="no">3</span><span class="cv" style="width:34px;height:34px;border-radius:9px;background:linear-gradient(135deg,#a9c7f0,#2f5fd0)"><svg><use href="#i-note"/></svg></span><div class="tx"><b style="font-size:13px">普通朋友</b><small style="font-size:11px">陶喆</small></div><div class="num" style="font-size:10px"><b style="font-size:12px">41 分</b></div></div>
+        </div>
+      </div>
+      <div class="hinge"></div>
+      <div class="wbody" style="width:378px">
+        <div class="wtop"><h5 style="font-size:20px">本周</h5><span class="sp"></span><span class="ib" style="width:40px;height:40px"><svg><use href="#i-dl"/></svg></span></div>
+        <div style="padding:0 14px 14px;display:flex;flex-direction:column;gap:8px;min-height:0">
+          <div class="whero" style="padding:10px"><small>听歌时长</small><b style="font-size:26px">8 小时 12 分</b><span>128 次播放 · 76 首歌</span><div class="hs"><span><b>7</b> 天都有听</span><span>日均 <b>1 小时 10 分</b></span></div></div>
+          <div class="wcard" style="flex:1"><h6>本周每日 <span>按时长</span></h6><div class="wbars" style="height:60px" data-bars="38,54,22,66,80,100,47" data-labels="一,二,三,四,五,六,日" data-on="5"></div></div>
+          <div class="wcard"><h6>听歌时段 <span>高峰 22:00</span></h6><div class="whours" style="height:30px" data-hours="0,0,0,0,0,0,0,2,8,18,12,15,22,26,18,12,20,34,44,52,60,76,96,58"></div></div>
+          <div class="wrecap" style="padding:8px 12px"><b>本周回顾</b><p style="font-size:10.5px">5 首歌循环 · 最晚 00:12 · 周六最多</p><span class="btn" style="height:28px;margin-top:4px">打开回顾</span></div>
+        </div>
+      </div>
+    </div></div>
+    <figcaption><b>⑧ 折叠屏 · 书本姿态</b>折痕正好分成两栏：左栏是周期切换 + 榜单，右栏是图表。左栏宽 248dp，收起时不会挤到折痕；右栏用现有的 <code>FoldRow</code> 和折痕内边距。</figcaption></figure>
+  </div></div>
+
+  <div class="scrollx" style="margin-top:22px"><div class="screens">
+    <figure class="dev wide"><div class="wframe tvdark" style="width:1040px;height:600px"><div class="wscreen tvdark" style="height:580px;border-radius:22px;flex-direction:column">
+      <div class="wtop" style="height:64px;padding:0 30px"><h5 style="font-size:28px">听歌统计</h5><span class="sp"></span><div class="ctg" style="width:420px"><button style="height:44px;font-size:15px">今天</button><button style="height:44px;font-size:15px" class="on">本周</button><button style="height:44px;font-size:15px">本月</button><button style="height:44px;font-size:15px">今年</button></div><span class="ib" style="margin-left:12px"><svg><use href="#i-dl"/></svg></span></div>
+      <div class="tv-grid" style="flex:1;min-height:0">
+        <div style="display:flex;flex-direction:column;gap:16px">
+          <div style="display:flex;gap:14px">
+            <div class="whero" style="flex:1.3;padding:20px"><small style="font-size:14px">本周听歌时长</small><b style="font-size:44px">8 小时 12 分</b><span style="font-size:15px">128 次播放 · 76 首歌</span><div class="hs" style="font-size:14px"><span><b style="font-size:17px">7</b> 天都有听</span><span>日均 <b style="font-size:17px">1 小时 10 分</b></span></div></div>
+            <div class="wcard" style="width:210px;display:flex;flex-direction:column;justify-content:center"><h6 style="font-size:15px">最常听的歌手</h6><div style="margin-top:10px;display:flex;align-items:center;gap:12px"><div class="av" style="width:56px;height:56px;border-radius:50%;display:grid;place-items:center;background:var(--md-primary-container);color:var(--md-on-primary-container);font-size:24px;font-weight:900">周</div><div><b style="display:block;font-size:17px">周杰伦</b><span style="font-size:12.5px;color:var(--md-on-surface-variant)">2 小时 41 分</span></div></div></div>
+          </div>
+          <div class="wcard" style="flex:1"><h6 style="font-size:15px">本周每日 <span>按时长</span></h6><div class="wbars" style="height:120px" data-bars="38,54,22,66,80,100,47" data-labels="一,二,三,四,五,六,日" data-on="5"></div></div>
+          <div class="wcard"><h6 style="font-size:15px">听歌时段 <span>高峰 22:00</span></h6><div class="whours" style="height:70px" data-hours="0,0,0,0,0,0,0,2,8,18,12,15,22,26,18,12,20,34,44,52,60,76,96,58"></div></div>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:14px;min-height:0">
+          <div class="wcard" style="flex:1;display:flex;flex-direction:column;gap:8px"><h6 style="font-size:15px">最常听 <span>按时长 ▾</span></h6>
+            <div class="wrow tv-focus" style="min-height:64px;padding:8px 14px"><span class="no" style="font-size:15px">1</span><span class="cv" style="width:46px;height:46px;border-radius:12px"><svg style="width:22px;height:22px"><use href="#i-note"/></svg></span><div class="tx"><b style="font-size:17px">晴天</b><small style="font-size:13px">周杰伦 · 叶惠美</small></div><div class="num" style="font-size:12px"><b style="font-size:15px">1 小时 12 分</b>12 次</div></div>
+            <div class="wrow" style="min-height:64px;padding:8px 14px"><span class="no" style="font-size:15px">2</span><span class="cv" style="width:46px;height:46px;border-radius:12px;background:linear-gradient(135deg,#7cc7b7,#336577)"><svg style="width:22px;height:22px"><use href="#i-note"/></svg></span><div class="tx"><b style="font-size:17px">反方向的钟</b><small style="font-size:13px">周杰伦 · 范特西</small></div><div class="num" style="font-size:12px"><b style="font-size:15px">58 分</b>9 次</div></div>
+            <div class="wrow" style="min-height:64px;padding:8px 14px"><span class="no" style="font-size:15px">3</span><span class="cv" style="width:46px;height:46px;border-radius:12px;background:linear-gradient(135deg,#a9c7f0,#2f5fd0)"><svg style="width:22px;height:22px"><use href="#i-note"/></svg></span><div class="tx"><b style="font-size:17px">普通朋友</b><small style="font-size:13px">陶喆 · I'm OK</small></div><div class="num" style="font-size:12px"><b style="font-size:15px">41 分</b>7 次</div></div>
+          </div>
+          <div class="wrecap" style="padding:18px"><b style="font-size:19px">本周回顾已生成</b><p style="font-size:13.5px">5 首歌循环 · 最晚 00:12 · 周六听得最多</p><span class="btn" style="height:42px;font-size:14px">打开年度回顾</span></div>
+        </div>
+      </div>
+      <div class="tv-hint"><span><b>OK</b> 打开 / 播放</span><span><b>←</b> 返回</span><span><b>菜单</b> 导出数据</span></div>
+    </div></div>
+    <figcaption><b>⑨ 电视</b>固定深色、字号整体放大一档；主焦点默认落在榜单第一首，3dp 主题色描边 + 轻微放大。周期切换一行放得下四个；导出提示“文件已保存到 Download/myMusic”，不弹需要鼠标的对话框。</figcaption></figure>
+  </div></div>
+
+  <div class="note plain"><b>平板和折叠屏的横竖切换：</b>统计页只有一种信息密度，不做平板专属的“左列表右详情”；折叠屏展开后直接铺成两栏。窗口宽度小于 600dp 时回落到手机单栏，图表高度按可用高度收缩，不出现横向滚动。</div>
+</section>
+
+<section class="block" id="storage">
+  <div class="block-head"><span class="kicker">07</span><h2>存储、隐私与清理</h2></div>
+  <div class="tiles">
+    <div class="tile"><b>约 200 字节 / 行</b><span>一年 3 万次播放 ≈ 6 MB；索引再加约 1 MB。和现有歌单、下载记录比可以忽略。</span></div>
+    <div class="tile"><b>不联网</b><span>记录、聚合、导出全在本机。应用不请求任何统计服务，也不需要账号。</span></div>
+    <div class="tile"><b>默认保留全部</b><span>不自动清理，也不按年限悄悄删。需要时在统计页底部手动清空，清空前会提示先导出。</span></div>
+    <div class="tile"><b>清空要二次确认</b><span>统计页底部“清空统计”会说明“删除本机全部播放记录，不影响歌单、最近播放和收藏”。</span></div>
+  </div>
+  <ul class="clean" style="margin-top:18px">
+    <li><b>不上传：</b>导出文件里只有歌名、歌手、专辑、平台、时间和时长；没有账号、Cookie、设备标识。导出前会提示“文件里没有账号信息，但歌单和收听习惯仍然属于隐私”。</li>
+    <li><b>不进同步：</b>不写进 <code>mymusic-library.json</code>，不跟随歌单同步到其他设备。换设备后用导出 / 导入迁移；导入只做合并，不覆盖本机记录。</li>
+    <li><b>备份：</b>Android 自动备份默认包含应用数据库；如果系统把数据库备份到云端，统计也会跟着走。统计页的隐私说明里写明这一点，介意的话可以在系统设置里关掉应用的自动备份。</li>
+    <li><b>最近播放的关系：</b>现有的「最近播放」表不动，仍然是一首歌一行、只保留最后一次；统计表是另一份数据，删最近播放里的歌<strong>不会</strong>删统计记录，反之清空统计也不影响最近播放。两者用途不同，不强行合并。</li>
+  </ul>
+</section>
+
+<section class="block" id="build">
+  <div class="block-head"><span class="kicker">08</span><h2>实现拆分</h2></div>
+  <p class="sub">按现有代码路径拆成三段，每段都能单独跑通。数据层先落地，UI 可以在模拟器上验收；不引入图表库、不接模型接口。</p>
+  <div class="phases">
+    <div class="phase">
+      <header><span class="tag">P1</span><h3>记录与聚合</h3></header>
+      <ul>
+        <li>Room v14 新增 <code>play_events</code> 和 DAO；<code>PlayStatsRecorder</code> 挂在 <code>startProgress</code> 的进度帧上。</li>
+        <li>复用 <code>accumulateListenTime</code> 的 delta 上限；加入暂停超时、单曲循环、自然播完判断。</li>
+        <li>聚合查询：区间汇总、每日、每小时、Top 歌曲 / 歌手 / 专辑、平台分布。</li>
+        <li>单测：delta 截断、暂停 5 分钟、循环重播、跨天、空行清理。</li>
+      </ul>
+    </div>
+    <div class="phase">
+      <header><span class="tag">P2</span><h3>统计页</h3></header>
+      <ul>
+        <li>「我的」加一行入口；新增 <code>stats</code> 路由和 <code>StatsScreen</code>。</li>
+        <li>周期切换、总量卡、柱状图、24 小时分布、热力图、Top 列表、歌手 / 平台分布。</li>
+        <li>平板 / 折叠 / 电视布局；空状态；播放器迷你条不遮挡。</li>
+        <li>点歌播放复用现有 <code>playSongs</code>；长按走歌曲操作面板。</li>
+      </ul>
+    </div>
+    <div class="phase">
+      <header><span class="tag">P3</span><h3>回顾与导出</h3></header>
+      <ul>
+        <li>周报 / 年报回顾页，复用 <code>ShareImages</code> 导出 9:16 图片。</li>
+        <li>导出面板：JSON / CSV / 提示词 / 数据结构；写入 <code>Download/myMusic</code>。</li>
+        <li>统计页底部“停止记录 / 清空统计”；清空二次确认并提示先导出。</li>
+        <li>真机验收：播 30 秒、暂停、切歌、循环、跨天各一次，核对页面和导出文件一致。</li>
+      </ul>
+    </div>
+  </div>
+
+  <h3>验收清单</h3>
+  <ul class="checklist">
+    <li><b>有效播放：</b>听满 30 秒计 1 次；10 秒切走不计；拖动进度条不增加时长。</li>
+    <li><b>暂停：</b>暂停 5 分钟内恢复算同一次；超过 5 分钟另起一次。</li>
+    <li><b>循环：</b>单曲循环每轮各算 1 次，不合并成一次超长播放。</li>
+    <li><b>跨天：</b>23:58 起播的歌归当天；次日 00:02 结束不拆成两天。</li>
+    <li><b>一致性：</b>统计页的时长、次数与导出 JSON 的 <code>summary</code> 完全一致。</li>
+    <li><b>导出：</b>JSON 可被 AI 直接读；CSV 在 Excel 打开中文不乱码；文件在下载目录。</li>
+    <li><b>隐私：</b>飞行模式下统计和导出正常；文件里没有 Cookie、账号或设备标识。</li>
+    <li><b>空状态：</b>没听过时不画空图表，不出现“0 小时”大卡。</li>
+    <li><b>电视：</b>遥控可切换周期、打开榜单、导出；焦点描边可见。</li>
+    <li><b>清空：</b>二次确认后才删除，且不影响最近播放、歌单和收藏。</li>
+  </ul>
+
+  <div class="note" style="margin-top:18px"><b>已知误差，写进页面说明：</b>交叉淡化时两首歌有几秒重叠，只按当前曲目的进度计时，误差不超过一次过渡的长度；平台侧的播放上报和本机统计是两套数据，数字对不上是正常的，本机统计以本机实际播放为准。</div>
+</section>
+
+</main>
+
+<footer>
+  <b>myMusic · 听歌统计与年度回顾</b><br>
+  这份稿子只定产品与交互，不包含代码改动。实现时沿用现有 Room 迁移、ListRow / PageScaffold / ShareImages 和 DownloadExport；新增依赖为零。
+</footer>
+
+<script>
+// 柱状图：用 data-bars 生成，mock 稿里不引图表库
+document.querySelectorAll('[data-bars]').forEach(function (el) {
+  var values = el.dataset.bars.split(',').map(Number);
+  var labels = (el.dataset.labels || '').split(',');
+  var on = Number(el.dataset.on || -1);
+  var max = Math.max.apply(null, values) || 1;
+  values.forEach(function (v, i) {
+    var col = document.createElement('div');
+    col.className = 'col' + (i === on ? ' on' : '');
+    var fill = document.createElement('span');
+    fill.className = 'fill';
+    fill.style.height = Math.max(4, Math.round(v / max * 92)) + '%';
+    col.appendChild(fill);
+    if (labels[i]) {
+      var s = document.createElement('small');
+      s.textContent = labels[i];
+      col.appendChild(s);
+    }
+    el.appendChild(col);
+  });
+});
+// 24 小时分布
+document.querySelectorAll('[data-hours]').forEach(function (el) {
+  var values = el.dataset.hours.split(',').map(Number);
+  var max = Math.max.apply(null, values) || 1;
+  values.forEach(function (v) {
+    var bar = document.createElement('i');
+    bar.style.height = Math.max(3, Math.round(v / max * 100)) + '%';
+    if (v >= max * .8) bar.className = 'hot';
+    el.appendChild(bar);
+  });
+});
+// 年度热力图：固定种子，保证每次打开图案一致
+document.querySelectorAll('[data-heat]').forEach(function (el) {
+  var n = Number(el.dataset.heat || 364);
+  var seed = 20261209;
+  function rnd() { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; }
+  for (var i = 0; i < n; i++) {
+    var cell = document.createElement('i');
+    var r = rnd();
+    var weekend = (i % 7 === 5 || i % 7 === 6);
+    var v = weekend ? r * 1.15 : r * .9;
+    if (v > .80) cell.className = 'l4';
+    else if (v > .56) cell.className = 'l3';
+    else if (v > .30) cell.className = 'l2';
+    else if (v > .10) cell.className = 'l1';
+    el.appendChild(cell);
+  }
+});
+</script>
+</body>
+</html>
