@@ -19,6 +19,11 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.TransferListener
+import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.session.MediaController
 import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionToken
@@ -163,7 +168,6 @@ import com.github.mytv.music.data.TopList
 import com.github.mytv.music.data.TrackOverrideEntity
 import com.github.mytv.music.data.native.AppleLyricsConfig
 import com.github.mytv.music.data.native.AudioQuality
-import com.github.mytv.music.data.native.BilibiliCdn
 import com.github.mytv.music.data.native.KugouProvider
 import com.github.mytv.music.data.native.KugouClaimOutcome
 import com.github.mytv.music.data.native.KugouRewardResult
@@ -275,9 +279,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import java.io.File
+import java.io.IOException
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -527,7 +530,6 @@ data class BoundPlaylistAccess(
 class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as MyMusicApp
     private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
-    private val http = OkHttpClient()
     private val base = MutableStateFlow(MusicUiState())
     private val settingsState = app.settings.state.stateIn(
         viewModelScope,
@@ -5004,6 +5006,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         var streamUrl = url
         var file = targetFile(extensionOf(streamUrl))
         var temp = File(directory, "${file.name}.part")
+        // 播放时实际用的那条地址。缓存按地址存，平台重新取流给的签名地址可能和它不一样，
+        // 下载时先用这条去缓存里找才命得中。
+        val playbackUrl = playbackStreamUrls[ready.source.song.key]
+            ?.takeIf { it.startsWith("http", ignoreCase = true) }
         // 把这条地址落到临时文件；地址被 CDN 拒绝时抛 StreamRejected，交给调用方重新取流
         suspend fun fetchInto(target: File) = withContext(Dispatchers.IO) {
             target.delete()
@@ -5024,18 +5030,29 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 else -> {
-                    // B 站的音频字节在 *.bilivideo.com 上，不带 Referer 和浏览器档 UA 就是 403
-                    // （播放侧那套工厂管不到这里，这次下载是自己发的请求）
-                    val builder = Request.Builder().url(streamUrl)
-                    BilibiliCdn.headers(streamUrl).forEach { (name, value) -> builder.header(name, value) }
-                    http.newCall(builder.build()).execute().use { response ->
+                    // 和播放走同一套数据源：跨协议重定向、B 站防盗链、MHub 免证书、
+                    // WebDAV/Subsonic 认证都在里面。以前这里自己发 OkHttp 请求，缺这些头
+                    // 和路由，同一个地址播放器能放、下载却 403。
+                    val source = app.streamDataSourceFactory.createDataSource()
+                    try {
+                        source.open(DataSpec(Uri.parse(streamUrl)))
+                        target.outputStream().use { output ->
+                            val buffer = ByteArray(COPY_BUFFER_BYTES)
+                            while (true) {
+                                val read = source.read(buffer, 0, buffer.size)
+                                if (read == -1) break
+                                output.write(buffer, 0, read)
+                            }
+                        }
+                    } catch (error: HttpDataSource.InvalidResponseCodeException) {
                         // 401/403/404/410 基本都是这条地址本身失效（签名地址过期、换过账号、
                         // CDN 换了节点），不是这首歌不能下：重新取一遍地址再试
-                        if (response.code in STREAM_RETRY_CODES) {
-                            throw StreamRejected(response.code, response.message)
+                        if (error.responseCode in STREAM_RETRY_CODES) {
+                            throw StreamRejected(error.responseCode, error.message.orEmpty())
                         }
-                        if (!response.isSuccessful) error("下载失败：${response.code} ${response.message}")
-                        target.outputStream().use { output -> response.body.byteStream().copyTo(output) }
+                        throw error
+                    } finally {
+                        runCatching { source.close() }
                     }
                 }
             }
@@ -5043,25 +5060,43 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
         val size = try {
             withContext(Dispatchers.IO) {
-                try {
-                    fetchInto(temp)
-                } catch (rejected: StreamRejected) {
-                    // 清掉解析器和平台两侧的地址缓存再取一次：不清的话命中的还是被拒的那条
-                    val fresh = runCatching {
-                        resolver.invalidate(ready.source)
-                        app.repository.invalidateStreamUrls(ready.source.providerId)
-                        resolvePlayable(canonicalForSong(song), forDownload = true)
-                    }.getOrNull()?.resolution as? Resolution.Ready
-                    val freshUrl = fresh?.url?.takeIf { it.isNotBlank() && it != streamUrl }
-                    if (freshUrl == null) {
-                        error("下载失败：${rejected.code} ${rejected.message}，这首歌可能已下架或需要会员")
+                // 缓存直出用的暂存文件：命中后按缓存地址的真实后缀起名再改成正式文件
+                val staged = File(directory, ".download-${song.key.hashCode()}.part")
+                val networkError = runCatching {
+                    try {
+                        fetchInto(temp)
+                    } catch (rejected: StreamRejected) {
+                        // 清掉解析器和平台两侧的地址缓存再取一次：不清的话命中的还是被拒的那条
+                        val fresh = runCatching {
+                            resolver.invalidate(ready.source)
+                            app.repository.invalidateStreamUrls(ready.source.providerId)
+                            resolvePlayable(canonicalForSong(song), forDownload = true)
+                        }.getOrNull()?.resolution as? Resolution.Ready
+                        val freshUrl = fresh?.url?.takeIf { it.isNotBlank() && it != streamUrl }
+                        if (freshUrl == null) {
+                            error("下载失败：${rejected.code} ${rejected.message}，这首歌可能已下架或需要会员")
+                        }
+                        streamUrl = freshUrl
+                        // 新地址的后缀可能和上一条不一样，文件名跟着换；上一个半成品文件别留着
+                        temp.delete()
+                        file = targetFile(extensionOf(freshUrl))
+                        temp = File(directory, "${file.name}.part")
+                        fetchInto(temp)
                     }
-                    streamUrl = freshUrl
-                    // 新地址的后缀可能和上一条不一样，文件名跟着换；上一个半成品文件别留着
+                }.exceptionOrNull()
+                if (networkError is CancellationException) throw networkError
+                if (networkError != null) {
+                    // 地址被拒 / 网络断了，但播放器刚才已经把这首歌读进播放缓存：
+                    // 缓存里有完整一份就直接拷出来，落成下载文件，不再发请求。
+                    // 只有完整的一份才算数，半截的交给下面报错，不落成「已下载」。
                     temp.delete()
-                    file = targetFile(extensionOf(freshUrl))
-                    temp = File(directory, "${file.name}.part")
-                    fetchInto(temp)
+                    val cachedUrl = listOfNotNull(playbackUrl, streamUrl, url).distinct()
+                        .firstOrNull { it.startsWith("http", ignoreCase = true) && copyCachedStream(it, staged) }
+                        ?: throw networkError
+                    streamUrl = cachedUrl
+                    file = targetFile(extensionOf(cachedUrl))
+                    if (!staged.renameTo(file)) error("无法保存文件")
+                    return@withContext file.length()
                 }
                 // 先写临时文件再改名：重下失败也不会把上一次下好的同名文件截断
                 if (!temp.renameTo(file)) error("无法保存文件")
@@ -5097,6 +5132,47 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             ""
         }
         LocalLrc.writeSidecar(file, lyric)
+    }
+
+    /**
+     * 只从播放缓存里读出一整份写到 [target]：缓存里没有完整的一份就返回 false，不发网络请求。
+     *
+     * 用 CacheDataSource 而不是自己拼缓存分段：播放器按 Range 分段读，缓存里是好几块，
+     * 只有它能跨块按序读出来；内容长度未知的流它也不认作「完整」，宁可退回网络。
+     */
+    private suspend fun copyCachedStream(url: String, target: File): Boolean = withContext(Dispatchers.IO) {
+        val noNetwork = DataSource.Factory {
+            object : DataSource {
+                override fun addTransferListener(transferListener: TransferListener) = Unit
+                override fun open(dataSpec: DataSpec): Long = throw IOException("播放缓存不完整")
+                override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+                    throw IOException("播放缓存不完整")
+                override fun getUri(): Uri? = null
+                override fun close() = Unit
+            }
+        }
+        val source = CacheDataSource.Factory()
+            .setCache(app.mediaCache)
+            .setUpstreamDataSourceFactory(noNetwork)
+            .createDataSource()
+        try {
+            target.delete()
+            source.open(DataSpec(Uri.parse(url)))
+            target.outputStream().buffered().use { output ->
+                val buffer = ByteArray(COPY_BUFFER_BYTES)
+                while (true) {
+                    val read = source.read(buffer, 0, buffer.size)
+                    if (read == -1) break
+                    output.write(buffer, 0, read)
+                }
+            }
+            target.length() > 0L
+        } catch (_: Exception) {
+            target.delete()
+            false
+        } finally {
+            runCatching { source.close() }
+        }
     }
 
     /** 下载时顺手取歌词；平台没有再用公共歌词兜底。取不到就留空，不影响下载结果。 */
@@ -7088,7 +7164,29 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         allowedProviders = setOf(YUNTING_SOURCE, LOCAL_SOURCE),
     )
 
+    /**
+     * 播放时实际交给播放器的取流地址，按来源曲目键记一份。平台每次重新取流给的签名地址
+     * 可能都不一样，而播放缓存是按地址存的：下载时先用这条地址去缓存里找，才命得中。
+     */
+    private val playbackStreamUrls = ConcurrentHashMap<String, String>()
+
     private suspend fun resolvePlayable(
+        track: CanonicalTrack,
+        pinnedProvider: String? = null,
+        excludeProviders: Set<String> = emptySet(),
+        forDownload: Boolean = false,
+    ): AutoResolution {
+        val result = resolvePlayableInternal(track, pinnedProvider, excludeProviders, forDownload)
+        if (!forDownload) {
+            val ready = result.resolution as? Resolution.Ready
+            if (ready != null && !ready.isPreview && ready.url.startsWith("http", ignoreCase = true)) {
+                playbackStreamUrls[ready.source.song.key] = ready.url
+            }
+        }
+        return result
+    }
+
+    private suspend fun resolvePlayableInternal(
         track: CanonicalTrack,
         pinnedProvider: String? = null,
         excludeProviders: Set<String> = emptySet(),
@@ -10140,6 +10238,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
          * 账号换过），不是这首歌不能下：重新取一遍地址再试一次。
          */
         val STREAM_RETRY_CODES = setOf(401, 403, 404, 410)
+
+        /** 下载/缓存直出时的读写块大小。 */
+        private const val COPY_BUFFER_BYTES = 64 * 1024
 
         /**
          * 取流地址被 CDN 拒绝。抛出来让下载逻辑清掉缓存重新取流，别把原始状态码直接

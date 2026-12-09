@@ -5,7 +5,6 @@ import androidx.media3.common.PlaybackParameters
 import com.github.mytv.music.AppLog
 import com.github.mytv.music.data.AudioOutputMode
 import com.github.mytv.music.data.native.MHubTls
-import com.github.mytv.music.data.subsonic.SubsonicRoutingDataSourceFactory
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Format
@@ -145,15 +144,8 @@ class PlaybackService : MediaSessionService() {
         // 主机的地址交给 OkHttp，别的源照旧走系统默认那套。见 MHubTls。
         // 最外面再包一层 B 站 CDN 的防盗链：ExoPlayer 默认那把 UA 会被 *.bilivideo.com 403，
         // 取流拿到的地址自己放不出来。见 BilibiliCdnFactory。
-        val upstream = BilibiliCdnFactory(
-            fallback = MHubTls.RoutingFactory(
-                fallback = SubsonicRoutingDataSourceFactory(
-                    clients = { app?.subsonic?.routingClients().orEmpty() },
-                    fallback = app?.cloud?.routing(playbackDefaultDataSourceFactory(this))
-                        ?: playbackDefaultDataSourceFactory(this),
-                ),
-            )
-        )
+        val upstream = app?.streamDataSourceFactory
+            ?: BilibiliCdnFactory(fallback = MHubTls.RoutingFactory(fallback = playbackDefaultDataSourceFactory(this)))
         val baseFactory = DefaultMediaSourceFactory(
                 cache?.let {
                     val direct = upstream
