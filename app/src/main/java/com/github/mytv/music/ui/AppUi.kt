@@ -126,6 +126,8 @@ import com.github.mytv.music.data.SearchKind
 import com.github.mytv.music.data.Playlist
 import com.github.mytv.music.data.ProviderInfo
 import com.github.mytv.music.data.Song
+import com.github.mytv.music.data.stats.StatsFormat
+import com.github.mytv.music.data.stats.StatsPeriod
 import com.github.mytv.music.data.TopList
 import com.github.mytv.music.data.sync.SyncStrategy
 import com.github.mytv.music.data.update.InstallResult
@@ -319,6 +321,16 @@ class MusicActions(private val model: MusicViewModel) {
         model.insertPlaylistEntry(entry.playlistId, entry.position, entry.songKey, entry.payload)
     fun clearPlayHistory() = model.clearPlayHistory()
     fun removePlayHistory(key: String) = model.removePlayHistory(key)
+
+    // 听歌统计
+    val listeningStats get() = model.listeningStats
+    val statsBrief get() = model.statsBrief
+    fun loadListeningStats(period: StatsPeriod) = model.loadListeningStats(period)
+    fun playStatsSong(trackKey: String) = model.playStatsSong(trackKey)
+    fun setListeningStatsEnabled(value: Boolean) = model.setListeningStatsEnabled(value)
+    fun clearListeningStats() = model.clearListeningStats()
+    fun exportListeningStats(period: StatsPeriod, format: StatsFormat, onResult: (Result<String>) -> Unit) =
+        model.exportListeningStats(period, format, onResult)
     fun restoreSaved(songs: List<com.github.mytv.music.data.SavedSong>) = model.restoreSavedSongs(songs)
     fun importLink(link: String) = model.openLink(link)
 

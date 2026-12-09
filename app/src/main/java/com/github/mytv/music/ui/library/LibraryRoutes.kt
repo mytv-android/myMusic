@@ -41,6 +41,7 @@ fun NavGraphBuilder.libraryRoutes(app: AppNav) {
         val listen by app.model.listenTaskState.collectAsState()
         val soda by app.model.sodaWelfare.collectAsState()
         val kugou by app.model.kugouWelfare.collectAsState()
+        val statsBrief by app.model.statsBrief.collectAsState()
         val nav = remember(app) {
             LibraryNav(
                 openSettings = { app.openSettings("settings") },
@@ -54,6 +55,7 @@ fun NavGraphBuilder.libraryRoutes(app: AppNav) {
                 openKugouWelfare = { app.navigate("kugouWelfare") },
                 openLocalMusic = { app.navigate(LOCAL_MUSIC_ROUTE) },
                 openKaraokeTakes = { app.navigate("karaokeTakes") },
+                openStats = { app.navigate("stats") },
             )
         }
         // 「K 歌录音」入口有录音才出现：进「我的」时读一下录音目录
@@ -80,6 +82,7 @@ fun NavGraphBuilder.libraryRoutes(app: AppNav) {
             nav = nav,
             // ≥840dp 平板：选中的歌单直接显示在右栏，不跳页
             detailPane = { id, onClosed -> LocalPlaylistHost(app, id, embedded = true, onBack = onClosed) },
+            statsBrief = statsBrief,
         )
     }
     composable(

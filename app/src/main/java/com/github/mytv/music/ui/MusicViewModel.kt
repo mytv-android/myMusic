@@ -149,6 +149,14 @@ import com.github.mytv.music.data.SavedSong
 import com.github.mytv.music.data.SavedSongTombstone
 import com.github.mytv.music.data.SearchKind
 import com.github.mytv.music.data.Song
+import com.github.mytv.music.data.stats.ListeningStatsRepository
+import com.github.mytv.music.data.stats.ListeningStatsUi
+import com.github.mytv.music.data.stats.PlayStatsRecorder
+import com.github.mytv.music.data.stats.StatsBrief
+import com.github.mytv.music.data.stats.StatsExport
+import com.github.mytv.music.data.stats.StatsFormat
+import com.github.mytv.music.data.stats.StatsPeriod
+import com.github.mytv.music.data.stats.range
 import com.github.mytv.music.data.local.LOCAL_SOURCE
 import com.github.mytv.music.data.local.LocalLrc
 import com.github.mytv.music.data.local.LocalLibrary
@@ -286,6 +294,8 @@ import java.io.IOException
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.time.LocalDate
+import java.time.ZoneId
 
 /** 设置里存的是枚举名字；旧数据或空值都回到默认的「推荐」。 */
 private fun String?.toPlaylistMode(): PlaylistMode =
@@ -379,6 +389,8 @@ data class MusicUiState(
     val miniPlayerTarget: MiniPlayerTarget = MiniPlayerTarget.Player,
     /** 播放上报总开关；关掉后不再把播放记录回传给任何平台。 */
     val playReportEnabled: Boolean = true,
+    /** 本机听歌统计开关；关掉后不再写新的播放记录，已有记录保留。 */
+    val listeningStatsEnabled: Boolean = true,
     /** 酷狗概念版「听歌领会员」是否启动时自动领一天。 */
     val kugouWelfareAuto: Boolean = true,
     val coverSeed: Int = 0,
@@ -922,6 +934,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             collectionView = settings.collectionView,
             miniPlayerTarget = settings.miniPlayerTarget,
             playReportEnabled = settings.playReportEnabled,
+            listeningStatsEnabled = settings.listeningStatsEnabled,
             kugouWelfareAuto = settings.kugouWelfareAuto,
             sleepFade = settings.sleepFade,
             crossfadeEnabled = settings.crossfadeEnabled,
@@ -987,7 +1000,26 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     /** 媒体当前实际走的输出：蓝牙歌词只在确认走蓝牙音频时发布，断开或切回手机立即还原。 */
     private val mediaOutputRoute = MediaOutputRouteMonitor(application)
 
+    // ---------------- 听歌统计 ----------------
+    private val playStatsDao = app.database.playStats()
+    private val statsZone: ZoneId = ZoneId.systemDefault()
+    private val playStats = PlayStatsRecorder(playStatsDao, viewModelScope, json) {
+        settingsState.value.listeningStatsEnabled
+    }
+    private val _listeningStats = MutableStateFlow(ListeningStatsUi())
+    val listeningStats: StateFlow<ListeningStatsUi> = _listeningStats.asStateFlow()
+    private var listeningStatsJob: Job? = null
+
+    private val statsTodayRange = StatsPeriod.Today.range(statsZone)
+    private val statsWeekRange = StatsPeriod.Week.range(statsZone)
+    val statsBrief: StateFlow<StatsBrief> = combine(
+        playStatsDao.totalMsFlow(statsTodayRange.from, statsTodayRange.to),
+        playStatsDao.totalMsFlow(statsWeekRange.from, statsWeekRange.to),
+    ) { today, week -> StatsBrief(today, week) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, StatsBrief())
+
     init {
+        viewModelScope.launch(Dispatchers.IO) { runCatching { playStatsDao.pruneInaudible() } }
         // 绑定歌单的镜像曲目不再进同步文件：同步落地后发现新绑定/过期，就从平台补拉一次
         app.sync.onBoundPlaylistsStale = { refreshStaleBoundPlaylists() }
         registerQualityNetworkCallback()
@@ -4401,6 +4433,65 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         history.value.forEach { app.database.dao().remove("history", it.key) }
     }
 
+    // ---------------- 听歌统计 ----------------
+
+    fun loadListeningStats(period: StatsPeriod) {
+        _listeningStats.update { it.copy(period = period, loading = true, error = "") }
+        listeningStatsJob?.cancel()
+        listeningStatsJob = viewModelScope.launch {
+            val result = runCatching { ListeningStatsRepository.load(playStatsDao, period, statsZone) }
+            _listeningStats.update { current ->
+                if (current.period != period) {
+                    current
+                } else {
+                    current.copy(
+                        loading = false,
+                        data = result.getOrNull(),
+                        error = result.exceptionOrNull()?.message.orEmpty(),
+                    )
+                }
+            }
+        }
+    }
+
+    fun playStatsSong(trackKey: String) = viewModelScope.launch {
+        val payload = playStatsDao.trackSnapshot(trackKey)?.payload
+        if (payload.isNullOrBlank()) {
+            message("这首歌的播放快照不在了，可以在搜索里重新找")
+            return@launch
+        }
+        val song = runCatching { json.decodeFromString<Song>(payload) }.getOrNull()
+        if (song == null) {
+            message("播放快照解析失败，可以在搜索里重新找")
+            return@launch
+        }
+        play(song, listOf(song))
+    }
+
+    fun setListeningStatsEnabled(value: Boolean) = viewModelScope.launch {
+        if (!value) playStats.stop()
+        app.settings.listeningStatsEnabled(value)
+    }
+
+    fun clearListeningStats() = viewModelScope.launch {
+        playStatsDao.clearEvents()
+        playStatsDao.clearSnapshots()
+        _listeningStats.update { it.copy(data = null, loading = false, error = "") }
+    }
+
+    fun exportListeningStats(
+        period: StatsPeriod,
+        format: StatsFormat,
+        onResult: (Result<String>) -> Unit,
+    ) = viewModelScope.launch {
+        val result = runCatching {
+            withContext(Dispatchers.IO) {
+                StatsExport.export(getApplication(), playStatsDao, period, format, statsZone)
+            }
+        }
+        onResult(result)
+    }
+
     /** 最近播放删掉一条。只在本机、不进同步，也就不留墓碑；撤销按原时间写回（[restoreSavedSongs]）。 */
     fun removePlayHistory(key: String) = viewModelScope.launch {
         app.database.dao().remove("history", key)
@@ -7594,6 +7685,14 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             if (finishedBy != null) {
                 base.value.current?.let { PlayReportHub.userAction(it.source, finishedBy) }
             }
+            // 统计要分清“自动接歌 / 单曲循环”和“用户点下一首”；同一首的音质替换 tracker 会忽略。
+            item?.let {
+                playStats.onTrackTransition(
+                    it.mediaId,
+                    effectiveReason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO ||
+                        effectiveReason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT,
+                )
+            }
             val index = controller?.currentMediaItemIndex ?: return
             val song = base.value.queue.getOrNull(index) ?: return
             val track = base.value.canonicalQueue.getOrNull(index)
@@ -8000,6 +8099,14 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                                 finished = it.playbackState == Player.STATE_ENDED,
                                 extra = reported.extra,
                             ),
+                        )
+                        playStats.onFrame(
+                            song = reported,
+                            playing = it.isPlaying,
+                            positionMs = bounded,
+                            durationMs = effectiveDuration.coerceAtLeast(0),
+                            elapsedRealtime = now,
+                            ended = it.playbackState == Player.STATE_ENDED,
                         )
                     }
                     // 听歌时长喂给福利中心：只算真正播出来的部分；直播没有时长，不参与计时

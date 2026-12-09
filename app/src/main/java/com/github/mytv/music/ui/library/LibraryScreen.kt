@@ -55,6 +55,7 @@ import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FileOpen
+import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Link
@@ -125,6 +126,8 @@ import com.github.mytv.music.ui.SodaWelfareUi
 import com.github.mytv.music.data.ProviderInfo
 import com.github.mytv.music.data.SavedSong
 import com.github.mytv.music.data.Song
+import com.github.mytv.music.data.stats.StatsBrief
+import com.github.mytv.music.data.stats.formatListenDuration
 import com.github.mytv.music.data.sync.SyncStatus
 import com.github.mytv.music.data.sync.SyncUiState
 import com.github.mytv.music.ui.Cover
@@ -181,6 +184,7 @@ class LibraryNav(
     val openKugouWelfare: () -> Unit = {},
     val openLocalMusic: () -> Unit = {},
     val openKaraokeTakes: () -> Unit = {},
+    val openStats: () -> Unit = {},
 )
 
 /**
@@ -222,6 +226,7 @@ fun LibraryScreen(
     actions: MusicActions,
     nav: LibraryNav,
     detailPane: @Composable (playlistId: String, onClosed: () -> Unit) -> Unit,
+    statsBrief: StatsBrief = StatsBrief(),
 ) {
     val window = LocalAppWindow.current
     var createOpen by remember { mutableStateOf(false) }
@@ -252,9 +257,9 @@ fun LibraryScreen(
     }
 
     when {
-        window.isTv -> TvLibrary(state, history, libraryPlaylists, covers, sync, stats, listen, soda, kugou, actions, nav, menu)
-        window.isTablet && window.twoPane -> TabletLibrary(libraryPlaylists, covers, sync, stats, favorites, listen, soda, kugou, actions, nav, menu, detailPane, state.providers)
-        else -> PhoneLibrary(libraryPlaylists, covers, sync, stats, favorites, listen, soda, kugou, actions, nav, menu, state.providers)
+        window.isTv -> TvLibrary(state, history, libraryPlaylists, covers, sync, stats, listen, soda, kugou, actions, nav, menu, statsBrief)
+        window.isTablet && window.twoPane -> TabletLibrary(libraryPlaylists, covers, sync, stats, favorites, listen, soda, kugou, actions, nav, menu, detailPane, state.providers, statsBrief)
+        else -> PhoneLibrary(libraryPlaylists, covers, sync, stats, favorites, listen, soda, kugou, actions, nav, menu, state.providers, statsBrief)
     }
 
     if (createOpen) {
@@ -295,6 +300,7 @@ private fun PhoneLibrary(
     nav: LibraryNav,
     menu: NewMenu,
     providers: List<ProviderInfo> = emptyList(),
+    statsBrief: StatsBrief = StatsBrief(),
 ) {
     val karaokeTakes = TakeStore.takes.collectAsState().value.size
     val window = LocalAppWindow.current
@@ -336,7 +342,7 @@ private fun PhoneLibrary(
                     tileHeight = if (window.isPhone) 100.dp else 112.dp,
                 )
             }
-            libraryEntryItems(soda, kugou, listen, sync, nav, karaokeTakes)
+            libraryEntryItems(soda, kugou, listen, sync, nav, karaokeTakes, statsBrief)
             item(key = "plHead", contentType = "section") { PlaylistsHead(playlists, menu, actions) }
             playlistSourcesHeader(playlists, providers)
             playlistItems(playlists, covers, sync, conflictIds, settled, null, onOpen = nav.openPlaylist, onCreate = menu.onCreate, providers = providers)
@@ -503,7 +509,25 @@ private fun LazyListScope.libraryEntryItems(
     sync: SyncUiState,
     nav: LibraryNav,
     karaokeTakes: Int,
+    statsBrief: StatsBrief,
 ) {
+    item(key = "listeningStats", contentType = "card") {
+        ListRow(
+            title = "听歌统计",
+            index = 0,
+            count = 1,
+            onClick = nav.openStats,
+            icon = Icons.Filled.Insights,
+            iconTone = IconTone.Primary,
+            summary = if (statsBrief.todayMs > 0) {
+                "今天 ${formatListenDuration(statsBrief.todayMs)} · 本周 ${formatListenDuration(statsBrief.weekMs)}"
+            } else {
+                "今天还没听 · 本周 ${formatListenDuration(statsBrief.weekMs)}"
+            },
+            value = if (statsBrief.weekMs > 0) formatListenDuration(statsBrief.weekMs) else "查看",
+            modifier = Modifier.padding(top = 12.dp),
+        )
+    }
     // 本地音乐是音乐库，单独一行（有 K 歌录音时和它一组）；两个会员入口另成一组
     val localCount = if (karaokeTakes > 0) 2 else 1
     item(key = "localMusic", contentType = "card") {
@@ -614,6 +638,7 @@ private fun TabletLibrary(
     menu: NewMenu,
     detailPane: @Composable (playlistId: String, onClosed: () -> Unit) -> Unit,
     providers: List<ProviderInfo> = emptyList(),
+    statsBrief: StatsBrief = StatsBrief(),
 ) {
     val karaokeTakes = TakeStore.takes.collectAsState().value.size
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -680,7 +705,7 @@ private fun TabletLibrary(
                         }
                     }
                 }
-                libraryEntryItems(soda, kugou, listen, sync, nav, karaokeTakes)
+                libraryEntryItems(soda, kugou, listen, sync, nav, karaokeTakes, statsBrief)
                 item(key = "plHead", contentType = "section") { PlaylistsHead(playlists, menu, actions) }
                 playlistSourcesHeader(playlists, providers)
                 playlistItems(playlists, covers, sync, conflictIds, settled, selected, onOpen = { selectedId = it }, onCreate = menu.onCreate, providers = providers)
@@ -733,6 +758,7 @@ private fun TvLibrary(
     actions: MusicActions,
     nav: LibraryNav,
     menu: NewMenu,
+    statsBrief: StatsBrief = StatsBrief(),
 ) {
     val karaokeTakes = TakeStore.takes.collectAsState().value.size
     val window = LocalAppWindow.current
@@ -798,6 +824,19 @@ private fun TvLibrary(
                     ) {
                         Text("下载", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                         Text(stats.downloadLabel, style = MaterialTheme.typography.bodyMedium)
+                    }
+                    TvTile(
+                        modifier = Modifier.width(190.dp),
+                        container = MaterialTheme.colorScheme.primaryContainer,
+                        content = MaterialTheme.colorScheme.onPrimaryContainer,
+                        onClick = nav.openStats,
+                    ) {
+                        Text("听歌统计", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        Text(
+                            if (statsBrief.weekMs > 0) "本周 ${formatListenDuration(statsBrief.weekMs)}" else "看看听了什么",
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 2,
+                        )
                     }
                     TvTile(
                         modifier = Modifier.width(190.dp),

@@ -21,6 +21,11 @@ object DownloadExport {
     /** 公共目录里的文件夹名（Download/myMusic）。 */
     const val FOLDER = "myMusic"
 
+    /** 导出文本（听歌统计的 JSON / CSV）到 Download/myMusic，同名文件直接替换。 */
+    fun exportText(context: Context, name: String, mime: String, text: String) {
+        putFile(context, name, mime) { output -> output.write(text.toByteArray(Charsets.UTF_8)) }
+    }
+
     /** 同名文件直接替换，重复导出不会叠出“文件 (1)”；音频文件已不在时抛异常。 */
     fun export(context: Context, audio: File) {
         if (!audio.isFile) error("本地文件已不存在")

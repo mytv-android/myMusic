@@ -527,6 +527,8 @@ class SettingsStore(private val context: Context) {
     private val miniPlayerTargetKey = stringPreferencesKey("mini_player_target")
     // 播放上报：把播放记录回传给平台，让推荐流跟着口味走；关掉后一个请求都不发
     private val playReportEnabledKey = booleanPreferencesKey("play_report_enabled")
+    // 本机听歌统计：只写本地数据库，不联网；和上面的平台上报是两件事
+    private val listeningStatsEnabledKey = booleanPreferencesKey("listening_stats_enabled")
     // 汽水上报用的设备标识：每次启动重新生成就没法积累口味，所以落盘
     private val sodaReportDeviceIdKey = stringPreferencesKey("soda_report_device_id")
     // 汽水扫码登录的护照设备身份：和设备指纹是两套东西，落盘后所有二维码复用同一个
@@ -644,6 +646,7 @@ class SettingsStore(private val context: Context) {
             collectionView = values[collectionViewKey].toCollectionView(),
             miniPlayerTarget = values[miniPlayerTargetKey].toMiniPlayerTarget(),
             playReportEnabled = values[playReportEnabledKey] ?: true,
+            listeningStatsEnabled = values[listeningStatsEnabledKey] ?: true,
             sodaReportDeviceId = values[sodaReportDeviceIdKey] ?: "",
             sodaLoginDeviceId = values[sodaLoginDeviceIdKey] ?: "",
             sodaLoginInstallId = values[sodaLoginInstallIdKey] ?: "",
@@ -780,6 +783,7 @@ class SettingsStore(private val context: Context) {
     suspend fun collectionView(value: CollectionView) = context.dataStore.edit { it[collectionViewKey] = value.name }
     suspend fun miniPlayerTarget(value: MiniPlayerTarget) = context.dataStore.edit { it[miniPlayerTargetKey] = value.name }
     suspend fun playReportEnabled(value: Boolean) = context.dataStore.edit { it[playReportEnabledKey] = value }
+    suspend fun listeningStatsEnabled(value: Boolean) = context.dataStore.edit { it[listeningStatsEnabledKey] = value }
 
     /** 酷狗概念版「听歌领会员」的自动领取开关。 */
     suspend fun kugouWelfareAuto(value: Boolean) = context.dataStore.edit { it[kugouWelfareAutoKey] = value }
@@ -1518,6 +1522,8 @@ data class AppSettings(
     val miniPlayerTarget: MiniPlayerTarget = MiniPlayerTarget.Player,
     /** 播放上报总开关：关掉后任何平台都不再回传播放记录。 */
     val playReportEnabled: Boolean = true,
+    /** 本机听歌统计开关：关掉后不再写新的播放记录；已有记录保留，可手动清空。 */
+    val listeningStatsEnabled: Boolean = true,
     /** 汽水上报用的设备标识，空表示还没生成过（见 SettingsStore.sodaReportDeviceId）。 */
     val sodaReportDeviceId: String = "",
     /**
@@ -1625,6 +1631,196 @@ data class AutomixAnalysisEntity(
     /** `起点毫秒:能量,起点毫秒:能量`，能量 0..1；空表示没分段。 */
     val sections: String,
 )
+
+/**
+ * 一次连续播放。只在本机统计用，不进同步、不上传。
+ *
+ * 起播后每 10 秒落一次盘；进程被杀最多丢最后 10 秒。歌名、歌手这些快照跟着记录一起存，
+ * 歌单变了、平台下架了，统计页和导出仍然读得出当时听的是什么。
+ */
+@Entity(
+    tableName = "play_events",
+    indices = [
+        Index(value = ["started_at"], name = "index_play_events_started_at"),
+        Index(value = ["track_key"], name = "index_play_events_track_key"),
+        Index(value = ["day"], name = "index_play_events_day"),
+    ],
+)
+data class PlayEventEntity(
+    @PrimaryKey val id: String,
+    @ColumnInfo(name = "track_key") val trackKey: String,
+    val source: String,
+    val title: String,
+    val artist: String,
+    val album: String,
+    @ColumnInfo(name = "album_id") val albumId: String,
+    val cover: String,
+    @ColumnInfo(name = "duration_ms") val durationMs: Long,
+    @ColumnInfo(name = "started_at") val startedAt: Long,
+    val day: String,
+    val hour: Int,
+    @ColumnInfo(name = "played_ms") val playedMs: Long,
+    val completed: Boolean,
+)
+
+/** 统计曲目的可重播快照；每个曲目只存一份，重播时不用保存整首歌。 */
+@Entity(tableName = "play_track_snapshots")
+data class PlayTrackSnapshotEntity(
+    @PrimaryKey @ColumnInfo(name = "track_key") val trackKey: String,
+    val payload: String,
+    @ColumnInfo(name = "updated_at") val updatedAt: Long,
+)
+
+internal const val PLAY_COUNT_SQL =
+    "SUM(CASE WHEN e.played_ms >= 5000 AND e.played_ms >= " +
+        "CASE WHEN e.duration_ms > 0 THEN MIN(30000, e.duration_ms / 2) ELSE 30000 END " +
+        "THEN 1 ELSE 0 END)"
+
+data class PlaySummaryRow(
+    @ColumnInfo(name = "total_ms") val totalMs: Long,
+    val plays: Long,
+    val songs: Long,
+    val artists: Long,
+    @ColumnInfo(name = "active_days") val activeDays: Long,
+)
+
+data class PlayTrackAggRow(
+    @ColumnInfo(name = "track_key") val trackKey: String,
+    val title: String,
+    val artist: String,
+    val album: String,
+    val cover: String,
+    val source: String,
+    val ms: Long,
+    val plays: Long,
+    val payload: String?,
+)
+
+data class PlayArtistAggRow(val artist: String, val ms: Long, val plays: Long)
+
+data class PlayAlbumAggRow(val artist: String, val album: String, val ms: Long, val plays: Long)
+
+data class PlaySourceAggRow(val source: String, val ms: Long, val plays: Long)
+
+data class PlayDayAggRow(val day: String, val ms: Long, val plays: Long, val songs: Long)
+
+data class PlayHourAggRow(val hour: Int, val ms: Long, val plays: Long)
+
+@Dao
+interface PlayStatsDao {
+    @Upsert suspend fun putEvent(event: PlayEventEntity)
+
+    @Upsert suspend fun putTrackSnapshot(snapshot: PlayTrackSnapshotEntity)
+
+    @Query("SELECT * FROM play_track_snapshots WHERE track_key = :key LIMIT 1")
+    suspend fun trackSnapshot(key: String): PlayTrackSnapshotEntity?
+
+    /** 只保留真正听出声音的记录；启动时清一次，崩在起播瞬间不会留下 0 秒空行。 */
+    @Query("DELETE FROM play_events WHERE played_ms < 1000")
+    suspend fun pruneInaudible()
+
+    @Query("DELETE FROM play_events")
+    suspend fun clearEvents()
+
+    @Query("DELETE FROM play_track_snapshots")
+    suspend fun clearSnapshots()
+
+    @Query(
+        "SELECT COALESCE(SUM(played_ms), 0) FROM play_events " +
+            "WHERE started_at >= :from AND started_at < :to AND played_ms > 0"
+    )
+    fun totalMsFlow(from: Long, to: Long): Flow<Long>
+
+    @Query(
+        "SELECT COALESCE(SUM(played_ms), 0) AS total_ms, " +
+            "COALESCE($PLAY_COUNT_SQL, 0) AS plays, " +
+            "COUNT(DISTINCT e.track_key) AS songs, " +
+            "COUNT(DISTINCT e.artist) AS artists, " +
+            "COUNT(DISTINCT e.day) AS active_days " +
+            "FROM play_events e " +
+            "WHERE e.started_at >= :from AND e.started_at < :to AND e.played_ms > 0"
+    )
+    suspend fun summary(from: Long, to: Long): PlaySummaryRow
+
+    @Query(
+        "SELECT e.track_key AS track_key, MAX(e.title) AS title, MAX(e.artist) AS artist, " +
+            "MAX(e.album) AS album, MAX(e.cover) AS cover, MAX(e.source) AS source, " +
+            "SUM(e.played_ms) AS ms, COALESCE($PLAY_COUNT_SQL, 0) AS plays, " +
+            "MAX(t.payload) AS payload " +
+            "FROM play_events e LEFT JOIN play_track_snapshots t ON t.track_key = e.track_key " +
+            "WHERE e.started_at >= :from AND e.started_at < :to AND e.played_ms > 0 " +
+            "GROUP BY e.track_key"
+    )
+    suspend fun trackAgg(from: Long, to: Long): List<PlayTrackAggRow>
+
+    @Query(
+        "SELECT e.artist AS artist, SUM(e.played_ms) AS ms, COALESCE($PLAY_COUNT_SQL, 0) AS plays " +
+            "FROM play_events e " +
+            "WHERE e.started_at >= :from AND e.started_at < :to AND e.played_ms > 0 AND e.artist <> '' " +
+            "GROUP BY e.artist ORDER BY ms DESC LIMIT :limit"
+    )
+    suspend fun artistAgg(from: Long, to: Long, limit: Int): List<PlayArtistAggRow>
+
+    @Query(
+        "SELECT e.artist AS artist, e.album AS album, SUM(e.played_ms) AS ms, " +
+            "COALESCE($PLAY_COUNT_SQL, 0) AS plays " +
+            "FROM play_events e " +
+            "WHERE e.started_at >= :from AND e.started_at < :to AND e.played_ms > 0 AND e.album <> '' " +
+            "GROUP BY e.artist, e.album ORDER BY ms DESC LIMIT :limit"
+    )
+    suspend fun albumAgg(from: Long, to: Long, limit: Int): List<PlayAlbumAggRow>
+
+    @Query(
+        "SELECT e.source AS source, SUM(e.played_ms) AS ms, COALESCE($PLAY_COUNT_SQL, 0) AS plays " +
+            "FROM play_events e " +
+            "WHERE e.started_at >= :from AND e.started_at < :to AND e.played_ms > 0 " +
+            "GROUP BY e.source ORDER BY ms DESC"
+    )
+    suspend fun sourceAgg(from: Long, to: Long): List<PlaySourceAggRow>
+
+    @Query(
+        "SELECT e.day AS day, SUM(e.played_ms) AS ms, COALESCE($PLAY_COUNT_SQL, 0) AS plays, " +
+            "COUNT(DISTINCT e.track_key) AS songs " +
+            "FROM play_events e " +
+            "WHERE e.started_at >= :from AND e.started_at < :to AND e.played_ms > 0 " +
+            "GROUP BY e.day ORDER BY e.day"
+    )
+    suspend fun dayAgg(from: Long, to: Long): List<PlayDayAggRow>
+
+    @Query(
+        "SELECT e.hour AS hour, SUM(e.played_ms) AS ms, COALESCE($PLAY_COUNT_SQL, 0) AS plays " +
+            "FROM play_events e " +
+            "WHERE e.started_at >= :from AND e.started_at < :to AND e.played_ms > 0 " +
+            "GROUP BY e.hour"
+    )
+    suspend fun hourAgg(from: Long, to: Long): List<PlayHourAggRow>
+
+    /** 最晚的一次：凌晨 0–5 点按 24–29 点参与排序，02:47 才会排在 23:30 后面。 */
+    @Query(
+        "SELECT * FROM play_events " +
+            "WHERE started_at >= :from AND started_at < :to AND played_ms >= 5000 " +
+            "ORDER BY (CASE WHEN hour < 6 THEN hour + 24 ELSE hour END) DESC, started_at DESC LIMIT 1"
+    )
+    suspend fun latestNight(from: Long, to: Long): PlayEventEntity?
+
+    @Query(
+        "SELECT * FROM play_events " +
+            "WHERE started_at >= :from AND started_at < :to AND played_ms > 0 ORDER BY started_at"
+    )
+    suspend fun events(from: Long, to: Long): List<PlayEventEntity>
+
+    @Query("SELECT MIN(started_at) FROM play_events WHERE played_ms > 0")
+    suspend fun firstEventAt(): Long?
+
+    @Query(
+        "SELECT DISTINCT track_key FROM play_events " +
+            "WHERE started_at >= :from AND started_at < :to AND played_ms > 0"
+    )
+    suspend fun distinctTrackKeys(from: Long, to: Long): List<String>
+
+    @Query("SELECT DISTINCT track_key FROM play_events WHERE started_at < :before AND played_ms > 0")
+    suspend fun distinctTrackKeysBefore(before: Long): List<String>
+}
 
 @Entity(tableName = "playlists")
 data class PlaylistEntity(
@@ -1918,17 +2114,20 @@ interface AggregateDao {
         MatchCacheEntity::class,
         TrackOverrideEntity::class,
         AutomixAnalysisEntity::class,
+        PlayEventEntity::class,
+        PlayTrackSnapshotEntity::class,
         LocalTrackEntity::class,
         LocalRefEntity::class,
         LocalRemoteEntity::class,
         LocalUploadEntity::class,
         SubsonicTrackEntity::class,
     ],
-    version = 13,
+    version = 14,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun dao(): MusicDao
+    abstract fun playStats(): PlayStatsDao
     abstract fun library(): LibraryDao
     abstract fun sync(): SyncDao
     abstract fun aggregate(): AggregateDao
@@ -2330,8 +2529,47 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        internal val MIGRATION_13_14 = object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `play_events` (
+                        `id` TEXT NOT NULL,
+                        `track_key` TEXT NOT NULL,
+                        `source` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `artist` TEXT NOT NULL,
+                        `album` TEXT NOT NULL,
+                        `album_id` TEXT NOT NULL,
+                        `cover` TEXT NOT NULL,
+                        `duration_ms` INTEGER NOT NULL,
+                        `started_at` INTEGER NOT NULL,
+                        `day` TEXT NOT NULL,
+                        `hour` INTEGER NOT NULL,
+                        `played_ms` INTEGER NOT NULL,
+                        `completed` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_play_events_started_at` ON `play_events` (`started_at`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_play_events_track_key` ON `play_events` (`track_key`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_play_events_day` ON `play_events` (`day`)")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `play_track_snapshots` (
+                        `track_key` TEXT NOT NULL,
+                        `payload` TEXT NOT NULL,
+                        `updated_at` INTEGER NOT NULL,
+                        PRIMARY KEY(`track_key`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         internal val ALL_MIGRATIONS: Array<Migration>
-            get() = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13)
+            get() = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14)
 
         fun create(context: Context) = Room.databaseBuilder(context, AppDatabase::class.java, "mymusic.db")
             .addMigrations(*ALL_MIGRATIONS)

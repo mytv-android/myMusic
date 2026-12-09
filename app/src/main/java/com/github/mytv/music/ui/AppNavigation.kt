@@ -111,6 +111,7 @@ import com.github.mytv.music.ui.components.SelectionActionDock
 import com.github.mytv.music.ui.components.SelectionChrome
 import com.github.mytv.music.ui.components.rememberAppWindow
 import com.github.mytv.music.ui.library.libraryRoutes
+import com.github.mytv.music.ui.stats.statsRoutes
 import com.github.mytv.music.ui.player.LocalPlayerBottomChrome
 import com.github.mytv.music.ui.player.LocalLyricFont
 import com.github.mytv.music.ui.player.LyricFonts
@@ -533,6 +534,7 @@ fun MyMusicApp(model: MusicViewModel) {
                                 com.github.mytv.music.ui.artist.artistRoutes(this, app)
                                 searchRoutes(app)
                                 libraryRoutes(app)
+                                statsRoutes(app)
                                 settingsRoutes(app)
                             }
                         }
