@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
@@ -492,6 +493,7 @@ private fun StageDock(
                     tint = if (c.recording) MaterialTheme.colorScheme.error else null,
                 )
                 StageDockAction(Icons.Filled.Tune, "调音", c.onTune)
+                StageDockAction(Icons.Filled.AutoAwesome, "歌词动效", c.onAnimation)
                 StageDockAction(Icons.AutoMirrored.Filled.QueueMusic, "已点", onOpenQueue)
                 if (qr) StageDockAction(Icons.Filled.QrCode2, "扫码点歌", onOpenQr)
                 StageDockAction(Icons.Filled.Close, "退出 K 歌", c.onExit)

@@ -81,6 +81,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import coil3.compose.AsyncImage
 import com.github.mytv.music.MyMusicApp
+import com.github.mytv.music.data.LyricStagePrefs
 import com.github.mytv.music.data.Song
 import com.github.mytv.music.data.sync.KaraokePanelHandlers
 import com.github.mytv.music.playback.karaoke.AccompanimentSource
@@ -96,8 +97,11 @@ import com.github.mytv.music.playback.karaoke.ScoreLevel
 import com.github.mytv.music.playback.karaoke.Scorer
 import com.github.mytv.music.playback.karaoke.Take
 import com.github.mytv.music.playback.karaoke.VoiceMonitor
+import com.github.mytv.music.ui.LyricLine
+import com.github.mytv.music.ui.LyricWord
 import com.github.mytv.music.ui.MusicActions
 import com.github.mytv.music.ui.MusicUiState
+import com.github.mytv.music.ui.ParsedLyrics
 import com.github.mytv.music.ui.components.AdaptiveSheet
 import com.github.mytv.music.ui.components.AppAlertDialog
 import com.github.mytv.music.ui.components.ConnectedToggleGroup
@@ -116,6 +120,15 @@ import com.github.mytv.music.ui.player.TransportButtonGroup
 import com.github.mytv.music.ui.player.TransportGroupSize
 import com.github.mytv.music.ui.player.rememberBackdropPulse
 import com.github.mytv.music.ui.player.rememberParsedLyrics
+import com.github.mytv.music.ui.player.stage.AnimationSheet
+import com.github.mytv.music.ui.player.stage.AnimationSheetButton
+import com.github.mytv.music.ui.player.stage.LyricVisualizer
+import com.github.mytv.music.ui.player.stage.SongDecision
+import com.github.mytv.music.ui.player.stage.SongRowState
+import com.github.mytv.music.ui.player.stage.isKnown
+import com.github.mytv.music.ui.player.stage.pin
+import com.github.mytv.music.ui.player.stage.rememberAnimationDraft
+import com.github.mytv.music.ui.player.stage.rememberLyricDirector
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -223,6 +236,32 @@ fun KaraokeScreen(state: MusicUiState, position: State<Long>, actions: MusicActi
             emptyList()
         }
     }
+
+    // 歌词动画：和全屏歌词页同一份设置。句子用 KTV 这边已经应用过偏移、剔除了间奏的版本，逐字时间原样带过去
+    val stageLyrics = remember(session.lines) {
+        val lines = session.lines
+        if (lines.isEmpty()) {
+            ParsedLyrics(emptyList(), "", false)
+        } else {
+            ParsedLyrics(
+                lines = lines.map { line ->
+                    LyricLine(
+                        timeMs = line.startMs,
+                        text = line.text,
+                        words = line.words.map { LyricWord(it.startMs, it.endMs, it.text) },
+                        translation = line.translation,
+                    )
+                },
+                raw = lines.joinToString("\n") { it.text },
+                synced = true,
+            )
+        }
+    }
+    val stageLoading = parsed.loading || !lyricsReady
+    val lyricDirector = rememberLyricDirector(song, state.lyricStage, stageLyrics, stageLoading, position, state.playing, actions)
+    val lyricMode = lyricDirector.mode(state.lyricStage)
+    var animationOpen by remember { mutableStateOf(false) }
+    val animationDraft = rememberAnimationDraft(animationOpen, state.lyricStage)
 
     // 参考音高：人声轨（平台伴奏版或本机分离）就绪才有；实时消人声的人声估计混着乐器，不拿来打分；
     // 直接放的伴奏版没有人声轨
@@ -493,6 +532,8 @@ fun KaraokeScreen(state: MusicUiState, position: State<Long>, actions: MusicActi
         onKey = { keyOpen = true },
         onRecord = { setRecording(!audio.recordOn) },
         onTune = { tuneOpen = true },
+        onAnimation = { animationOpen = true },
+        animationHint = !state.lyricStage.hintSeen,
         onFinish = {
             if (state.playing) actions.transport("play")
             session.reachedEnd = true
@@ -559,7 +600,24 @@ fun KaraokeScreen(state: MusicUiState, position: State<Long>, actions: MusicActi
             scrim = if (wide) BackdropScrim.WideFocus else BackdropScrim.PhoneLyrics,
         )
         val lane: @Composable ColumnScope.(Dp, TextUnit, TextUnit) -> Unit = { laneHeight, size, bigSize ->
-            LaneAndLyrics(session, now, karaoke.keyShift, tolerance, laneHeight, size, bigSize, prefs.showTranslation, lyricsReady)
+            LaneAndLyrics(
+                session = session,
+                now = now,
+                keyShift = karaoke.keyShift,
+                tolerance = tolerance,
+                laneHeight = laneHeight,
+                size = size,
+                bigSize = bigSize,
+                showTranslation = prefs.showTranslation,
+                lyricsReady = lyricsReady,
+                mode = lyricMode,
+                stageLyrics = stageLyrics,
+                stageLoading = stageLoading,
+                stagePrefs = state.lyricStage,
+                position = position,
+                playing = state.playing,
+                song = song,
+            )
         }
         if (window.isTv) {
             TvKaraokeStage(
@@ -647,6 +705,27 @@ fun KaraokeScreen(state: MusicUiState, position: State<Long>, actions: MusicActi
             onDismiss = { tuneOpen = false },
         )
     }
+    if (animationDraft != null) {
+        val memory = lyricDirector.memory
+        AnimationSheet(
+            saved = state.lyricStage,
+            draft = animationDraft,
+            song = song,
+            songRow = if (song.key.isBlank()) null else SongRowState(
+                shownId = lyricMode.id,
+                decision = lyricDirector.decision,
+                pinnedId = state.lyricStage.pins[song.key]?.takeIf(state.lyricStage::isKnown),
+                remembered = memory?.mode?.takeIf { it.isNotEmpty() },
+                bpm = memory?.bpm?.takeIf { it > 0f } ?: (lyricDirector.decision as? SongDecision.Tempo)?.bpm,
+                waitingFor = lyricDirector.wanted?.takeIf { it != lyricMode.id },
+                onPin = { id -> lyricDirector.pin(song, id, actions) },
+            ),
+            stageBeside = false,
+            actions = actions,
+            onApplied = { hint -> lyricDirector.applyNow(song.key, hint) },
+            onDismiss = { animationOpen = false },
+        )
+    }
     if (keyOpen) {
         AdaptiveSheet(onDismiss = { keyOpen = false }, title = "升降调") {
             Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
@@ -730,6 +809,8 @@ internal class StageControls(
     val onKey: () -> Unit,
     val onRecord: () -> Unit,
     val onTune: () -> Unit,
+    val onAnimation: () -> Unit,
+    val animationHint: Boolean,
     val onFinish: () -> Unit,
 )
 
@@ -744,27 +825,34 @@ private fun ColumnScope.LaneAndLyrics(
     bigSize: TextUnit,
     showTranslation: Boolean,
     lyricsReady: Boolean,
+    mode: LyricVisualizer,
+    stageLyrics: ParsedLyrics,
+    stageLoading: Boolean,
+    stagePrefs: LyricStagePrefs,
+    position: State<Long>,
+    playing: Boolean,
+    song: Song,
 ) {
     if (session.hasLane) {
         PitchLane(session, now, keyShift, tolerance, Modifier.fillMaxWidth().height(laneHeight))
     }
-    if (session.lines.isEmpty()) {
-        Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-            Text(
-                if (lyricsReady) "这首没有歌词" else "正在取歌词",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    } else {
-        KtvLyrics(
-            session.lines,
-            now,
-            if (session.hasLane) size else bigSize,
-            showTranslation,
-            Modifier.fillMaxWidth().weight(1f).padding(vertical = 8.dp),
-        )
-    }
+    val fontSize = if (session.hasLane) size else bigSize
+    KaraokeLyrics(
+        mode = mode,
+        lyrics = stageLyrics,
+        loading = stageLoading,
+        position = position,
+        playing = playing,
+        song = song,
+        prefs = stagePrefs,
+        textSp = fontSize.value,
+        session = session,
+        now = now,
+        fontSize = fontSize,
+        showTranslation = showTranslation,
+        lyricsReady = lyricsReady,
+        modifier = Modifier.fillMaxWidth().weight(1f).padding(vertical = 8.dp),
+    )
 }
 
 @Composable
@@ -808,6 +896,7 @@ private fun LandscapeStage(c: StageControls, lane: @Composable ColumnScope.(Dp, 
                 ToolbarIconButton(Icons.Filled.Piano, "升降调", c.onKey, selected = c.karaoke.keyShift != 0)
                 RecordButton(c)
                 ToolbarIconButton(Icons.Filled.Tune, "调音", c.onTune)
+                AnimationSheetButton(hint = c.animationHint, onClick = c.onAnimation)
             }
             Text(
                 buildTitle(c.song),
@@ -844,6 +933,7 @@ private fun SideStage(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = c.onExit, modifier = Modifier.tvFocusRing(CircleShape)) { Icon(Icons.Filled.Close, "退出 K 歌") }
                 Spacer(Modifier.weight(1f))
+                AnimationSheetButton(hint = c.animationHint, onClick = c.onAnimation)
                 StageMore(c)
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
@@ -913,6 +1003,7 @@ private fun StageHeader(c: StageControls, modifier: Modifier = Modifier) {
             Text(c.song.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(stageSubtitle(c.song, c.karaoke.keyShift, c.recording), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+        AnimationSheetButton(hint = c.animationHint, onClick = c.onAnimation)
         if (c.session.scoring) ScoreRing(c.session.total, Modifier.padding(horizontal = 4.dp))
         StageMore(c)
     }

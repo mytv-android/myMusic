@@ -50,9 +50,15 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.github.mytv.music.data.LyricStagePrefs
+import com.github.mytv.music.data.Song
 import com.github.mytv.music.playback.karaoke.PitchNote
+import com.github.mytv.music.ui.ParsedLyrics
 import com.github.mytv.music.ui.components.LocalAppWindow
 import com.github.mytv.music.ui.player.TvFrameGate
+import com.github.mytv.music.ui.player.stage.LyricStage
+import com.github.mytv.music.ui.player.stage.LyricVisualizer
+import com.github.mytv.music.ui.player.stage.StageInsets
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -297,6 +303,55 @@ internal fun KtvLyrics(
                     drawCircle(if (d < lit) primary else onSurface.copy(alpha = 0.18f), r, Offset(cx, cy), alpha = alpha)
                 }
             }
+        }
+    }
+}
+
+/**
+ * K 歌的歌词区：选了歌词动画（和全屏歌词页同一份设置）时由 [LyricStage] 画，歌词带着逐字时间，
+ * 填色、发光、位移全按字走；经典模式、没有同步歌词或区域太矮时退回 [KtvLyrics] 的 KTV 双行。
+ * 歌词来自 [KtvLines]，所以这首的偏移、间奏剔除、对唱声部已经算好，舞台直接按歌词时间对上音频。
+ */
+@Composable
+internal fun KaraokeLyrics(
+    mode: LyricVisualizer,
+    lyrics: ParsedLyrics,
+    loading: Boolean,
+    position: State<Long>,
+    playing: Boolean,
+    song: Song,
+    prefs: LyricStagePrefs,
+    textSp: Float,
+    session: KaraokeSession,
+    now: State<Long>,
+    fontSize: TextUnit,
+    showTranslation: Boolean,
+    lyricsReady: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val insets = remember { StageInsets() }
+    LyricStage(
+        mode = mode,
+        lyrics = lyrics,
+        loading = loading,
+        position = position,
+        playing = playing,
+        song = song,
+        prefs = prefs,
+        textSp = textSp,
+        insets = insets,
+        modifier = modifier,
+    ) { classic ->
+        if (session.lines.isEmpty()) {
+            Box(classic, contentAlignment = Alignment.Center) {
+                Text(
+                    if (lyricsReady) "这首没有歌词" else "正在取歌词",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        } else {
+            KtvLyrics(session.lines, now, fontSize, showTranslation, classic)
         }
     }
 }
