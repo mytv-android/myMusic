@@ -23,6 +23,7 @@ import kotlinx.coroutines.launch
  * 播放页「加到歌单」面板（设计稿 04 节）：沿用 [PlaylistPickerSheet] 的勾选模式。
  * 每行右边是勾选框，已经有这首（含同一首的其他平台版本）的勾上；点一下加入或移出，带撤销，面板不自动关，
  * 可以一次加到几个歌单。顶上「新建歌单」建好直接把这首放进去。
+ * 打开时已经含这首的歌单在每个分组内置顶（组内保持原相对顺序），最常见的「取消」不用翻到底。
  * 绑定了平台歌单的行标出改了以后会怎样，规则同歌单详情页：平台能写的写回平台，平台没有写接口的改了就解除绑定，
  * 收藏来的（不是自己的）歌单不能改。
  * 提示条放在面板里：面板是单独的窗口，外壳的 Snackbar 被它盖着，看不见也点不到撤销。
@@ -49,15 +50,25 @@ fun AddToPlaylistSheet(
     }
     // 顺序定在打开那一刻：加歌会改歌单的修改时间，按时间排的列表会在手底下跳；新建的排在最前
     val order = remember { mutableListOf<String>() }
-    val ordered = remember(playlists) {
-        val known = order.toHashSet()
-        order.addAll(0, playlists.map { it.id }.filter { it !in known })
-        val byId = playlists.associateBy { it.id }
-        order.retainAll(byId.keys)
-        order.mapNotNull { byId[it] }
-    }
     // 第一次查出来之前不出面板：电视的焦点要落在“还没加入的第一个”上，勾也不能先空着再闪出来
     val inPlaylists = containing ?: return
+
+    // 打开那一刻已经含这首的歌单。之后在面板里加 / 移出不改排序，行不会在手指底下换位；
+    // 面板里新建的歌单必然含这首，也算置顶
+    val pinned = remember(song.key) { inPlaylists.toMutableSet() }
+    val ordered = remember(playlists, song.key) {
+        val known = order.toHashSet()
+        val added = playlists.map { it.id }.filter { it !in known }
+        order.addAll(0, added)
+        pinned.addAll(added)
+        val byId = playlists.associateBy { it.id }
+        order.retainAll(byId.keys)
+        // 各分组保持原来的分组顺序（tab 不随歌曲换位），组内已加入的置顶、其余保持原相对顺序
+        order.mapNotNull { byId[it] }
+            .groupBy { playlistGroupOf(it) }
+            .values
+            .flatMap { group -> group.filter { it.id in pinned } + group.filter { it.id !in pinned } }
+    }
 
     // 分组跟着歌单列表更新（新建 / 删掉歌单后 tab 要跟上）；默认选中项按当前音源算
     val groups = remember(ordered) { libraryPlaylistGroups(ordered).keys.toList() }
