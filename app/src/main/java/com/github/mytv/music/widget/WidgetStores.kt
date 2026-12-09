@@ -185,6 +185,7 @@ data class ChartTarget(val source: String, val id: String, val name: String)
 class ChartWidgetWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val app = applicationContext as MyMusicApp
+        if (!WidgetSystem.isAvailable(app)) return Result.success()
         if (WidgetKind.Charts.ids(app).isEmpty()) return Result.success()
         ChartStore.refreshAll(app)
         return Result.success()
@@ -198,6 +199,7 @@ class ChartWidgetWorker(context: Context, params: WorkerParameters) : CoroutineW
         private val network = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
 
         fun schedule(context: Context) {
+            if (!WidgetSystem.isAvailable(context)) return
             val request = PeriodicWorkRequestBuilder<ChartWidgetWorker>(12, TimeUnit.HOURS).setConstraints(network).build()
             BackgroundWork.get(context)?.enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.KEEP, request)
         }
@@ -210,12 +212,14 @@ class ChartWidgetWorker(context: Context, params: WorkerParameters) : CoroutineW
 
         /** 马上刷一次（组件刚添加、点了重试、配置改了）。没网时等联网再跑。 */
         fun refreshNow(context: Context) {
+            if (!WidgetSystem.isAvailable(context)) return
             val request = OneTimeWorkRequestBuilder<ChartWidgetWorker>().setConstraints(network).build()
             BackgroundWork.get(context)?.enqueueUniqueWork(NOW, ExistingWorkPolicy.REPLACE, request)
         }
 
         /** 打开 App 时顺带刷新：桌面上有榜单组件、且上次刷新已经过了半小时。 */
         fun refreshOnOpen(context: Context) {
+            if (!WidgetSystem.isAvailable(context)) return
             val app = context.applicationContext as MyMusicApp
             app.appScope.launch(Dispatchers.Default) {
                 val ids = WidgetKind.Charts.ids(app)

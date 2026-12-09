@@ -15,7 +15,7 @@ object BackgroundWork {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return true
         val app = context.applicationContext
         return !app.isDeviceProtectedStorage &&
-            app.getSystemService(UserManager::class.java)?.isUserUnlocked != false
+            app.getSystemService(UserManager::class.java)?.isUserUnlocked == true
     }
 
     /** 不可用时返回 null，调用方直接跳过这次调度。 */

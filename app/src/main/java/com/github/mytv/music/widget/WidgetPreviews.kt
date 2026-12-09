@@ -19,6 +19,7 @@ object WidgetPreviews {
 
     suspend fun publishIfNeeded(app: MyMusicApp) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) return
+        if (!WidgetSystem.isAvailable(app)) return
         val prefs = app.getSharedPreferences("widgets", Context.MODE_PRIVATE)
         val version = runCatching { PackageInfoCompat.getLongVersionCode(app.packageManager.getPackageInfo(app.packageName, 0)) }.getOrDefault(0L)
         if (prefs.getLong(KEY, -1L) == version) return

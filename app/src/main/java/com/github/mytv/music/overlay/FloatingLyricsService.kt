@@ -82,7 +82,11 @@ class FloatingLyricsService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        windowManager = getSystemService(WindowManager::class.java)
+        val manager = getSystemService(WindowManager::class.java) ?: run {
+            stopSelf()
+            return
+        }
+        windowManager = manager
         startObservers()
     }
 
@@ -154,7 +158,7 @@ class FloatingLyricsService : Service() {
 
     private fun applyWindowLock(target: Boolean) {
         val opacity = if (target && Build.VERSION.SDK_INT >= 31) {
-            getSystemService(InputManager::class.java).maximumObscuringOpacityForTouch
+            getSystemService(InputManager::class.java)?.maximumObscuringOpacityForTouch
         } else null
         params.flags = floatingLyricsWindowFlags(target)
         params.alpha = floatingLyricsWindowAlpha(target, opacity)
@@ -311,7 +315,7 @@ class FloatingLyricsService : Service() {
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             if (Build.VERSION.SDK_INT >= 31 && locked) {
-                alpha = floatingLyricsWindowAlpha(locked, getSystemService(InputManager::class.java).maximumObscuringOpacityForTouch)
+                alpha = floatingLyricsWindowAlpha(locked, getSystemService(InputManager::class.java)?.maximumObscuringOpacityForTouch)
             }
             x = if (preferences.getInt(POSITION_WIDTH, -1) == overlayWidth) {
                 preferences.getInt(POSITION_X, centeredX)

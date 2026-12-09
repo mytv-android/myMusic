@@ -10,7 +10,6 @@ import android.content.pm.PackageInstaller
 import android.os.Build
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
-import androidx.core.app.NotificationManagerCompat
 import com.github.mytv.music.ForegroundActivity
 import com.github.mytv.music.MainActivity
 import com.github.mytv.music.MyMusicApp
@@ -57,7 +56,10 @@ class InstallStatusReceiver : BroadcastReceiver() {
         }
 
     private fun showConfirmationNotification(context: Context, confirm: Intent) {
-        ensureChannel(context)
+        val manager = ensureChannel(context) ?: run {
+            showConfirmationToast(context)
+            return
+        }
         val contentIntent = PendingIntent.getActivity(
             context,
             0,
@@ -74,9 +76,10 @@ class InstallStatusReceiver : BroadcastReceiver() {
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .build()
-        val notifications = NotificationManagerCompat.from(context)
-        if (notifications.areNotificationsEnabled()) {
-            runCatching { notifications.notify(NOTIFICATION_ID, notification) }
+        val enabled = Build.VERSION.SDK_INT < Build.VERSION_CODES.N ||
+            runCatching { manager.areNotificationsEnabled() }.getOrDefault(false)
+        if (enabled) {
+            runCatching { manager.notify(NOTIFICATION_ID, notification) }
                 .onFailure { showConfirmationToast(context) }
         } else {
             showConfirmationToast(context)
@@ -84,7 +87,10 @@ class InstallStatusReceiver : BroadcastReceiver() {
     }
 
     private fun showFailureNotification(context: Context, text: String) {
-        ensureChannel(context)
+        val manager = ensureChannel(context) ?: run {
+            Toast.makeText(context, text, Toast.LENGTH_LONG).show()
+            return
+        }
         val openApp = PendingIntent.getActivity(
             context,
             1,
@@ -100,9 +106,10 @@ class InstallStatusReceiver : BroadcastReceiver() {
             .setAutoCancel(true)
             .setCategory(NotificationCompat.CATEGORY_ERROR)
             .build()
-        val notifications = NotificationManagerCompat.from(context)
-        if (notifications.areNotificationsEnabled()) {
-            runCatching { notifications.notify(NOTIFICATION_ID, notification) }
+        val enabled = Build.VERSION.SDK_INT < Build.VERSION_CODES.N ||
+            runCatching { manager.areNotificationsEnabled() }.getOrDefault(false)
+        if (enabled) {
+            runCatching { manager.notify(NOTIFICATION_ID, notification) }
                 .onFailure { Toast.makeText(context, text, Toast.LENGTH_LONG).show() }
         } else {
             Toast.makeText(context, text, Toast.LENGTH_LONG).show()
@@ -113,19 +120,24 @@ class InstallStatusReceiver : BroadcastReceiver() {
         Toast.makeText(context, "系统需要确认安装，请打开 myMusic 继续", Toast.LENGTH_LONG).show()
     }
 
-    private fun ensureChannel(context: Context) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        val manager = context.getSystemService(NotificationManager::class.java) ?: return
-        if (manager.getNotificationChannel(CHANNEL_ID) != null) return
-        manager.createNotificationChannel(
-            NotificationChannel(
-                CHANNEL_ID,
-                context.getString(R.string.update_install_channel),
-                NotificationManager.IMPORTANCE_DEFAULT,
-            ).apply {
-                description = context.getString(R.string.update_install_channel_description)
-            },
-        )
+    private fun ensureChannel(context: Context): NotificationManager? {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching {
+                if (manager.getNotificationChannel(CHANNEL_ID) == null) {
+                    manager.createNotificationChannel(
+                        NotificationChannel(
+                            CHANNEL_ID,
+                            context.getString(R.string.update_install_channel),
+                            NotificationManager.IMPORTANCE_DEFAULT,
+                        ).apply {
+                            description = context.getString(R.string.update_install_channel_description)
+                        },
+                    )
+                }
+            }
+        }
+        return manager
     }
 
     companion object {

@@ -151,13 +151,16 @@ class LocalUploadWorker(context: Context, params: WorkerParameters) : CoroutineW
         private fun ensureChannel(context: Context) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
             val manager = context.getSystemService(NotificationManager::class.java) ?: return
-            if (manager.getNotificationChannel(CHANNEL) != null) return
-            manager.createNotificationChannel(
-                NotificationChannel(CHANNEL, context.getString(R.string.local_upload_channel), NotificationManager.IMPORTANCE_LOW).apply {
-                    description = context.getString(R.string.local_upload_channel_description)
-                    setShowBadge(false)
-                },
-            )
+            runCatching {
+                if (manager.getNotificationChannel(CHANNEL) == null) {
+                    manager.createNotificationChannel(
+                        NotificationChannel(CHANNEL, context.getString(R.string.local_upload_channel), NotificationManager.IMPORTANCE_LOW).apply {
+                            description = context.getString(R.string.local_upload_channel_description)
+                            setShowBadge(false)
+                        },
+                    )
+                }
+            }
         }
 
         private fun build(context: Context, content: Content) = NotificationCompat.Builder(context, CHANNEL)

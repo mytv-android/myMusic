@@ -79,7 +79,11 @@ class PlaybackIslandService : android.app.Service() {
 
     override fun onCreate() {
         super.onCreate()
-        windowManager = getSystemService(WindowManager::class.java)
+        val manager = getSystemService(WindowManager::class.java) ?: run {
+            stopSelf()
+            return
+        }
+        windowManager = manager
         scope.launch {
             WidgetHub.playback.collect { value ->
                 snapshot = value

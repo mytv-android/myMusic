@@ -85,7 +85,7 @@ abstract class MusicWidget(protected val kind: WidgetKind) : GlanceAppWidget() {
 abstract class MusicWidgetReceiver : GlanceAppWidgetReceiver() {
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
         // Glance 的推送和重组走 WorkManager，DE 上下文里起不来：这里直接不接，别把进程带崩
-        if (!BackgroundWork.available(context)) return
+        if (!BackgroundWork.available(context) || !WidgetSystem.isAvailable(context)) return
         WidgetUpdater.ensureStarted(context)
         super.onUpdate(context, appWidgetManager, appWidgetIds)
     }

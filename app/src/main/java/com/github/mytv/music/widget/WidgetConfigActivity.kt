@@ -80,7 +80,7 @@ class WidgetConfigActivity : ComponentActivity() {
         val appWidgetId = intent?.extras?.getInt(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
             ?: AppWidgetManager.INVALID_APPWIDGET_ID
         // 只配置自己的组件：别的应用拿任意 id 拉起这个页面时直接退出
-        val info = AppWidgetManager.getInstance(this).getAppWidgetInfo(appWidgetId)
+        val info = WidgetSystem.manager(this)?.getAppWidgetInfo(appWidgetId)
         val kind = WidgetKind.entries.find { it.receiver.java.name == info?.provider?.className }
         if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID || info?.provider?.packageName != packageName || kind == null) {
             setResult(Activity.RESULT_CANCELED)

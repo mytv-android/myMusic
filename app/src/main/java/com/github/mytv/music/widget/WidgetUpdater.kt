@@ -53,7 +53,9 @@ enum class WidgetKind(val receiver: KClass<out GlanceAppWidgetReceiver>) {
     }
 
     fun ids(context: Context): IntArray =
-        AppWidgetManager.getInstance(context).getAppWidgetIds(ComponentName(context, receiver.java)) ?: IntArray(0)
+        WidgetSystem.manager(context)
+            ?.getAppWidgetIds(ComponentName(context, receiver.java))
+            ?: IntArray(0)
 }
 
 /**
@@ -83,6 +85,7 @@ object WidgetUpdater {
 
     /** App 启动时调：桌面上有组件才开始监听；预览图不管有没有组件都要发布。 */
     fun start(app: MyMusicApp) {
+        if (!WidgetSystem.isAvailable(app)) return
         app.appScope.launch(Dispatchers.Default) {
             WidgetPreviews.publishIfNeeded(app)
             if (WidgetKind.entries.any { it.ids(app).isNotEmpty() }) ensureStarted(app)
@@ -91,7 +94,7 @@ object WidgetUpdater {
 
     /** 组件第一次出现（接收器收到更新、会话开始组合）时调；重复调用没有副作用。 */
     fun ensureStarted(context: Context) {
-        if (!started.compareAndSet(false, true)) return
+        if (!WidgetSystem.isAvailable(context) || !started.compareAndSet(false, true)) return
         val app = context.applicationContext as MyMusicApp
         val data = WidgetData.get(app)
         val scope = app.appScope
@@ -254,7 +257,7 @@ object WidgetUpdater {
 
     /** 进度、歌词的节拍：计数已经改了，开着的会话自己重组；关掉的拉起来。 */
     private suspend fun pushTracked(context: Context, ids: Map<Int, WidgetKind>) {
-        if (ids.isEmpty()) return
+        if (ids.isEmpty() || !WidgetSystem.isAvailable(context)) return
         val manager = GlanceAppWidgetManager(context)
         for ((id, kind) in ids.entries.toList()) {
             if (live.containsKey(id)) continue

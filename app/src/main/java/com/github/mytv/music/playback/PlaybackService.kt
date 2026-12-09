@@ -489,11 +489,9 @@ class PlaybackService : MediaSessionService() {
 
     private fun ensureForegroundOrStop() {
         if (isPlaybackOngoing()) return
-        val manager = getSystemService(NotificationManager::class.java)
-        if (Build.VERSION.SDK_INT >= 26 && manager.getNotificationChannel(GUARD_CHANNEL) == null) {
-            manager.createNotificationChannel(
-                NotificationChannel(GUARD_CHANNEL, getString(R.string.playback_resume_channel), NotificationManager.IMPORTANCE_LOW)
-            )
+        val manager = getSystemService(NotificationManager::class.java) ?: run {
+            stopSelf()
+            return
         }
         val notification = NotificationCompat.Builder(this, GUARD_CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_mymusic)
@@ -501,14 +499,21 @@ class PlaybackService : MediaSessionService() {
             .setSilent(true)
             .build()
         runCatching {
+            if (Build.VERSION.SDK_INT >= 26 && manager.getNotificationChannel(GUARD_CHANNEL) == null) {
+                manager.createNotificationChannel(
+                    NotificationChannel(GUARD_CHANNEL, getString(R.string.playback_resume_channel), NotificationManager.IMPORTANCE_LOW)
+                )
+            }
             ServiceCompat.startForeground(
                 this,
                 GUARD_NOTIFICATION_ID,
                 notification,
                 if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK else 0,
             )
+        }.onFailure {
+            AppLog.w("PlaybackService", "续播失败提示不可用，停止服务：${it.message}")
         }
-        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
         stopSelf()
     }
 
