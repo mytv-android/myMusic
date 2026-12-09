@@ -88,6 +88,7 @@ import com.github.mytv.music.data.canChooseFavoritePlaylist
 import com.github.mytv.music.data.favoriteCredentialFingerprint
 import com.github.mytv.music.data.favoriteSyncPlaylists
 import com.github.mytv.music.data.ListenTaskState
+import com.github.mytv.music.data.LibraryPlaylistSort
 import com.github.mytv.music.data.native.SodaApplyFreeVipResult
 import com.github.mytv.music.data.native.SodaLoginExpiredException
 import com.github.mytv.music.data.native.SodaWelfareInfo
@@ -123,6 +124,7 @@ import com.github.mytv.music.ui.artist.parseCollectionKey
 import com.github.mytv.music.ui.artist.pickAlbum
 import com.github.mytv.music.ui.artist.pickArtist
 import com.github.mytv.music.ui.artist.splitArtistNames
+import com.github.mytv.music.ui.library.LibraryPlaylistOrder
 import com.github.mytv.music.ui.playlists.ALL_PLAYLIST_SOURCES
 import com.github.mytv.music.ui.playlists.AggregateCategory
 import com.github.mytv.music.ui.playlists.ProviderCategories
@@ -832,6 +834,14 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     // 一直订阅：界面没打开时组件在后台起播，也要能找到已下载的本地文件
     val downloads: StateFlow<List<DownloadRecord>> = app.database.dao().downloads()
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val libraryPlaylistOrder: StateFlow<LibraryPlaylistOrder> = settingsState.map { settings ->
+        LibraryPlaylistOrder(
+            sort = settings.libraryPlaylistSort,
+            reversed = settings.libraryPlaylistReversed,
+            lastPlayedAt = settings.libraryPlaylistLastPlayed,
+        )
+    }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LibraryPlaylistOrder())
+
     val localPlaylists: StateFlow<List<LocalPlaylistSummary>> =
         combine(libraryDao.playlists(), libraryDao.entryCounts()) { playlists, counts ->
             val countMap = counts.associate { it.playlistId to it.total }
@@ -846,6 +856,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     linkId = playlist.linkId,
                     linkCover = playlist.linkCover,
                     linkSyncedAt = playlist.linkSyncedAt,
+                    createdAt = playlist.createdAt,
                 )
             }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -5455,6 +5466,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         // 起播的取流限时只约束播放器准备，历史写盘随后独立完成。
         if (aggregate == null) remember("history", historySong(resolvedSong))
         else viewModelScope.launch { remember("history", historySong(resolvedSong)) }
+        if (origin?.kind == "local") viewModelScope.launch { app.settings.libraryPlaylistPlayed(origin.key) }
         loadLyrics(resolvedSong)
         return true
     }
@@ -9092,6 +9104,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         app.appScope.async { app.settings.restoreLyricModes(modes) }.await()
     }
     fun setCollectionView(value: CollectionView) = viewModelScope.launch { app.settings.collectionView(value) }
+    fun setLibraryPlaylistSort(value: LibraryPlaylistSort) = viewModelScope.launch { app.settings.libraryPlaylistSort(value) }
+    fun toggleLibraryPlaylistReverse() = viewModelScope.launch { app.settings.toggleLibraryPlaylistReversed() }
     fun setMiniPlayerTarget(value: MiniPlayerTarget) = viewModelScope.launch { app.settings.miniPlayerTarget(value) }
     fun setShowBottomNav(value: Boolean) = viewModelScope.launch { app.settings.showBottomNav(value) }
 

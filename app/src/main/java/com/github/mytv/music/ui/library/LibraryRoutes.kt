@@ -35,6 +35,7 @@ fun NavGraphBuilder.libraryRoutes(app: AppNav) {
         val history by app.model.history.collectAsState()
         val downloads by app.model.downloads.collectAsState()
         val localPlaylists by app.model.localPlaylists.collectAsState()
+        val playlistOrder by app.model.libraryPlaylistOrder.collectAsState()
         val covers by app.model.localPlaylistCovers.collectAsState()
         val sync by app.model.syncState.collectAsState()
         val listen by app.model.listenTaskState.collectAsState()
@@ -69,6 +70,7 @@ fun NavGraphBuilder.libraryRoutes(app: AppNav) {
             history = history,
             downloads = downloads,
             playlists = localPlaylists,
+            order = playlistOrder,
             covers = covers,
             sync = sync,
             listen = listen,

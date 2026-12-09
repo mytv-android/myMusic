@@ -434,6 +434,9 @@ class SettingsStore(private val context: Context) {
     private val playlistsSourceKey = stringPreferencesKey("playlists_source")
     private val startupTabKey = stringPreferencesKey("startup_tab")
     private val playlistsModeKey = stringPreferencesKey("playlists_mode")
+    private val libraryPlaylistSortKey = stringPreferencesKey("library_playlist_sort")
+    private val libraryPlaylistReversedKey = booleanPreferencesKey("library_playlist_reversed")
+    private val libraryPlaylistLastPlayedKey = stringPreferencesKey("library_playlist_last_played")
     private val listenGroupKey = stringPreferencesKey("listen_group")
     private val aggregateListenSourcesKey = stringPreferencesKey("aggregate_listen_sources")
     // 权重单独存，旧版本读不到就默认全部「普通」，不影响原有来源选择。
@@ -568,6 +571,10 @@ class SettingsStore(private val context: Context) {
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
+    private fun libraryPlaylistLastPlayedPrefs(values: Preferences): Map<String, Long> = runCatching {
+        json.decodeFromString<Map<String, Long>>(values[libraryPlaylistLastPlayedKey] ?: "{}")
+    }.getOrDefault(emptyMap()).filter { it.key.isNotBlank() && it.value > 0L }
+
     val state: Flow<AppSettings> = context.dataStore.data.map { values ->
         AppSettings(
             provider = values[providerKey] ?: "netease",
@@ -575,6 +582,9 @@ class SettingsStore(private val context: Context) {
             playlistsSource = values[playlistsSourceKey] ?: "",
             startupTab = values[startupTabKey] ?: "",
             playlistsMode = values[playlistsModeKey] ?: "",
+            libraryPlaylistSort = LibraryPlaylistSort.fromName(values[libraryPlaylistSortKey]),
+            libraryPlaylistReversed = values[libraryPlaylistReversedKey] ?: false,
+            libraryPlaylistLastPlayed = libraryPlaylistLastPlayedPrefs(values),
             listenGroup = values[listenGroupKey] ?: "",
             aggregateListenSources = values[aggregateListenSourcesKey],
             aggregateListenWeights = values[aggregateListenWeightsKey],
@@ -692,6 +702,20 @@ class SettingsStore(private val context: Context) {
     suspend fun playlistsSource(value: String) = context.dataStore.edit { it[playlistsSourceKey] = value }
     suspend fun startupTab(value: String) = context.dataStore.edit { it[startupTabKey] = value }
     suspend fun playlistsMode(value: String) = context.dataStore.edit { it[playlistsModeKey] = value }
+    suspend fun libraryPlaylistSort(value: LibraryPlaylistSort) =
+        context.dataStore.edit { it[libraryPlaylistSortKey] = value.name }
+    suspend fun toggleLibraryPlaylistReversed() = context.dataStore.edit {
+        it[libraryPlaylistReversedKey] = !(it[libraryPlaylistReversedKey] ?: false)
+    }
+    /** 只有本地歌单成功起播后才写；取流失败或只打开详情不会改变排序。 */
+    suspend fun libraryPlaylistPlayed(playlistId: String, time: Long = System.currentTimeMillis()) {
+        if (playlistId.isBlank() || time <= 0L) return
+        context.dataStore.edit { values ->
+            val played = libraryPlaylistLastPlayedPrefs(values).toMutableMap()
+            played[playlistId] = maxOf(time, played[playlistId] ?: 0L)
+            values[libraryPlaylistLastPlayedKey] = json.encodeToString(played)
+        }
+    }
     suspend fun listenGroup(value: String) = context.dataStore.edit { it[listenGroupKey] = value }
     suspend fun aggregateListenSources(value: String) = context.dataStore.edit { it[aggregateListenSourcesKey] = value }
     suspend fun aggregateListenWeights(value: String) = context.dataStore.edit { it[aggregateListenWeightsKey] = value }
@@ -1383,6 +1407,10 @@ data class AppSettings(
     val startupTab: String = "",
     /** 歌单页上次用的浏览方式（PlaylistMode 名字），空表示默认「推荐」。 */
     val playlistsMode: String = "",
+    /** “我的”页自建歌单总览：排序、整体反序和每个歌单最近成功起播的时间。 */
+    val libraryPlaylistSort: LibraryPlaylistSort = LibraryPlaylistSort.Added,
+    val libraryPlaylistReversed: Boolean = false,
+    val libraryPlaylistLastPlayed: Map<String, Long> = emptyMap(),
     /** 听歌模式页上次选的分组，空表示「全部」。 */
     val listenGroup: String = "",
     /** null 表示首次使用；JSON 空对象表示用户主动关闭全部来源。 */

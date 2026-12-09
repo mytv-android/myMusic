@@ -226,6 +226,8 @@ data class LocalPlaylistSummary(
     val linkId: String = "",
     val linkCover: String = "",
     val linkSyncedAt: Long = 0L,
+    /** 总览“最近添加”排序用；编辑歌曲只改 updatedAt，不改创建时间。 */
+    val createdAt: Long = updatedAt,
 ) {
     val bound get() = linkProvider.isNotBlank() && linkId.isNotBlank()
 }

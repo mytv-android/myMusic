@@ -279,6 +279,8 @@ class MusicActions(private val model: MusicViewModel) {
     fun clearNotice() = model.clearNotice()
 
     fun createPlaylist(name: String) = model.createPlaylist(name)
+    fun setLibraryPlaylistSort(value: com.github.mytv.music.data.LibraryPlaylistSort) = model.setLibraryPlaylistSort(value)
+    fun toggleLibraryPlaylistReverse() = model.toggleLibraryPlaylistReverse()
     fun renamePlaylist(id: String, name: String) = model.renamePlaylist(id, name)
     fun deletePlaylist(id: String) = model.deletePlaylist(id)
     fun addSongToPlaylist(id: String, song: Song) = model.addSongToPlaylist(id, song)
