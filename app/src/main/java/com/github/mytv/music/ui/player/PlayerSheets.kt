@@ -317,7 +317,7 @@ fun QueueSheet(state: MusicUiState, actions: MusicActions, onDismiss: () -> Unit
             }
             val subtitle = listOfNotNull(
                 recommendedBy?.let { "推荐：$it" },
-                (if (local != null) localSubtitle(song, local) else song.artist).takeIf { it.isNotBlank() },
+                (if (local != null) localSubtitle(song, local) else song.displayArtist).takeIf { it.isNotBlank() },
             ).joinToString(" · ")
             if (editing) {
                 val removable = !playing

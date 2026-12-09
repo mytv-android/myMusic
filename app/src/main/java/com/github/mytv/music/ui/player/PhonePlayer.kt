@@ -415,9 +415,10 @@ internal fun phoneArtistText(
     activeSong: () -> Song?,
     onOpen: (String, Song) -> Unit,
 ): AnnotatedString = buildAnnotatedString {
-    append(shown.artist)
+    append(shown.displayArtist)
+    val showsUploader = shown.source == "bilibili" && shown.uploader.isNotBlank()
     // 淡出的旧歌手行只显示文字。点按若跨过切歌，也不能用旧歌的音源跳转。
-    if (shown.isLive || shown != activeSong()) return@buildAnnotatedString
+    if (shown.isLive || showsUploader || shown != activeSong()) return@buildAnnotatedString
     artistNameRanges(shown.artist).forEach { range ->
         val name = shown.artist.substring(range)
         addLink(
@@ -728,7 +729,7 @@ private fun PhoneLyricsPage(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            song.artist,
+                            song.displayArtist,
                             style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
                             fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.primary,

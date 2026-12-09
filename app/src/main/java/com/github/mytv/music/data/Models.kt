@@ -65,7 +65,10 @@ data class Song(
     /** 直播流（云听电台）：没有时长，播放器里不显示进度、不参与听歌计时。 */
     val isLive get() = extra["live"] == "1"
     val title get() = name.ifBlank { "未命名歌曲" }
-    val subtitle get() = listOf(artist, album).filter { it.isNotBlank() }.joinToString(" · ")
+    /** B 站把 UP 主单独放在 extra，artist 仍保留标题里拆出的歌手，供聚合匹配使用。 */
+    val uploader get() = extra["uploader"].orEmpty()
+    val displayArtist get() = if (source == "bilibili") uploader.ifBlank { artist } else artist
+    val subtitle get() = listOf(displayArtist, album).filter { it.isNotBlank() }.joinToString(" · ")
 }
 
 @Serializable

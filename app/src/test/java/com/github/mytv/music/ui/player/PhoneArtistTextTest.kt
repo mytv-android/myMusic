@@ -54,6 +54,31 @@ class PhoneArtistTextTest {
         assertEquals(listOf("いよわ" to current), opened)
     }
 
+    @Test
+    fun bilibiliUploaderIsShownWithoutOpeningAsSinger() {
+        val song = Song(
+            id = "BV1|2",
+            source = "bilibili",
+            artist = "周杰伦",
+            extra = mapOf("uploader" to "音乐投稿"),
+        )
+        val text = phoneArtistText(song, { song }) { _, _ -> error("UP 主不应作为歌手打开") }
+
+        assertEquals("音乐投稿", text.text)
+        assertTrue(text.getLinkAnnotations(0, text.length).isEmpty())
+    }
+
+    @Test
+    fun bilibiliWithoutUploaderStillLinksTheParsedSinger() {
+        val song = Song(id = "BV1|2", source = "bilibili", artist = "周杰伦")
+        val opened = mutableListOf<Pair<String, Song>>()
+        val text = phoneArtistText(song, { song }) { name, track -> opened += name to track }
+
+        assertEquals("周杰伦", text.text)
+        text.singleLink().click()
+        assertEquals(listOf("周杰伦" to song), opened)
+    }
+
     private fun AnnotatedString.singleLink() = getLinkAnnotations(0, length).single().item as LinkAnnotation.Clickable
 
     private fun LinkAnnotation.Clickable.click() = checkNotNull(linkInteractionListener).onClick(this)

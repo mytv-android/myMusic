@@ -278,7 +278,7 @@ fun MiniPlayer(state: MusicUiState, position: State<Long>, actions: MusicActions
                 }
             }
             .semantics {
-                contentDescription = "正在播放 ${song.title}，${song.artist}"
+                contentDescription = "正在播放 ${song.title}，${song.displayArtist}"
                 customActions = listOfNotNull(
                     CustomAccessibilityAction("下一首") { actions.transport("next"); true },
                     CustomAccessibilityAction("上一首") { actions.transport("previous"); true },
@@ -308,7 +308,7 @@ fun MiniPlayer(state: MusicUiState, position: State<Long>, actions: MusicActions
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                "${song.artist} · $source",
+                "${song.displayArtist} · $source",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.75f),
                 maxLines = 1,

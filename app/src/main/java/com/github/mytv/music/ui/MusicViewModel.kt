@@ -7446,7 +7446,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         val builder = MediaItem.Builder().setMediaId(song.key).setUri(song.url).setMediaMetadata(
             MediaMetadata.Builder()
                 .setTitle(song.title)
-                .setArtist(song.artist)
+                .setArtist(song.displayArtist)
                 .setAlbumTitle(song.album)
                 .setArtworkUri(song.cover.takeIf { it.isNotBlank() }?.let(Uri::parse))
                 .setExtras(extras)

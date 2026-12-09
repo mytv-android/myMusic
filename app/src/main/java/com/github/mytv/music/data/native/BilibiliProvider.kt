@@ -118,6 +118,7 @@ class BilibiliProvider : BaseNativeProvider(BILIBILI_INFO) {
                 extra = mapOf(
                     "bvid" to item.bvid,
                     "cid" to page.cid.toString(),
+                    "uploader" to view.owner.name,
                 ),
             )
         }
@@ -307,6 +308,7 @@ class BilibiliProvider : BaseNativeProvider(BILIBILI_INFO) {
             extra = mapOf(
                 "bvid" to view.bvid,
                 "cid" to cid,
+                "uploader" to view.owner.name,
             ),
         )
     }
@@ -380,10 +382,12 @@ class BilibiliProvider : BaseNativeProvider(BILIBILI_INFO) {
             val seasonId = parts[1].toLongOrNull() ?: 0L
             val mid = parts[2].toLongOrNull() ?: 0L
             val bvid = if (parts.size >= 4) parts[3] else ""
+            var uploader = ""
 
             if (bvid.isNotEmpty()) {
                 val view = runCatching { fetchView(cookie, bvid) }.getOrNull()
                 if (view != null) {
+                    uploader = view.owner.name
                     val season = view.ugcSeason
                     if (season != null) {
                         var seasonTitle = season.title
@@ -408,7 +412,7 @@ class BilibiliProvider : BaseNativeProvider(BILIBILI_INFO) {
                     }
                 }
             }
-            return fetchSeasonSongs(cookie, mid, seasonId)
+            return fetchSeasonSongs(cookie, mid, seasonId, uploader)
         }
 
         val bvid = id.removePrefix("bvid:")
@@ -421,7 +425,7 @@ class BilibiliProvider : BaseNativeProvider(BILIBILI_INFO) {
             if (pageList != null && pageList.isNotEmpty()) pages = pageList
         }
         if (pages.isEmpty()) throw IllegalStateException("no video pages found")
-        return buildSongsFromPages(bvid, rootTitle, view.pic, pages)
+        return buildSongsFromPages(bvid, rootTitle, view.pic, pages, view.owner.name)
     }
 
     override suspend fun parsePlaylist(cookie: String, link: String): CollectionResult {
@@ -477,7 +481,7 @@ class BilibiliProvider : BaseNativeProvider(BILIBILI_INFO) {
                     archiveIndex,
                 )
                 if (songs.isNotEmpty()) return CollectionResult(playlist, songs)
-                return CollectionResult(playlist, fetchSeasonSongs(cookie, mid, seasonId))
+                return CollectionResult(playlist, fetchSeasonSongs(cookie, mid, seasonId, view.owner.name))
             }
 
             val pages = view.pages.orEmpty()
@@ -495,7 +499,7 @@ class BilibiliProvider : BaseNativeProvider(BILIBILI_INFO) {
                         "type" to "multipart",
                     ),
                 )
-                val songs = buildSongsFromPages(bvid, view.title, view.pic, pages)
+                val songs = buildSongsFromPages(bvid, view.title, view.pic, pages, view.owner.name)
                 return CollectionResult(playlist, songs)
             }
 
@@ -513,7 +517,7 @@ class BilibiliProvider : BaseNativeProvider(BILIBILI_INFO) {
                         "type" to "single",
                     ),
                 )
-                val songs = buildSongsFromPages(bvid, view.title, view.pic, pages)
+                val songs = buildSongsFromPages(bvid, view.title, view.pic, pages, view.owner.name)
                 return CollectionResult(playlist, songs)
             }
         }
@@ -657,12 +661,17 @@ class BilibiliProvider : BaseNativeProvider(BILIBILI_INFO) {
         return BilibiliSeasonArchiveIndex(index, seasonTitle, seasonCover)
     }
 
-    private suspend fun fetchSeasonSongs(cookie: String, mid: Long, seasonId: Long): List<Song> {
+    private suspend fun fetchSeasonSongs(cookie: String, mid: Long, seasonId: Long, uploader: String): List<Song> {
         if (seasonId == 0L || mid == 0L) throw IllegalArgumentException("invalid season info")
 
         val season: BilibiliSeasonArchivePage = fetchSeasonArchives(cookie, mid, seasonId)
         if (season.episodes.isEmpty()) return emptyList()
         val cids = resolveEpisodeCids(cookie, season.episodes)
+        val resolvedUploader = uploader.ifBlank {
+            season.episodes.firstOrNull()?.bvid?.takeIf { it.isNotEmpty() }?.let { bvid ->
+                runCatching { fetchView(cookie, bvid).owner.name }.getOrNull().orEmpty()
+            }.orEmpty()
+        }
 
         return season.episodes.mapIndexedNotNull { index, episode ->
             val cid = cids.getOrNull(index) ?: return@mapIndexedNotNull null
@@ -680,6 +689,7 @@ class BilibiliProvider : BaseNativeProvider(BILIBILI_INFO) {
                 extra = mapOf(
                     "bvid" to episode.bvid,
                     "cid" to cid.toString(),
+                    "uploader" to resolvedUploader,
                 ),
             )
         }
@@ -984,6 +994,7 @@ class BilibiliProvider : BaseNativeProvider(BILIBILI_INFO) {
         rootTitle: String,
         cover: String,
         pages: List<BilibiliPage>,
+        uploader: String,
     ): List<Song> {
         val normalizedCover = normalizeCover(cover)
         val songs = mutableListOf<Song>()
@@ -1002,6 +1013,7 @@ class BilibiliProvider : BaseNativeProvider(BILIBILI_INFO) {
                 extra = mapOf(
                     "bvid" to bvid,
                     "cid" to page.cid.toString(),
+                    "uploader" to uploader,
                 ),
             )
         }
@@ -1052,6 +1064,7 @@ class BilibiliProvider : BaseNativeProvider(BILIBILI_INFO) {
                     extra = mapOf(
                         "bvid" to episode.bvid,
                         "cid" to episode.cid.toString(),
+                        "uploader" to artistName,
                     ),
                 )
             }

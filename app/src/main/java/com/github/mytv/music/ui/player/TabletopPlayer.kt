@@ -501,7 +501,7 @@ private fun TabletopMeta(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    current.artist,
+                    current.displayArtist,
                     style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, lineHeight = 20.sp),
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.primary,

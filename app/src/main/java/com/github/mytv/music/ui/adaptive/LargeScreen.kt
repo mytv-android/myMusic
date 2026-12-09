@@ -186,7 +186,7 @@ fun BottomPlayerBar(
                 Column(Modifier.weight(1f)) {
                     Text(song.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
-                        "${song.artist} · ${state.currentSource?.providerName ?: song.source}",
+                        "${song.displayArtist} · ${state.currentSource?.providerName ?: song.source}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -386,7 +386,7 @@ fun NowPlayingPane(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        Text(song.artist, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                        Text(song.displayArtist, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                     }
                     // 收藏：实心 / 空心图标加主色区分，不铺色底（和手机播放页一致）
                     IconToggleButton(
@@ -450,7 +450,7 @@ fun NowPlayingPane(
                             Cover(next.cover, next.title, 44.dp, corner = 10.dp)
                             Column(Modifier.weight(1f)) {
                                 Text(next.title, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(next.artist, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(next.displayArtist, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }

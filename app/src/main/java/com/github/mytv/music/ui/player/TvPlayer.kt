@@ -401,7 +401,7 @@ private fun TvNowPlayingPill(song: Song, ambient: Boolean, fade: State<Float>, a
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                song.artist,
+                song.displayArtist,
                 style = NowPlayingArtistStyle,
                 color = MaterialTheme.colorScheme.primary,
                 maxLines = 1,
@@ -442,7 +442,7 @@ private fun TvMeta(song: Song, stage: State<Float>, ambient: Boolean, alpha: () 
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    shown.artist,
+                    shown.displayArtist,
                     style = artistStyle,
                     color = MaterialTheme.colorScheme.primary,
                     maxLines = 1,

@@ -416,7 +416,7 @@ private fun WideMeta(
                         autoSize = TextAutoSize.StepBased(minFontSize = 26.sp, maxFontSize = 34.sp, stepSize = 2.sp),
                     )
                     Text(
-                        shown.artist,
+                        shown.displayArtist,
                         Modifier.padding(top = 2.dp),
                         style = MaterialTheme.typography.titleLarge.merge(ArtistStyle),
                         color = MaterialTheme.colorScheme.primary,
@@ -454,7 +454,7 @@ private fun FocusHeader(
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             if (title) {
                 Text(
-                    "${song.title} · ${song.artist}",
+                    "${song.title} · ${song.displayArtist}",
                     Modifier.weight(1f),
                     style = MaterialTheme.typography.titleMedium.merge(HeaderStyle),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -542,7 +542,7 @@ internal fun ColumnMeta(song: Song, centered: Boolean, alpha: () -> Float) {
                 autoSize = TextAutoSize.StepBased(minFontSize = 18.sp, maxFontSize = 26.sp, stepSize = 2.sp),
             )
             Text(
-                shown.artist,
+                shown.displayArtist,
                 Modifier.padding(top = 4.dp),
                 style = ColumnArtistStyle,
                 color = MaterialTheme.colorScheme.primary,
