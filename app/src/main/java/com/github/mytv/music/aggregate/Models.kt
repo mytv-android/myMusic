@@ -171,7 +171,8 @@ data class AggregationSettings(
      * 自动播放的候选顺序：pinned（用户显式指定）在最前，来源平台已启用时紧随其后，
      * 其余按 [enabledProviders] 的启用顺序。未启用的平台不会出现在结果里——
      * 这里不能再拿 [providerPriority] 或 available 的剩余 id 兜底，否则关掉的来源平台又会被排回来。
-     * 注意「按音质」模式按码率挑平台，这份顺序只在码率相同时起作用；「按顺序」模式才完全按它走。
+     * 注意「按音质」模式按码率挑平台，这份顺序只在码率相同时起作用；「按顺序」模式严格按它走，
+     * 调用方把 origin 传 null，来源平台不插队。
      */
     fun playbackOrder(available: List<String>, origin: String?, pinned: String?): List<String> {
         val enabled = enabledProviders.distinct().filter { it in available }
@@ -180,5 +181,16 @@ data class AggregationSettings(
             origin?.takeIf { it in enabled }?.let { add(it) }
             addAll(enabled)
         }.distinct()
+    }
+
+    /**
+     * 「按顺序」播放里排在 [origin] 前面的已启用平台。来源平台停用或不在启用列表时，
+     * 整份启用顺序都在它前面。这些平台在轨道里没有对应歌曲时要先按歌名歌手补配，
+     * 否则从某个平台的列表起播永远只有来源平台一个候选，用户排的顺序不生效。
+     */
+    fun providersAheadOf(origin: String?): List<String> {
+        val enabled = enabledProviders.distinct()
+        val index = origin?.let(enabled::indexOf)?.takeIf { it >= 0 } ?: enabled.size
+        return enabled.take(index)
     }
 }

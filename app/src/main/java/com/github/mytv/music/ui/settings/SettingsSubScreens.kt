@@ -1001,7 +1001,7 @@ internal fun PlaybackSettingsScreen(
             SettingsNote(
                 when (aggregation.playbackMode) {
                     PlaybackMode.Auto -> "按码率从高到低选择播放平台。"
-                    PlaybackMode.Priority -> "歌曲来源平台已启用时优先尝试，其余平台按「音乐源」页排好的顺序选择。"
+                    PlaybackMode.Priority -> "按「音乐源」页排好的顺序依次尝试；排在来源平台前面的平台会先匹配这首歌，前面的都放不了才轮到后面的。"
                     PlaybackMode.Pinned -> "选定平台排最前，平台不可用时按「音乐源」页排好的顺序选择。"
                 },
             )

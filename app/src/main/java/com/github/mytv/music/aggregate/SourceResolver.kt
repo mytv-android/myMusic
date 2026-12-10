@@ -52,9 +52,12 @@ class SourceResolver(
             ?: current.pinnedProvider.takeIf { current.playbackMode == PlaybackMode.Pinned }
         // 自动播放只允许已启用的音乐源；用户显式固定的平台和本地源永远允许
         val allowed = (available.filter { it in current.enabledProviders } + listOfNotNull(pinned) + LOCAL_SOURCE).toSet()
+        // 「按顺序」严格按用户排的顺序：来源平台插队会让从某个平台/洛雪歌单起播的歌永远先放来源平台，
+        // 哪怕来源没会员、用户已经把别的平台排在前面。其余模式里来源平台只作同分裁决。
+        val origin = if (current.playbackMode == PlaybackMode.Priority) null else track.sources.firstOrNull()?.providerId
         return SourcePolicy(
             mode = current.playbackMode,
-            priority = current.playbackOrder(available, track.sources.firstOrNull()?.providerId, pinned),
+            priority = current.playbackOrder(available, origin, pinned),
             pinnedProvider = pinned,
             allowPreview = current.allowPreview,
             allowedProviders = allowed,

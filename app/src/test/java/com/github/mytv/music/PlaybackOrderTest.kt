@@ -40,4 +40,15 @@ class PlaybackOrderTest {
         val order = settings.playbackOrder(listOf("apple"), null, null)
         assertEquals(emptyList<String>(), order)
     }
+
+    @Test
+    fun providersAheadOfOriginFollowEnabledOrder() {
+        val settings = AggregationSettings(enabledProviders = listOf("kuwo", "lx", "soda", "apple"))
+        // 来源是汽水：酷我、洛雪排在它前面，要先补配试播
+        assertEquals(listOf("kuwo", "lx"), settings.providersAheadOf("soda"))
+        // 来源已经排第一：没有平台需要提前
+        assertEquals(emptyList<String>(), settings.providersAheadOf("kuwo"))
+        // 来源停用/不在启用列表：整份启用顺序都在它前面
+        assertEquals(listOf("kuwo", "lx", "soda", "apple"), settings.providersAheadOf("netease"))
+    }
 }
