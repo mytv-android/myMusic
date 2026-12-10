@@ -945,7 +945,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             crossfadeMode = com.github.mytv.music.data.CrossfadeMode.entries
                 .firstOrNull { it.name == settings.crossfadeMode }
                 ?: com.github.mytv.music.data.CrossfadeMode.Automix,
-            cacheLimitMb = settings.cacheLimitMb.takeIf { it > 0 } ?: app.defaultCacheLimitMb(),
+            // -1 是没设置过、用设备默认；0 是用户关掉了缓存，原样带到界面上
+            cacheLimitMb = settings.cacheLimitMb.let { if (it < 0) app.defaultCacheLimitMb() else it },
             githubMirror = settings.githubMirror,
             reduceMotion = settings.reduceMotion,
             volumeNormalization = settings.volumeNormalization,

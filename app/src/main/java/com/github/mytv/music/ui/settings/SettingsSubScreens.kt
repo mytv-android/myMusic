@@ -925,7 +925,11 @@ internal fun PlaybackSettingsScreen(
                     }
                     item(key = "crossCache", contentType = "settingRow") {
                         ListRow(
-                            title = "播放缓存 ${if (state.cacheLimitMb >= 1024) "${state.cacheLimitMb / 1024} GB" else "${state.cacheLimitMb} MB"}",
+                            title = "播放缓存 " + when {
+                                state.cacheLimitMb == 0 -> "已关闭"
+                                state.cacheLimitMb >= 1024 -> "${state.cacheLimitMb / 1024} GB"
+                                else -> "${state.cacheLimitMb} MB"
+                            },
                             index = 0,
                             count = 1,
                             onClick = { onOpen(SettingsSection.Storage) },
@@ -2197,15 +2201,19 @@ fun StorageSettingsScreen(
         item(key = "limit", contentType = "cacheLimit") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 ConnectedToggleGroup(
-                    options = listOf(128, 256, 512, 1024),
+                    options = listOf(0, 128, 256, 512, 1024),
                     selected = cacheLimitMb,
                     onSelect = onCacheLimit,
-                    label = { if (it >= 1024) "${it / 1024} GB" else "$it MB" },
+                    label = { when {
+                        it == 0 -> "关闭"
+                        it >= 1024 -> "${it / 1024} GB"
+                        else -> "$it MB"
+                    } },
                     modifier = Modifier.widthIn(max = 480.dp).fillMaxWidth(),
                 )
                 SettingsNote(
-                    if (LocalAppWindow.current.isTv) "电视盒子存储空间小，默认 256 MB。超过上限时先删最久没播放的缓存。"
-                    else "默认 512 MB。超过上限时先删最久没播放的缓存；调低后立即生效。",
+                    if (LocalAppWindow.current.isTv) "电视盒子存储空间小，默认 256 MB。超过上限时先删最久没播放的缓存；选「关闭」只在线播放。"
+                    else "默认 512 MB。超过上限时先删最久没播放的缓存；调低或关闭后立即生效。",
                 )
             }
         }
@@ -2218,7 +2226,8 @@ fun StorageSettingsScreen(
                     onClick = null,
                     icon = Icons.Filled.History,
                     iconTone = IconTone.Tertiary,
-                    summary = "${formatBytes(cacheBytes)} · 清除后播放时会重新缓存",
+                    summary = if (cacheLimitMb == 0) "已关闭 · 只在线播放，不写入缓存"
+                    else "${formatBytes(cacheBytes)} · 清除后播放时会重新缓存",
                     showChevron = false,
                     trailing = {
                         TextButton(onClick = onClearCache, enabled = cacheBytes > 0, modifier = Modifier.tvFocusRing(CircleShape)) { Text("清除") }

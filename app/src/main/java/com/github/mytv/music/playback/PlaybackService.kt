@@ -159,6 +159,7 @@ class PlaybackService : MediaSessionService() {
                             uri.scheme == "content" || uri.scheme == "file" ||
                                 host == YUNTING_LIVE_HOST || (host.endsWith(".radio.cn") && uri.path.orEmpty().endsWith(".m3u8"))
                         },
+                        cacheEnabled = { PlaybackCachePolicy.enabled },
                     )
                 } ?: upstream,
                 ApeExtractorsFactory(DefaultExtractorsFactory()),

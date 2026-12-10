@@ -38,7 +38,8 @@ import kotlin.math.sqrt
  */
 class AutomixAnalyzer(
     private val context: Context,
-    private val cache: SimpleCache?,
+    /** 播放缓存；关掉播放缓存时返回 null，分析就直接从上游读。 */
+    private val cache: () -> SimpleCache?,
     private val store: AutomixAnalysisStore,
     /** 包一层上游（本地歌的 WebDAV 副本要带认证），和播放器用同一套；为空就用默认工厂。 */
     private val upstream: () -> DataSource.Factory = { DefaultDataSource.Factory(context) },
@@ -121,11 +122,12 @@ class AutomixAnalyzer(
                 } ?: 0L
             }.getOrDefault(0L)
         }
-        val mediaCache = cache ?: return 0L
-        val dataSource = CacheDataSource.Factory()
-            .setCache(mediaCache)
-            .setUpstreamDataSourceFactory(upstream())
-            .createDataSource()
+        val factory = cache()?.let { mediaCache ->
+            CacheDataSource.Factory()
+                .setCache(mediaCache)
+                .setUpstreamDataSourceFactory(upstream())
+        } ?: upstream()
+        val dataSource = factory.createDataSource()
         return try {
             dataSource.open(DataSpec(uri))
             var total = 0L

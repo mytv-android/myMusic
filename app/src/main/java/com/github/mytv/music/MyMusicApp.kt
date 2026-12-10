@@ -82,8 +82,13 @@ class MyMusicApp : Application(), ViewModelStoreOwner, Configuration.Provider {
         )
     }
     val automixAnalyzer by lazy {
-        // 和播放侧同一套工厂：本地歌的 WebDAV 副本带认证，B 站/MHub 也能直接读
-        com.github.mytv.music.playback.AutomixAnalyzer(this, mediaCache, automixStore) { streamDataSourceFactory }
+        // 和播放侧同一套工厂：本地歌的 WebDAV 副本带认证，B 站/MHub 也能直接读。
+        // 播放缓存关掉时不给缓存，在线歌曲直接从上游读完就删临时文件。
+        com.github.mytv.music.playback.AutomixAnalyzer(
+            this,
+            { if (com.github.mytv.music.playback.PlaybackCachePolicy.enabled) mediaCache else null },
+            automixStore,
+        ) { streamDataSourceFactory }
     }
     lateinit var sync: SyncCoordinator
     lateinit var update: UpdateRepository
@@ -212,7 +217,10 @@ class MyMusicApp : Application(), ViewModelStoreOwner, Configuration.Provider {
         }
         appScope.launch(Dispatchers.IO) {
             settings.state.map { it.cacheLimitMb }.distinctUntilChanged().collect { mb ->
-                cacheEvictor.updateMaxBytes((if (mb > 0) mb else defaultCacheLimitMb()) * MB)
+                // 0 是设置里的「关闭」：不再走播放缓存，顺便把已缓存的清掉；-1 是没设置过，用设备默认
+                com.github.mytv.music.playback.PlaybackCachePolicy.update(enabled = mb != 0)
+                val limit = if (mb < 0) defaultCacheLimitMb() else mb
+                cacheEvictor.updateMaxBytes(limit * MB)
             }
         }
         appScope.launch(Dispatchers.IO) {
