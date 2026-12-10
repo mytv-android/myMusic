@@ -8,7 +8,9 @@ import com.github.mytv.music.data.MusicRepository
 import com.github.mytv.music.data.Song
 import com.github.mytv.music.data.native.AudioQuality
 import com.github.mytv.music.data.native.AudioQualityOption
+import com.github.mytv.music.data.native.MeasuredStream
 import com.github.mytv.music.data.native.PlayableStream
+import com.github.mytv.music.data.native.StreamMeter
 import com.github.mytv.music.playback.ActualAudioFormat
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -72,12 +74,21 @@ class CurrentQualityResolverTest {
 
     private fun track(source: TrackSource) = TrackMatcher.singleSource(source.song, source.providerName, source.providerId)
 
-    private fun resolver(repository: MusicRepository, timeoutMs: Long = 1_000L) = CurrentQualityResolver(
+    private class FakeMeter(private val measured: MeasuredStream?) : StreamMeter {
+        override suspend fun measure(url: String, durationSeconds: Int): MeasuredStream? = measured
+    }
+
+    private fun resolver(
+        repository: MusicRepository,
+        timeoutMs: Long = 1_000L,
+        meter: StreamMeter? = null,
+    ) = CurrentQualityResolver(
         repository = repository,
         cookies = { emptyMap() },
         workDir = { File(".") },
         timeoutMs = timeoutMs,
         clock = { 1_000L },
+        meter = meter,
     )
 
     @Test
@@ -214,6 +225,43 @@ class CurrentQualityResolverTest {
         assertEquals(listOf(AudioQuality.High), repository.prepared)
         assertEquals("prepared-high", prepared.stream.url)
         assertEquals(AudioQuality.High, prepared.actual)
+    }
+
+    @Test
+    fun measuredFormatReplacesClaimedFormatAndBitrate() = runBlocking {
+        val repository = FakeRepository(
+            options = listOf(AudioQualityOption(AudioQuality.High, "高品质")),
+            streams = mapOf(
+                AudioQuality.High to PlayableStream("mp3-url", ext = "mp3", bitrate = 320, level = "high"),
+            ),
+        )
+        val source = source(song(bitrate = 128))
+        val default = resolver(repository).defaultOption(source, source.song, AudioQuality.Auto, preview = false)
+        val options = resolver(repository, meter = FakeMeter(MeasuredStream("m4a", 312)))
+
+        val row = options.resolve(track(source), source, default, allowPreview = false)
+            .single { !it.isDefault }
+
+        assertEquals(AudioQuality.High, row.actual)
+        assertEquals("m4a", row.stream.ext)
+        assertEquals(312, row.stream.bitrate)
+        assertEquals("高品质", row.label)
+    }
+
+    @Test
+    fun measuredLossyFileIsNotListedAsLossless() = runBlocking {
+        // 洛雪脚本对无损请求回了 256k m4a：实测出来是有损，这一行必须消失，不能继续冒充无损
+        val repository = FakeRepository(
+            options = listOf(AudioQualityOption(AudioQuality.Lossless, "无损音质")),
+            streams = mapOf(
+                AudioQuality.Lossless to PlayableStream("fake-lossless", ext = "flac", bitrate = 1411, level = "lossless"),
+            ),
+        )
+        val source = source()
+        val default = resolver(repository).defaultOption(source, source.song, AudioQuality.Auto, preview = false)
+        val options = resolver(repository, meter = FakeMeter(MeasuredStream("m4a", 256)))
+
+        assertEquals(listOf(default), options.resolve(track(source), source, default, allowPreview = false))
     }
 
     @Test

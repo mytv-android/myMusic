@@ -3,7 +3,12 @@ package com.github.mytv.music.data.lx
 import android.content.Context
 import com.github.mytv.music.AppLog
 import com.github.mytv.music.data.Song
+import com.github.mytv.music.data.native.AudioQuality
+import com.github.mytv.music.data.native.HttpStreamMeter
+import com.github.mytv.music.data.native.LOSSLESS_CONTAINERS
 import com.github.mytv.music.data.native.PlayableStream
+import com.github.mytv.music.data.native.extensionFromUrl
+import com.github.mytv.music.data.native.toAudioQuality
 import com.github.mytv.music.data.sync.LxSyncStore
 import com.github.mytv.music.data.sync.SyncLxSource
 import com.github.mytv.music.data.sync.SyncTime
@@ -222,6 +227,15 @@ object LxSources : LxPlayback {
     /** 整轮脚本尝试的总时限：超时让 SourceResolver 继续下一个候选，而不是整首卡住。 */
     private const val RESOLVE_TIMEOUT_MS = 30_000L
 
+    private val LOSSLESS_CLAIMS = setOf(AudioQuality.Lossless, AudioQuality.HiRes, AudioQuality.Master)
+
+    private val IMMERSIVE_QUALITIES = setOf(
+        AudioQuality.Spatial,
+        AudioQuality.Vivid,
+        AudioQuality.Atmos,
+        AudioQuality.Atmos51,
+    )
+
     /**
      * 单个脚本尝试的时限：卡住的脚本不能一直占着这一轮，换下一个并发起跑的。
      * 脚本自己发网络请求，正常一首要几秒；给到 15 秒再判超时，太短会把本来能成功的脚本也掐掉。
@@ -429,7 +443,7 @@ object LxSources : LxPlayback {
             val url = runCatching { engine.musicUrl(song.source, audioQuality, song) }.getOrElse { error ->
                 throw IllegalStateException("${record.name}：${error.readableMessage()}")
             }
-            return LxResolvedStream(record, audioQuality, LxProtocol.stream(url, audioQuality, record))
+            return measuredResolved(record, url, audioQuality, song.duration).resolved
         }
         val source = LxPlatform.sourceKey(song.source)
             ?: throw IllegalArgumentException("这个平台不能使用落雪音源")
@@ -439,10 +453,16 @@ object LxSources : LxPlayback {
         val qualities = if (source == "local") listOf<String?>(null) else LxProtocol.attemptQualities(capability, audioQuality)
         val engine = engineFor(record)
         val errors = mutableListOf<String>()
+        var fallback: LxAttempt? = null
         for (quality in qualities) {
             try {
                 val url = engine.musicUrl(source, quality, song)
-                return LxResolvedStream(record, quality.orEmpty(), LxProtocol.stream(url, quality.orEmpty(), record))
+                val attempt = measuredResolved(record, url, quality.orEmpty(), song.duration)
+                // 要的是无损档，脚本却回了有损文件：先记下最高的一条，继续问下一档
+                if (!attempt.downgraded) return attempt.resolved
+                if (fallback == null || attempt.resolved.stream.bitrate > fallback.resolved.stream.bitrate) {
+                    fallback = attempt
+                }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
@@ -450,7 +470,39 @@ object LxSources : LxPlayback {
                 if (engine.isClosed) break
             }
         }
+        fallback?.let { return it.resolved }
         throw IllegalStateException(errors.joinToString("；").take(800).ifBlank { "脚本没有返回播放地址" })
+    }
+
+    private class LxAttempt(val resolved: LxResolvedStream, val downgraded: Boolean)
+
+    /**
+     * 洛雪脚本只回地址，档名是请求值的回显。声称无损但地址不是 flac/wav 时实测一份：
+     * 真降成有损就标记出来，外层会继续问下一档；测不出来（CDN 拒绝 Range 等）仍按原档放行。
+     */
+    private suspend fun measuredResolved(
+        record: LxSourceRecord,
+        url: String,
+        quality: String,
+        durationSeconds: Int,
+    ): LxAttempt {
+        val base = LxProtocol.stream(url, quality, record)
+        val claimed = AudioQuality.normalize(quality)
+        val losslessClaim = claimed != null && claimed in LOSSLESS_CLAIMS
+        val needMeasure = losslessClaim && extensionFromUrl(url) !in LOSSLESS_CONTAINERS
+        val measured = if (needMeasure) HttpStreamMeter.measure(url, durationSeconds) else null
+        val actualQuality = measured?.takeUnless { claimed != null && claimed in IMMERSIVE_QUALITIES }?.toAudioQuality()
+        val downgraded = losslessClaim && actualQuality != null && actualQuality !in LOSSLESS_CLAIMS
+        val stream = if (measured == null) {
+            base
+        } else {
+            base.copy(
+                ext = measured.ext.ifBlank { base.ext },
+                bitrate = measured.bitrateKbps.takeIf { it > 0 } ?: base.bitrate,
+                level = actualQuality?.id ?: base.level,
+            )
+        }
+        return LxAttempt(LxResolvedStream(record, quality, stream), downgraded)
     }
 
     private suspend fun importScript(script: String, sourceUrl: String, replaceId: String? = null): LxSourceRecord {

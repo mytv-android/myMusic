@@ -5,8 +5,11 @@ import com.github.mytv.music.data.Song
 import com.github.mytv.music.data.lx.LxPlatform
 import com.github.mytv.music.data.native.AudioQuality
 import com.github.mytv.music.data.native.AudioQualityOption
+import com.github.mytv.music.data.native.MeasuredStream
 import com.github.mytv.music.data.native.PlayableStream
+import com.github.mytv.music.data.native.StreamMeter
 import com.github.mytv.music.data.native.inferAudioQuality
+import com.github.mytv.music.data.native.toAudioQuality
 import com.github.mytv.music.playback.ActualAudioFormat
 import com.github.mytv.music.playback.inferQuality
 import com.github.mytv.music.playback.qualityExt
@@ -67,6 +70,8 @@ class CurrentQualityResolver(
     private val workDir: () -> File,
     private val timeoutMs: Long = 8_000L,
     private val clock: () -> Long = System::currentTimeMillis,
+    /** 面板每一行都按播放地址实测格式与码率；不注入时（单测）沿用平台声明值。 */
+    private val meter: StreamMeter? = null,
 ) {
     fun defaultOption(
         source: TrackSource,
@@ -211,19 +216,42 @@ class CurrentQualityResolver(
         }
         if (stream.url.isBlank()) return null
         if (stream.preview && !allowPreview) return null
-        val actual = AudioQuality.normalize(stream.level)?.takeUnless { it == AudioQuality.Auto } ?: candidate.value
+        val claimed = AudioQuality.normalize(stream.level)?.takeUnless { it == AudioQuality.Auto } ?: candidate.value
+        // 平台/脚本给的档名只是它自己说的：逐档实测文件头和码率，实测优先
+        val measured = if (meter != null && !stream.preview) {
+            try {
+                meter.measure(stream.url, resolvedSong.duration.takeIf { it > 0 } ?: source.song.duration)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Throwable) {
+                null
+            }
+        } else {
+            null
+        }
+        val actual = measured?.measurementQuality(claimed) ?: claimed
         if (ladder?.atLeast(actual, candidate.value) == false) return null
         val label = if (actual == candidate.value) candidate.label else actual.displayLabel
+        val resolvedStream = measured?.let {
+            stream.copy(
+                ext = it.ext.ifBlank { stream.ext },
+                bitrate = it.bitrateKbps.takeIf { value -> value > 0 } ?: stream.bitrate,
+            )
+        } ?: stream
         return ResolvedStreamOption(
             id = qualitySourceKey(source) + "|" + candidate.value.id,
             requested = candidate.value,
             actual = actual,
             label = label,
             song = resolvedSong,
-            stream = stream.copy(level = actual.id),
+            stream = resolvedStream.copy(level = actual.id),
             resolvedAt = clock(),
         )
     }
+
+    /** 杜比/全景声类档位本身就是有损容器，码率不能把它降成普通档；其余档位一律以实测为准。 */
+    private fun MeasuredStream.measurementQuality(claimed: AudioQuality): AudioQuality? =
+        if (claimed in IMMERSIVE_QUALITIES) null else toAudioQuality()
 
     private fun mergeOptions(
         default: ResolvedStreamOption,
@@ -259,6 +287,13 @@ class CurrentQualityResolver(
     companion object {
         fun qualitySourceKey(source: TrackSource): String =
             source.providerId + ":" + source.resolutionKey.ifBlank { source.song.key }
+
+        private val IMMERSIVE_QUALITIES = setOf(
+            AudioQuality.Spatial,
+            AudioQuality.Vivid,
+            AudioQuality.Atmos,
+            AudioQuality.Atmos51,
+        )
 
         private val LX_QUALITY_CANDIDATES = listOf(
             AudioQualityOption(AudioQuality.Master, AudioQuality.Master.displayLabel),
