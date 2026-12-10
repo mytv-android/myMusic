@@ -586,8 +586,8 @@ class SourceResolverTest {
     }
 
     @Test
-    fun priorityModeFollowsUserOrderInsteadOfTheOriginPlatform() {
-        // 「按顺序」不让来源平台插队：从酷狗列表起播，用户把网易云排在前面就先试网易云
+    fun priorityModeStillLetsTheOriginPlatformJumpTheQueue() {
+        // 「按顺序」里来源平台仍然插队，其余平台按用户排的顺序
         val netease = TrackSource("netease", "网易云音乐", song("n1", "netease", url = "https://example.com/a.mp3"))
         val kugou = TrackSource("kugou", "酷狗音乐", song("k1", "kugou", url = "https://example.com/c.mp3"))
         val target = track(listOf(kugou, netease))
@@ -597,9 +597,7 @@ class SourceResolverTest {
                 playbackMode = PlaybackMode.Priority,
             ),
         )
-        val policy = resolver.buildPolicy(target)
-        assertEquals(listOf("netease", "kugou"), policy.priority)
-        assertEquals(listOf("netease", "kugou"), resolver.orderCandidates(target, null, emptySet(), policy).map { it.providerId })
+        assertEquals(listOf("kugou", "netease"), resolver.buildPolicy(target).priority)
     }
 
     // ---------- 手写策略：云听这类没有开关的音源由调用方显式放行 ----------

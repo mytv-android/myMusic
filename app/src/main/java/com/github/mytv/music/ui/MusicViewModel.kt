@@ -178,6 +178,7 @@ import com.github.mytv.music.data.TopList
 import com.github.mytv.music.data.TrackOverrideEntity
 import com.github.mytv.music.data.native.AppleLyricsConfig
 import com.github.mytv.music.data.native.AudioQuality
+import com.github.mytv.music.data.native.HttpStreamMeter
 import com.github.mytv.music.data.native.KugouProvider
 import com.github.mytv.music.data.native.KugouClaimOutcome
 import com.github.mytv.music.data.native.KugouRewardResult
@@ -988,6 +989,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         repository = app.repository,
         cookies = { settingsState.value.cookies },
         workDir = { app.cacheDir },
+        meter = HttpStreamMeter,
     )
     private val matchJob = MatchJob(
         repository = app.repository,
@@ -7216,8 +7218,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         val notice: String = "",
     )
 
-    /** 「按顺序」提前试播的结果：可能试成了，也可能只补配了候选、留给正常解析。 */
-    private data class AheadResolution(val track: CanonicalTrack, val resolution: AutoResolution? = null)
+    /** 「按顺序」逐个平台试播的结果：可能试成了，也可能只补配了候选、留给正常解析。 */
+    private data class OrderedResolution(val track: CanonicalTrack, val resolution: AutoResolution? = null)
 
     /**
      * 洛雪要的平台变体轨道里没有时，按歌曲信息并发补配（只补缺失的平台）；
@@ -7257,26 +7259,27 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * 「按顺序」播放：排在来源平台前面的已启用平台要先轮到。从某个平台的歌单（尤其是洛雪）
-     * 起播时，轨道里往往只有来源平台那一个变体，来源没会员或放不了就直接落到洛雪，
-     * 用户把别的平台排在前面也永远轮不到它。这里按用户顺序逐个补配并单独取流，
-     * 第一个能放的直接用；排在后面的平台留给正常解析，不为它们白检索。
+     * 「按顺序」播放：来源平台可以插队（用户从哪个平台点开的就先放哪个），其余平台严格按
+     * 「音乐源」页的顺序。从某个平台的歌单（尤其是洛雪）起播时，轨道里往往只有来源平台那一个
+     * 变体，来源没会员或放不了就直接落到洛雪——酷我虽然排在洛雪前面，却因为没有对应歌曲
+     * 从来没被尝试过。这里按顺序逐个补配并单独取流，第一个能放的直接用；
+     * 排在后面的平台不白检索，全都不行再交给正常解析的兜底。
      */
-    private suspend fun resolveAheadPlatforms(
+    private suspend fun resolveInUserOrder(
         track: CanonicalTrack,
         excludeProviders: Set<String>,
         forDownload: Boolean,
-    ): AheadResolution? {
+    ): OrderedResolution? {
         val aggregation = settingsState.value.aggregation
         val original = track.sources.firstOrNull()?.song ?: return null
-        val ahead = aggregation.providersAheadOf(track.sources.firstOrNull()?.providerId)
-        if (ahead.isEmpty()) return null
+        val order = aggregation.orderedAttempts(track.sources.firstOrNull()?.providerId)
+            .filterNot { it in excludeProviders }
+        if (order.isEmpty()) return null
         val searchable = base.value.providers.asSequence().filter { it.search }.map { it.id }.toSet()
         var current = track
         var lxExpanded = false
-        return withTimeoutOrNull(PRIORITY_AHEAD_TIMEOUT_MS) {
-            for (providerId in ahead) {
-                if (providerId in excludeProviders) continue
+        return withTimeoutOrNull(PRIORITY_ORDER_TIMEOUT_MS) {
+            for (providerId in order) {
                 if (providerId == LxPlatform.PROVIDER_ID) {
                     if (!lxExpanded) {
                         // 洛雪没有自己的歌：先把脚本能用的平台变体补出来，伪源才有候选
@@ -7310,13 +7313,13 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     ),
                 )
                 if (resolution is Resolution.Ready) {
-                    return@withTimeoutOrNull AheadResolution(
+                    return@withTimeoutOrNull OrderedResolution(
                         current,
                         AutoResolution(current, resolution, autoMatched = false),
                     )
                 }
             }
-            AheadResolution(current)
+            OrderedResolution(current)
         }
     }
 
@@ -7385,15 +7388,15 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         fun policyFor(item: CanonicalTrack) = resolver.buildPolicy(item, pinnedProvider).let {
             if (forDownload) it.copy(allowPreview = false, pinnedProvider = null) else it
         }
-        // 「按顺序」：排在来源平台前面的平台如果轨道里没有，先匹配出来试播；
+        // 「按顺序」：来源平台先插队，其余按「音乐源」顺序逐个补配试流；
         // 手动指定过平台的（pinnedProvider）不插队，点谁放谁
-        val ahead = if (aggregation.playbackMode == PlaybackMode.Priority && pinnedProvider == null) {
-            resolveAheadPlatforms(pinnedExpanded, excludeProviders, forDownload)
+        val ordered = if (aggregation.playbackMode == PlaybackMode.Priority && pinnedProvider == null) {
+            resolveInUserOrder(pinnedExpanded, excludeProviders, forDownload)
         } else {
             null
         }
-        ahead?.resolution?.let { return it }
-        val effective = ahead?.track ?: pinnedExpanded
+        ordered?.resolution?.let { return it }
+        val effective = ordered?.track ?: pinnedExpanded
         val initial = resolver.resolve(
             effective,
             pinnedProvider,
@@ -10519,8 +10522,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 private const val AUTO_MATCH_TIMEOUT_MS = 8_000L
 /** 洛雪补配平台变体的总时限：并发跑各平台，宁可少配两个也别让换源卡太久。 */
 private const val LX_EXPAND_TIMEOUT_MS = 10_000L
-/** 「按顺序」提前试播排在来源平台前面的平台的总时限；超时就用正常解析，别让起播卡住。 */
-private const val PRIORITY_AHEAD_TIMEOUT_MS = 15_000L
+/** 「按顺序」逐个平台补配试流的总时限；超时就用正常解析，别让起播卡住。 */
+private const val PRIORITY_ORDER_TIMEOUT_MS = 15_000L
 /** 洛雪脚本认识的平台（本地除外），补配变体时按这个顺序试。 */
 private val LX_SCRIPT_PROVIDERS = LxPlatform.labels.keys.mapNotNull(LxPlatform::providerId).filter { it != LOCAL_SOURCE }
 private const val MAX_UNPLAYABLE_SKIPS = 10
