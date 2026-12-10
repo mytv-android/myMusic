@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.util.Log
+import androidx.core.content.FileProvider
 import com.github.mytv.music.data.GithubMirror
 import com.github.mytv.music.data.GithubMirrors
 import com.github.mytv.music.data.MirrorRoute
@@ -610,7 +611,7 @@ class UpdateRepository(
 
     /**
      * 打开“安装未知应用”授权页。各 ROM 的设置页面不一样，按带包名的专用页 → 不带包名的同名页
-     * → 应用详情页逐级退，全部没有时导出更新包并提示手动安装。
+     * → 安全设置页 → 应用详情页逐级退，全部没有时把更新包交给系统安装器，再不行才导出文件提示手动安装。
      */
     suspend fun openInstallPermissionSettings(): Boolean {
         for (intent in installPermissionIntents()) {
@@ -628,6 +629,8 @@ class UpdateRepository(
             intents += setting(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, packageUri)
             intents += setting(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, null)
         }
+        // 电视 ROM 常常没有按应用授权页，只有这一页上的全球「未知来源」开关
+        intents += setting(android.provider.Settings.ACTION_SECURITY_SETTINGS, null)
         intents += setting(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri)
         return intents
     }
@@ -640,11 +643,23 @@ class UpdateRepository(
         false
     }
 
-    /** 授权页不可用时的最后一级：把更新包放到外部目录，让用户用文件管理器装。 */
+    /** 授权页不可用时的后备：先把更新包交给系统安装器，拉不起来才把更新包放到外部目录，让用户用文件管理器装。 */
     suspend fun exportForManualInstall() = manualInstallTip()
 
     private suspend fun manualInstallTip() {
         val file = _state.value.file ?: return
+        if (handOffToSystemInstaller(file)) {
+            _state.update {
+                it.copy(
+                    phase = UpdatePhase.Ready,
+                    phaseLabel = "等待系统安装",
+                    permissionRequired = false,
+                    error = "",
+                    message = "已打开系统安装器，请按系统提示完成安装",
+                )
+            }
+            return
+        }
         val savedPath = withContext(Dispatchers.IO) { exportApkForManualInstall(file) }
         val tip = if (savedPath != null) {
             "这个系统没有可用的安装器，更新包已保存到 $savedPath，请用文件管理器安装"
@@ -652,6 +667,27 @@ class UpdateRepository(
             "这个系统没有可用的安装器，请通过应用市场或 U 盘安装更新包"
         }
         _state.update { state -> state.copy(permissionRequired = false, error = tip) }
+    }
+
+    /**
+     * 把已下载的更新包以 content:// 交给 ROM 自己的安装器界面。有的电视 ROM 不注册「安装未知应用」
+     * 授权页，但 APK 安装界面是有的（应用市场都靠它装应用）；安装以安装器自己的身份进行，
+     * 不受本应用 appop 的限制。返回是否成功拉起。
+     */
+    @Suppress("DEPRECATION")
+    private fun handOffToSystemInstaller(file: File): Boolean {
+        val uri = runCatching {
+            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        }.getOrNull() ?: return false
+        val intents = listOf(
+            Intent(Intent.ACTION_VIEW).setDataAndType(uri, APK_MIME),
+            Intent(Intent.ACTION_INSTALL_PACKAGE).setDataAndType(uri, APK_MIME),
+        )
+        for (intent in intents) {
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (tryStartActivity(intent)) return true
+        }
+        return false
     }
 
     /** 把更新包复制到外部目录供文件管理器安装，返回路径；失败返回 null。 */
@@ -695,6 +731,7 @@ class UpdateRepository(
         const val MANIFEST_URL = "https://github.com/mytv-android/myMusic/releases/latest/download/update.json"
         const val RELEASES_URL = "https://github.com/mytv-android/myMusic/releases"
         private const val USER_AGENT = "myMusic-Android"
+        private const val APK_MIME = "application/vnd.android.package-archive"
         private const val PROBE_TTL_MS = 5 * 60 * 1000L
         private const val PROBE_TIMEOUT_MS = 3_000L
 
