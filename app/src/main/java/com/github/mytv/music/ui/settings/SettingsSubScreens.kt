@@ -932,7 +932,7 @@ internal fun PlaybackSettingsScreen(
                 }
                 CrossfadeMode.None -> {
                     item(key = "crossNone", contentType = "infoNote") {
-                        SettingsNote("整首播完再直接切到下一首，和关掉总开关一样；下一首也不会提前准备。")
+                        SettingsNote("整首播完再直接切到下一首，不叠音；下一首仍会提前解析、预载好。")
                     }
                 }
             }

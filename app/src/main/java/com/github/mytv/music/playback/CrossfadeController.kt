@@ -211,8 +211,7 @@ internal class CrossfadeController(
             tickTail(active, player)
             return
         }
-        // 不过渡：整首放完由播放器自己接下一首，不预载也不叠
-        if (!enabled || mode == CrossfadeMode.None) return
+        if (!enabled) return
         // nextMediaItemIndex 为手动切歌忽略单曲循环，自动过渡不能沿用它。
         if (player.repeatMode == Player.REPEAT_MODE_ONE) {
             if (secondary != null) cancel("单曲循环")
@@ -243,6 +242,25 @@ internal class CrossfadeController(
         val active = fade
         if (active != null) {
             advance(active)
+            return
+        }
+
+        if (mode == CrossfadeMode.None) {
+            // 不过渡：照样把下一首预载进另一路播放器，整首放完再硬切（见 hardCut）
+            if (remaining > PREPARE_AHEAD_MS) {
+                releasePrepared()
+                return
+            }
+            if (sameAlbum(player, next)) {
+                // 整张专辑连着放：交给播放器自己无缝接，不另起一路
+                releasePrepared()
+                return
+            }
+            if (secondary == null || preparedIndex != next) {
+                releasePrepared()
+                if (!eligible(player, next)) return
+                prepare(player, next, 0L)
+            }
             return
         }
 
@@ -424,7 +442,9 @@ internal class CrossfadeController(
                 "，已分析 ${"%.0f".format(analysis.bpm)} BPM · ${keyLabel(analysis.keyIndex, analysis.keyMinor)}"
             } else {
                 "，还没有分析结果"
-            } + "，接法 ${plan?.method?.label ?: AutomixMethod.Crossfade.label}",
+            } + "，接法 ${
+                if (mode == CrossfadeMode.None) "不过渡（预载）" else plan?.method?.label ?: AutomixMethod.Crossfade.label
+            }",
         )
     }
 
@@ -572,6 +592,36 @@ internal class CrossfadeController(
     }
 
     /**
+     * 不过渡的收尾：上一首整首放完、原播放器已经自动接到下一首的那一刻，换到预载好的那一路从 0 接着放。
+     * 会话、音效、睡眠定时和音频焦点照 [switchTo] 的顺序交接，上一首直接释放，两首不叠。
+     */
+    private fun hardCut(player: ExoPlayer) {
+        val next = secondary
+        if (next == null || primary !== player || fade != null || !enabled || mode != CrossfadeMode.None) {
+            // 预载已经被取消（切了方式、队列变了）：把刚才压成静音的主播放器恢复
+            if (primary === player) player.volume = 1f
+            return
+        }
+        val slot = secondarySlot
+        secondary = null
+        preparedIndex = C.INDEX_UNSET
+        plan = null
+        // 先让上一首放开音频焦点，再换主；它不会再出声，直接释放
+        runCatching { player.setAudioAttributes(player.audioAttributes, false) }
+        primary = next
+        primarySlot = slot
+        secondarySlot = if (slot == SOURCE_PRIMARY) SOURCE_SECONDARY else SOURCE_PRIMARY
+        skipForIndex = C.INDEX_UNSET
+        next.volume = 1f
+        observe(next)
+        onPromote(next, slot)
+        next.play()
+        runCatching { player.release() }
+        requestFocusAfter(null, next)
+        AppLog.i("Crossfade", "不过渡：整首放完，直接换到预载好的下一首 index=${next.currentMediaItemIndex}")
+    }
+
+    /**
      * 新主播放器申请音频焦点。尾巴放开焦点是在它自己的播放线程上做的：在它的消息队列里排一条，
      * 轮到了（说明前面那条放开焦点已经处理完）再申请，保证先放后要；尾巴先被释放时有超时兜底。
      */
@@ -712,6 +762,14 @@ internal class CrossfadeController(
                     // 它这会儿放的已经是下一首的开头，先静音，等这一轮事件走完再换
                     player.volume = 0f
                     handler.post { fade?.takeIf { !it.switched }?.let { switchTo(it, keepTail = false) } }
+                    return
+                }
+                if (mode == CrossfadeMode.None && secondary != null && preparedIndex == player.currentMediaItemIndex &&
+                    reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO
+                ) {
+                    // 不过渡：整首放完了，播放器自己接上了下一首。先静音，再换到预载好的那一路从 0 接着放
+                    player.volume = 0f
+                    handler.post { hardCut(player) }
                     return
                 }
                 if (secondary != null) cancel("换歌了")
