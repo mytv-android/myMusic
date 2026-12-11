@@ -115,7 +115,7 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
         if (trackId.isNotEmpty()) {
             val info = if (quality == AudioQuality.Auto) {
                 try {
-                    resolveDownloadInfo(cookie, trackId, null)
+                    resolveDownloadInfo(cookie, trackId, null, vipHint = song.isVip)
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
@@ -161,7 +161,7 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
                 "cookie=${describeCookie(cookie)}",
         )
         val info = if (quality == AudioQuality.Auto) {
-            resolveDownloadInfo(cookie, trackId, null)
+            resolveDownloadInfo(cookie, trackId, null, vipHint = song.isVip)
         } else {
             resolveDownloadInfoWithQuality(cookie, trackId, song, quality)
         }
@@ -230,7 +230,7 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
         val trackId = songTrackId(song)
         if (trackId.isEmpty()) throw IllegalStateException("track id is empty")
         val info = if (quality == AudioQuality.Auto) {
-            resolveDownloadInfo(cookie, trackId, null)
+            resolveDownloadInfo(cookie, trackId, null, vipHint = song.isVip)
         } else {
             resolveDownloadInfoWithQuality(cookie, trackId, song, quality)
         }
@@ -1003,9 +1003,19 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
     }
 
     private suspend fun fetchWebTrackV2(cookie: String, trackId: String): SodaTrackV2Response {
+        // 上游 web track_v2 最近经常 200 + 空 body；这时每次都先打一发再回 SEO 是白费一跳。
+        // 冷却期直接走 SEO，等它恢复后第一次成功会自动解除。
+        if (System.currentTimeMillis() < webTrackV2CooldownUntil) {
+            AppLog.d(TAG, "web track_v2 冷却中，直接 SEO track=$trackId")
+            return fetchSeoTrackData(cookie, trackId)
+        }
         val body = try {
             val response = NativeHttp.getResponse(webTrackV2Url(trackId), cookie = cookie, userAgent = SODA_USER_AGENT)
             persistRotatedCookies(cookie, response)
+            if (response.body.isBlank()) {
+                markWebTrackV2EndpointBroken("空响应")
+                throw IllegalStateException("soda web track_v2 empty body")
+            }
             response.body
         } catch (error: Exception) {
             if (error is SodaLoginExpiredException) throw error
@@ -1021,9 +1031,13 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
             }
         }
         return try {
-            parseTrackV2Response(body)
+            parseTrackV2Response(body).also { webTrackV2CooldownUntil = 0L }
         } catch (parseError: Exception) {
             if (parseError is SodaLoginExpiredException) throw parseError
+            val message = parseError.message.orEmpty()
+            if (message.contains("json parse") || message.contains("EOF")) {
+                markWebTrackV2EndpointBroken("解析失败")
+            }
             AppLog.w(TAG, "web track_v2 解析失败，试 SEO 兜底: ${parseError.message}")
             try {
                 fetchSeoTrackData(cookie, trackId)
@@ -1034,6 +1048,17 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
                     parseError,
                 )
             }
+        }
+    }
+
+    private fun markWebTrackV2EndpointBroken(reason: String) {
+        val now = System.currentTimeMillis()
+        if (now >= webTrackV2CooldownUntil) {
+            webTrackV2CooldownUntil = now + WEB_TRACK_V2_COOLDOWN_MS
+            AppLog.w(
+                TAG,
+                "web track_v2 $reason，${WEB_TRACK_V2_COOLDOWN_MS / 60_000} 分钟内直接走 SEO",
+            )
         }
     }
 
@@ -1080,19 +1105,92 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
         cookie: String,
         trackId: String,
         webResp: SodaTrackV2Response?,
+        vipHint: Boolean = false,
     ): DownloadInfo {
         val id = trackId.trim()
         if (id.isEmpty()) throw IllegalArgumentException("track id is empty")
-        val response = webResp ?: fetchWebTrackV2(cookie, id)
+
+        var fullDuration = 0
+        var isVipTrack = vipHint
+        var lastError: Exception? = null
+        var pcAttempted = false
+
+        suspend fun tryPcStream(): DownloadInfo? {
+            pcAttempted = true
+            val pcResp = try {
+                fetchPcTrackV2Signed(cookie, id)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: SodaLoginExpiredException) {
+                throw error
+            } catch (error: Exception) {
+                AppLog.w(TAG, "pc track_v2 失败: ${error.message}")
+                lastError = error
+                return null
+            }
+            val pcTrack = pcResp.primaryTrack()
+            if (fullDuration == 0) fullDuration = trackDurationSeconds(pcTrack)
+            if (pcTrack.labelInfo.isVip()) isVipTrack = true
+            AppLog.d(
+                TAG,
+                "pc track_v2 vip=$isVipTrack 时长=${fullDuration}s label=${describeLabel(pcTrack.labelInfo)}",
+            )
+
+            val pcVideo = bestFromVideoModel(pcResp.trackPlayer.videoModel)
+            if (pcVideo != null && !downloadInfoIsPreview(pcVideo, fullDuration)) {
+                AppLog.i(TAG, "pc videoModel 拿到整曲 ${describeDownloadInfo(pcVideo)}")
+                return pcVideo.copy(preview = false)
+            }
+            if (pcResp.trackPlayer.urlPlayerInfo.isNotEmpty()) {
+                val pcInfo = try {
+                    fetchPlayerInfo(cookie, pcResp.trackPlayer.urlPlayerInfo)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: SodaLoginExpiredException) {
+                    throw error
+                } catch (error: Exception) {
+                    AppLog.w(TAG, "pc 播放信息失败: ${error.message}")
+                    lastError = error
+                    return null
+                }
+                if (!downloadInfoIsPreview(pcInfo, fullDuration)) {
+                    AppLog.i(TAG, "pc 播放信息拿到整曲 ${describeDownloadInfo(pcInfo)}")
+                    return pcInfo.copy(preview = false)
+                }
+                AppLog.w(TAG, "pc 只返回了试听 ${describeDownloadInfo(pcInfo)}")
+                lastError = IllegalStateException("soda pc track_v2 returned preview stream")
+            } else {
+                AppLog.w(TAG, "pc track_v2 没有 player info url")
+                lastError = IllegalStateException("soda pc track_v2 missing player info url")
+            }
+            return null
+        }
+
+        // 列表里已标明会员曲（is_vip）时直接走签名 PC 整曲：省掉 web + SEO 两跳，
+        // 也不用先拿一份注定是 60 秒试听的公开流。PC 不通再退回原来的 web 路径。
+        if (webResp == null && vipHint && isSignerConfigured() && cookie.isNotBlank()) {
+            AppLog.d(TAG, "已知会员曲，先走签名 PC 取流 track=$id")
+            tryPcStream()?.let { return it }
+        }
+
+        val response = webResp ?: try {
+            fetchWebTrackV2(cookie, id)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: SodaLoginExpiredException) {
+            throw error
+        } catch (error: Exception) {
+            // PC 已经失败过时，它的原因比 web/SEO 的失败更能说明会员曲为什么拿不到整曲
+            throw lastError ?: error
+        }
         val track = response.primaryTrack()
-        var fullDuration = trackDurationSeconds(track)
-        var isVipTrack = track.labelInfo.isVip()
+        if (fullDuration == 0) fullDuration = trackDurationSeconds(track)
+        if (!isVipTrack) isVipTrack = track.labelInfo.isVip()
         AppLog.d(
             TAG,
             "track_v2 track=$id vip=$isVipTrack 时长=${fullDuration}s label=${describeLabel(track.labelInfo)}",
         )
 
-        var lastError: Exception? = null
         var webInfo = bestFromVideoModel(response.trackPlayer.videoModel)
         if ((webInfo == null || downloadInfoIsPreview(webInfo, fullDuration)) &&
             response.trackPlayer.urlPlayerInfo.isNotEmpty()
@@ -1115,43 +1213,11 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
         // 由外部签名器生成；默认连 SodaM 的公共签名服务，关闭签名器时保持只走公开 web/SEO 端点。
         if (isSignerConfigured() && cookie.isNotBlank()) {
             val skipPc = webInfo != null && !isVipTrack && !webIsPreview && webQuality >= 60
-            val shouldTryPc = !skipPc && (isVipTrack || webIsPreview || webQuality < 100)
+            // 已知会员曲在开头已经问过 PC 了，不再重试第二遍（减负优先，失败原因保留给兜底提示）
+            val shouldTryPc = !pcAttempted && !skipPc && (isVipTrack || webIsPreview || webQuality < 100)
             AppLog.d(TAG, "签名整曲路径 skip=$skipPc shouldTry=$shouldTryPc webQuality=$webQuality")
             if (shouldTryPc) {
-                try {
-                    val pcResp = fetchPcTrackV2Signed(cookie, id)
-                    val pcTrack = pcResp.primaryTrack()
-                    if (fullDuration == 0) fullDuration = trackDurationSeconds(pcTrack)
-                    if (pcTrack.labelInfo.isVip()) isVipTrack = true
-                    AppLog.d(
-                        TAG,
-                        "pc track_v2 vip=$isVipTrack 时长=${fullDuration}s label=${describeLabel(pcTrack.labelInfo)}",
-                    )
-
-                    val pcVideo = bestFromVideoModel(pcResp.trackPlayer.videoModel)
-                    if (pcVideo != null && !downloadInfoIsPreview(pcVideo, fullDuration)) {
-                        AppLog.i(TAG, "pc videoModel 拿到整曲 ${describeDownloadInfo(pcVideo)}")
-                        return pcVideo.copy(preview = false)
-                    }
-                    if (pcResp.trackPlayer.urlPlayerInfo.isNotEmpty()) {
-                        val pcInfo = fetchPlayerInfo(cookie, pcResp.trackPlayer.urlPlayerInfo)
-                        if (!downloadInfoIsPreview(pcInfo, fullDuration)) {
-                            AppLog.i(TAG, "pc 播放信息拿到整曲 ${describeDownloadInfo(pcInfo)}")
-                            return pcInfo.copy(preview = false)
-                        }
-                        AppLog.w(TAG, "pc 只返回了试听 ${describeDownloadInfo(pcInfo)}")
-                        lastError = IllegalStateException("soda pc track_v2 returned preview stream")
-                    } else {
-                        AppLog.w(TAG, "pc track_v2 没有 player info url")
-                        lastError = IllegalStateException("soda pc track_v2 missing player info url")
-                    }
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (error: Exception) {
-                    if (error is SodaLoginExpiredException) throw error
-                    AppLog.w(TAG, "pc track_v2 失败: ${error.message}")
-                    lastError = error
-                }
+                tryPcStream()?.let { return it }
             }
         } else {
             AppLog.d(
@@ -1199,7 +1265,7 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
             throw IllegalArgumentException("unsupported soda audio quality: $quality")
         }
         val streams = try {
-            collectAvailableStreams(cookie, trackId)
+            collectAvailableStreams(cookie, trackId, vipHint = song.isVip)
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
@@ -1232,40 +1298,68 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
     }
 
     /** 两段式第一段：把 web track_v2 与签名 pc track_v2 里的全部流汇总、去重。 */
-    private suspend fun collectAvailableStreams(cookie: String, trackId: String): List<DownloadInfo> {
+    private suspend fun collectAvailableStreams(
+        cookie: String,
+        trackId: String,
+        vipHint: Boolean = false,
+    ): List<DownloadInfo> {
         val id = trackId.trim()
         if (id.isEmpty()) throw IllegalArgumentException("track id is empty")
-        val webResp = fetchWebTrackV2(cookie, id)
-        var fullDuration = trackDurationSeconds(webResp.primaryTrack())
         val streams = mutableListOf<DownloadInfo>()
-        streams += downloadInfosFromVideoModel(webResp.trackPlayer.videoModel)
-        val webPlayerUrl = webResp.trackPlayer.urlPlayerInfo
-        if (webPlayerUrl.isNotEmpty()) {
-            val playerResult = runCatching { fetchPlayerInfoList(cookie, webPlayerUrl) }
-            playerResult.onFailure { if (it is SodaLoginExpiredException) throw it }
-            playerResult.getOrNull()?.let { streams += it }
-            // videoModel 也没有流时才让播放信息这一步的错误上抛
-            if (playerResult.isFailure && streams.isEmpty()) throw playerResult.exceptionOrNull()!!
-        }
+        var fullDuration = 0
+        var pcAttempted = false
+        var pcError: Exception? = null
 
-        if (isSignerConfigured() && cookie.isNotBlank() && webResp.primaryTrack().labelInfo.isVip()) {
+        suspend fun addPcStreams() {
+            pcAttempted = true
             val pcResp = try {
                 fetchPcTrackV2Signed(cookie, id)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
                 if (error is SodaLoginExpiredException) throw error
-                null
+                pcError = error
+                return
             }
-            if (pcResp != null) {
-                val pcDuration = trackDurationSeconds(pcResp.primaryTrack())
-                if (pcDuration > 0) fullDuration = pcDuration
-                streams += downloadInfosFromVideoModel(pcResp.trackPlayer.videoModel)
-                if (pcResp.trackPlayer.urlPlayerInfo.isNotEmpty()) {
-                    val playerResult = runCatching { fetchPlayerInfoList(cookie, pcResp.trackPlayer.urlPlayerInfo) }
-                    playerResult.onFailure { if (it is SodaLoginExpiredException) throw it }
-                    playerResult.getOrNull()?.let { streams += it }
-                }
+            val pcDuration = trackDurationSeconds(pcResp.primaryTrack())
+            if (pcDuration > 0) fullDuration = pcDuration
+            streams += downloadInfosFromVideoModel(pcResp.trackPlayer.videoModel)
+            if (pcResp.trackPlayer.urlPlayerInfo.isNotEmpty()) {
+                val playerResult = runCatching { fetchPlayerInfoList(cookie, pcResp.trackPlayer.urlPlayerInfo) }
+                playerResult.onFailure { if (it is SodaLoginExpiredException) throw it }
+                playerResult.getOrNull()?.let { streams += it }
+            }
+        }
+
+        // 已知会员曲直接从签名 PC 拿整曲流，跳过 web/SEO；PC 没给流再补 web（失败原因保留给最终报错）
+        val pcFirst = vipHint && isSignerConfigured() && cookie.isNotBlank()
+        if (pcFirst) addPcStreams()
+
+        if (!pcFirst || streams.isEmpty()) {
+            val webResp = try {
+                fetchWebTrackV2(cookie, id)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: SodaLoginExpiredException) {
+                throw error
+            } catch (error: Exception) {
+                throw pcError ?: error
+            }
+            if (fullDuration == 0) fullDuration = trackDurationSeconds(webResp.primaryTrack())
+            streams += downloadInfosFromVideoModel(webResp.trackPlayer.videoModel)
+            val webPlayerUrl = webResp.trackPlayer.urlPlayerInfo
+            if (webPlayerUrl.isNotEmpty()) {
+                val playerResult = runCatching { fetchPlayerInfoList(cookie, webPlayerUrl) }
+                playerResult.onFailure { if (it is SodaLoginExpiredException) throw it }
+                playerResult.getOrNull()?.let { streams += it }
+                // videoModel 也没有流时才让播放信息这一步的错误上抛
+                if (playerResult.isFailure && streams.isEmpty()) throw playerResult.exceptionOrNull()!!
+            }
+
+            if (!pcAttempted && isSignerConfigured() && cookie.isNotBlank() &&
+                webResp.primaryTrack().labelInfo.isVip()
+            ) {
+                addPcStreams()
             }
         }
 
@@ -4423,6 +4517,11 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
         const val HEX_UPPER = "0123456789ABCDEF"
         const val SODA_CACHE_DIR = "soda"
         const val SODA_CACHE_FILE_LIMIT = 24
+
+        /** web `track_v2` 空响应/解析失败后的冷却截止；期间直接走 SEO，省掉一次必败请求。 */
+        @Volatile
+        private var webTrackV2CooldownUntil = 0L
+        private const val WEB_TRACK_V2_COOLDOWN_MS = 10 * 60_000L
 
         /** 解密写盘的缓冲：256KB，逐样本明文不整份驻留内存。 */
         private const val DECRYPT_BUFFER_BYTES = 256 * 1024
