@@ -7201,9 +7201,14 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             reasons.any { it.contains("登录已过期") } ->
                 reasons.first { it.contains("登录已过期") }.substringBefore("（")
             reasons.any { it.contains("签名器") } -> reasons.first { it.contains("签名器") }
+            // 汽水 1000006 = 私有请求被拒，不是「这首歌要会员」；把具体原因摆出来
+            reasons.any { it.contains("1000006") } -> reasons.first { it.contains("1000006") }
             reasons.any { it.contains("登录") || it.contains("会员") } -> "这首歌需要登录或会员后才能播放"
             reasons.any { it.contains("试听") } -> "只有试听片段可用，请在设置中允许试听"
-            track.sources.any { it.song.isVip } -> "这首歌需要会员或登录后才能播放"
+            // 会员曲的兜底不再拿「需要会员」盖住真实原因（签名/网络/接口拒绝都可能走到这里）
+            track.sources.any { it.song.isVip } ->
+                reasons.firstOrNull { it.isNotBlank() }?.let { "这首歌需要会员或登录后才能播放（$it）" }
+                    ?: "这首歌需要会员或登录后才能播放"
             track.sources.any { it.isPreview } -> "只有试听片段可用，请在设置中允许试听"
             tried.isNotEmpty() -> "已尝试${tried.joinToString("、")}，都没有返回可播放地址"
             else -> "暂无可用播放源"

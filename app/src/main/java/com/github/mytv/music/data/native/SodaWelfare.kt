@@ -34,9 +34,18 @@ object SodaWelfare {
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
+    /**
+     * 公共参数用签名器那份设备号：带 Cookie 的私有读会被服务端校验设备指纹，
+     * 现生成的时间戳设备号会被当成陌生设备回 1000006。
+     */
+    private suspend fun appParams(): String =
+        (NativeProviders.get(SodaProvider.SODA_PROVIDER_ID) as? SodaProvider)
+            ?.welfareQueryParams()
+            ?: SodaProvider.welfareAppParams()
+
     suspend fun commerceInfo(cookie: String): SodaWelfareInfo {
         val response = NativeHttp.postJson(
-            "$API_BASE/luna/commerce/v2/commerce_info?${SodaProvider.welfareAppParams()}",
+            "$API_BASE/luna/commerce/v2/commerce_info?${appParams()}",
             COMMERCE_INFO_BODY,
             headers = mapOf(
                 "Content-Type" to "application/json; charset=utf-8",
@@ -79,7 +88,7 @@ object SodaWelfare {
     /** 把今天的免费 VIP 领到账号上；空 body，成败看 apply_status。 */
     suspend fun applyFreeVip(cookie: String): SodaApplyFreeVipResult {
         val response = NativeHttp.postJson(
-            "$API_BASE/luna/commerce/v2/apply_free_vip?${SodaProvider.welfareAppParams()}",
+            "$API_BASE/luna/commerce/v2/apply_free_vip?${appParams()}",
             "{}",
             headers = mapOf(
                 "Content-Type" to "application/json; charset=utf-8",
