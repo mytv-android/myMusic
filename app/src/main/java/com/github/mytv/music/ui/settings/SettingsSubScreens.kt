@@ -3,7 +3,6 @@ package com.github.mytv.music.ui.settings
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.foundation.background
@@ -49,7 +48,6 @@ import androidx.compose.material.icons.filled.Contrast
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.History
@@ -63,7 +61,6 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Tune
 import com.github.mytv.music.ui.components.AppAlertDialog
@@ -110,11 +107,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -189,7 +181,6 @@ import com.github.mytv.music.ui.theme.SchemeStyle
 import com.github.mytv.music.ui.theme.label
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -1172,7 +1163,7 @@ internal fun SourcesSettingsScreen(
     }
 }
 
-/** 已启用平台的排序列表：电话 / 平板用上下按钮，电视用 OK 拿起、方向键移动、OK 放下。 */
+/** 已启用平台的排序列表：每行行尾的上移 / 下移按钮，电话、平板和电视都能用。 */
 @Composable
 private fun SourceOrderList(
     enabled: List<ProviderInfo>,
@@ -1180,15 +1171,6 @@ private fun SourceOrderList(
     onMove: (String, Int) -> Unit,
     onToggle: (String) -> Unit,
 ) {
-    var moving by remember { mutableStateOf<String?>(null) }
-    // 移动模式没有可预览的画面，手势仍然走预测性返回：松手才取消，划到一半可以反悔
-    PredictiveBackHandler(enabled = moving != null) { events ->
-        try {
-            events.collect { }
-            moving = null
-        } catch (_: CancellationException) {
-        }
-    }
     SegmentedGroup {
         enabled.forEachIndexed { index, provider ->
             // key 保证移动后还是同一个节点，电视上焦点跟着这一行走
@@ -1199,8 +1181,6 @@ private fun SourceOrderList(
                     index = index,
                     count = enabled.size,
                     tv = tv,
-                    moving = moving == provider.id,
-                    onToggleMove = { moving = if (moving == provider.id) null else provider.id },
                     onMove = { delta -> onMove(provider.id, delta) },
                     onToggle = { onToggle(provider.id) },
                 )
@@ -1216,42 +1196,26 @@ private fun SourceRow(
     index: Int,
     count: Int,
     tv: Boolean,
-    moving: Boolean,
-    onToggleMove: () -> Unit,
     onMove: (Int) -> Unit,
     onToggle: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     val name = provider.name
-    val shape = if (moving) RoundedCornerShape(16.dp) else segmentShape(index, count)
+    val shape = segmentShape(index, count)
     // 整段已启用列表是外层 LazyColumn 的一个 item，行换位后列表不会自己滚；
-    // 每挪一次把正在移动的行拉回可视区，否则挪到上方就看不见它去哪了
+    // 每挪一次把这一行拉回可视区，否则挪到上方就看不见它去哪了
     val bringIntoView = remember { BringIntoViewRequester() }
-    LaunchedEffect(moving, index) {
-        if (moving) {
+    var scrollOnNextIndex by remember { mutableStateOf(false) }
+    LaunchedEffect(index) {
+        if (scrollOnNextIndex) {
             withFrameNanos { }
             bringIntoView.bringIntoView()
+            scrollOnNextIndex = false
         }
     }
-    // 拿起时上下键在这一行上挪，左右键不离开它；没拿起就不拦按键
-    val moveKeys = if (tv && moving) {
-        Modifier.onPreviewKeyEvent { event ->
-            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-            when (event.key) {
-                Key.DirectionUp -> {
-                    if (index > 0) onMove(-1)
-                    true
-                }
-                Key.DirectionDown -> {
-                    if (index < count - 1) onMove(1)
-                    true
-                }
-                Key.DirectionLeft, Key.DirectionRight -> true
-                else -> false
-            }
-        }
-    } else {
-        Modifier
+    fun move(delta: Int) {
+        scrollOnNextIndex = true
+        onMove(delta)
     }
     Row(
         Modifier
@@ -1260,16 +1224,12 @@ private fun SourceRow(
             .heightIn(min = 64.dp)
             .then(if (tv) Modifier.tvFocusRing(shape, scale = 1.02f) else Modifier)
             .clip(shape)
-            .background(if (moving) scheme.secondaryContainer else scheme.surfaceContainerLow)
-            .then(moveKeys)
-            // 整行可点就是开关（读屏角色和 Switch 都由整行给出）；拿起时按 OK 是放下
-            .clickable(
-                onClickLabel = if (moving) "放下" else "关闭$name",
-                onClick = { if (moving) onToggleMove() else onToggle() },
-            )
+            .background(scheme.surfaceContainerLow)
+            // 整行可点就是开关（读屏角色和 Switch 都由整行给出）
+            .clickable(onClickLabel = "关闭$name", onClick = onToggle)
             .semantics {
                 role = Role.Switch
-                stateDescription = if (moving) "正在移动" else "第 $rank 位，已启用"
+                stateDescription = "第 $rank 位，已启用"
             }
             .padding(start = 8.dp, end = if (tv) 12.dp else 4.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1281,7 +1241,7 @@ private fun SourceRow(
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center,
-            color = if (moving) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+            color = scheme.onSurfaceVariant,
         )
         ProviderMark(name, 36.dp, id = provider.id)
         Column(Modifier.weight(1f).padding(start = 12.dp)) {
@@ -1289,7 +1249,7 @@ private fun SourceRow(
                 name,
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.Medium,
-                color = if (moving) scheme.onSecondaryContainer else scheme.onSurface,
+                color = scheme.onSurface,
             )
             Text(
                 capabilities(provider),
@@ -1301,21 +1261,11 @@ private fun SourceRow(
         }
         // Switch 只作显示：开关由整行点，和别的设置行一致
         Switch(checked = true, onCheckedChange = null)
-        if (tv) {
-            IconButton(onClick = onToggleMove, modifier = Modifier.tvFocusRing(CircleShape)) {
-                Icon(
-                    if (moving) Icons.Filled.SwapVert else Icons.Filled.DragHandle,
-                    if (moving) "放下$name" else "拿起$name",
-                    tint = if (moving) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
-                )
-            }
-        } else {
-            IconButton(onClick = { onMove(-1) }, enabled = index > 0, modifier = Modifier.tvFocusRing(CircleShape)) {
-                Icon(Icons.Filled.KeyboardArrowUp, "上移$name")
-            }
-            IconButton(onClick = { onMove(1) }, enabled = index < count - 1, modifier = Modifier.tvFocusRing(CircleShape)) {
-                Icon(Icons.Filled.KeyboardArrowDown, "下移$name")
-            }
+        IconButton(onClick = { move(-1) }, enabled = index > 0, modifier = Modifier.tvFocusRing(CircleShape)) {
+            Icon(Icons.Filled.KeyboardArrowUp, "上移$name")
+        }
+        IconButton(onClick = { move(1) }, enabled = index < count - 1, modifier = Modifier.tvFocusRing(CircleShape)) {
+            Icon(Icons.Filled.KeyboardArrowDown, "下移$name")
         }
     }
 }
