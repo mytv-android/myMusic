@@ -169,7 +169,29 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
         val url = if (info.playAuth.trim().isEmpty()) {
             downloadInfoUrl(info)
         } else {
-            try {
+            val streamed = if (!SodaStreaming.isFailed(trackId)) {
+                try {
+                    SodaStreaming.start(
+                        url = info.url,
+                        playAuth = info.playAuth,
+                        trackId = trackId,
+                        format = info.format,
+                        bitrate = info.bitrate,
+                        sizeHint = info.size,
+                        preview = info.preview,
+                        workDir = workDir,
+                        userAgent = SODA_USER_AGENT,
+                    )
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    AppLog.w(TAG, "在线解密准备失败，改整首下载 track=$trackId：${error.message}")
+                    null
+                }
+            } else {
+                null
+            }
+            streamed ?: try {
                 decryptToCache(trackId, info, workDir)
             } catch (error: CancellationException) {
                 throw error
@@ -371,9 +393,21 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
         return dir.listFiles()?.firstOrNull {
             it.isFile &&
                 it.length() > 0 &&
-                it.name.startsWith("soda-$trackId-") &&
-                !it.name.contains("-preview-")
+                (it.name.startsWith("soda-$trackId-") || it.name.startsWith("soda-stream-$trackId-")) &&
+                !it.name.contains("-preview-") &&
+                !it.name.endsWith(".tmp") &&
+                !it.name.endsWith(".part") &&
+                !it.name.endsWith(".part.meta") &&
+                sodaCacheFileComplete(it)
         }?.also { it.setLastModified(System.currentTimeMillis()) }
+    }
+
+    /** 文件名里带着原始字节数；边下边解的中间文件长度对不上，不能当成完整明文播放。 */
+    private fun sodaCacheFileComplete(file: File): Boolean {
+        val parts = file.nameWithoutExtension.split('-')
+        if (parts.size < 3) return true
+        val expected = parts[parts.size - 2].toLongOrNull() ?: return true
+        return expected <= 0 || file.length() == expected
     }
 
     override suspend fun lyrics(cookie: String, song: Song): String {
@@ -2604,7 +2638,7 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
         val marker = if (info.preview) "preview-" else ""
         val name = "soda-$trackId-$marker${info.size}-${info.bitrate}.$extension"
         val file = File(dir, name)
-        if (file.isFile && file.length() > 0) {
+        if (file.isFile && file.length() > 0 && sodaCacheFileComplete(file)) {
             file.setLastModified(System.currentTimeMillis())
             return@withContext Uri.fromFile(file).toString()
         }

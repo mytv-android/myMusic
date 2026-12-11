@@ -52,6 +52,46 @@ object SodaDecrypt {
     }
 
     private fun parsePlan(data: ByteArray, playAuth: String): Plan {
+        val header = parseCencHeader(data, playAuth)
+        val mdat = findBox(data, "mdat", 0, data.size)
+            ?: throw IllegalStateException("soda 音频缺少 mdat box")
+
+        val payloadSize = (mdat.size - 8).coerceAtLeast(0)
+        // 先把「能解出多少字节」算清楚再动手：和上游一样，长度对不上就是坏文件，
+        // 不能把半截明文写进输出（流式入口尤其不能先写后验）
+        var ptr = mdat.offset + 8
+        var decryptable = 0
+        for (size in header.sampleSizes) {
+            if (size <= 0 || ptr + size > data.size) break
+            decryptable += size
+            ptr += size
+        }
+        if (decryptable != payloadSize) throw IllegalStateException("soda 音频解密长度不一致")
+        return Plan(
+            data,
+            header.key,
+            header.sampleSizes,
+            header.sencSamples,
+            mdat,
+            payloadSize,
+            header.stsdPatch,
+        )
+    }
+
+    /**
+     * 流式播放用的头部计划：只依赖 moov 字节，mdat 位置由调用方按顶层盒单独给出。
+     * [stsdPatch] 的偏移相对于传入的 [data]。
+     */
+    internal class SodaCencHeader(
+        val key: ByteArray,
+        val sampleSizes: IntArray,
+        val sencSamples: List<SencSample>,
+        val stsdPatch: Pair<Int, ByteArray>?,
+        /** `schm` 声明的方案；缺省为空串，按 cenc 处理。 */
+        val scheme: String,
+    )
+
+    internal fun parseCencHeader(data: ByteArray, playAuth: String): SodaCencHeader {
         val keyHex = extractKey(playAuth)
         val key = NativeCrypto.hexToBytes(keyHex)
         require(key.size == AES_BLOCK_SIZE) { "invalid soda aes key" }
@@ -64,25 +104,13 @@ object SodaDecrypt {
         val stsz = findBox(data, "stsz", stbl.offset + 8, stbl.offset + stbl.size)
             ?: throw IllegalStateException("soda 音频缺少 stsz box")
         val sampleSizes = parseStsz(data, stsz)
+        if (sampleSizes.isEmpty()) throw IllegalStateException("soda 音频没有样本")
         val senc = findBox(data, "senc", moov.offset + 8, moov.offset + moov.size)
             ?: findBox(data, "senc", stbl.offset + 8, stbl.offset + stbl.size)
             ?: throw IllegalStateException("soda 音频缺少 senc box")
         val ivSize = defaultPerSampleIvSize(data, stbl.offset, stbl.offset + stbl.size)
         val sencSamples = parseSenc(data, senc, ivSize)
-        val mdat = findBox(data, "mdat", 0, data.size)
-            ?: throw IllegalStateException("soda 音频缺少 mdat box")
-
-        val payloadSize = (mdat.size - 8).coerceAtLeast(0)
-        // 先把「能解出多少字节」算清楚再动手：和上游一样，长度对不上就是坏文件，
-        // 不能把半截明文写进输出（流式入口尤其不能先写后验）
-        var ptr = mdat.offset + 8
-        var decryptable = 0
-        for (size in sampleSizes) {
-            if (size <= 0 || ptr + size > data.size) break
-            decryptable += size
-            ptr += size
-        }
-        if (decryptable != payloadSize) throw IllegalStateException("soda 音频解密长度不一致")
+        if (sencSamples.isEmpty()) throw IllegalStateException("soda 音频没有样本 IV")
 
         // stsd 的 enca 改回 frma 指向的原始编码，播放器才认识；位置按原始数据找
         var patch: Pair<Int, ByteArray>? = null
@@ -92,7 +120,20 @@ object SodaDecrypt {
             val enca = indexOf(data, "enca", stsd.offset, end)
             if (enca >= 0) patch = enca to encryptedSampleOriginalFormat(data, stsd.offset, end)
         }
-        return Plan(data, key, sampleSizes, sencSamples, mdat, payloadSize, patch)
+        val scheme = findEncryptionScheme(data, moov.offset, moov.offset + moov.size)
+        return SodaCencHeader(key, sampleSizes, sencSamples, patch, scheme)
+    }
+
+    /** 按 CENC 方案逐样本解密一个样本；流式播放与整曲下载共用。 */
+    internal fun decryptCencSample(key: ByteArray, chunk: ByteArray, sample: SencSample): ByteArray =
+        decryptSample(key, chunk, sample)
+
+    /** 读 `schm` 的 scheme_type（盒子类型后 +8）；找不到返回空串。 */
+    private fun findEncryptionScheme(data: ByteArray, start: Int, end: Int): String {
+        val index = indexOf(data, "schm", start, end)
+        if (index < 0 || index + 12 > data.size) return ""
+        val value = String(data, index + 8, 4, Charsets.ISO_8859_1).trim('\u0000', ' ')
+        return if (value.all { it.isLetterOrDigit() }) value.lowercase() else ""
     }
 
     /** 写「头部（含 stsd 修补）+ 逐样本明文 + 尾部」，两个入口共用。 */
@@ -371,7 +412,7 @@ object SodaDecrypt {
 
     private data class Box(val offset: Int, val size: Int, val dataStart: Int, val dataEnd: Int)
 
-    private data class SencSubsample(val clear: Int, val encrypted: Int)
+    internal data class SencSubsample(val clear: Int, val encrypted: Int)
 
-    private data class SencSample(val iv: ByteArray, val subsamples: List<SencSubsample>)
+    internal data class SencSample(val iv: ByteArray, val subsamples: List<SencSubsample>)
 }
