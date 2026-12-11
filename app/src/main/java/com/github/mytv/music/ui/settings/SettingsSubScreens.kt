@@ -164,6 +164,7 @@ import com.github.mytv.music.ui.components.SegmentGap
 import com.github.mytv.music.ui.components.SegmentedGroup
 import com.github.mytv.music.ui.components.SkeletonRows
 import com.github.mytv.music.ui.components.SwitchRow
+import com.github.mytv.music.ui.components.requestFocusWithRetry
 import com.github.mytv.music.ui.components.segmentShape
 import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.formatBytes
@@ -1098,6 +1099,22 @@ internal fun SourcesSettingsScreen(
     val enabledIds = state.aggregation.enabledOrDefault(orderable.map { it.id })
     val enabled = orderedEnabledSources(orderable, enabledIds)
     val disabled = orderable.filterNot { it.id in enabledIds }
+    val rowFocus = remember(orderable.map { it.id }) { orderable.associate { it.id to FocusRequester() } }
+    var pendingFocusId by remember { mutableStateOf<String?>(null) }
+
+    fun toggleSource(id: String) {
+        if (tv) pendingFocusId = id
+        actions.toggleAggregateProvider(id)
+    }
+
+    // 开关会把整行移到另一个 Lazy item；电视上要把焦点交给新组里的同一平台，否则会落到导航抽屉
+    LaunchedEffect(tv, enabledIds, rowFocus) {
+        val id = pendingFocusId ?: return@LaunchedEffect
+        if (!tv) return@LaunchedEffect
+        rowFocus[id]?.requestFocusWithRetry()
+        if (pendingFocusId == id) pendingFocusId = null
+    }
+
     SettingsPage(SettingsSection.Sources, embedded, onBack) {
         item(key = "enabledHead", contentType = "sectionHeader") {
             SectionLabel("已启用") {
@@ -1114,7 +1131,13 @@ internal fun SourcesSettingsScreen(
                 SettingsNote("还没有启用任何平台：聚合搜索和换源都不会有结果，榜单、歌单的来源条也只剩没启用的。")
             }
             else -> item(key = "enabled", contentType = "sourceList") {
-                SourceOrderList(enabled, tv, actions::moveSource, actions::toggleAggregateProvider)
+                SourceOrderList(
+                    enabled = enabled,
+                    tv = tv,
+                    onMove = actions::moveSource,
+                    onToggle = ::toggleSource,
+                    rowFocus = rowFocus,
+                )
             }
         }
         item(key = "disabledHead", contentType = "sectionHeader") { SectionLabel("已关闭") }
@@ -1127,11 +1150,13 @@ internal fun SourcesSettingsScreen(
                                 title = provider.name,
                                 index = index,
                                 count = disabled.size,
-                                onClick = { actions.toggleAggregateProvider(provider.id) },
-                                modifier = Modifier.semantics {
-                                    role = Role.Switch
-                                    stateDescription = "已关闭"
-                                },
+                                onClick = { toggleSource(provider.id) },
+                                modifier = Modifier
+                                    .focusRequester(rowFocus.getValue(provider.id))
+                                    .semantics {
+                                        role = Role.Switch
+                                        stateDescription = "已关闭"
+                                    },
                                 leading = { ProviderMark(provider.name, 36.dp, id = provider.id) },
                                 summary = capabilities(provider),
                                 showChevron = false,
@@ -1170,6 +1195,7 @@ private fun SourceOrderList(
     tv: Boolean,
     onMove: (String, Int) -> Unit,
     onToggle: (String) -> Unit,
+    rowFocus: Map<String, FocusRequester>,
 ) {
     SegmentedGroup {
         enabled.forEachIndexed { index, provider ->
@@ -1183,6 +1209,7 @@ private fun SourceOrderList(
                     tv = tv,
                     onMove = { delta -> onMove(provider.id, delta) },
                     onToggle = { onToggle(provider.id) },
+                    modifier = Modifier.focusRequester(rowFocus.getValue(provider.id)),
                 )
             }
         }
@@ -1198,6 +1225,7 @@ private fun SourceRow(
     tv: Boolean,
     onMove: (Int) -> Unit,
     onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
     val name = provider.name
@@ -1218,7 +1246,7 @@ private fun SourceRow(
         onMove(delta)
     }
     Row(
-        Modifier
+        modifier
             .fillMaxWidth()
             .bringIntoViewRequester(bringIntoView)
             .heightIn(min = 64.dp)
