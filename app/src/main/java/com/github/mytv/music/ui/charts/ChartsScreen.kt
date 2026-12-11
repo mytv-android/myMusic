@@ -235,6 +235,7 @@ private fun PhoneCharts(
                                     },
                                     onPlayNext = { actions.playSongsNext(pool.filter { it.key in selection.selected }) },
                                     onAddTo = { pickerOpen = true },
+                                    onSaveCovers = { actions.saveCovers(pool.filter { it.key in selection.selected }) },
                                     onExit = { selection.exit() },
                                     modifier = Modifier.padding(horizontal = gutter).padding(bottom = 8.dp).selectionBackPreview(selection),
                                 )

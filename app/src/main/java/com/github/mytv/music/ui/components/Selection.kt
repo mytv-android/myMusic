@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Close
@@ -185,6 +186,7 @@ class SelectionContent(
     removeLabel: String = "移除",
     onUpload: (() -> Unit)? = null,
     onExport: (() -> Unit)? = null,
+    onSaveCovers: (() -> Unit)? = null,
 ) {
     var keys: List<String> by mutableStateOf(keys)
         internal set
@@ -197,6 +199,8 @@ class SelectionContent(
     var onUpload: (() -> Unit)? by mutableStateOf(onUpload)
         internal set
     var onExport: (() -> Unit)? by mutableStateOf(onExport)
+        internal set
+    var onSaveCovers: (() -> Unit)? by mutableStateOf(onSaveCovers)
         internal set
 
     val count: Int get() = state.selected.size
@@ -270,6 +274,7 @@ fun SelectionBar(
     removeLabel: String = "移除",
     onUpload: (() -> Unit)? = null,
     onExport: (() -> Unit)? = null,
+    onSaveCovers: (() -> Unit)? = null,
     showDock: Boolean? = null,
     sidePanel: Boolean? = null,
 ) {
@@ -293,6 +298,7 @@ fun SelectionBar(
             removeLabel = removeLabel,
             onUpload = onUpload,
             onExport = onExport,
+            onSaveCovers = onSaveCovers,
         )
     }
     SideEffect {
@@ -302,6 +308,7 @@ fun SelectionBar(
         content.removeLabel = removeLabel
         content.onUpload = onUpload
         content.onExport = onExport
+        content.onSaveCovers = onSaveCovers
         selection.chromeContent = content
     }
     if (sidePanel ?: window.twoPane) SelectionSidePanel(content, modifier)
@@ -476,6 +483,9 @@ private fun SelectionContent.actions(): List<SelectionAction> {
     }
     onExport?.let {
         result += SelectionAction("导出", "导出选中的下载到公共下载目录", Icons.Filled.SaveAlt, it)
+    }
+    onSaveCovers?.let {
+        result += SelectionAction("存封面", "保存选中歌曲的封面到相册", Icons.Filled.Image, it)
     }
     return result
 }

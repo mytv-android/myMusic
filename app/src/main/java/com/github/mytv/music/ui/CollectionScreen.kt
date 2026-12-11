@@ -237,6 +237,7 @@ fun CollectionScreen(
         },
         onPlayNext = { actions.playSongsNext(selectedSongs()) },
         onAddTo = { pickerOpen = true },
+        onSaveCovers = { actions.saveCovers(selectedSongs()) },
         onExit = { selection.exit() },
     )
     val playingKey = state.current?.key
@@ -404,6 +405,7 @@ private data class CollectionSelectionOps(
     val onPlay: () -> Unit,
     val onPlayNext: () -> Unit,
     val onAddTo: () -> Unit,
+    val onSaveCovers: () -> Unit,
     val onExit: () -> Unit,
 )
 
@@ -415,6 +417,7 @@ private fun SelectionBarFor(ops: CollectionSelectionOps, modifier: Modifier = Mo
         onPlay = ops.onPlay,
         onPlayNext = ops.onPlayNext,
         onAddTo = ops.onAddTo,
+        onSaveCovers = ops.onSaveCovers,
         onExit = ops.onExit,
         modifier = modifier,
     )

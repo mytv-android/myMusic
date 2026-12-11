@@ -989,6 +989,7 @@ private fun SearchSelectionHeader(ctx: SearchCtx, modifier: Modifier = Modifier)
         },
         onPlayNext = { ctx.actions.playTracksNext(groups.filter { it.id in selection.selected }) },
         onAddTo = { ctx.pickerOpen = true },
+        onSaveCovers = { ctx.actions.saveTrackCovers(groups.filter { it.id in selection.selected }) },
         onExit = { selection.exit() },
         modifier = modifier.selectionBackPreview(selection),
     )

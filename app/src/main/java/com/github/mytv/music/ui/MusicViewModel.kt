@@ -30,6 +30,7 @@ import androidx.media3.session.SessionToken
 import androidx.room.withTransaction
 import com.google.common.util.concurrent.ListenableFuture
 import com.github.mytv.music.data.local.DownloadExport
+import com.github.mytv.music.data.local.DownloadCover
 import com.github.mytv.music.data.local.LocalUploadRules
 import com.github.mytv.music.AppLog
 import com.github.mytv.music.ForegroundActivity
@@ -269,6 +270,7 @@ import com.github.mytv.music.ui.theme.FontScale
 import com.github.mytv.music.ui.theme.LayoutMode
 import com.github.mytv.music.ui.theme.SchemeStyle
 import com.github.mytv.music.ui.theme.isTelevision
+import com.github.mytv.music.ui.poster.coverUrlAt
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
@@ -5226,6 +5228,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         if (previous != null && previous.path != file.absolutePath) {
             File(previous.path).delete()
             LocalLrc.writeSidecar(File(previous.path), "")
+            DownloadCover.deleteSidecar(File(previous.path))
         }
         message("已下载「${song.title}」（${extensionOf(streamUrl).uppercase(Locale.ROOT)}）")
         // 歌词跟着一起存到音频旁边：断网时从本机文件放也能出词
@@ -5237,6 +5240,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             ""
         }
         LocalLrc.writeSidecar(file, lyric)
+        // 封面和歌词一样存在音频旁边：别的播放器按同名文件找得到；取不到就静默，下载本身已经成功
+        DownloadCover.save(file, coverUrlAt(song.cover, COVER_DOWNLOAD_PX))
     }
 
     /**
@@ -5326,10 +5331,56 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * 单曲菜单「下载封面」：只给已经下好文件的歌补侧车封面。
+     * 自动下载时也走 [DownloadCover.save]，取不到封面不影响歌曲本身。
+     */
+    fun saveCover(song: Song) = viewModelScope.launch {
+        val saved = saveCoverToGallery(song.name, song.artist, song.cover)
+        message(if (saved) "已保存「${song.title}」的封面到相册" else "没有取到「${song.title}」的封面", error = !saved)
+    }
+
+    fun saveCovers(songs: List<Song>) = saveCoverBatch(songs.map { Triple(it.name, it.artist, it.cover) })
+
+    /** 搜索结果批量存封面：聚合结果不是 Song，直接按标题、歌手和封面地址取。 */
+    fun saveTrackCovers(tracks: List<CanonicalTrack>) =
+        saveCoverBatch(tracks.map { Triple(it.title, it.artists.joinToString("/"), it.cover) })
+
+    /** 批量实现：没封面的跳过，每批 3 首并发，逐批报进度。 */
+    private fun saveCoverBatch(targets: List<Triple<String, String, String>>) = viewModelScope.launch {
+        val picked = targets.filter { it.third.isNotBlank() }.distinctBy { it.first to it.second }
+        if (picked.isEmpty()) {
+            message("选中的歌没有可存的封面", error = true)
+            return@launch
+        }
+        val total = picked.size
+        var saved = 0
+        var done = 0
+        message("正在保存封面 0/$total")
+        picked.chunked(COVER_BATCH).forEach { chunk ->
+            saved += chunk.map { (name, artist, cover) -> async(Dispatchers.IO) { saveCoverToGallery(name, artist, cover) } }
+                .map { it.await() }
+                .count { it }
+            done = (done + chunk.size).coerceAtMost(total)
+            message("正在保存封面 $done/$total")
+        }
+        message(if (saved > 0) "已保存 $saved 张封面到相册" else "没有取到封面", error = saved == 0)
+    }
+
+    /** 取封面原图写进相册；没地址、取不到或格式认不出都返回 false。 */
+    private suspend fun saveCoverToGallery(name: String, artist: String, cover: String): Boolean {
+        val bytes = DownloadCover.fetchBytes(coverUrlAt(cover, COVER_DOWNLOAD_PX)) ?: return false
+        val extension = DownloadCover.extensionOf(bytes) ?: return false
+        // 相册里按「歌名-歌手」命名，不带下载来源后缀
+        val fileName = "$name-$artist.$extension".replace(Regex("[\\\\/:*?\"<>|]"), "_")
+        return runCatching { DownloadExport.exportImage(getApplication(), fileName, bytes) }.isSuccess
+    }
+
     fun deleteDownload(record: DownloadRecord) = viewModelScope.launch {
         if (record.path.isNotBlank()) {
             File(record.path).delete()
             LocalLrc.writeSidecar(File(record.path), "")
+            DownloadCover.deleteSidecar(File(record.path))
         }
         app.database.dao().deleteDownload(record.key)
     }
@@ -10622,6 +10673,12 @@ internal fun AppSettings.toAppearance() = Appearance(
     hapticStrength = hapticStrength,
     lastSeed = lastSeed,
 )
+
+/** 下载封面按最高档取地址（现成档位最大 800）：列表里的缩略图只有 240，存下来别的播放器看会糊。 */
+private const val COVER_DOWNLOAD_PX = 800
+
+/** 批量存封面时每批并发的歌数：太多会把图床打成限流。 */
+private const val COVER_BATCH = 3
 
 /** 从分享链接的域名猜所属平台，返回 provider id，猜不出返回空串。 */
 internal fun linkProviderId(link: String): String {

@@ -257,6 +257,7 @@ fun LocalMusicScreen(
                         },
                         onPlayNext = { actions.playSongsNext(songs.filter { it.key in selection.selected }) },
                         onAddTo = { pickerSongs = songs.filter { it.key in selection.selected } },
+                        onSaveCovers = { actions.saveCovers(songs.filter { it.key in selection.selected }) },
                         onExit = { selection.exit() },
                         modifier = Modifier.padding(top = 12.dp).selectionBackPreview(selection),
                         onUpload = {
