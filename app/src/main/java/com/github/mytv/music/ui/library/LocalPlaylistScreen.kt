@@ -519,6 +519,7 @@ fun LocalPlaylistScreen(
                 },
                 onPlayNext = { actions.playSongsNext(shownSongs.filter { it.key in selection.selected }) },
                 onAddTo = { pickerOpen = true },
+                onSaveCovers = { actions.saveCovers(shownSongs.filter { it.key in selection.selected }) },
                 onExit = { selection.exit() },
                 onRemove = removeSelected,
                 modifier = Modifier.selectionBackPreview(selection),
