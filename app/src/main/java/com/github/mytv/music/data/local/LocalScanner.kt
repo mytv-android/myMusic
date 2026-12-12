@@ -7,11 +7,13 @@ import android.net.Uri
 import android.os.Build
 import android.provider.DocumentsContract
 import android.provider.MediaStore
+import java.io.File
 import java.io.IOException
 import java.util.Locale
 
 /**
- * 列出这台设备上的音频：系统媒体库（要读取音乐权限）和用户用系统文件夹选择器授权的目录（不要权限）。
+ * 列出这台设备上的音频：系统媒体库（要读取音乐权限）、用户用系统文件夹选择器授权的目录（不要权限），
+ * 以及应用内文件夹选择器选的 `file://` 目录（电视没有系统选择器时用，要读取存储 / 所有文件管理）。
  * 这里只列文件、不打开文件；算身份和读标签在 [LocalLibrary] 里分两遍做。
  */
 object LocalScanner {
@@ -56,14 +58,12 @@ object LocalScanner {
         }.toTypedArray()
         val ownDownloads = "Android/data/${context.packageName}/"
         val covered = folders.mapNotNull { coveredPath(it.uri) }
+        val fileRoots = folders.mapNotNull { fileRootPath(it.uri) }
         val result = ArrayList<ScannedFile>()
-        val cursor = context.contentResolver.query(
-            collection,
-            projection,
-            "${MediaStore.Audio.Media.IS_MUSIC} != 0",
-            null,
-            null,
-        ) ?: throw IOException("媒体库查询失败")
+        // 不按 IS_MUSIC 过滤：老系统只把路径里带 /music/ 的文件标成音乐，U 盘根目录的歌
+        // IS_MUSIC=0 却照样在库里。这里自己按音频判断，铃声那几个目录下面照旧排掉。
+        val cursor = context.contentResolver.query(collection, projection, null, null, null)
+            ?: throw IOException("媒体库查询失败")
         cursor.use { c ->
             val id = c.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
             val name = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)
@@ -83,8 +83,11 @@ object LocalScanner {
                 val path = if (data >= 0) c.getString(data).orEmpty() else ""
                 val relativePath = (if (relative >= 0) c.getString(relative) else null) ?: relativeFromData(path)
                 val volumeName = (if (volume >= 0) c.getString(volume) else null) ?: MediaStore.VOLUME_EXTERNAL_PRIMARY
+                val displayName = c.getString(name).orEmpty().ifBlank { path.substringAfterLast('/') }
+                if (!isAudio(displayName, c.getString(mime).orEmpty())) continue
                 if (relativePath.startsWith(ownDownloads) || path.contains("/$ownDownloads")) continue
                 if (skippedFolders.any { relativePath.startsWith(it) }) continue
+                if (fileRoots.any { path == it || path.startsWith("$it/") }) continue
                 if (LocalExclusion.covers(relativePath, excluded)) continue
                 if (covered.any { it.covers(volumeName, relativePath) }) continue
                 val itemId = c.getLong(id)
@@ -93,7 +96,7 @@ object LocalScanner {
                 result += ScannedFile(
                     uri = ContentUris.withAppendedId(collection, itemId).toString(),
                     origin = LOCAL_ORIGIN_MEDIA,
-                    displayName = c.getString(name).orEmpty().ifBlank { path.substringAfterLast('/') },
+                    displayName = displayName,
                     relativePath = relativePath,
                     size = bytes,
                     // 媒体库的修改时间是秒，统一成毫秒，和文件夹扫描的 LAST_MODIFIED 一致
@@ -139,6 +142,29 @@ object LocalScanner {
         return CoveredPath(volume, if (path.isEmpty()) "" else "$path/")
     }
 
+    /** 应用内文件夹选择器给的 `file://` 目录的绝对路径（不带结尾斜杠）；不是文件目录返回 null。 */
+    private fun fileRootPath(uri: String): String? {
+        val parsed = Uri.parse(uri)
+        if (parsed.scheme != ContentResolver.SCHEME_FILE) return null
+        return parsed.path?.trimEnd('/')?.takeIf { it.isNotEmpty() }
+    }
+
+    /** `/storage/<卷>/Music/Rock` → `Music/Rock`：和媒体库 RELATIVE_PATH 同一段路径；卷根目录是空串。 */
+    internal fun volumeRelativePath(path: String): String =
+        volumeRootPattern.find(path.trimEnd('/'))?.groupValues?.get(1).orEmpty().trim('/')
+
+    private val volumeRootPattern = Regex("""^/storage/(?:emulated/\d+|[^/]+)/?(.*)$""")
+
+    /**
+     * 文件夹在媒体库 RELATIVE_PATH 里的前缀：外部存储按卷内相对路径算（系统文件夹选择器给的名字
+     * 在卷根上可能是显示名，对不上媒体库），应用内文件目录同样按卷内相对路径；别的提供方仍用名字。
+     */
+    internal fun folderPrefix(folder: LocalFolder): String {
+        val uri = Uri.parse(folder.uri)
+        if (uri.scheme == ContentResolver.SCHEME_FILE) return volumeRelativePath(uri.path.orEmpty())
+        return coveredPath(folder.uri)?.prefix?.trimEnd('/') ?: folder.name.trim('/')
+    }
+
     /**
      * 递归列出文件夹里的音频。跳过点开头的隐藏目录；每个目录里顺带找同名 .lrc，记下它的文档 uri。
      * 根目录读不出来就抛异常：调用方据此认为这个文件夹这次没扫成，不把里面的歌标成“文件不在了”。
@@ -150,11 +176,12 @@ object LocalScanner {
         isActive: () -> Boolean = { true },
     ): List<ScannedFile> {
         val treeUri = Uri.parse(folder.uri)
+        if (treeUri.scheme == ContentResolver.SCHEME_FILE) return walkFileTree(folder, excluded, isActive)
         val resolver = context.contentResolver
         val rootId = DocumentsContract.getTreeDocumentId(treeUri)
         val result = ArrayList<ScannedFile>()
         val pending = ArrayDeque<Pair<String, String>>()
-        val rootPath = "${folder.name.trim('/')}/"
+        val rootPath = folderPrefix(folder).let { if (it.isEmpty()) "" else "$it/" }
         if (LocalExclusion.covers(rootPath, excluded)) return result
         pending += rootId to rootPath
         var first = true
@@ -188,6 +215,62 @@ object LocalScanner {
                     modifiedAt = child.modified,
                     mimeType = child.mime,
                     lrcUri = lrc?.let { DocumentsContract.buildDocumentUriUsingTree(treeUri, it.id).toString() }.orEmpty(),
+                )
+            }
+        }
+        return result
+    }
+
+    /**
+     * 应用内文件夹选择器选中的 `file://` 目录：电视没有系统文件夹选择器时走的这条路，直接用文件路径递归。
+     * 和 SAF 那条一样跳过隐藏目录、找同名 .lrc；根目录读不出来就抛异常，调用方不会把里面的歌标成文件不在了。
+     */
+    private fun walkFileTree(
+        folder: LocalFolder,
+        excluded: List<String>,
+        isActive: () -> Boolean,
+    ): List<ScannedFile> {
+        val root = Uri.parse(folder.uri).path?.let(::File) ?: throw IOException("读不了文件夹 ${folder.name}")
+        if (!root.isDirectory) throw IOException("读不了文件夹 ${folder.name}")
+        val result = ArrayList<ScannedFile>()
+        val rootPath = folderPrefix(folder).let { if (it.isEmpty()) "" else "$it/" }
+        if (LocalExclusion.covers(rootPath, excluded)) return result
+        val pending = ArrayDeque<Pair<File, String>>()
+        pending += root to rootPath
+        val visited = HashSet<String>()
+        var first = true
+        while (pending.isNotEmpty() && isActive()) {
+            val (dir, relativePath) = pending.removeFirst()
+            // 符号链接可能指回上层目录，按规范化路径去重，别绕圈
+            val canonical = runCatching { dir.canonicalPath }.getOrNull() ?: dir.path
+            if (!visited.add(canonical)) continue
+            val children = try {
+                dir.listFiles()?.toList() ?: throw IOException("读不了文件夹 ${dir.name}")
+            } catch (error: Exception) {
+                if (first) throw IOException("读不了文件夹 ${folder.name}", error)
+                continue
+            }
+            first = false
+            val lrcs = children.filter { it.isFile && it.name.endsWith(".lrc", ignoreCase = true) }.map { it.name }
+            for (child in children) {
+                if (child.isDirectory) {
+                    val childPath = "$relativePath${child.name}/"
+                    if (!child.name.startsWith(".") && !LocalExclusion.covers(childPath, excluded)) {
+                        pending += child to childPath
+                    }
+                    continue
+                }
+                if (!isAudio(child.name, "") || child.length() <= 0) continue
+                val lrcName = LocalLrc.findSidecar(child.name, lrcs)
+                result += ScannedFile(
+                    uri = Uri.fromFile(child).toString(),
+                    origin = folder.uri,
+                    displayName = child.name,
+                    relativePath = relativePath,
+                    size = child.length(),
+                    modifiedAt = child.lastModified(),
+                    mimeType = "",
+                    lrcUri = lrcName?.let { Uri.fromFile(File(dir, it)).toString() }.orEmpty(),
                 )
             }
         }

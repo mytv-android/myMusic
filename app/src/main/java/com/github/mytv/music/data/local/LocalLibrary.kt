@@ -294,25 +294,41 @@ class LocalLibrary(
         }
     }
 
-    private fun hasFolderGrant(uri: String): Boolean = runCatching {
-        context.contentResolver.persistedUriPermissions.any { it.uri.toString() == uri && it.isReadPermission }
-    }.getOrDefault(false)
+    private fun hasFolderGrant(uri: String): Boolean {
+        val parsed = Uri.parse(uri)
+        // 应用内文件夹选择器存的目录：没有持久授权，直接看现在读不读得了
+        if (parsed.scheme == "file") {
+            val dir = parsed.path?.let(::File) ?: return false
+            return dir.isDirectory && dir.canRead()
+        }
+        return runCatching {
+            context.contentResolver.persistedUriPermissions.any { it.uri.toString() == uri && it.isReadPermission }
+        }.getOrDefault(false)
+    }
 
     /**
-     * 文件夹选择器选中的目录：只接受 tree uri，只要读权限并持久化，下次启动不用再选。
+     * 文件夹选择器选中的目录：系统选择器给 tree uri，只要读权限并持久化，下次启动不用再选；
+     * 应用内的文件夹选择器（电视没有系统选择器时用）给 `file://` 目录，[displayName] 是列表里显示的名字。
      * 返回 false 表示这不是一个能用的文件夹。
      */
-    suspend fun addFolder(treeUri: Uri): Boolean {
-        if (!DocumentsContract.isTreeUri(treeUri)) return false
-        val granted = runCatching {
-            context.contentResolver.takePersistableUriPermission(treeUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            true
-        }.getOrElse { error ->
-            AppLog.w("LocalMusic", "文件夹授权失败：${error.message}")
-            false
+    suspend fun addFolder(treeUri: Uri, displayName: String = ""): Boolean {
+        if (treeUri.scheme == "file") {
+            val dir = treeUri.path?.let(::File) ?: return false
+            val readable = withContext(Dispatchers.IO) { dir.isDirectory && dir.canRead() }
+            if (!readable) return false
+        } else {
+            if (!DocumentsContract.isTreeUri(treeUri)) return false
+            val granted = runCatching {
+                context.contentResolver.takePersistableUriPermission(treeUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                true
+            }.getOrElse { error ->
+                AppLog.w("LocalMusic", "文件夹授权失败：${error.message}")
+                false
+            }
+            if (!granted) return false
         }
-        if (!granted) return false
-        val name = withContext(Dispatchers.IO) { LocalScanner.folderName(context, treeUri) }
+        val name = displayName.takeIf { it.isNotBlank() }
+            ?: withContext(Dispatchers.IO) { LocalScanner.folderName(context, treeUri) }
         val value = treeUri.toString()
         settings.localMusic { prefs ->
             if (prefs.folders.any { it.uri == value }) prefs else prefs.copy(folders = prefs.folders + LocalFolder(value, name))

@@ -49,6 +49,7 @@ import com.github.mytv.music.ui.components.SwitchRow
 import com.github.mytv.music.ui.components.ToneIcon
 import com.github.mytv.music.ui.components.segmentShape
 import com.github.mytv.music.ui.components.tvFocusRing
+import com.github.mytv.music.ui.local.LocalFolderPickerDialog
 import com.github.mytv.music.ui.local.rememberLocalAccess
 import com.github.mytv.music.ui.local.rememberLocalLibrary
 import com.github.mytv.music.ui.local.rememberWebDavInfo
@@ -126,12 +127,13 @@ internal fun LocalMusicSettingsScreen(
     val target = LocalUploadRules.defaultTarget(prefs.uploadTarget, index.clouds)
     val neteaseQuota = rememberNeteaseQuota(CloudProvider.NeteaseCloud in index.clouds)
     var pickTarget by remember { mutableStateOf(false) }
-    val access = rememberLocalAccess(library, prefs)
+    var folderBrowser by remember { mutableStateOf(false) }
+    val access = rememberLocalAccess(library, prefs, onPickInApp = { folderBrowser = true })
     val first = remember { FocusRequester() }
     if (!embedded) SettingsTvFocus(first)
     val perOrigin = remember(index) { index.items.groupingBy { it.row.origin }.eachCount() }
     val folders = prefs.folders
-    val scanCount = 1 + folders.size + (if (access.canPickFolder) 1 else 0) + 1
+    val scanCount = 1 + folders.size + 1 + 1
     SettingsPage(SettingsSection.LocalMusic, embedded, onBack) {
         item(key = "scanHead", contentType = "sectionHeader") { SectionLabel("扫描") }
         item(key = "media", contentType = "switch") {
@@ -176,18 +178,15 @@ internal fun LocalMusicSettingsScreen(
                 )
             }
         }
-        // 电视上通常没有系统文件夹选择器，检测不到就不显示
-        if (access.canPickFolder) {
-            item(key = "addFolder", contentType = "row") {
-                ListRow(
-                    title = "添加文件夹",
-                    index = 1 + folders.size,
-                    count = scanCount,
-                    onClick = access.pickFolder,
-                    icon = Icons.Filled.CreateNewFolder,
-                    summary = "SD 卡、U 盘或媒体库没收录的目录",
-                )
-            }
+        item(key = "addFolder", contentType = "row") {
+            ListRow(
+                title = "添加文件夹",
+                index = 1 + folders.size,
+                count = scanCount,
+                onClick = access.pickFolder,
+                icon = Icons.Filled.CreateNewFolder,
+                summary = "SD 卡、U 盘或媒体库没收录的目录",
+            )
         }
         item(key = "skipShort", contentType = "switch") {
             SwitchRow(
@@ -348,6 +347,13 @@ internal fun LocalMusicSettingsScreen(
                 )
             }
         }
+    }
+    if (folderBrowser) {
+        LocalFolderPickerDialog(
+            library = library,
+            onRequestPermission = access.requestPermission,
+            onDismiss = { folderBrowser = false },
+        )
     }
     if (pickTarget) {
         UploadTargetSheet(

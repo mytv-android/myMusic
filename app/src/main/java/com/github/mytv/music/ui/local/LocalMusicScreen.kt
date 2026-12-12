@@ -56,6 +56,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -152,7 +153,9 @@ fun LocalMusicScreen(
     val matching by library.matching.collectAsStateWithLifecycle()
     val prefs by library.prefs.collectAsStateWithLifecycle()
     val uploadState by uploads.state.collectAsStateWithLifecycle()
-    val access = rememberLocalAccess(library, prefs)
+    // 没有系统文件夹选择器时（电视上常见）用应用内浏览器选目录
+    var folderPicker by remember { mutableStateOf(false) }
+    val access = rememberLocalAccess(library, prefs, onPickInApp = { folderPicker = true })
 
     var view by rememberSaveable { mutableStateOf(LocalView.Device) }
     var filter by rememberSaveable { mutableStateOf(LocalFilter.All) }
@@ -456,9 +459,9 @@ fun LocalMusicScreen(
                 EmptyState(
                     icon = Icons.Filled.AudioFile,
                     title = "没有找到音乐",
-                    message = if (access.canPickFolder) "媒体库里没有歌，或者歌不在扫描范围里。可以把放歌的文件夹加进来。" else "媒体库里没有歌。",
-                    actionLabel = if (access.canPickFolder) "添加文件夹" else "重新扫描",
-                    onAction = if (access.canPickFolder) access.pickFolder else ({ library.scan(retryFailed = true) }),
+                    message = "媒体库里没有歌，或者歌不在扫描范围里。可以把放歌的文件夹加进来。",
+                    actionLabel = "添加文件夹",
+                    onAction = access.pickFolder,
                 )
             }
             window.twoPane -> TwoColumns(padding, if (window.isTv) 360.dp else 380.dp, header, list)
@@ -512,6 +515,13 @@ fun LocalMusicScreen(
         removeSummary = "只清这台设备上的记录，歌单里的这首不受影响",
         onRemove = { song -> library.launch { forget(song.id) } },
     )
+    if (folderPicker) {
+        LocalFolderPickerDialog(
+            library = library,
+            onRequestPermission = access.requestPermission,
+            onDismiss = { folderPicker = false },
+        )
+    }
     rematchFor?.let { id ->
         val item = index.byId[id]
         if (item == null) {
@@ -831,17 +841,25 @@ private fun LocalStorageCard(
 internal class LocalAccess(
     val hasPermission: Boolean,
     val denied: Boolean,
-    val canPickFolder: Boolean,
     val requestPermission: () -> Unit,
     val pickFolder: () -> Unit,
 )
 
+/**
+ * [onPickInApp] 是没有系统文件夹选择器时（电视上常见）走应用内浏览器的入口；
+ * 没给就退回 Snackbar 说明。
+ */
 @Composable
-internal fun rememberLocalAccess(library: LocalLibrary, prefs: LocalMusicSettings): LocalAccess {
+internal fun rememberLocalAccess(
+    library: LocalLibrary,
+    prefs: LocalMusicSettings,
+    onPickInApp: (() -> Unit)? = null,
+): LocalAccess {
     val context = LocalContext.current
     val snackbar = LocalAppSnackbar.current
     val scope = rememberCoroutineScope()
     val canPickFolder = rememberCanPickFolder()
+    val pickInApp = rememberUpdatedState(onPickInApp)
     var granted by remember { mutableStateOf(library.hasAudioPermission()) }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         val changed = ok != granted
@@ -867,7 +885,6 @@ internal fun rememberLocalAccess(library: LocalLibrary, prefs: LocalMusicSetting
     return LocalAccess(
         hasPermission = granted,
         denied = prefs.permissionDenied && !granted,
-        canPickFolder = canPickFolder,
         requestPermission = {
             val activity = context.findActivity()
             val permission = library.audioPermission()
@@ -877,8 +894,16 @@ internal fun rememberLocalAccess(library: LocalLibrary, prefs: LocalMusicSetting
             if (blocked) openAppSettings(context) else permissionLauncher.launch(permission)
         },
         pickFolder = {
-            runCatching { folderLauncher.launch(null) }
-                .onFailure { scope.launch { snackbar.showSnackbar("这台设备没有文件夹选择器") } }
+            val fallback = pickInApp.value
+            if (!canPickFolder) {
+                if (fallback != null) fallback()
+                else scope.launch { snackbar.showSnackbar("这台设备没有文件夹选择器") }
+            } else {
+                runCatching { folderLauncher.launch(null) }.onFailure {
+                    if (fallback != null) fallback()
+                    else scope.launch { snackbar.showSnackbar("这台设备没有文件夹选择器") }
+                }
+            }
         },
     )
 }
@@ -894,19 +919,12 @@ private fun LocalAccessEmpty(access: LocalAccess) {
                 actionLabel = "允许读取音乐",
                 onAction = access.requestPermission,
             )
-            access.canPickFolder -> EmptyState(
+            else -> EmptyState(
                 icon = Icons.Filled.Folder,
                 title = "改为选择文件夹",
-                message = "没有读取音乐的权限也能用：选一个放歌的文件夹，只读这个文件夹里的歌。",
+                message = "没有读取音乐的权限也能用：选一个放歌的文件夹，连子文件夹一起只读里面的歌。",
                 actionLabel = "改为选择文件夹",
                 onAction = access.pickFolder,
-            )
-            else -> EmptyState(
-                icon = Icons.Filled.AudioFile,
-                title = "需要读取音乐的权限",
-                message = "这台设备没有文件夹选择器，只能读系统媒体库。请允许读取音乐和音频。",
-                actionLabel = "允许读取音乐",
-                onAction = access.requestPermission,
             )
         }
         // 两条路都给：拒绝后仍能回头允许权限；没拒绝时也能只选文件夹
@@ -914,7 +932,7 @@ private fun LocalAccessEmpty(access: LocalAccess) {
             TextButton(onClick = access.requestPermission, modifier = Modifier.tvFocusRing(RoundedCornerShape(20.dp))) {
                 Text("仍然允许读取整个媒体库")
             }
-        } else if (access.canPickFolder) {
+        } else {
             TextButton(onClick = access.pickFolder, modifier = Modifier.tvFocusRing(RoundedCornerShape(20.dp))) {
                 Text("只选择文件夹")
             }
