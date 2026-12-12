@@ -2763,17 +2763,8 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
             tmp.delete()
             throw IllegalStateException("soda 缓存写入失败")
         }
-        pruneCache(dir)
+        pruneSodaCache(dir)
         return@withContext Uri.fromFile(file).toString()
-    }
-
-
-    private fun pruneCache(dir: File) {
-        val files = dir.listFiles()?.filter { it.isFile } ?: return
-        if (files.size <= SODA_CACHE_FILE_LIMIT) return
-        files.sortedBy { it.lastModified() }
-            .take(files.size - SODA_CACHE_FILE_LIMIT)
-            .forEach { it.delete() }
     }
 
     private fun bestPlayerInfo(list: List<SodaPlayerInfo>): SodaPlayerInfo? {
@@ -4517,6 +4508,38 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
         const val HEX_UPPER = "0123456789ABCDEF"
         const val SODA_CACHE_DIR = "soda"
         const val SODA_CACHE_FILE_LIMIT = 24
+
+        /** 汽水缓存总字节上限：整曲解密文件、边下边解文件、续传碎片共用这一份预算。 */
+        const val SODA_CACHE_BYTES_LIMIT = 256L * 1024 * 1024
+
+        /**
+         * 按最近使用时间删汽水缓存，直到文件数和总字节都回到上限内。
+         * [protectedPaths] 里是正在播放/下载的文件，不能删。
+         */
+        internal fun pruneSodaCache(dir: File, protectedPaths: Set<String> = emptySet()) {
+            val files = dir.listFiles()?.filter { it.isFile } ?: return
+            var count = files.size
+            var total = files.sumOf { it.length() }
+            if (count <= SODA_CACHE_FILE_LIMIT && total <= SODA_CACHE_BYTES_LIMIT) return
+            for (file in files.sortedBy { it.lastModified() }) {
+                if (count <= SODA_CACHE_FILE_LIMIT && total <= SODA_CACHE_BYTES_LIMIT) break
+                if (file.absolutePath in protectedPaths) continue
+                val length = file.length()
+                if (file.delete()) {
+                    count--
+                    total -= length
+                }
+            }
+        }
+
+        /** 启动时清一次旧版本留下的汽水缓存；保留最新的一份，避免刚续播的歌被删。 */
+        internal fun trimSodaCache(dir: File) {
+            if (!dir.isDirectory) return
+            val newest = dir.listFiles()?.filter { it.isFile }
+                ?.maxByOrNull { it.lastModified() }
+                ?.absolutePath
+            pruneSodaCache(dir, setOfNotNull(newest))
+        }
 
         /** web `track_v2` 空响应/解析失败后的冷却截止；期间直接走 SEO，省掉一次必败请求。 */
         @Volatile

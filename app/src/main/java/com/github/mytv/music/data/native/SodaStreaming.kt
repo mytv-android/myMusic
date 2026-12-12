@@ -182,6 +182,7 @@ internal object SodaStreaming {
             file.setLastModified(System.currentTimeMillis())
             val completed = Stream(file, total, completed = true)
             entries[path] = completed
+            pruneCache(dir, file)
             return completed.uri
         }
         if (file.exists()) file.delete()
@@ -219,6 +220,7 @@ internal object SodaStreaming {
         if (!file.exists()) file.createNewFile()
         val stream = Stream(file, total, tailStart, tailEnd)
         entries[path] = stream
+        pruneCache(dir, file)
 
         // moov 在尾部时先写好，播放器才能在 mdat 还没下完时解析轨道表
         if (tailStart != Long.MAX_VALUE && patchBytes != null) {
@@ -263,6 +265,19 @@ internal object SodaStreaming {
                 if (tailStart != Long.MAX_VALUE) "(尾部)" else "",
         )
         stream.uri
+    }
+
+    /** 边下边解文件同样算进汽水缓存预算；正在下载的和最新两份不删（通常是正在播/预载的）。 */
+    private fun pruneCache(dir: File?, current: File) {
+        if (dir == null) return
+        val protectedPaths = entries.values.filter { !it.isDone() }
+            .mapTo(mutableSetOf()) { it.file.absolutePath }
+        protectedPaths += current.absolutePath
+        dir.listFiles()?.filter { it.isFile }
+            ?.sortedByDescending { it.lastModified() }
+            ?.take(2)
+            ?.forEach { protectedPaths += it.absolutePath }
+        SodaProvider.pruneSodaCache(dir, protectedPaths)
     }
 
     internal fun streamFor(path: String): Stream? {
@@ -321,6 +336,8 @@ internal object SodaStreaming {
                 }
                 writer.finish()
                 stream.complete()
+                file.setLastModified(System.currentTimeMillis())
+                pruneCache(file.parentFile, file)
                 AppLog.i(TAG, "在线解密完成 ${file.name} 大小=$expectedSize")
             }
         } catch (error: Throwable) {

@@ -125,6 +125,7 @@ class AutomixAnalyzer(
         val factory = cache()?.let { mediaCache ->
             CacheDataSource.Factory()
                 .setCache(mediaCache)
+                .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
                 .setUpstreamDataSourceFactory(upstream())
         } ?: upstream()
         val dataSource = factory.createDataSource()

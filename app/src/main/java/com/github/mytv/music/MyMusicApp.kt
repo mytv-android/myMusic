@@ -208,8 +208,12 @@ class MyMusicApp : Application(), ViewModelStoreOwner, Configuration.Provider {
         }
         database = AppDatabase.create(this)
         subsonic = SubsonicManager(this, settings, appScope, database)
-        cacheEvictor = AdjustableLruEvictor(defaultCacheLimitMb() * MB)
+        cacheEvictor = AdjustableLruEvictor(defaultCacheLimitMb() * MB) { cacheDir.usableSpace }
         mediaCache = createMediaCache()
+        // 旧版本留下的汽水边下边解文件不会自己过期，启动时按上限清一次
+        appScope.launch(Dispatchers.IO) {
+            SodaProvider.trimSodaCache(File(cacheDir, SodaProvider.SODA_CACHE_DIR))
+        }
         appScope.launch(Dispatchers.IO) {
             settings.state.map { it.cookies }.distinctUntilChanged().collect { cookies ->
                 subsonic.syncAccounts(cookies)

@@ -153,7 +153,11 @@ class PlaybackService : MediaSessionService() {
                 cache?.let {
                     val direct = upstream
                     LiveBypassDataSourceFactory(
-                        cached = CacheDataSource.Factory().setCache(it).setUpstreamDataSourceFactory(direct),
+                        // 磁盘满/缓存写失败时丢掉缓存直接在线读，不能让播放跟着报错
+                        cached = CacheDataSource.Factory()
+                            .setCache(it)
+                            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+                            .setUpstreamDataSourceFactory(direct),
                         direct = direct,
                         isLive = { uri ->
                             val host = uri.host.orEmpty()
