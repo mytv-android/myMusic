@@ -68,6 +68,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -454,6 +456,16 @@ fun MyMusicApp(model: MusicViewModel) {
     val karaokeStage by com.github.mytv.music.playback.karaoke.Karaoke.state.collectAsState()
     val karaokeVisible = karaokeStage.stage && state.current != null
     val covered = playerVisible || posterVisible || karaokeVisible
+    // 这三页都没有输入框，盖上来时把底下还聚焦着的搜索框收掉：输入法留着会把窗口压到约 500dp，
+    // 播放页仍按满屏排（最小约 640dp），封面、歌名、歌词和按钮组会叠在一起。
+    // 电视的遥控焦点由各页自己请求，这里不动。
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+    LaunchedEffect(covered) {
+        if (!covered || window.isTv) return@LaunchedEffect
+        focusManager.clearFocus(force = true)
+        keyboard?.hide()
+    }
     // 更新胶囊要让开的那一截：播放页上报的控件区（测量里量的，已含它自己的底边让位）加系统导航栏——
     // 电视播放页不套 safeDrawing、量到的就是整屏坐标，不用再加；底部播放条不铺在内容上，多出来的是整条高度；
     // 海报墙让开右下角的按钮；其余就是普通底栏
