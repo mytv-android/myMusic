@@ -12,6 +12,13 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 import com.github.mytv.music.aggregate.TrackNormalizer
 import com.github.mytv.music.data.Song
@@ -35,10 +42,28 @@ fun CollectionSearchField(
     modifier: Modifier = Modifier,
     placeholder: String = "搜索本页歌名、歌手或专辑",
 ) {
+    // 电视遥控器：单行输入框把方向键当光标移动吃掉（上 → 行首、下 → 行尾），焦点进了搜索框
+    // 就再也挪不到「全选」和下面的列表。上下键改成换焦点，左右键仍留给光标
+    val focus = LocalFocusManager.current
+    val dpadExit = if (LocalAppWindow.current.isTv) {
+        Modifier.onPreviewKeyEvent { event ->
+            when (event.key) {
+                Key.DirectionUp, Key.DirectionDown -> {
+                    if (event.type == KeyEventType.KeyDown) {
+                        focus.moveFocus(if (event.key == Key.DirectionUp) FocusDirection.Up else FocusDirection.Down)
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+    } else {
+        Modifier
+    }
     OutlinedTextField(
         value = query,
         onValueChange = onQueryChange,
-        modifier = modifier.fillMaxWidth().tvFocusRing(RoundedCornerShape(4.dp)),
+        modifier = modifier.fillMaxWidth().then(dpadExit).tvFocusRing(RoundedCornerShape(4.dp)),
         textStyle = MaterialTheme.typography.bodyMedium,
         placeholder = { Text(placeholder, maxLines = 1) },
         leadingIcon = { Icon(Icons.Filled.Search, null) },

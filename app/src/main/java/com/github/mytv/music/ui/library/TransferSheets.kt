@@ -65,14 +65,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -120,6 +118,7 @@ import com.github.mytv.music.ui.components.LocalAppWindow
 import com.github.mytv.music.ui.components.LocalSheetClose
 import com.github.mytv.music.ui.components.ProviderIcon
 import com.github.mytv.music.ui.components.SectionLabel
+import com.github.mytv.music.ui.components.requestFocusWithRetry
 import com.github.mytv.music.ui.components.segmentShape
 import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.providerName
@@ -976,23 +975,16 @@ internal fun hasRealActivity(context: Context, intent: Intent): Boolean =
         .any { it.activityInfo?.packageName != TV_STUB_PACKAGE }
 
 /**
- * 电视上打开面板时焦点落在这里。面板是滑进来的，内容晚几帧才摆好，没接住就下一帧再试；
- * 接住了就停，之后焦点跟着用户走。
+ * 电视上打开面板时焦点落在这里。面板是单独的 Dialog 窗口，刚滑进来时窗口还没拿到输入焦点，
+ * `requestFocus` 会被静默拒绝——按帧重试约 1 秒等窗口就绪；接住了就停，之后焦点跟着用户走。
  */
 @Composable
 internal fun Modifier.sheetDefaultFocus(enabled: Boolean, key: Any? = Unit): Modifier {
     val requester = remember { FocusRequester() }
-    var focused by remember { mutableStateOf(false) }
     if (enabled) {
-        LaunchedEffect(key) {
-            repeat(12) {
-                withFrameNanos { }
-                if (focused) return@LaunchedEffect
-                runCatching { requester.requestFocus() }
-            }
-        }
+        LaunchedEffect(key) { requester.requestFocusWithRetry(timeoutMs = 1_000L) }
     }
-    return this.focusRequester(requester).onFocusChanged { focused = it.isFocused || it.hasFocus }
+    return this.focusRequester(requester)
 }
 
 /** 平台小块：图标 + 「网易云 30」；[skipped] 的画删除线（导入时本应用没有的平台）。 */
