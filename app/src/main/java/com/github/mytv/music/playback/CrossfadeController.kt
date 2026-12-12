@@ -110,11 +110,15 @@ internal class CrossfadeController(
     /** 独占播放：换页时新主播放器要不要申请音频焦点；关掉后不申请，别的应用抢焦点也不暂停。 */
     private var exclusive = true
 
+    /** 播放倍速：变速接歌的曲线是在这个倍率之上再乘接法的相对变速。 */
+    private var baseSpeed = PlaybackSpeed.DEFAULT
+
     private data class SettingsSnapshot(
         val crossfadeEnabled: Boolean,
         val seconds: Int,
         val mode: CrossfadeMode,
         val exclusive: Boolean,
+        val speed: Float,
     )
 
     /** 这一首已经试过、放弃过渡了：不要每 200ms 重新预载一次。 */
@@ -166,7 +170,12 @@ internal class CrossfadeController(
         observe(player)
         settingsJob = app.appScope.launch {
             app.settings.state
-                .map { SettingsSnapshot(it.crossfadeEnabled, it.crossfadeSeconds, it.crossfadeMode.toMode(), it.exclusivePlayback) }
+                .map {
+                    SettingsSnapshot(
+                        it.crossfadeEnabled, it.crossfadeSeconds, it.crossfadeMode.toMode(),
+                        it.exclusivePlayback, it.playbackSpeed,
+                    )
+                }
                 .distinctUntilChanged()
                 .collect { snapshot ->
                     val changed = snapshot.mode != mode
@@ -174,6 +183,7 @@ internal class CrossfadeController(
                     seconds = snapshot.seconds
                     mode = snapshot.mode
                     exclusive = snapshot.exclusive
+                    baseSpeed = snapshot.speed
                     // 队列那一行按新设置重写；下一次检查时再按新方式把这次的接法补上
                     CrossfadeStatus.announce(null)
                     when {
@@ -456,6 +466,8 @@ internal class CrossfadeController(
             params[secondarySlot].highPassHz = plan.bassCutoffHz
         }
         if (plan.echoMix > 0f) params[primarySlot].echoMix = plan.echoMix
+        // 下一首先按当前倍速起，免得淡入那几秒还是原速；接法自己的相对变速只作用在上一首
+        next.playbackParameters = PlaybackParameters(baseSpeed, next.playbackParameters.pitch)
         // 变速不在这里一下到位：advance 里按淡化进度分 8 步渐变（AutomixPlanner.tempoAt）
         next.play()
         val startedAt = SystemClock.elapsedRealtime()
@@ -521,7 +533,8 @@ internal class CrossfadeController(
         val (out, incoming) = if (fade.plan.method == AutomixMethod.Crossfade) appleCrossfadeGains(t) else crossfadeGains(t)
         if (!fade.tailReleased) {
             fade.outgoing.volume = out
-            val speed = AutomixPlanner.tempoAt(t, fade.plan.outgoingSpeed)
+            // 用户倍速是底，接法的拍速对齐在它之上按相对倍率渐变
+            val speed = baseSpeed * AutomixPlanner.tempoAt(t, fade.plan.outgoingSpeed)
             if (speed != fade.speed) {
                 fade.speed = speed
                 fade.outgoing.playbackParameters = PlaybackParameters(speed, fade.outgoing.playbackParameters.pitch)
@@ -706,8 +719,8 @@ internal class CrossfadeController(
         if (fading != null) {
             CrossfadeStatus.end()
             primary?.volume = 1f
-            // 伴唱升了调的这首放弃过渡后保持调子
-            primary?.playbackParameters = PlaybackParameters(1f, com.github.mytv.music.playback.karaoke.Karaoke.pitch)
+            // 伴唱升了调的这首放弃过渡后保持调子，倍速回到用户设置
+            primary?.playbackParameters = PlaybackParameters(baseSpeed, com.github.mytv.music.playback.karaoke.Karaoke.pitch)
             params.forEach { it.clear() }
         }
         if (next != null) {

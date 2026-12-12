@@ -409,6 +409,7 @@ class MusicActions(private val model: MusicViewModel) {
     fun setReduceMotion(value: Boolean) = model.setReduceMotion(value)
     fun setVolumeNormalization(value: Boolean) = model.setVolumeNormalization(value)
     fun setPlayerVolume(value: Int) = model.setPlayerVolume(value)
+    fun setPlaybackSpeed(value: Float) = model.setPlaybackSpeed(value)
     fun setExclusivePlayback(value: Boolean) = model.setExclusivePlayback(value)
     fun setAutoPlayLast(value: Boolean) = model.setAutoPlayLast(value)
     fun setAudioOutputMode(value: AudioOutputMode) = model.setAudioOutputMode(value)

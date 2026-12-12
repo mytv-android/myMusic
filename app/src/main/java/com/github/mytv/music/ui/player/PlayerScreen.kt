@@ -22,6 +22,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -74,6 +76,7 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Album
@@ -122,6 +125,7 @@ import com.github.mytv.music.data.RhythmIntensity
 import com.github.mytv.music.data.SavedSong
 import com.github.mytv.music.data.Song
 import com.github.mytv.music.data.TabletopTop
+import com.github.mytv.music.playback.PlaybackSpeed
 import com.github.mytv.music.playback.SleepTimerState
 import com.github.mytv.music.data.LyricTextPrefs
 import com.github.mytv.music.ui.LyricPipeline
@@ -146,6 +150,7 @@ import com.github.mytv.music.ui.player.stage.rememberLyricDirector
 import com.github.mytv.music.ui.LyricsParser
 import com.github.mytv.music.ui.offsetBy
 import com.github.mytv.music.ui.MusicActions
+import com.github.mytv.music.ui.MusicChip
 import com.github.mytv.music.ui.MusicUiState
 import com.github.mytv.music.ui.isFavoriteForCurrentPlayback
 import com.github.mytv.music.ui.ParsedLyrics
@@ -420,6 +425,9 @@ fun PlayerScreen(
         PlayerCommentsEntry { commentsOpen = true }
     } else null
     val lyricOffsetEntry = PlayerLyricOffsetEntry(lyricOffsetMs, adjustLyricOffset) { lyricOffsetOpen = true }
+    val speedEntry = remember(state.playbackSpeed) {
+        PlayerSpeedEntry(state.playbackSpeed) { actions.setPlaybackSpeed(it) }
+    }
     val longPressShortcuts = window.isTv && state.tvPlayerLongPressShortcuts
     val onPlayerLongPress: (PlayerLongPressAction) -> Unit = { action ->
         if (!overlayOpen && share == null) {
@@ -521,6 +529,7 @@ fun PlayerScreen(
                 LocalPlayerQuality provides qualityEntry,
                 LocalPlayerComments provides commentsEntry,
                 LocalPlayerLyricOffset provides lyricOffsetEntry,
+                LocalPlayerSpeed provides speedEntry,
                 LocalFloatingLyricsLocked provides state.floatingLyricsLocked,
                 LocalLyricPickProbe provides pickProbe.takeIf { shareAllowed },
                 LocalStageBackdrop provides stageBackdrop,
@@ -837,12 +846,52 @@ internal data class PlayerQualityEntry(val open: () -> Unit)
 /** 同一播放页里的胶囊、更多菜单和电视控制条共用一个当前曲音质入口。 */
 internal val LocalPlayerQuality = androidx.compose.runtime.staticCompositionLocalOf<PlayerQualityEntry?> { null }
 
+internal class PlayerSpeedEntry(val speed: Float, val onSelect: (Float) -> Unit)
+
+/** 更多菜单和电视控制条共用的播放速度入口；不在播放页里时为 null。 */
+internal val LocalPlayerSpeed = androidx.compose.runtime.staticCompositionLocalOf<PlayerSpeedEntry?> { null }
+
 internal data class PlayerCommentsEntry(val open: () -> Unit)
 
 /** 更多菜单与遥控器长按左键共用同一个评论面板。 */
 internal val LocalPlayerComments = androidx.compose.runtime.staticCompositionLocalOf<PlayerCommentsEntry?> { null }
 
 internal val LocalFloatingLyricsLocked = androidx.compose.runtime.staticCompositionLocalOf { false }
+
+/**
+ * 播放速度：几档常用值横排，选中立即生效（对话框不关，方便边听边换），点「完成」收起。
+ * 设置页里同一组档位；这里改的和设置页是同一个持久化值。
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun PlaybackSpeedDialog(entry: PlayerSpeedEntry, onDismiss: () -> Unit) {
+    AppAlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("播放速度") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    PlaybackSpeed.OPTIONS.forEach { speed ->
+                        MusicChip(
+                            PlaybackSpeed.label(speed),
+                            entry.speed == speed,
+                            description = "播放速度 ${PlaybackSpeed.label(speed)}",
+                        ) { entry.onSelect(speed) }
+                    }
+                }
+                Text(
+                    "所有歌曲都按这个速度播放，声音不变调；切歌后保持。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("完成") } },
+    )
+}
 
 @Composable
 internal fun MoreMenu(
@@ -859,17 +908,38 @@ internal fun MoreMenu(
     val quality = LocalPlayerQuality.current
     val comments = LocalPlayerComments.current
     val lyricOffset = LocalPlayerLyricOffset.current
+    val speedEntry = LocalPlayerSpeed.current
     // 开桌面歌词要先有悬浮窗权限：没有就跳系统授权页，回来再开
     val overlayPicker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         if (FloatingLyricsService.hasPermission(context)) actions.setFloatingLyricsEnabled(true)
     }
     var open by remember { mutableStateOf(false) }
     var commentsOpen by remember(song.key) { mutableStateOf(false) }
+    var speedOpen by remember { mutableStateOf(false) }
     if (commentsOpen) CommentsSheet(song, actions, onDismiss = { commentsOpen = false })
+    if (speedOpen && speedEntry != null) PlaybackSpeedDialog(speedEntry, onDismiss = { speedOpen = false })
     Box {
         IconButton(onClick = { open = true }) { Icon(Icons.Filled.MoreVert, "更多", tint = MaterialTheme.colorScheme.onSurface) }
         AppDropdownMenu(open, onDismissRequest = { open = false }, shape = RoundedCornerShape(20.dp)) {
             DropdownMenuItem(text = { Text("全屏歌词") }, leadingIcon = { Icon(Icons.Filled.Lyrics, null) }, onClick = { open = false; onLyricsMode(true) })
+            if (speedEntry != null) {
+                DropdownMenuItem(
+                    text = { Text("播放速度") },
+                    leadingIcon = { Icon(Icons.Filled.Speed, null) },
+                    trailingIcon = {
+                        Text(
+                            PlaybackSpeed.label(speedEntry.speed),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (speedEntry.speed == PlaybackSpeed.DEFAULT) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            },
+                        )
+                    },
+                    onClick = { open = false; speedOpen = true },
+                )
+            }
             if (lyricOffset != null) {
                 DropdownMenuItem(
                     text = { Text("歌词延迟") },

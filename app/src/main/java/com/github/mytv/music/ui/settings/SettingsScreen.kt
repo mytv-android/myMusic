@@ -55,6 +55,7 @@ import com.github.mytv.music.data.sync.SyncUiState
 import com.github.mytv.music.data.update.UpdateUiState
 import com.github.mytv.music.playback.EqPresets
 import com.github.mytv.music.playback.EqualizerUiState
+import com.github.mytv.music.playback.PlaybackSpeed
 import com.github.mytv.music.playback.PlayerVolumeState
 import com.github.mytv.music.ui.MusicUiState
 import com.github.mytv.music.ui.adaptive.FoldRow
@@ -118,6 +119,7 @@ internal fun settingsOverview(
                 append(playbackModeSummary(state.aggregation.playbackMode))
                 if (state.aggregation.matchStrictness == MatchStrictness.Strict) append(" · 严格匹配")
                 if (state.playerVolume != PlayerVolumeState.FULL) append(" · 音量 ${state.playerVolume}%")
+                if (state.playbackSpeed != PlaybackSpeed.DEFAULT) append(" · 倍速 ${PlaybackSpeed.label(state.playbackSpeed)}")
             },
             SettingsSection.Report to if (state.playReportEnabled) "已开启" else "已关闭",
             SettingsSection.Equalizer to "$eqLabel · ${if (equalizer.enabled) "已开启" else "已关闭"}",

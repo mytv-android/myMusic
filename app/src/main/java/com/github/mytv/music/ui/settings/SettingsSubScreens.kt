@@ -139,6 +139,7 @@ import com.github.mytv.music.data.lx.LxPlatform
 import com.github.mytv.music.data.lx.LxSources
 import com.github.mytv.music.data.playreport.PlayReportHub
 import com.github.mytv.music.playback.AutomixPlanner
+import com.github.mytv.music.playback.PlaybackSpeed
 import com.github.mytv.music.playback.PlayerVolumeState
 import com.github.mytv.music.overlay.PlaybackIslandService
 import com.github.mytv.music.overlay.PlaybackIslandSupport
@@ -778,6 +779,24 @@ internal fun PlaybackSettingsScreen(
         item(key = "volumeHead", contentType = "sectionHeader") { SectionLabel("播放音量") }
         item(key = "volume", contentType = "slider") {
             PlayerVolumeCard(state.playerVolume) { actions.setPlayerVolume(it) }
+        }
+        item(key = "speedHead", contentType = "sectionHeader") { SectionLabel("播放速度") }
+        item(key = "speed", contentType = "toggleGroup") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    PlaybackSpeed.OPTIONS.forEach { speed ->
+                        MusicChip(
+                            PlaybackSpeed.label(speed),
+                            state.playbackSpeed == speed,
+                            description = "播放速度 ${PlaybackSpeed.label(speed)}",
+                        ) { actions.setPlaybackSpeed(speed) }
+                    }
+                }
+                SettingsNote("所有歌曲都按这个速度播放，声音不变调；切歌后保持。播放页的更多菜单和电视控制条也能直接改。")
+            }
         }
         item(key = "audioOutHead", contentType = "sectionHeader") { SectionLabel("音频输出") }
         item(key = "audioOutMode", contentType = "toggleGroup") {

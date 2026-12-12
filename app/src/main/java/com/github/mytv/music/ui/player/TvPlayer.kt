@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.HighQuality
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Person
@@ -95,6 +96,7 @@ import androidx.compose.ui.util.lerp
 import com.github.mytv.music.data.CoverShapeChoice
 import com.github.mytv.music.data.CrossfadeAnimation
 import com.github.mytv.music.data.Song
+import com.github.mytv.music.playback.PlaybackSpeed
 import com.github.mytv.music.playback.SleepTimerState
 import com.github.mytv.music.ui.MusicActions
 import com.github.mytv.music.ui.ParsedLyrics
@@ -509,6 +511,9 @@ private fun TvDock(
 ) {
     val quality = LocalPlayerQuality.current
     val lyricOffset = LocalPlayerLyricOffset.current
+    val speedEntry = LocalPlayerSpeed.current
+    var speedOpen by remember { mutableStateOf(false) }
+    if (speedOpen && speedEntry != null) PlaybackSpeedDialog(speedEntry, onDismiss = { speedOpen = false })
     Column(
         Modifier
             .fillMaxWidth()
@@ -542,6 +547,15 @@ private fun TvDock(
             Spacer(Modifier.weight(1f))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 DockAction(Icons.Filled.Bedtime, if (sleep.active) "定时 ${sleepLabel(sleep)}" else "定时关闭", onOpenTimer, sleep.active)
+                if (speedEntry != null) {
+                    DockAction(
+                        Icons.Filled.Speed,
+                        "播放速度 ${PlaybackSpeed.label(speedEntry.speed)}",
+                        { speedOpen = true },
+                        speedEntry.speed != PlaybackSpeed.DEFAULT,
+                        state = "当前 ${PlaybackSpeed.label(speedEntry.speed)}",
+                    )
+                }
                 DockAction(
                     if (favorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
                     "收藏",

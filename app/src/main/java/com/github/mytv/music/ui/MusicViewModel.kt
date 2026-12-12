@@ -220,6 +220,7 @@ import com.github.mytv.music.playback.resolveBluetoothLyricsMetadata
 import com.github.mytv.music.playback.NotificationLyricsMetadata
 import com.github.mytv.music.playback.resolveNotificationLyricsMetadata
 import com.github.mytv.music.playback.PlaybackService
+import com.github.mytv.music.playback.PlaybackSpeed
 import com.github.mytv.music.playback.PlaybackOrigin
 import com.github.mytv.music.playback.PrefetchRevision
 import com.github.mytv.music.playback.SavedCursor
@@ -417,6 +418,8 @@ data class MusicUiState(
     val volumeNormalization: Boolean = false,
     /** 播放器音量（0..100），独立于系统音量；100 等于不改动，见 [setPlayerVolume]。 */
     val playerVolume: Int = 100,
+    /** 播放倍速（0.5–2，1 是原速），见 [setPlaybackSpeed]。 */
+    val playbackSpeed: Float = PlaybackSpeed.DEFAULT,
     /** 独占播放：是否申请系统音频焦点，见 [AppSettings.exclusivePlayback]。 */
     val exclusivePlayback: Boolean = true,
     /** 打开 App 时自动接着放上次的位置，见 [AppSettings.autoPlayLast]。 */
@@ -955,6 +958,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             reduceMotion = settings.reduceMotion,
             volumeNormalization = settings.volumeNormalization,
             playerVolume = settings.playerVolume,
+            playbackSpeed = settings.playbackSpeed,
             exclusivePlayback = settings.exclusivePlayback,
             autoPlayLast = settings.autoPlayLast,
             audioOutputMode = settings.audioOutputMode,
@@ -9141,6 +9145,11 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun setPlayerVolume(value: Int) =
         viewModelScope.launch { app.settings.playerVolume(value) }
+    /**
+     * 播放倍速：写进 DataStore 后由播放服务的收集任务写回播放器，改完马上生效，切歌后保持。
+     */
+    fun setPlaybackSpeed(value: Float) =
+        viewModelScope.launch { app.settings.playbackSpeed(value) }
     fun setExclusivePlayback(value: Boolean) =
         viewModelScope.launch { app.settings.exclusivePlayback(value) }
     fun setAutoPlayLast(value: Boolean) =

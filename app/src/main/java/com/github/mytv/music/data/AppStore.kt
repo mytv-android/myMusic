@@ -26,6 +26,7 @@ import androidx.room.Upsert
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.github.mytv.music.aggregate.AggregationSettings
+import com.github.mytv.music.playback.PlaybackSpeed
 import com.github.mytv.music.data.local.LocalMusicSettings
 import com.github.mytv.music.data.local.LocalTrackDao
 import com.github.mytv.music.data.local.LocalRefDao
@@ -456,6 +457,8 @@ class SettingsStore(private val context: Context) {
     private val volumeNormalizationKey = booleanPreferencesKey("volume_normalization")
     /** 播放器音量（百分比），独立于系统音量；100 等于不改动。 */
     private val playerVolumeKey = intPreferencesKey("player_volume")
+    /** 播放倍速；1 等于原速，见 [PlaybackSpeed]. */
+    private val playbackSpeedKey = floatPreferencesKey("playback_speed")
     /** 是否申请系统音频焦点（独占播放）；关掉后其它应用出声时继续播放。 */
     private val exclusivePlaybackKey = booleanPreferencesKey("exclusive_playback")
     private val autoPlayLastKey = booleanPreferencesKey("auto_play_last")
@@ -610,6 +613,7 @@ class SettingsStore(private val context: Context) {
             reduceMotion = values[reduceMotionKey] ?: false,
             volumeNormalization = values[volumeNormalizationKey] ?: false,
             playerVolume = (values[playerVolumeKey] ?: 100).coerceIn(0, 100),
+            playbackSpeed = PlaybackSpeed.normalize(values[playbackSpeedKey] ?: PlaybackSpeed.DEFAULT),
             exclusivePlayback = values[exclusivePlaybackKey] ?: true,
             autoPlayLast = values[autoPlayLastKey] ?: false,
             audioOutputMode = values[audioOutputModeKey].toAudioOutputMode(),
@@ -729,6 +733,8 @@ class SettingsStore(private val context: Context) {
     suspend fun volumeNormalization(value: Boolean) = context.dataStore.edit { it[volumeNormalizationKey] = value }
     suspend fun playerVolume(value: Int) =
         context.dataStore.edit { it[playerVolumeKey] = value.coerceIn(0, 100) }
+    suspend fun playbackSpeed(value: Float) =
+        context.dataStore.edit { it[playbackSpeedKey] = PlaybackSpeed.normalize(value) }
     suspend fun exclusivePlayback(value: Boolean) = context.dataStore.edit { it[exclusivePlaybackKey] = value }
     suspend fun autoPlayLast(value: Boolean) = context.dataStore.edit { it[autoPlayLastKey] = value }
     suspend fun audioOutputMode(value: AudioOutputMode) =
@@ -1454,6 +1460,10 @@ data class AppSettings(
      * 系统音量不动，只把这一路音频按这个比例缩放。100 是默认值，等于不改动。
      */
     val playerVolume: Int = 100,
+    /**
+     * 播放倍速：0.5–2 之间的常用档位，1 是原速。只伸缩时间轴，音高不动，伴唱的升降调照旧。
+     */
+    val playbackSpeed: Float = PlaybackSpeed.DEFAULT,
     /**
      * 独占播放：申请系统音频焦点。开启时遵循系统的焦点规则——别的应用抢焦点（游戏、短视频）
      * 会暂停本应用；关掉后不申请焦点，其它应用出声时继续播放，可能两边同时出声。
