@@ -18,7 +18,7 @@
 ## music-lib
 
 - Upstream: https://github.com/guohuiyuan/music-lib
-- Revision included: 90b29428b64605db373d767ae80968a8a65fd2a9
+- Revision included: c7e268f17787331f88165293b66cb873922b8798
 - License: GNU Affero General Public License v3.0
 - Location: third_party/music-lib
 

@@ -106,7 +106,8 @@ class KuwoProvider : BaseNativeProvider(KUWO_INFO) {
                 size = parseSizeFromMInfo(item.minfo),
                 bitrate = parseBitrateFromMInfo(item.minfo),
                 source = "kuwo",
-                cover = item.htsMvPic,
+                // 搜索结果里 hts_MVPIC 只给有 MV 的曲子，普通歌曲一律靠 web_albumpic_short。
+                cover = normalizeKuwoImageUrl(firstNonEmpty(item.webAlbumPicShort, item.htsMvPic)),
                 link = "http://www.kuwo.cn/play_detail/$cleanId",
                 extra = mapOf("rid" to cleanId),
             )
@@ -1149,7 +1150,7 @@ class KuwoProvider : BaseNativeProvider(KUWO_INFO) {
             if (info != null) {
                 name = info.songName
                 artist = info.artist
-                cover = info.pic
+                cover = normalizeKuwoImageUrl(info.pic)
             }
         }
         if (name.isEmpty()) name = "Kuwo_Song_$rid"
@@ -1236,7 +1237,15 @@ class KuwoProvider : BaseNativeProvider(KUWO_INFO) {
         val params = "user=12345,web,web,web&requester=localhost&req=1&rid=MUSIC_$rid&lrcx=1"
         val encoded = Base64.getEncoder().encodeToString(xorKuwoNewLyric(params.toByteArray(Charsets.UTF_8)))
         val url = "$NEW_LYRIC_API?$encoded"
-        val body = NativeHttp.get(url, cookie = cookie, randomIp = true, userAgent = KUWO_USER_AGENT)
+        // 回包是 zlib 压缩的二进制载荷：先转 String 会把非法 UTF-8 字节替换成 U+FFFD，
+        // 再按 ISO-8859-1 还原也救不回来，必须直接拿原始字节。
+        val body = NativeHttp.getResponse(
+            url,
+            cookie = cookie,
+            randomIp = true,
+            userAgent = KUWO_USER_AGENT,
+            binary = true,
+        ).bytes
         val raw = decodeKuwoNewLyric(body, lyricx = true)
         val lrc = convertKuwoNewLyric(raw)
         if (lrc.isBlank() || !hasKuwoTimestampedLyric(lrc)) {
@@ -1712,23 +1721,7 @@ class KuwoProvider : BaseNativeProvider(KUWO_INFO) {
         return src.substring(start, end)
     }
 
-    private fun decodeKuwoNewLyric(body: String, lyricx: Boolean): String {
-        val candidates = listOf(
-            body.toByteArray(Charsets.ISO_8859_1),
-            body.toByteArray(Charsets.UTF_8),
-        )
-        var error: Exception? = null
-        for (candidate in candidates) {
-            try {
-                return decodeKuwoNewLyricBytes(candidate, lyricx)
-            } catch (e: Exception) {
-                error = e
-            }
-        }
-        throw IllegalStateException("invalid kuwo newlyric payload", error)
-    }
-
-    private fun decodeKuwoNewLyricBytes(buf: ByteArray, lyricx: Boolean): String {
+    private fun decodeKuwoNewLyric(buf: ByteArray, lyricx: Boolean): String {
         if (!buf.startsWithBytes("tp=content".toByteArray(Charsets.ISO_8859_1))) {
             throw IllegalStateException("invalid kuwo newlyric response")
         }
@@ -2133,7 +2126,7 @@ class KuwoProvider : BaseNativeProvider(KUWO_INFO) {
         const val SEARCH_MUSIC_API = "http://www.kuwo.cn/search/searchMusicBykeyWord"
         const val SEARCH_LEGACY_API = "http://search.kuwo.cn/r.s"
         const val PLAYLIST_DETAIL_API = "http://nplserver.kuwo.cn/pl.svc"
-        const val SONG_INFO_API = "http://m.kuwo.cn/newh5/singles/songinfoandlrc"
+        const val SONG_INFO_API = "https://m.kuwo.cn/newh5/singles/songinfoandlrc"
         const val MOBI_API = "https://mobi.kuwo.cn/mobi.s"
         const val PLAY_URL_FALLBACK_API = "http://www.kuwo.cn/api/v1/www/music/playUrl"
         const val NEW_LYRIC_API = "http://newlyric.kuwo.cn/newlyric.lrc"
@@ -2263,6 +2256,7 @@ private data class KuwoSearchItem(
     @SerialName("ALBUM") val album: String = "",
     @SerialName("DURATION") val duration: String = "",
     @SerialName("hts_MVPIC") val htsMvPic: String = "",
+    @SerialName("web_albumpic_short") val webAlbumPicShort: String = "",
     @SerialName("MINFO") val minfo: String = "",
     val bitSwitch: Int = 0,
 )
