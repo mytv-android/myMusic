@@ -21,12 +21,14 @@ internal data class LanPanelStarted(val url: String, val expiresAt: Long)
  * - 统一的安全头（no-store、nosniff、no-referrer、CORP、Permissions-Policy，HTML 带 CSP）；
  * - 写接口的共用检查（同源、非跨站、自定义头、Content-Type、Content-Length 上限），见 [checkWrite]。
  * 监听通配地址，二维码上写 [selectSyncSetupAddress] 挑出来的局域网 IPv4。
+ * 端口优先用 [PanelPorts.PREFERRED]，被占用时顺延或交给系统分配，见 [PanelPorts]。
  */
 internal abstract class LanPanelServer(
     private val bindHost: String?,
     private val assets: (String) -> ByteArray?,
     val accessToken: String = newPanelToken(),
-) : NanoHTTPD(bindHost, 0) {
+    private val port: Int = PanelPorts.acquire(),
+) : NanoHTTPD(bindHost, port) {
     protected val sessionPath = "/s/$accessToken/"
 
     abstract val expiresAt: Long
@@ -55,6 +57,12 @@ internal abstract class LanPanelServer(
             url = "http://$advertisedHost:$listeningPort$sessionPath",
             expiresAt = expiresAt,
         )
+    }
+
+    /** 停服时把顺延探测占下的端口还回去，下次打开面板还能先试默认端口。 */
+    override fun stop() {
+        super.stop()
+        PanelPorts.release(port)
     }
 
     final override fun serve(session: IHTTPSession): Response {
