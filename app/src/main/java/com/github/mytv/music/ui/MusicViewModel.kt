@@ -1192,6 +1192,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             var autoInstalledFile: File? = null
             updateState.map { it.phase }.distinctUntilChanged().collect { phase ->
+                // 重新下载（例如上次安装失败后重下）时清掉标记，新下好的包仍要自动拉起安装。
+                if (phase == UpdatePhase.Downloading || phase == UpdatePhase.Verifying) autoInstalledFile = null
                 val file = updateState.value.file
                 if (phase == UpdatePhase.Ready && file != null && file != autoInstalledFile &&
                     ForegroundActivity.get() != null
