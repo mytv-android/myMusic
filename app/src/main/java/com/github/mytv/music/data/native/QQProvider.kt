@@ -1590,8 +1590,17 @@ class QQProvider : BaseNativeProvider(QQ_INFO) {
         if (parsed.code != 0 || parsed.radiolist.code != 0) {
             throw IllegalStateException("qq radio list api error code: ${parsed.code}/${parsed.radiolist.code}")
         }
+        // 每日推荐不是电台，是账号自己的每日 30 首，放在最前面当主推荐
+        val daily = ListeningMode(
+            id = QQ_DAILY_MODE_ID,
+            name = "每日推荐",
+            subtitle = "每天按你的口味更新 30 首",
+            source = info.id,
+            group = "推荐",
+            extra = mapOf("mode" to "daily"),
+        )
         // 同一个电台会同时出现在“热门”和它自己的分组里，这里保留分组归属，不去重
-        return parsed.radiolist.data.radioList.flatMap { group ->
+        val radios = parsed.radiolist.data.radioList.flatMap { group ->
             val groupName = group.title.trim().ifBlank { "电台" }
             group.list.mapNotNull { item ->
                 val name = item.title.trim()
@@ -1615,10 +1624,12 @@ class QQProvider : BaseNativeProvider(QQ_INFO) {
                 )
             }
         }
+        return listOf(daily) + radios
     }
 
     /** 每次调用返回约 5 首新歌；凑几轮给队列一个起播长度，后续由播放器在队列尾部续取。 */
     override suspend fun listeningModeSongs(cookie: String, mode: ListeningMode): List<Song> {
+        if (mode.id == QQ_DAILY_MODE_ID) return fetchDailySongs(cookie)
         val radioId = mode.extra["radio_id"]?.trim()?.takeIf { it.all { ch -> ch in '0'..'9' } }
             ?: mode.id.substringAfter(':').takeIf { it.all { ch -> ch in '0'..'9' } }
             ?: throw IllegalArgumentException("invalid qq radio id: ${mode.id}")
@@ -1638,6 +1649,100 @@ class QQProvider : BaseNativeProvider(QQ_INFO) {
             throw IllegalStateException(if (cookie.isBlank()) "「${mode.name}」需要登录后播放" else "「${mode.name}」暂时没有歌曲")
         }
         return songs
+    }
+
+    /**
+     * 每日推荐（官方客户端的「每日 30 首」）：账号自己的系统目录 202，按登录态读。
+     * 同一天多次调用返回同一批，所以在播放器续流时会被去重，30 首播完就结束。
+     */
+    private suspend fun fetchDailySongs(cookie: String): List<Song> {
+        val (uin, _) = qqLogin(cookie)
+        val musicKey = firstNonEmpty(
+            cookieValue(cookie, "qm_keyst"),
+            cookieValue(cookie, "qqmusic_key"),
+            cookieValue(cookie, "musickey"),
+        )
+        if (uin == "0" || musicKey.isBlank()) throw IllegalStateException("「每日推荐」需要登录 QQ 音乐后播放")
+        val loginType = cookieValue(cookie, "tmeLoginType").toIntOrNull()
+            ?: if (musicKey.startsWith("W_X")) 1 else 2
+        val payload = buildJsonObject {
+            putJsonObject("comm") {
+                put("ct", 11)
+                put("cv", 14090008)
+                put("v", 14090008)
+                put("chid", "10003505")
+                put("tmeAppID", "qqmusic")
+                put("tmeLoginType", loginType)
+                put("qq", uin)
+                put("authst", musicKey)
+                put("format", "json")
+            }
+            putJsonObject("req_0") {
+                put("module", "music.srfDissInfo.aiDissInfo")
+                put("method", "uniform_get_Dissinfo")
+                putJsonObject("param") {
+                    put("dirid", QQ_DAILY_DIR_ID)
+                    put("optype", 3)
+                    put("tag", 1)
+                    put("userinfo", 0)
+                    put("pic_dpi", 300)
+                }
+            }
+        }
+        val response = NativeHttp.postJson(
+            QQ_MUSICU_API,
+            payload.toString(),
+            headers = mapOf("Referer" to "https://y.qq.com/"),
+            cookie = cookie,
+            randomIp = true,
+            userAgent = QQ_ANDROID_WRITE_USER_AGENT,
+        )
+        val songs = parseDailySongs(response.body)
+        if (songs.isEmpty()) throw IllegalStateException("「每日推荐」今天没有歌曲")
+        return songs
+    }
+
+    internal fun parseDailySongs(body: String): List<Song> {
+        val parsed = json.decodeFromString<QQDailySongsResponse>(body)
+        val node = parsed.req0
+        if (parsed.code != 0 || node.code != 0 || node.data.code != 0) {
+            throw IllegalStateException(
+                "qq daily songs api error code: ${parsed.code}/${node.code}/${node.data.code}",
+            )
+        }
+        return node.data.songlist.mapNotNull { track ->
+            val mid = track.mid.trim()
+            val name = track.name.trim().ifBlank { track.title.trim() }
+            if (mid.isEmpty() || name.isEmpty()) return@mapNotNull null
+            val artistNames = track.singer.map { it.name.trim() }.filter { it.isNotEmpty() }
+            val (fileSize, bitrate) = pickFileSize(
+                track.file.size128mp3,
+                track.file.size320mp3,
+                track.file.sizeFlac,
+                track.interval,
+            )
+            val mediaMid = track.file.mediaMid.trim().ifBlank { mid }
+            val albumMid = track.album.mid.trim()
+            Song(
+                id = mid,
+                name = name,
+                artist = artistNames.joinToString(", "),
+                album = track.album.name.trim(),
+                albumId = albumMid,
+                duration = track.interval,
+                size = fileSize,
+                bitrate = bitrate,
+                source = info.id,
+                cover = albumMid.takeIf { it.isNotEmpty() }?.let(::coverUrl).orEmpty(),
+                link = "https://y.qq.com/n/ryqq/songDetail/$mid",
+                extra = buildMap {
+                    put("songmid", mid)
+                    if (track.id > 0) put("song_id", track.id.toString())
+                    if (track.type > 0) put("song_type", track.type.toString())
+                    if (mediaMid != mid) put("media_mid", mediaMid)
+                },
+            )
+        }
     }
 
     private suspend fun fetchRadioTracks(cookie: String, radioId: String): List<Song> {
@@ -3394,6 +3499,10 @@ class QQProvider : BaseNativeProvider(QQ_INFO) {
         const val QQ_RADIO_BATCH = 5
         const val QQ_RADIO_ROUNDS = 3
 
+        const val QQ_DAILY_MODE_ID = "daily"
+        /** 每日 30 首在账号里的系统目录号。 */
+        const val QQ_DAILY_DIR_ID = 202
+
         const val QQ_FAVORITE_PLAYLIST_ID = "profile:favorites"
         const val QQ_PROFILE_DIR_PREFIX = "profile:dir:"
 
@@ -4152,6 +4261,37 @@ private data class QQRadioFile(
     @SerialName("size_128mp3") val size128mp3: Long = 0,
     @SerialName("size_320mp3") val size320mp3: Long = 0,
     @SerialName("size_flac") val sizeFlac: Long = 0,
+)
+
+@Serializable
+private data class QQDailySongsResponse(
+    val code: Int = 0,
+    @SerialName("req_0") val req0: QQDailySongsNode = QQDailySongsNode(),
+)
+
+@Serializable
+private data class QQDailySongsNode(
+    val code: Int = 0,
+    val data: QQDailySongsData = QQDailySongsData(),
+)
+
+@Serializable
+private data class QQDailySongsData(
+    val code: Int = 0,
+    val songlist: List<QQDailySong> = emptyList(),
+)
+
+@Serializable
+private data class QQDailySong(
+    val id: Long = 0,
+    val mid: String = "",
+    val name: String = "",
+    val title: String = "",
+    val interval: Int = 0,
+    val type: Int = 0,
+    val singer: List<QQSinger> = emptyList(),
+    val album: QQRadioAlbum = QQRadioAlbum(),
+    val file: QQRadioFile = QQRadioFile(),
 )
 
 @Serializable
