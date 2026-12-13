@@ -8,12 +8,15 @@ import android.net.Uri
 import android.os.Build
 import android.util.Log
 import androidx.core.content.FileProvider
+import com.github.mytv.music.ForegroundActivity
 import com.github.mytv.music.data.GithubMirror
 import com.github.mytv.music.data.GithubMirrors
 import com.github.mytv.music.data.MirrorRoute
 import com.github.mytv.music.data.NetworkIo
 import com.github.mytv.music.data.SettingsStore
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -22,6 +25,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerialName
@@ -130,6 +134,16 @@ class UpdateRepository(
 
     @Volatile
     private var downloadCancelled = false
+
+    /** 这次安装是否已经改用过 ROM 自带的系统安装器兜底；每开始一次新安装重置。 */
+    @Volatile
+    private var installFallbackTried = false
+
+    /** 安装会话失败时不在前台，先记下来，回到应用再拉起系统安装器（后台 startActivity 会被系统拦掉）。 */
+    @Volatile
+    private var installFallbackPending = false
+
+    private val fallbackScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     init {
         val info = currentPackageInfo()
@@ -260,6 +274,8 @@ class UpdateRepository(
             if (!downloaded) throw lastError ?: IOException("下载已取消")
             _state.update { it.copy(phase = UpdatePhase.Verifying, phaseLabel = "正在校验 SHA-256", progress = 1f) }
             verifyApk(target, info)
+            installFallbackTried = false
+            installFallbackPending = false
             _state.update {
                 it.copy(
                     phase = UpdatePhase.Ready,
@@ -465,6 +481,9 @@ class UpdateRepository(
     /** 提交前重新校验，避免缓存被替换或进程重启后把未验证的字节交给系统。 */
     suspend fun install(file: File): InstallResult {
         _state.update { it.copy(permissionRequired = false, error = "") }
+        // 每次新安装都有一次换系统安装器兜底的机会；用户点重试也一样。
+        installFallbackTried = false
+        installFallbackPending = false
         if (!canInstallPackages()) {
             _state.update {
                 it.copy(
@@ -597,16 +616,79 @@ class UpdateRepository(
                     message = "更新包已安装，应用即将重启",
                 )
             }
-            else -> _state.update {
-                it.copy(
-                    phase = UpdatePhase.Error,
-                    phaseLabel = "",
-                    error = UpdateInstallPolicy.describeStatus(status, message),
-                    permissionRequired = status == PackageInstaller.STATUS_FAILURE_BLOCKED && !canInstallPackages(),
-                    message = "",
-                )
+            else -> {
+                val permissionMissing =
+                    status == PackageInstaller.STATUS_FAILURE_BLOCKED && !canInstallPackages()
+                _state.update {
+                    it.copy(
+                        phase = UpdatePhase.Error,
+                        phaseLabel = "",
+                        error = UpdateInstallPolicy.describeStatus(status, message),
+                        permissionRequired = permissionMissing,
+                        message = "",
+                    )
+                }
+                // 会话被取消/拒绝时别停在“安装已取消”上等用户再点一次，直接换系统安装器兜底。
+                if (!permissionMissing && _state.value.file != null &&
+                    UpdateInstallPolicy.worthSystemInstallerFallback(status)
+                ) {
+                    attemptFallbackInstall()
+                }
             }
         }
+    }
+
+    /**
+     * PackageInstaller 会话没装成时改用 ROM 自带的系统安装器（ACTION_VIEW 打开已校验的更新包）。
+     * 一次安装只兜底一次；系统安装器也拉不起来时把更新包导出到外部目录，让用户用文件管理器装。
+     */
+    private fun attemptFallbackInstall() {
+        if (installFallbackTried) {
+            installFallbackPending = false
+            return
+        }
+        val file = _state.value.file ?: run {
+            installFallbackPending = false
+            return
+        }
+        if (ForegroundActivity.get() == null) {
+            installFallbackPending = true
+            return
+        }
+        installFallbackPending = false
+        if (!canInstallPackages()) {
+            _state.update { it.copy(permissionRequired = true) }
+            return
+        }
+        installFallbackTried = true
+        if (handOffToSystemInstaller(file)) {
+            _state.update {
+                it.copy(
+                    phase = UpdatePhase.Ready,
+                    phaseLabel = "等待系统安装",
+                    permissionRequired = false,
+                    error = "",
+                    message = "系统安装没有完成，已改用系统安装器打开更新包，请按提示继续",
+                )
+            }
+            return
+        }
+        fallbackScope.launch {
+            val savedPath = withContext(Dispatchers.IO) { exportApkForManualInstall(file) }
+            val tip = if (savedPath != null) {
+                "系统安装没有完成，更新包已保存到 $savedPath，请用文件管理器安装"
+            } else {
+                "系统安装没有完成，请通过应用市场或 U 盘安装更新包"
+            }
+            _state.update { it.copy(permissionRequired = false, error = tip) }
+        }
+    }
+
+    /** 安装会话失败时应用不在前台（系统安装器盖在前面）；回到应用后补一次兜底安装。返回是否接手了这次失败。 */
+    fun resumeFallbackIfPending(): Boolean {
+        if (!installFallbackPending) return false
+        attemptFallbackInstall()
+        return true
     }
 
     /**
@@ -717,6 +799,7 @@ class UpdateRepository(
      * 安装权限卡片只是收起来，更新包留在私有目录里，下次安装或关于页还能直接用。
      */
     fun dismissUpdate() {
+        installFallbackPending = false
         _state.update {
             if (it.phase == UpdatePhase.Error) {
                 it.copy(phase = UpdatePhase.Idle, info = null, error = "", permissionRequired = false)

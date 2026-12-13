@@ -1186,10 +1186,19 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             uiLaunched.first { it }
             checkUpdatesInBackground()
         }
-        // 更新包一进入 Ready 就打开系统安装器，不等人点按钮；界面不在前台（组件在后台起播）时等回到 App 由 onAppForeground 拉起
+        // 更新包一进入 Ready 就打开系统安装器，不等人点按钮。同一个更新包只自动拉起一次：
+        // install() 自己也会把阶段写成 Ready，重试时若再自动拉起，第二个会话会 abandon 掉第一个，
+        // 系统就回一个“安装已取消”。界面不在前台时等回到 App 由 onAppForeground 处理。
         viewModelScope.launch {
+            var autoInstalledFile: File? = null
             updateState.map { it.phase }.distinctUntilChanged().collect { phase ->
-                if (phase == UpdatePhase.Ready && ForegroundActivity.get() != null) launchUpdateInstaller()
+                val file = updateState.value.file
+                if (phase == UpdatePhase.Ready && file != null && file != autoInstalledFile &&
+                    ForegroundActivity.get() != null
+                ) {
+                    autoInstalledFile = file
+                    launchUpdateInstaller()
+                }
             }
         }
         // 当前形状由播放层抽：切歌、改形状设置时抽好，播放页和桌面小组件读同一个值
@@ -10323,9 +10332,12 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 viewModelScope.launch { launchUpdateInstaller() }
             }
         }
+        // 安装会话失败时被系统安装器挡在前台，回到应用补一次“换系统安装器”的兜底安装；
+        // 这次失败先按兜底处理，不再顺手重新检查更新，免得错误状态被复查覆盖。
+        val fallbackResumed = app.update.resumeFallbackIfPending()
         // 没有待安装的更新时定期复查，发现新版本同样弹窗；上次失败也重试一次
         val phase = updateState.value.phase
-        if ((phase == UpdatePhase.Idle || phase == UpdatePhase.Error) &&
+        if (!fallbackResumed && (phase == UpdatePhase.Idle || phase == UpdatePhase.Error) &&
             SystemClock.elapsedRealtime() - lastUpdateAttemptAt > UPDATE_RECHECK_INTERVAL_MS
         ) {
             checkUpdatesInBackground()

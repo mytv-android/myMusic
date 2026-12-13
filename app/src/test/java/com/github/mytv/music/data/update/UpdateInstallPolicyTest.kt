@@ -2,6 +2,7 @@ package com.github.mytv.music.data.update
 
 import android.content.pm.PackageInstaller
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -26,5 +27,17 @@ class UpdateInstallPolicyTest {
     @Test
     fun pendingUserActionIsNotReportedAsFailure() {
         assertEquals("系统需要你确认本次安装", UpdateInstallPolicy.describeStatus(PackageInstaller.STATUS_PENDING_USER_ACTION, ""))
+    }
+
+    @Test
+    fun sessionFailuresFallBackToSystemInstallerButFileFailuresDoNot() {
+        assertTrue(UpdateInstallPolicy.worthSystemInstallerFallback(PackageInstaller.STATUS_FAILURE_ABORTED))
+        assertTrue(UpdateInstallPolicy.worthSystemInstallerFallback(PackageInstaller.STATUS_FAILURE_BLOCKED))
+        assertTrue(UpdateInstallPolicy.worthSystemInstallerFallback(PackageInstaller.STATUS_FAILURE))
+        assertFalse(UpdateInstallPolicy.worthSystemInstallerFallback(PackageInstaller.STATUS_FAILURE_INVALID))
+        assertFalse(UpdateInstallPolicy.worthSystemInstallerFallback(PackageInstaller.STATUS_FAILURE_CONFLICT))
+        assertFalse(UpdateInstallPolicy.worthSystemInstallerFallback(PackageInstaller.STATUS_FAILURE_STORAGE))
+        assertFalse(UpdateInstallPolicy.worthSystemInstallerFallback(PackageInstaller.STATUS_FAILURE_INCOMPATIBLE))
+        assertFalse(UpdateInstallPolicy.worthSystemInstallerFallback(PackageInstaller.STATUS_SUCCESS))
     }
 }

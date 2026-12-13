@@ -40,6 +40,18 @@ object UpdateInstallPolicy {
         else -> "安装失败${message.takeIf { it.isNotBlank() }?.let { "：$it" }.orEmpty()}"
     }
 
+    /**
+     * 只有「会话本身在这台 ROM 上走不通」的失败才值得换成 ROM 自带的系统安装器：
+     * 取消、被阻止、笼统失败。安装包无效、签名冲突、空间不足、系统不兼容换哪个安装器都一样。
+     */
+    fun worthSystemInstallerFallback(status: Int): Boolean = when (status) {
+        PackageInstaller.STATUS_FAILURE_ABORTED,
+        PackageInstaller.STATUS_FAILURE_BLOCKED,
+        PackageInstaller.STATUS_FAILURE,
+        -> true
+        else -> false
+    }
+
     fun sha256(bytes: ByteArray): String {
         val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
         return digest.joinToString("") { "%02x".format(it.toInt() and 0xff) }
