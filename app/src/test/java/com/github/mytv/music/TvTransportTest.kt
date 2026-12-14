@@ -13,9 +13,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 电视全屏歌词页（环境模式）的方向键短按语义：上下切歌、左右快退快进。
- * 关闭长按快捷时保留按住连快进；开启后由 PlayerLongPressTest 覆盖短按 / 长按分流。
- * 控制条亮着时不接管，方向键照旧在按钮间走。
+ * 电视全屏歌词页（环境模式）的方向键语义：上下切歌、左右快退快进，左右键按住连续快进快退。
+ * 数字键快捷面板由 PlayerShortcutTest 覆盖；控制条亮着时方向键照旧在按钮间走。
  */
 class TvTransportTest {
     @Test

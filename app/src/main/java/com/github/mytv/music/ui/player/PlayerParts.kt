@@ -76,7 +76,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -196,15 +195,15 @@ fun rememberScreenReaderOn(): Boolean {
 }
 
 /**
- * 电视全屏歌词页（环境模式，控制条已淡出）直接用遥控器控制播放：上下键切歌、左右键快退快进。
- * 开启长按快捷操作后，短按松开时生效；按住则打开快捷面板，不再先切歌或连续快进。
- * 控制条亮着时不在这里接管：那时焦点在按钮上，方向键照旧在按钮间走。
+ * 电视全屏歌词页（环境模式，控制条已淡出）直接用遥控器控制播放：上下键切歌、左右键快退快进，
+ * 按一下就生效；快退快进接自动重复，按住越久走得越远。控制条亮着时不在这里接管：
+ * 那时焦点在按钮上，方向键照旧在按钮间走，按住也能连续移动焦点。
  */
 internal enum class TvTransport { Previous, Next, SeekBack, SeekForward }
 
 /**
  * 方向键在电视全屏歌词页里的一步动作；null 表示这个按键不归这里管。
- * 切歌只在短按松开时生效一次；快退快进每次短按走一步。
+ * 切歌只在第一下生效，按住不会连着跳过一整列；快退快进接自动重复。
  */
 internal fun tvTransportOf(key: Key, repeatCount: Int): TvTransport? = when (key) {
     Key.DirectionUp -> if (repeatCount == 0) TvTransport.Previous else null
@@ -214,70 +213,16 @@ internal fun tvTransportOf(key: Key, repeatCount: Int): TvTransport? = when (key
     else -> null
 }
 
-/** 播放页长按方向键的快捷入口。上键的播放队列面板里同时能进海报墙。 */
-internal enum class PlayerLongPressAction { Queue, Quality, Comments, Source }
+/** 电视播放页数字键呼出的右侧面板。 */
+internal enum class PlayerShortcutAction { Queue, Quality, Comments, Source }
 
-internal fun playerLongPressActionOf(key: Key): PlayerLongPressAction? = when (key) {
-    Key.DirectionUp -> PlayerLongPressAction.Queue
-    Key.DirectionDown -> PlayerLongPressAction.Quality
-    Key.DirectionLeft -> PlayerLongPressAction.Comments
-    Key.DirectionRight -> PlayerLongPressAction.Source
+/** 数字键 1–4（含小键盘）对应播放队列、音质、评论、音源。 */
+internal fun playerShortcutActionOf(key: Key): PlayerShortcutAction? = when (key) {
+    Key.One, Key.NumPad1 -> PlayerShortcutAction.Queue
+    Key.Two, Key.NumPad2 -> PlayerShortcutAction.Quality
+    Key.Three, Key.NumPad3 -> PlayerShortcutAction.Comments
+    Key.Four, Key.NumPad4 -> PlayerShortcutAction.Source
     else -> null
-}
-
-/** 一次方向键按压的结果：忽略、消费但不动作、短按、长按。 */
-internal enum class DirectionalPressResult { Ignore, Consume, Short, Long }
-
-/**
- * 方向键短按 / 长按状态机。第一次按下只记录，松开才算短按；环境模式在第一次自动重复时算长按
- * （部分遥控器不带 [android.view.KeyEvent.isLongPress] 标志），控制条亮着时可把阈值调为不认普通重复。
- * 长按后的重复和松开只消费、不再动作；[downTime] 用来识别面板窗口拿走 KeyUp 后的下一次全新按下。
- */
-internal class DirectionalPress {
-    private var trackedKey: Key? = null
-    private var downTime: Long? = null
-    private var longFired = false
-
-    fun isTracking(key: Key): Boolean = trackedKey == key
-
-    fun isLongPressFired(): Boolean = longFired
-
-    fun onDown(
-        key: Key,
-        repeatCount: Int,
-        longPress: Boolean,
-        downTime: Long = 0L,
-        repeatLongPressThreshold: Int = 1,
-    ): DirectionalPressResult {
-        if (playerLongPressActionOf(key) == null) return DirectionalPressResult.Ignore
-        // 长按后面板窗口可能拿走 KeyUp；下一次全新的按下（downTime 变了）必须重新开始
-        if (trackedKey != key || (downTime > 0L && this.downTime != downTime)) {
-            trackedKey = key
-            this.downTime = downTime.takeIf { it > 0L }
-            longFired = false
-        }
-        if (!longFired && (longPress || repeatCount >= repeatLongPressThreshold)) {
-            longFired = true
-            return DirectionalPressResult.Long
-        }
-        return DirectionalPressResult.Consume
-    }
-
-    fun onUp(key: Key): DirectionalPressResult {
-        if (trackedKey != key) return DirectionalPressResult.Ignore
-        val result = if (longFired) DirectionalPressResult.Consume else DirectionalPressResult.Short
-        trackedKey = null
-        downTime = null
-        longFired = false
-        return result
-    }
-
-    /** 焦点离开播放页、页面被切走时丢掉按到一半的键。 */
-    fun cancel() {
-        trackedKey = null
-        downTime = null
-        longFired = false
-    }
 }
 
 /** 快退快进一步的毫秒数，和进度条上聚焦时的左右键同一步长。 */
@@ -318,10 +263,9 @@ internal fun isVolumeKey(key: Key): Boolean =
 /**
  * 除音量键（见 [isVolumeKey]）外任意按键唤醒控件。电视上额外：
  * - 唤醒的那一下吃掉（[consumeKeyWhenIdle]），否则焦点会被方向键带走、进度条会把它当成快进；
- * - 全屏歌词页（控制条已淡出）方向键短按控制播放：上下键 [onSkip] ±1 切歌，左右键 [onSeekBy] 相对快退快进；
- * - 传入 [onLongPress] 后，方向键按住打开快捷面板，短按延迟到松开执行，长按不再附带短按动作。
- * [resetKey] 变化时清掉按到一半的方向键，避免面板窗口拿走松开事件后状态残留。
- * [suspended] 为 true 时按下和按键都不唤醒（歌词分享的选句层、分享页盖在上面，下面的控件留在淡出状态）。
+ * - 全屏歌词页（控制条已淡出）方向键直接控制播放：上下键 [onSkip] ±1 切歌，左右键 [onSeekBy] 相对快退快进；
+ * - 传入 [onShortcut] 后，数字键 1–4 直接打开对应的右侧面板，控制条亮着或已淡出都行。
+ * [suspended] 为 true 时按下和按键都不唤醒也不打开快捷面板（歌词分享的选句层、分享页盖在上面，下面的控件留在淡出状态）。
  */
 @Composable
 internal fun Modifier.wakeOnInput(
@@ -329,16 +273,11 @@ internal fun Modifier.wakeOnInput(
     consumeKeyWhenIdle: Boolean,
     onSkip: (Int) -> Unit = {},
     onSeekBy: (Long) -> Unit = {},
-    onLongPress: ((PlayerLongPressAction) -> Unit)? = null,
+    onShortcut: ((PlayerShortcutAction) -> Unit)? = null,
     onAnyKey: (() -> Unit)? = null,
     suspended: () -> Boolean = { false },
-    resetKey: Any? = null,
 ): Modifier {
-    val press = remember(onLongPress != null) { DirectionalPress() }
-    val currentOnLongPress by rememberUpdatedState(onLongPress)
-    DisposableEffect(onLongPress != null, resetKey) {
-        onDispose { press.cancel() }
-    }
+    val currentOnShortcut by rememberUpdatedState(onShortcut)
     return this
         .pointerInput(idle) {
             awaitPointerEventScope {
@@ -356,42 +295,14 @@ internal fun Modifier.wakeOnInput(
             val down = event.type == KeyEventType.KeyDown
             // 过渡动画按任意键收掉（电视上），不拦按键
             if (down) onAnyKey?.invoke()
-            val longPressEnabled = onLongPress != null
-            val tracksDirection = longPressEnabled && press.isTracking(event.key)
-            val startsDirection = longPressEnabled && !suspended() && consumeKeyWhenIdle && idle.idle &&
-                playerLongPressActionOf(event.key) != null
-            if (tracksDirection || startsDirection) {
-                val action = playerLongPressActionOf(event.key)
-                return@onPreviewKeyEvent when (event.type) {
-                    KeyEventType.KeyDown -> when (press.onDown(event.key, event.nativeKeyEvent.repeatCount, event.nativeKeyEvent.isLongPress, event.nativeKeyEvent.downTime)) {
-                        DirectionalPressResult.Long -> {
-                            action?.let { currentOnLongPress?.invoke(it) }
-                            true
-                        }
-                        DirectionalPressResult.Consume -> true
-                        DirectionalPressResult.Ignore -> false
-                        DirectionalPressResult.Short -> false
-                    }
-                    KeyEventType.KeyUp -> when (press.onUp(event.key)) {
-                        DirectionalPressResult.Short -> {
-                            tvTransportOf(event.key, 0)?.let { transport ->
-                                when (transport) {
-                                    TvTransport.Previous -> onSkip(-1)
-                                    TvTransport.Next -> onSkip(1)
-                                    TvTransport.SeekBack -> onSeekBy(-TvSeekStepMs)
-                                    TvTransport.SeekForward -> onSeekBy(TvSeekStepMs)
-                                }
-                            }
-                            true
-                        }
-                        DirectionalPressResult.Consume -> true
-                        DirectionalPressResult.Ignore -> false
-                        DirectionalPressResult.Long -> false
-                    }
-                    else -> press.isTracking(event.key)
+            if (currentOnShortcut != null) {
+                playerShortcutActionOf(event.key)?.let { action ->
+                    if (suspended()) return@onPreviewKeyEvent false
+                    if (down && event.nativeKeyEvent.repeatCount == 0) currentOnShortcut?.invoke(action)
+                    return@onPreviewKeyEvent true
                 }
             }
-            // 没开长按快捷时保留原来的即时方向键控制
+            // 全屏歌词页方向键直接控制播放：切歌只在第一下，快退快进接自动重复
             if (consumeKeyWhenIdle && idle.idle) {
                 tvTransportOf(event.key, event.nativeKeyEvent.repeatCount)?.let { action ->
                     if (down) {
@@ -410,61 +321,6 @@ internal fun Modifier.wakeOnInput(
             idle.poke()
             consumeKeyWhenIdle && wasIdle
         }
-}
-
-/** 控制条亮着时没有系统长按标志的遥控器：前两次普通重复仍用于焦点导航，第三次重复约 500ms 后兜底。 */
-internal const val VisibleLongPressRepeatThreshold = 3
-
-/** 控制条亮着时是否消费这次方向键事件：普通按下/重复交回焦点导航，长按及其后续事件才吃掉。 */
-internal fun shouldConsumeVisibleDirectionalEvent(
-    result: DirectionalPressResult,
-    type: KeyEventType,
-    longPressFired: Boolean,
-): Boolean = when (result) {
-    DirectionalPressResult.Long -> true
-    DirectionalPressResult.Consume -> type == KeyEventType.KeyUp || longPressFired
-    DirectionalPressResult.Short -> false
-    DirectionalPressResult.Ignore -> false
-}
-
-/**
- * 控制条亮着时的长按入口。挂在播放页根节点的冒泡阶段：进度条、歌词列表等先消费自己的方向键；
- * 普通按下和普通重复仍交回焦点系统，按住导航不被截断，只有系统长按标志或第三次重复兜底后才打开
- * [onLongPress]。已触发长按的重复和松开吃掉，不会顺带触发焦点按钮。
- * [resetKey] 变化（例如面板打开）时清掉按到一半的状态，避免面板窗口拿走松开事件后下一次同方向按键失效。
- */
-@Composable
-internal fun Modifier.playerLongPressKeys(
-    enabled: Boolean,
-    onLongPress: (PlayerLongPressAction) -> Unit,
-    resetKey: Any? = null,
-): Modifier {
-    val press = remember { DirectionalPress() }
-    val currentEnabled by rememberUpdatedState(enabled)
-    val currentOnLongPress by rememberUpdatedState(onLongPress)
-    DisposableEffect(Unit, resetKey) {
-        onDispose { press.cancel() }
-    }
-    return onKeyEvent { event ->
-        val action = playerLongPressActionOf(event.key) ?: return@onKeyEvent false
-        if (!currentEnabled && !press.isTracking(event.key)) return@onKeyEvent false
-        when (event.type) {
-            KeyEventType.KeyDown -> {
-                val result = press.onDown(
-                    key = event.key,
-                    repeatCount = event.nativeKeyEvent.repeatCount,
-                    longPress = event.nativeKeyEvent.isLongPress,
-                    downTime = event.nativeKeyEvent.downTime,
-                    // 控制条亮着时保留按住连续移动焦点；系统长按标志优先，普通重复第三次再兜底
-                    repeatLongPressThreshold = VisibleLongPressRepeatThreshold,
-                )
-                if (result == DirectionalPressResult.Long && currentEnabled) currentOnLongPress(action)
-                shouldConsumeVisibleDirectionalEvent(result, event.type, press.isLongPressFired())
-            }
-            KeyEventType.KeyUp -> shouldConsumeVisibleDirectionalEvent(press.onUp(event.key), event.type, false)
-            else -> press.isTracking(event.key)
-        }
-    }
 }
 
 /**

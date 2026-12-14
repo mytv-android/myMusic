@@ -428,14 +428,14 @@ fun PlayerScreen(
     val speedEntry = remember(state.playbackSpeed) {
         PlayerSpeedEntry(state.playbackSpeed) { actions.setPlaybackSpeed(it) }
     }
-    val longPressShortcuts = window.isTv && state.tvPlayerLongPressShortcuts
-    val onPlayerLongPress: (PlayerLongPressAction) -> Unit = { action ->
+    val digitShortcuts = window.isTv && state.tvPlayerDigitShortcuts
+    val onPlayerShortcut: (PlayerShortcutAction) -> Unit = { action ->
         if (!overlayOpen && share == null) {
             when (action) {
-                PlayerLongPressAction.Queue -> onOpenQueue()
-                PlayerLongPressAction.Quality -> qualityEntry?.open()
-                PlayerLongPressAction.Comments -> commentsEntry?.open()
-                PlayerLongPressAction.Source -> onOpenSource()
+                PlayerShortcutAction.Queue -> onOpenQueue()
+                PlayerShortcutAction.Quality -> qualityEntry?.open()
+                PlayerShortcutAction.Comments -> commentsEntry?.open()
+                PlayerShortcutAction.Source -> onOpenSource()
             }
         }
     }
@@ -463,17 +463,10 @@ fun PlayerScreen(
                 consumeKeyWhenIdle = window.isTv,
                 onSkip = onSkip,
                 onSeekBy = onSeekBy,
-                onLongPress = onPlayerLongPress.takeIf { longPressShortcuts },
+                onShortcut = onPlayerShortcut.takeIf { digitShortcuts },
                 onAnyKey = { com.github.mytv.music.playback.CrossfadeStatus.dismissActive() },
                 // 选句层、分享页开着时下面的控件留在淡出状态，点按不唤醒
                 suspended = { share != null },
-                resetKey = overlayOpen || share != null,
-            )
-            // 控制条亮着时走冒泡阶段：进度条/歌词列表先消费，普通重复仍用于焦点导航，系统长按或第三次重复兜底
-            .playerLongPressKeys(
-                enabled = longPressShortcuts && !idle.idle && !overlayOpen && share == null,
-                onLongPress = onPlayerLongPress,
-                resetKey = overlayOpen || share != null,
             ),
     ) {
         val wideBackdrop = !tabletop && (window.isTv || wideLayout)
