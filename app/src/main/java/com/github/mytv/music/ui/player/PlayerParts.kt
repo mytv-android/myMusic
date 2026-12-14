@@ -213,15 +213,23 @@ internal fun tvTransportOf(key: Key, repeatCount: Int): TvTransport? = when (key
     else -> null
 }
 
-/** 电视播放页数字键呼出的右侧面板。 */
-internal enum class PlayerShortcutAction { Queue, Quality, Comments, Source }
-
-/** 数字键 1–4（含小键盘）对应播放队列、音质、评论、音源。 */
-internal fun playerShortcutActionOf(key: Key): PlayerShortcutAction? = when (key) {
-    Key.One, Key.NumPad1 -> PlayerShortcutAction.Queue
-    Key.Two, Key.NumPad2 -> PlayerShortcutAction.Quality
-    Key.Three, Key.NumPad3 -> PlayerShortcutAction.Comments
-    Key.Four, Key.NumPad4 -> PlayerShortcutAction.Source
+/**
+ * 电视播放页控制条右侧按钮的数字键编号（从 0 开始的下标）：从左到右依次是 1–9、0（第 10 个）、
+ * 数字键区的 * 和 #（第 11、12 个）。控制条按实际显示出来的按钮顺序排，所以隐藏的按钮不占号。
+ */
+internal fun tvDockShortcutIndex(key: Key): Int? = when (key) {
+    Key.One, Key.NumPad1 -> 0
+    Key.Two, Key.NumPad2 -> 1
+    Key.Three, Key.NumPad3 -> 2
+    Key.Four, Key.NumPad4 -> 3
+    Key.Five, Key.NumPad5 -> 4
+    Key.Six, Key.NumPad6 -> 5
+    Key.Seven, Key.NumPad7 -> 6
+    Key.Eight, Key.NumPad8 -> 7
+    Key.Nine, Key.NumPad9 -> 8
+    Key.Zero, Key.NumPad0 -> 9
+    Key.Multiply -> 10
+    Key.Pound -> 11
     else -> null
 }
 
@@ -264,7 +272,7 @@ internal fun isVolumeKey(key: Key): Boolean =
  * 除音量键（见 [isVolumeKey]）外任意按键唤醒控件。电视上额外：
  * - 唤醒的那一下吃掉（[consumeKeyWhenIdle]），否则焦点会被方向键带走、进度条会把它当成快进；
  * - 全屏歌词页（控制条已淡出）方向键直接控制播放：上下键 [onSkip] ±1 切歌，左右键 [onSeekBy] 相对快退快进；
- * - 传入 [onShortcut] 后，数字键 1–4 直接打开对应的右侧面板，控制条亮着或已淡出都行。
+ * - 传入 [onShortcut] 后，数字键按 [tvDockShortcutIndex] 直接触发控制条右侧对应按钮，控制条亮着或已淡出都行。
  * [suspended] 为 true 时按下和按键都不唤醒也不打开快捷面板（歌词分享的选句层、分享页盖在上面，下面的控件留在淡出状态）。
  */
 @Composable
@@ -273,7 +281,7 @@ internal fun Modifier.wakeOnInput(
     consumeKeyWhenIdle: Boolean,
     onSkip: (Int) -> Unit = {},
     onSeekBy: (Long) -> Unit = {},
-    onShortcut: ((PlayerShortcutAction) -> Unit)? = null,
+    onShortcut: ((Int) -> Unit)? = null,
     onAnyKey: (() -> Unit)? = null,
     suspended: () -> Boolean = { false },
 ): Modifier {
@@ -296,9 +304,9 @@ internal fun Modifier.wakeOnInput(
             // 过渡动画按任意键收掉（电视上），不拦按键
             if (down) onAnyKey?.invoke()
             if (currentOnShortcut != null) {
-                playerShortcutActionOf(event.key)?.let { action ->
+                tvDockShortcutIndex(event.key)?.let { index ->
                     if (suspended()) return@onPreviewKeyEvent false
-                    if (down && event.nativeKeyEvent.repeatCount == 0) currentOnShortcut?.invoke(action)
+                    if (down && event.nativeKeyEvent.repeatCount == 0) currentOnShortcut?.invoke(index)
                     return@onPreviewKeyEvent true
                 }
             }

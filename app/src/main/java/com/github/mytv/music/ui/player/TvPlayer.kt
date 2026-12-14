@@ -26,22 +26,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.QueueMusic
-import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
-import androidx.compose.material.icons.automirrored.filled.PlaylistAddCheck
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.GridView
-import androidx.compose.material.icons.filled.HighQuality
-import androidx.compose.material.icons.filled.Speed
-import androidx.compose.material.icons.filled.SwapHoriz
-import androidx.compose.material.icons.filled.Timer
-import androidx.compose.material.icons.filled.Person
-import com.github.mytv.music.ui.artist.splitArtistNames
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -52,8 +38,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.collectAsState
-import androidx.compose.material.icons.filled.Mic
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -96,7 +80,6 @@ import androidx.compose.ui.util.lerp
 import com.github.mytv.music.data.CoverShapeChoice
 import com.github.mytv.music.data.CrossfadeAnimation
 import com.github.mytv.music.data.Song
-import com.github.mytv.music.playback.PlaybackSpeed
 import com.github.mytv.music.playback.SleepTimerState
 import com.github.mytv.music.ui.MusicActions
 import com.github.mytv.music.ui.ParsedLyrics
@@ -159,13 +142,10 @@ internal fun TvPlayer(
     progressStyle: TvProgressStyle,
     nowPlaying: TvNowPlaying,
     seekHint: SeekHint,
-    onOpenQueue: () -> Unit,
-    onOpenTimer: () -> Unit,
+    dockItems: List<TvDockItem>,
     onOpenSource: () -> Unit,
-    addedToPlaylist: Boolean,
     playlistSheetOpen: Boolean,
     overlayOpen: Boolean,
-    onAddToPlaylist: () -> Unit,
     animationSheetOpen: Boolean = false,
 ) {
     val motion = MaterialTheme.motionScheme
@@ -280,22 +260,15 @@ internal fun TvPlayer(
                         ambient = ambient,
                         duration = duration,
                         position = position,
-                        favorite = favorite,
-                        sleep = sleep,
                         actions = actions,
                         playFocus = playFocus,
                         rowFocus = dockRow,
                         addFocus = addFocus,
                         sparkFocus = sparkFocus,
-                        addedToPlaylist = addedToPlaylist,
-                        onAddToPlaylist = onAddToPlaylist,
+                        items = dockItems,
                         waveScale = waveScale,
                         waveBpm = waveBpm,
                         alpha = chromeAlpha,
-                        onOpenQueue = onOpenQueue,
-                        onOpenTimer = onOpenTimer,
-                        onOpenSource = onOpenSource,
-                        onOpenSheet = stage.onOpenSheet,
                     )
                 },
                 {
@@ -481,6 +454,18 @@ private fun TvMeta(song: Song, stage: State<Float>, ambient: Boolean, alpha: () 
     }
 }
 
+/** 电视控制条右侧的一个圆形按钮；列表顺序就是从月亮起从左到右的编号顺序。 */
+internal data class TvDockItem(
+    val icon: ImageVector,
+    val label: String,
+    val onClick: () -> Unit,
+    val on: Boolean = false,
+    val state: String? = null,
+    val focus: TvDockFocus = TvDockFocus.None,
+)
+
+internal enum class TvDockFocus { None, AddToPlaylist, Animation }
+
 /**
  * 浮动控制条：surfaceContainerHighest 90%、38dp 圆角。上行按钮组和四个圆形按钮，下行进度条和时间。
  * 环境模式下只是淡出（[alpha]），不移出组合：焦点占位和唤醒逻辑依赖播放键一直在。
@@ -492,28 +477,16 @@ private fun TvDock(
     ambient: Boolean,
     duration: Long,
     position: State<Long>,
-    favorite: Boolean,
-    sleep: SleepTimerState,
     actions: MusicActions,
     playFocus: FocusRequester,
     rowFocus: FocusRequester,
     addFocus: FocusRequester,
     sparkFocus: FocusRequester,
-    addedToPlaylist: Boolean,
-    onAddToPlaylist: () -> Unit,
+    items: List<TvDockItem>,
     waveScale: () -> Float,
     waveBpm: () -> Float,
     alpha: () -> Float,
-    onOpenQueue: () -> Unit,
-    onOpenTimer: () -> Unit,
-    onOpenSource: () -> Unit,
-    onOpenSheet: () -> Unit,
 ) {
-    val quality = LocalPlayerQuality.current
-    val lyricOffset = LocalPlayerLyricOffset.current
-    val speedEntry = LocalPlayerSpeed.current
-    var speedOpen by remember { mutableStateOf(false) }
-    if (speedOpen && speedEntry != null) PlaybackSpeedDialog(speedEntry, onDismiss = { speedOpen = false })
     Column(
         Modifier
             .fillMaxWidth()
@@ -546,52 +519,20 @@ private fun TvDock(
             )
             Spacer(Modifier.weight(1f))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                DockAction(Icons.Filled.Bedtime, if (sleep.active) "定时 ${sleepLabel(sleep)}" else "定时关闭", onOpenTimer, sleep.active)
-                if (speedEntry != null) {
+                for (item in items) {
                     DockAction(
-                        Icons.Filled.Speed,
-                        "播放速度 ${PlaybackSpeed.label(speedEntry.speed)}",
-                        { speedOpen = true },
-                        speedEntry.speed != PlaybackSpeed.DEFAULT,
-                        state = "当前 ${PlaybackSpeed.label(speedEntry.speed)}",
+                        item.icon,
+                        item.label,
+                        item.onClick,
+                        item.on,
+                        state = item.state,
+                        modifier = when (item.focus) {
+                            TvDockFocus.AddToPlaylist -> Modifier.focusRequester(addFocus)
+                            TvDockFocus.Animation -> Modifier.focusRequester(sparkFocus)
+                            TvDockFocus.None -> Modifier
+                        },
                     )
                 }
-                DockAction(
-                    if (favorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                    "收藏",
-                    { actions.favorite(song) },
-                    favorite,
-                    state = if (favorite) "已收藏" else "未收藏",
-                )
-                // 确认键打开右侧的加到歌单面板，返回键关掉后焦点回到这里
-                DockAction(
-                    if (addedToPlaylist) Icons.AutoMirrored.Filled.PlaylistAddCheck else Icons.AutoMirrored.Filled.PlaylistAdd,
-                    "加到歌单",
-                    onAddToPlaylist,
-                    addedToPlaylist,
-                    state = if (addedToPlaylist) "已在歌单里" else "不在歌单里",
-                    modifier = Modifier.focusRequester(addFocus),
-                )
-                DockAction(Icons.AutoMirrored.Filled.QueueMusic, "播放队列", onOpenQueue)
-                DockAction(Icons.Filled.GridView, "海报墙", actions::openPosterWall)
-                DockAction(Icons.Filled.SwapHoriz, "换音源", onOpenSource)
-                // 伴唱开着时 primaryContainer 底，和定时、收藏一个规则
-                val vocal by com.github.mytv.music.playback.karaoke.Karaoke.state.collectAsState()
-                DockAction(
-                    Icons.Filled.Mic,
-                    if (vocal.enabled) "伴唱：人声 ${vocal.vocalPercent}%" else "伴唱",
-                    com.github.mytv.music.ui.karaoke.KaraokeUi::openSheet,
-                    vocal.enabled,
-                    state = if (vocal.enabled) "已开启" else "未开启",
-                )
-                if (quality != null) DockAction(Icons.Filled.HighQuality, "当前歌曲音质", quality.open)
-                if (lyricOffset != null) DockAction(Icons.Filled.Timer, "歌词延迟", lyricOffset.open)
-                // 收起播放页，打开第一位歌手的歌手页（专辑在歌手页里点得到）
-                val artist = if (song.isLive) "" else splitArtistNames(song.artist).firstOrNull().orEmpty()
-                if (artist.isNotBlank()) {
-                    DockAction(Icons.Filled.Person, "歌手：$artist", { actions.openArtistByName(artist, song) })
-                }
-                DockAction(Icons.Filled.AutoAwesome, "歌词动画", onOpenSheet, modifier = Modifier.focusRequester(sparkFocus))
             }
         }
         // 时间放在进度条两侧而不是下方：两行的控制条已经比设计稿高，再多一行会压到封面下的音源胶囊

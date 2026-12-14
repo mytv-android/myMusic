@@ -41,6 +41,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.PlaylistAddCheck
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material3.IconButtonShapes
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -212,6 +215,8 @@ fun PlayerScreen(
     val wideLayout = book || (window.widthDp >= 600 && window.widthDp > window.heightDp)
     // 暂停时也照样计时：控制栏几秒后淡出，按确认键或点按唤醒。桌面姿态下半屏是平放着用手点的那一面，不进入空闲
     var animationOpen by rememberSaveable { mutableStateOf(false) }
+    // 电视控制条的速度按钮打开同一个播放速度对话框；状态提在这里，数字键快捷操作也能打开它
+    var speedOpen by remember { mutableStateOf(false) }
     // 歌曲评论：更多菜单和遥控器长按左键共用，切歌后自动关掉上一首的面板
     var commentsOpen by remember(song.key) { mutableStateOf(false) }
     // 「加到歌单」面板：打开那一刻的这首。面板开着时切了歌，勾的还是打开时那首，不会悄悄改到下一首上
@@ -429,15 +434,58 @@ fun PlayerScreen(
         PlayerSpeedEntry(state.playbackSpeed) { actions.setPlaybackSpeed(it) }
     }
     val digitShortcuts = window.isTv && state.tvPlayerDigitShortcuts
-    val onPlayerShortcut: (PlayerShortcutAction) -> Unit = { action ->
-        if (!overlayOpen && share == null) {
-            when (action) {
-                PlayerShortcutAction.Queue -> onOpenQueue()
-                PlayerShortcutAction.Quality -> qualityEntry?.open()
-                PlayerShortcutAction.Comments -> commentsEntry?.open()
-                PlayerShortcutAction.Source -> onOpenSource()
+    // 控制条右侧按钮（从月亮开始从左到右）是数字键 1、2… 的同一份顺序，隐藏的按钮不占号
+    val tvDockItems = if (window.isTv) {
+        val vocal by com.github.mytv.music.playback.karaoke.Karaoke.state.collectAsState()
+        // 收起播放页，打开第一位歌手的歌手页（专辑在歌手页里点得到）
+        val artist = if (song.isLive) "" else splitArtistNames(song.artist).firstOrNull().orEmpty()
+        buildList {
+            add(TvDockItem(Icons.Filled.Bedtime, if (sleep.active) "定时 ${sleepLabel(sleep)}" else "定时关闭", onOpenTimer, sleep.active))
+            add(TvDockItem(
+                Icons.Filled.Speed,
+                "播放速度 ${PlaybackSpeed.label(speedEntry.speed)}",
+                { speedOpen = true },
+                speedEntry.speed != PlaybackSpeed.DEFAULT,
+                state = "当前 ${PlaybackSpeed.label(speedEntry.speed)}",
+            ))
+            add(TvDockItem(
+                if (favorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                "收藏",
+                { actions.favorite(song) },
+                favorite,
+                state = if (favorite) "已收藏" else "未收藏",
+            ))
+            // 确认键打开右侧的加到歌单面板，返回键关掉后焦点回到这里
+            add(TvDockItem(
+                if (addedToPlaylist) Icons.AutoMirrored.Filled.PlaylistAddCheck else Icons.AutoMirrored.Filled.PlaylistAdd,
+                "加到歌单",
+                onAddToPlaylist,
+                addedToPlaylist,
+                state = if (addedToPlaylist) "已在歌单里" else "不在歌单里",
+                focus = TvDockFocus.AddToPlaylist,
+            ))
+            add(TvDockItem(Icons.AutoMirrored.Filled.QueueMusic, "播放队列", onOpenQueue))
+            add(TvDockItem(Icons.Filled.GridView, "海报墙", actions::openPosterWall))
+            add(TvDockItem(Icons.Filled.SwapHoriz, "换音源", onOpenSource))
+            add(TvDockItem(
+                Icons.Filled.Mic,
+                if (vocal.enabled) "伴唱：人声 ${vocal.vocalPercent}%" else "伴唱",
+                com.github.mytv.music.ui.karaoke.KaraokeUi::openSheet,
+                vocal.enabled,
+                state = if (vocal.enabled) "已开启" else "未开启",
+            ))
+            qualityEntry?.let { add(TvDockItem(Icons.Filled.HighQuality, "当前歌曲音质", it.open)) }
+            add(TvDockItem(Icons.Filled.Timer, "歌词延迟", lyricOffsetEntry.open))
+            if (artist.isNotBlank()) {
+                add(TvDockItem(Icons.Filled.Person, "歌手：$artist", { actions.openArtistByName(artist, song) }))
             }
+            add(TvDockItem(Icons.Filled.AutoAwesome, "歌词动画", stage.onOpenSheet, focus = TvDockFocus.Animation))
         }
+    } else {
+        emptyList()
+    }
+    val onPlayerShortcut: (Int) -> Unit = { index ->
+        if (!overlayOpen && share == null) tvDockItems.getOrNull(index)?.onClick?.invoke()
     }
     val onFavoriteBurst: () -> Unit = {
         if (!favorite) actions.favorite(song)
@@ -553,13 +601,10 @@ fun PlayerScreen(
                     progressStyle = state.tvProgressStyle,
                     nowPlaying = state.tvNowPlaying,
                     seekHint = seekHint,
-                    addedToPlaylist = addedToPlaylist,
+                    dockItems = tvDockItems,
                     playlistSheetOpen = playlistSong != null,
                     overlayOpen = overlayOpen,
                     animationSheetOpen = animationOpen,
-                    onAddToPlaylist = onAddToPlaylist,
-                    onOpenQueue = onOpenQueue,
-                    onOpenTimer = onOpenTimer,
                     onOpenSource = onOpenSource,
                 )
                 tabletop -> TabletopPlayer(
@@ -720,6 +765,9 @@ fun PlayerScreen(
     }
     if (lyricOffsetOpen) {
         LyricOffsetDialog(lyricOffsetMs, adjustLyricOffset) { lyricOffsetOpen = false }
+    }
+    if (speedOpen) {
+        PlaybackSpeedDialog(speedEntry, onDismiss = { speedOpen = false })
     }
 }
 

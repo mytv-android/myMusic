@@ -777,7 +777,7 @@ internal fun LyricsSettingsScreen(
                     onCheckedChange = actions::setTvPlayerDigitShortcuts,
                     index = 0,
                     count = 1,
-                    summary = "按数字键打开右侧面板：1 播放队列、2 音质、3 评论、4 音源。方向键照旧切歌、快进快退和移动焦点",
+                    summary = "按数字键触发控制条右侧按钮：从月亮开始从左到右依次是 1–9、0（第 10 个）、* 和 #（第 11、12 个）。方向键照旧切歌、快进快退和移动焦点",
                 )
             }
             item(key = "tvProgressHead", contentType = "sectionHeader") { SectionLabel("环境模式进度条") }
