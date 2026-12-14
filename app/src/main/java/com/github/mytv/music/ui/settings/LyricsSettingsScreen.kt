@@ -807,7 +807,7 @@ internal fun LyricsSettingsScreen(
                     onCheckedChange = actions::setKeepScreenOn,
                     index = 0,
                     count = 1,
-                    summary = "播放期间屏幕保持常亮，系统屏保不再启动；OLED 屏幕有烧屏风险，息屏听歌、离开应用都不受影响",
+                    summary = "默认开启：播放期间屏幕保持常亮，系统屏保不再启动；OLED 屏幕有烧屏风险，息屏听歌、离开应用都不受影响",
                 )
             }
             item(key = "keepScreenOnNote", contentType = "note") {

@@ -640,7 +640,7 @@ class SettingsStore(private val context: Context) {
             tvProgressStyle = values[tvProgressStyleKey].toTvProgressStyle(),
             tvNowPlaying = values[tvNowPlayingKey].toTvNowPlaying(),
             tabletopTop = values[tabletopTopKey].toTabletopTop(),
-            keepScreenOn = values[keepScreenOnKey] ?: false,
+            keepScreenOn = values[keepScreenOnKey] ?: true,
             tvBackgroundPlay = values[tvBackgroundPlayKey] ?: false,
             rhythmOffsetMs = (values[rhythmOffsetKey] ?: 0).coerceIn(-RHYTHM_OFFSET_MAX_MS, RHYTHM_OFFSET_MAX_MS),
             rhythmDebug = values[rhythmDebugKey] ?: false,
@@ -1511,9 +1511,9 @@ data class AppSettings(
     val tabletopTop: TabletopTop = TabletopTop.Lyrics,
     /**
      * 电视播放时给窗口挂 FLAG_KEEP_SCREEN_ON：屏幕不超时，系统屏保就不会启动。
-     * 默认关：屏幕会一直亮着，OLED 有烧屏风险；息屏听歌、离开应用都不受影响。
+     * 默认开：电视上放歌屏幕不该自己熄。OLED 有烧屏顾虑的可关掉；息屏听歌、离开应用都不受影响。
      */
-    val keepScreenOn: Boolean = false,
+    val keepScreenOn: Boolean = true,
     /**
      * 电视上离开应用后继续播放（后台播放）。默认关：按 Home、切到别的应用、退出应用都会暂停，
      * 和手机、平板相反——那边一直是后台播放。
