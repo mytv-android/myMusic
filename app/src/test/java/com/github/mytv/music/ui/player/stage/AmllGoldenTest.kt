@@ -71,11 +71,11 @@ class AmllGoldenTest {
 
     @Test
     fun emphasisParamsFollowAmll() {
+        // 强度照原版，只是不低于 0.8（Apple Music 录屏）；辉光不再按时长算，原版的 b（row[3]）不用了
         for (row in AmllGolden.emphasis) {
             val e = amllEmphasis(row[0], 0.0, 0.0, 2, lastWord = row[1] == 1.0)
             val at = "du=${row[0]} last=${row[1]}"
-            assertEquals(at, row[2], e.amount, 1e-12)
-            assertEquals(at, row[3], e.blur, 1e-12)
+            assertEquals(at, maxOf(0.8, row[2]), e.amount, 1e-12)
             assertEquals(at, row[4], e.durationMs, 1e-12)
         }
     }

@@ -23,14 +23,16 @@
 // （和声两倍），用时 max(1 秒, 词长) ease-out；长音强调的参数、逐字错峰、32 帧关键帧（线性插值）的放大、两侧推挤、上提和白色辉光。
 // 改动：DOM 换成 Canvas：每个词单独量一次、自己按单位之间折行（单位里面只有放不下时才拆），羽化宽度按 0.5 字号（稿子定的）；
 // 两层叠加在数学上等于一层透明度为“亮层 × 遮罩 + 暗层 × 0.2”的字，这里直接按这个透明度画一次；
-// 离开当前句时上浮和强调在 0.25 秒里落回（原版倒放，最长也是 0.25 秒收完辉光）；辉光要 Android 12 起才画，更早只有放大和上浮。
+// 离开当前句时上浮和强调在 0.25 秒里落回（原版倒放，最长也是 0.25 秒收完辉光）。
 // 不搬：注音、逐字音译、换行平衡（LineBalancer）、脏词遮罩。
 // 2026-11-28 按 Apple Music 网页版（MusicKit v3）改：每个词唱到 100ms 后才开始上浮、用时就是这个词的时长（原版 max(1 秒, 词长)）；
 // 对唱一侧留白 20%（原版 15%，iOS 录屏里靠右的句子也是左边空两成）；下面那一行（翻译 / 罗马音）当前句 45%、别的句子 20%
 // （原版一律 30%）。
+// 2026-12-14 长音强调按 Apple Music 安卓版录屏逐帧量的改：白色辉光峰值 65%、阴影半径 0.11 字号，不再随时长变（原版半径
+// min(0.3, b × 0.3) 字号、透明度 b，1–2 秒的句末长音只有 3%–20%，几乎看不见）；强度下限 0.8（录屏里 0.6–1.5 秒的长音
+// 都放大到约 1.08 倍）；辉光所有系统版本都画（之前 Android 12 起才画）。逐字错峰、关键帧曲线和句末时长 × 1.2 不动，和录屏对得上。
 package com.github.mytv.music.ui.player.stage.modes
 
-import android.os.Build
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -127,31 +129,26 @@ internal class AmllTextCache(private val measurer: TextMeasurer, val styles: Aml
 
 /** 长音强调的参数（calculateEmphasizeParams）。[startMs] 是整块的绝对开始时间，[chars] 是整块的字数。 */
 @Immutable
-internal class AmllEmphasis(val amount: Double, val blur: Double, val durationMs: Double, val startMs: Double, val anchorChars: Int, val chars: Int) {
+internal class AmllEmphasis(val amount: Double, val durationMs: Double, val startMs: Double, val anchorChars: Int, val chars: Int) {
     /** 第 [index] 个字什么时候开始：每个字晚 时长 / 2.5 / 字数。 */
     fun charStart(index: Int): Double = startMs + durationMs / 2.5 / anchorChars * index
 }
 
 /**
- * 强调参数：时长至少 1 秒；强度 a = 时长 / 2000、辉光 b = 时长 / 3000（大于 1 开方、小于 1 立方），再乘 0.6 / 0.5；
- * 整句最后一个词 a × 1.6、b × 1.5、时长 × 1.2；上限 1.2 / 0.8。[delayMs] 是相对句首的开始时间（负数按 0）。
+ * 强调参数：时长至少 1 秒；强度 a = 时长 / 2000（大于 1 开方、小于 1 立方），再乘 0.6；整句最后一个词 a × 1.6、时长 × 1.2；
+ * a 夹在 0.8..1.2：上限是原版的，下限按 Apple Music 录屏补（原版要 1.85 秒以上的句末长音才放大到 1.08 倍）。
+ * 辉光不跟时长走，见 [AMLL_GLOW_ALPHA]。[delayMs] 是相对句首的开始时间（负数按 0）。
  */
 internal fun amllEmphasis(durationMs: Double, delayMs: Double, lineStartMs: Double, chars: Int, lastWord: Boolean): AmllEmphasis {
     var du = max(1000.0, durationMs)
     var amount = du / 2000
     amount = if (amount > 1) sqrt(amount) else amount.pow(3)
-    var blur = du / 3000
-    blur = if (blur > 1) sqrt(blur) else blur.pow(3)
     amount *= 0.6
-    blur *= 0.5
     if (lastWord) {
         amount *= 1.6
-        blur *= 1.5
         du *= 1.2
     }
-    amount = min(1.2, amount)
-    blur = min(0.8, blur)
-    return AmllEmphasis(amount, blur, du, lineStartMs + max(0.0, delayMs), max(1, chars), chars)
+    return AmllEmphasis(amount.coerceIn(EMPHASIS_MIN_AMOUNT, 1.2), du, lineStartMs + max(0.0, delayMs), max(1, chars), chars)
 }
 
 /** 强调曲线（empEasing）：前半段 bezIn 升到 1，后半段 1 − bezOut 落回 0。 */
@@ -445,14 +442,13 @@ internal fun DrawScope.drawAmllLine(geom: AmllLineGeom, frame: AmllLineFrame, co
     }
     val fade = geom.fadePx
     val up = if (geom.bg) 0.1f else 0.05f
-    val glow = Build.VERSION.SDK_INT >= 31
     for (token in geom.tokens) {
         val start = (travel - token.sumPrev - 2 * fade).toFloat()
         val end = start + fade
         val emphasis = token.emphasis
         // 强调的词只在动着的时候逐字画；静止时和普通词一样（强调落定后也停在上浮 0.05 字号处）
         if (emphasis != null && frame.emphasis && frame.motion > 0f && token.chars != null && token.charX != null) {
-            drawEmphasized(token, emphasis, frame, color, if (uniform) DIM_ALPHA * alpha else hi, if (uniform) DIM_ALPHA * alpha else lo, start, end, geom, paint, glow)
+            drawEmphasized(token, emphasis, frame, color, if (uniform) DIM_ALPHA * alpha else hi, if (uniform) DIM_ALPHA * alpha else lo, start, end, geom, paint)
             continue
         }
         var dy = 0f
@@ -506,12 +502,12 @@ private fun DrawScope.drawEmphasized(
     end: Float,
     geom: AmllLineGeom,
     paint: Paint,
-    glow: Boolean,
 ) {
     val chars = token.chars ?: return
     val charX = token.charX ?: return
     val em = geom.fontPx
     val motion = frame.motion
+    val glowRadius = em * AMLL_GLOW_RADIUS
     // 先看每个字此刻的样子
     var animating = false
     for (k in chars.indices) {
@@ -544,11 +540,10 @@ private fun DrawScope.drawEmphasized(
             scale = 1f + trans * 0.1f * emphasis.amount.toFloat()
             tx = -trans * 0.03f * emphasis.amount.toFloat() * (emphasis.chars / 2f - index) * em
             ty = (-trans * 0.025f * emphasis.amount.toFloat() - float) * em
-            glowAlpha = trans * emphasis.blur.toFloat()
+            glowAlpha = trans * AMLL_GLOW_ALPHA
         }
-        val shadowRadius = amllShadowRadius(min(0.3, emphasis.blur * 0.3).toFloat() * em)
-        val shadow = if (glow && animating && glowAlpha > 0.004f && shadowRadius > 0f) {
-            Shadow(Color.White.copy(alpha = glowAlpha.coerceAtMost(1f)), Offset.Zero, shadowRadius)
+        val shadow = if (animating && glowAlpha > 0.004f && glowRadius > 0f) {
+            Shadow(Color.White.copy(alpha = glowAlpha.coerceAtMost(1f)), Offset.Zero, glowRadius)
         } else {
             Shadow.None
         }
@@ -575,12 +570,7 @@ private fun DrawScope.drawEmphasized(
     drawContext.canvas.restore()
 }
 
-/**
- * CSS 文字阴影的模糊半径 [cssBlurPx]（高斯 σ = 半径 / 2）换成 Android 的阴影半径（Skia：σ = 0.57735 × 半径 + 0.5）。
- */
-internal fun amllShadowRadius(cssBlurPx: Float): Float = max(0f, (cssBlurPx / 2f - 0.5f) / 0.57735f)
-
-/** CSS 的 filter: blur(σ) 换成 RenderEffect 的模糊半径（同一个换算）。 */
+/** CSS 的 filter: blur(σ) 换成 RenderEffect 的模糊半径（Skia：σ = 0.57735 × 半径 + 0.5）。 */
 internal fun amllBlurRadius(sigmaPx: Float): Float = max(0f, (sigmaPx - 0.5f) / 0.57735f)
 
 /** 羽化宽度：0.5 字号（原版注释：模拟 Apple Music for iPad 用 0.5）。 */
@@ -588,6 +578,18 @@ internal const val AMLL_FADE_WIDTH = 0.5f
 
 /** 有对唱的歌，句子一侧留白的比例（Apple 网页版 20%）。 */
 internal const val AMLL_DUET_PADDING = 0.2f
+
+/**
+ * 长音辉光的峰值透明度（白色），乘强调曲线。按 Apple Music 安卓版录屏拟合：街、泪、好、笑四个字的光晕外 1–9px 逐像素对比；
+ * 安卓版代码里写死的是 50%、5dp（歌词 34sp 时 0.147 字号），录屏里的光更亮更紧。
+ */
+internal const val AMLL_GLOW_ALPHA = 0.65f
+
+/** 长音辉光的阴影半径（Android setShadowLayer 的半径，单位：字号），同上拟合。 */
+internal const val AMLL_GLOW_RADIUS = 0.11f
+
+/** 强调强度下限：录屏里 0.6–1.5 秒的长音峰值都放大到约 1.08 倍（放大 = 0.1 × 强度）。 */
+private const val EMPHASIS_MIN_AMOUNT = 0.8
 private const val AMLL_KEYFRAMES = 32
 private const val DIM_ALPHA = 0.2f
 private const val DARK_MASK_ALPHA = 0.4f

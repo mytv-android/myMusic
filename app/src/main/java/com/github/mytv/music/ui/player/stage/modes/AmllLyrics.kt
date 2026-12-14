@@ -21,6 +21,8 @@
 // 句末的括号段「…（…）」拆成和声，整句都在括号里的行并到上一句当和声（括号去掉）；中文歌词常见的「男：」「女：」「合：」前缀
 // 管到下一个前缀为止，「女」靠右（对唱），前缀不显示。只在这个模式里认，别的模式看到的歌词不变。
 // 没有逐字时间的句子按字数均分句长（和其它模式一致），拉丁字母连成一个词；这种句子不做长音强调。注音（ruby）、逐字音译不搬。
+// 2026-12-14：句末的词判长音时把它到下一句之前的停顿也算上（最多再算一个自身时长）：网易云、QQ 的逐字歌词常把句末拖长的字截短，
+// Apple Music 录屏里「也许我能把自己治好」的「好」（网易云 660ms，后面空 520ms）照样有强调。动画时长仍按字本身的时长。
 package com.github.mytv.music.ui.player.stage.modes
 
 import androidx.compose.runtime.Immutable
@@ -88,8 +90,9 @@ internal class AmllSong(val groups: List<AmllGroup>, val duet: Boolean, val inte
 internal fun amllSong(lines: List<StageLine>, subline: LyricSubline, voices: Boolean): AmllSong {
     val builders = ArrayList<GroupBuilder>(lines.size)
     var voice: Char? = null
-    for (line in lines) {
+    for ((k, line) in lines.withIndex()) {
         val timed = line.words.isNotEmpty()
+        val nextStartMs = lines.getOrNull(k + 1)?.startMs?.toDouble()
         var pieces = amllPieces(line)
         if (voices) {
             val text = pieces.joinToString("") { it.text }
@@ -120,7 +123,7 @@ internal fun amllSong(lines: List<StageLine>, subline: LyricSubline, voices: Boo
             )
             else -> {
                 val shown = if (split != null) amllSlice(pieces, split.bgFrom, split.bgTo) else pieces
-                builders += GroupBuilder(line.index, line.startMs.toDouble(), line.endMs.toDouble(), amllLineText(shown, subtitle, timed), null, voice == '女')
+                builders += GroupBuilder(line.index, line.startMs.toDouble(), line.endMs.toDouble(), amllLineText(shown, subtitle, timed, nextStartMs), null, voice == '女')
             }
         }
     }
@@ -241,18 +244,25 @@ internal fun amllSlice(pieces: List<AmllWord>, from: Int, to: Int): List<AmllWor
     return out
 }
 
-/** 一行字：拆成排版单位，按逐字时间判长音强调（[timed] 为 false 时不强调）。 */
-internal fun amllLineText(words: List<AmllWord>, subtitle: String, timed: Boolean): AmllLineText {
+/**
+ * 一行字：拆成排版单位，按逐字时间判长音强调（[timed] 为 false 时不强调）。[nextStartMs] 是下一句的开始，
+ * 给了就让句末的单位把停顿也算进时长再判一次（停顿最多算一个自身时长）。
+ */
+internal fun amllLineText(words: List<AmllWord>, subtitle: String, timed: Boolean, nextStartMs: Double? = null): AmllLineText {
     val last = words.lastOrNull { !it.space }?.text?.trim().orEmpty()
-    val units = amllChunkWords(words).map { chunk ->
+    val chunks = amllChunkWords(words)
+    val final = chunks.indexOfLast { chunk -> chunk.any { !it.space } }
+    val units = chunks.mapIndexed { i, chunk ->
         val unit = AmllUnit(chunk, emphasize = false, lastWord = false)
-        if (unit.space) return@map unit
-        val emphasize = timed && if (amllIsCjk(unit.text)) {
+        if (unit.space) return@mapIndexed unit
+        val own = unit.endMs - unit.startMs
+        val long = if (amllIsCjk(unit.text)) {
             chunk.any { amllShouldEmphasize(it.text, it.durationMs) }
         } else {
-            amllShouldEmphasize(unit.text, unit.endMs - unit.startMs)
+            amllShouldEmphasize(unit.text, own)
         }
-        AmllUnit(chunk, emphasize, lastWord = last.isNotEmpty() && unit.text.contains(last))
+        val held = i == final && nextStartMs != null && amllShouldEmphasize(unit.text, own + (nextStartMs - unit.endMs).coerceIn(0.0, own))
+        AmllUnit(chunk, timed && (long || held), lastWord = last.isNotEmpty() && unit.text.contains(last))
     }
     return AmllLineText(units, subtitle, timed)
 }

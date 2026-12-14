@@ -134,6 +134,36 @@ class AmllTest {
     }
 
     @Test
+    fun lineEndCountsPauseBeforeNextLine() {
+        fun lastUnit(lineWords: List<LyricWord>, nextStart: Long?): Boolean {
+            val end = lineWords.last().endMs
+            val lines = listOfNotNull(
+                line(0, lineWords.first().startMs, end, lineWords.joinToString("") { it.text }, lineWords),
+                nextStart?.let { line(1, it, it + 2000, "下一句", listOf(word("下", it, it + 1000), word("一", it + 1000, it + 1500), word("句", it + 1500, it + 2000))) },
+            )
+            return amllSong(lines, LyricSubline.Translation, voices = true).groups.first().main.units.last { !it.space }.emphasize
+        }
+        // 「治好」：好 660ms，后面空 520ms 到下一句 → 算上停顿 1180ms，强调
+        val zhiHao = listOf(word("治", 0, 240), word("好", 240, 900))
+        assertTrue(lastUnit(zhiHao, 1420))
+        // 紧接着下一句、或者是最后一句：只看字本身
+        assertFalse(lastUnit(zhiHao, 900))
+        assertFalse(lastUnit(zhiHao, null))
+        // 停顿最多再算一个自身时长：280ms 的字后面空多久都不够 1 秒
+        assertFalse(lastUnit(listOf(word("有", 0, 430), word("一", 430, 690), word("天", 690, 970)), 6000))
+        // 拉丁单词照样要 2–7 个字母
+        assertTrue(lastUnit(listOf(word("went ", 0, 540), word("away", 540, 1440)), 1800))
+        assertFalse(lastUnit(listOf(word("a", 0, 700)), 3000))
+        // 句中的字不算停顿
+        val mid = amllSong(
+            listOf(line(0, 0, 1500, "街没", listOf(word("街", 0, 700), word("没", 700, 1500))), line(1, 3000, 4000, "下", listOf(word("下", 3000, 4000)))),
+            LyricSubline.Translation,
+            voices = true,
+        ).groups.first().main.units
+        assertEquals(listOf(false, true), mid.map { it.emphasize })
+    }
+
+    @Test
     fun interludesNeedSevenSeconds() {
         val inter = amllInterludes(doubleArrayOf(8000.0, 10000.0, 30000.0), doubleArrayOf(9500.0, 12000.0, 31000.0))
         assertEquals(listOf(AmllInterlude(0.0, 8000.0, -1), AmllInterlude(12000.0, 30000.0, 1)), inter)

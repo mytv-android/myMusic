@@ -390,6 +390,12 @@ These features were written from the mods' public descriptions only; none of the
   and several sizes, opacities and timings were adjusted (see the change notes
   at the top of each `Amll*.kt` file). The upstream spring solver, which was
   marked "MIT License github.com/pushkine/", is no longer included.
+- Changed on 2026-12-14 to follow a frame-by-frame fit of an Apple Music
+  (Android) screen recording: the long-note emphasis glow is a fixed white
+  glow (65 % peak, shadow radius 0.11 em) instead of growing with the note
+  length, the emphasis strength has a floor of 0.8, and a line's last word
+  also counts the pause before the next line when deciding whether to
+  emphasise it.
 - Backgrounds (2026-12-01): the background choices follow the renderers that
   AMLL's player (`packages/react-full`, `BACKGROUND_RENDERERS` and the
   `#111111` `css-bg` colour) offers. Besides the mesh, myMusic ports
