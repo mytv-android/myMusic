@@ -33,8 +33,13 @@ class UpdatePromptTest {
     }
 
     @Test
-    fun quietWhileDownloadingVerifyingOrReady() {
-        for (phase in listOf(UpdatePhase.Downloading, UpdatePhase.Verifying, UpdatePhase.Ready)) {
+    fun quietWhileDownloadingVerifyingReadyOrWaitingForInstaller() {
+        for (phase in listOf(
+            UpdatePhase.Downloading,
+            UpdatePhase.Verifying,
+            UpdatePhase.Ready,
+            UpdatePhase.WaitingInstaller,
+        )) {
             assertEquals(
                 phase.name,
                 UpdatePrompt.None,

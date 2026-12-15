@@ -87,7 +87,7 @@ fun UpdateOverlay(
 ) {
     val info = update.info ?: return
     val failure = update.phase == UpdatePhase.Error && update.error.isNotBlank()
-    // Ready 不在这里显示：校验完 ViewModel 立刻拉起系统安装器，拦下时走权限卡片，起不来时走失败提示
+    // Ready / WaitingInstaller 不在这里显示：校验完 ViewModel 立刻拉起系统安装器，拦下时走权限卡片，起不来时走失败提示
     val running = update.phase == UpdatePhase.Downloading || update.phase == UpdatePhase.Verifying
     var reminderVisible by remember(prompt, info.versionCode) { mutableStateOf(prompt == UpdatePrompt.Reminder) }
     LaunchedEffect(prompt, info.versionCode) {

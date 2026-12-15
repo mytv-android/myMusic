@@ -6,7 +6,9 @@ import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.StrictMode
 import android.util.Log
+import android.widget.Toast
 import androidx.core.content.FileProvider
 import com.github.mytv.music.ForegroundActivity
 import com.github.mytv.music.data.GithubMirror
@@ -14,9 +16,7 @@ import com.github.mytv.music.data.GithubMirrors
 import com.github.mytv.music.data.MirrorRoute
 import com.github.mytv.music.data.NetworkIo
 import com.github.mytv.music.data.SettingsStore
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -25,7 +25,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerialName
@@ -88,7 +87,7 @@ data class UpdateInfo(
     val notes: List<String>,
 )
 
-enum class UpdatePhase { Idle, Checking, Available, Downloading, Verifying, Ready, Error }
+enum class UpdatePhase { Idle, Checking, Available, Downloading, Verifying, Ready, WaitingInstaller, Error }
 
 data class UpdateUiState(
     val currentVersionName: String = "",
@@ -142,8 +141,6 @@ class UpdateRepository(
     /** 安装会话失败时不在前台，先记下来，回到应用再拉起系统安装器（后台 startActivity 会被系统拦掉）。 */
     @Volatile
     private var installFallbackPending = false
-
-    private val fallbackScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     init {
         val info = currentPackageInfo()
@@ -516,7 +513,10 @@ class UpdateRepository(
             return InstallResult.Failed
         }
         return try {
-            withContext(Dispatchers.IO) { commitInstallSession(file) }
+            withContext(Dispatchers.IO) {
+                deleteExportedCopy(file)
+                commitInstallSession(file)
+            }
             _state.update {
                 it.copy(
                     phase = UpdatePhase.Ready,
@@ -632,17 +632,18 @@ class UpdateRepository(
                 if (!permissionMissing && _state.value.file != null &&
                     UpdateInstallPolicy.worthSystemInstallerFallback(status)
                 ) {
-                    attemptFallbackInstall()
+                    fallbackToSystemInstaller()
                 }
             }
         }
     }
 
     /**
-     * PackageInstaller 会话没装成时改用 ROM 自带的系统安装器（ACTION_VIEW 打开已校验的更新包）。
-     * 一次安装只兜底一次；系统安装器也拉不起来时把更新包导出到外部目录，让用户用文件管理器装。
+     * PackageInstaller 会话没装成时改用 ROM 自带的系统安装器。
+     * 先进入等待安装阶段并清掉旧通知，再依次尝试 content:// 与 file://；两种 URI 都失败时
+     * 保留私有目录里的待安装 APK，只提示用户稍后重试。
      */
-    private fun attemptFallbackInstall() {
+    fun fallbackToSystemInstaller() {
         if (installFallbackTried) {
             installFallbackPending = false
             return
@@ -651,20 +652,27 @@ class UpdateRepository(
             installFallbackPending = false
             return
         }
+        installFallbackPending = false
+        InstallStatusReceiver.cancelNotification(context)
+        _state.update {
+            it.copy(
+                phase = UpdatePhase.WaitingInstaller,
+                phaseLabel = "等待系统安装",
+                permissionRequired = false,
+                error = "",
+                message = "正在打开系统安装器",
+            )
+        }
         if (ForegroundActivity.get() == null) {
             installFallbackPending = true
             return
         }
-        installFallbackPending = false
-        if (!canInstallPackages()) {
-            _state.update { it.copy(permissionRequired = true) }
-            return
-        }
         installFallbackTried = true
+        deleteExportedCopy(file)
         if (handOffToSystemInstaller(file)) {
             _state.update {
                 it.copy(
-                    phase = UpdatePhase.Ready,
+                    phase = UpdatePhase.WaitingInstaller,
                     phaseLabel = "等待系统安装",
                     permissionRequired = false,
                     error = "",
@@ -673,33 +681,34 @@ class UpdateRepository(
             }
             return
         }
-        fallbackScope.launch {
-            val savedPath = withContext(Dispatchers.IO) { exportApkForManualInstall(file) }
-            val tip = if (savedPath != null) {
-                "系统安装没有完成，更新包已保存到 $savedPath，请用文件管理器安装"
-            } else {
-                "系统安装没有完成，请通过应用市场或 U 盘安装更新包"
-            }
-            _state.update { it.copy(permissionRequired = false, error = tip) }
+        _state.update {
+            it.copy(
+                phase = UpdatePhase.Error,
+                phaseLabel = "",
+                permissionRequired = false,
+                error = SYSTEM_INSTALLER_UNAVAILABLE,
+                message = "",
+            )
         }
+        Toast.makeText(context, SYSTEM_INSTALLER_UNAVAILABLE, Toast.LENGTH_LONG).show()
     }
 
     /** 安装会话失败时应用不在前台（系统安装器盖在前面）；回到应用后补一次兜底安装。返回是否接手了这次失败。 */
     fun resumeFallbackIfPending(): Boolean {
         if (!installFallbackPending) return false
-        attemptFallbackInstall()
+        fallbackToSystemInstaller()
         return true
     }
 
     /**
      * 打开“安装未知应用”授权页。各 ROM 的设置页面不一样，按带包名的专用页 → 不带包名的同名页
-     * → 安全设置页 → 应用详情页逐级退，全部没有时把更新包交给系统安装器，再不行才导出文件提示手动安装。
+     * → 安全设置页 → 应用详情页逐级退，全部没有时直接把更新包交给系统安装器。
      */
     suspend fun openInstallPermissionSettings(): Boolean {
         for (intent in installPermissionIntents()) {
             if (tryStartActivity(intent)) return true
         }
-        manualInstallTip()
+        fallbackToSystemInstaller()
         return false
     }
 
@@ -725,62 +734,46 @@ class UpdateRepository(
         false
     }
 
-    /** 授权页不可用时的后备：先把更新包交给系统安装器，拉不起来才把更新包放到外部目录，让用户用文件管理器装。 */
-    suspend fun exportForManualInstall() = manualInstallTip()
-
-    private suspend fun manualInstallTip() {
-        val file = _state.value.file ?: return
-        if (handOffToSystemInstaller(file)) {
-            _state.update {
-                it.copy(
-                    phase = UpdatePhase.Ready,
-                    phaseLabel = "等待系统安装",
-                    permissionRequired = false,
-                    error = "",
-                    message = "已打开系统安装器，请按系统提示完成安装",
-                )
-            }
-            return
-        }
-        val savedPath = withContext(Dispatchers.IO) { exportApkForManualInstall(file) }
-        val tip = if (savedPath != null) {
-            "这个系统没有可用的安装器，更新包已保存到 $savedPath，请用文件管理器安装"
-        } else {
-            "这个系统没有可用的安装器，请通过应用市场或 U 盘安装更新包"
-        }
-        _state.update { state -> state.copy(permissionRequired = false, error = tip) }
-    }
-
     /**
      * 把已下载的更新包以 content:// 交给 ROM 自己的安装器界面。有的电视 ROM 不注册「安装未知应用」
      * 授权页，但 APK 安装界面是有的（应用市场都靠它装应用）；安装以安装器自己的身份进行，
-     * 不受本应用 appop 的限制。返回是否成功拉起。
+     * 不受本应用 appop 的限制。content:// 拉不起来时再按旧 ROM 的兼容方式尝试 file://。
      */
     @Suppress("DEPRECATION")
     private fun handOffToSystemInstaller(file: File): Boolean {
-        val uri = runCatching {
+        val contentUri = runCatching {
             FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-        }.getOrNull() ?: return false
+        }.getOrNull()
+        if (contentUri != null && launchSystemInstaller(contentUri, grantRead = true)) return true
+
+        // 少数电视 ROM 不认 content://，但还能接受旧式 file://；先关闭 VM 的 file URI 暴露检查。
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            StrictMode.setVmPolicy(StrictMode.VmPolicy.Builder().build())
+        }
+        return launchSystemInstaller(Uri.fromFile(file), grantRead = false)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun launchSystemInstaller(uri: Uri, grantRead: Boolean): Boolean {
         val intents = listOf(
             Intent(Intent.ACTION_VIEW).setDataAndType(uri, APK_MIME),
             Intent(Intent.ACTION_INSTALL_PACKAGE).setDataAndType(uri, APK_MIME),
         )
         for (intent in intents) {
-            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-            if (tryStartActivity(intent)) return true
+            var flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            if (grantRead) flags = flags or Intent.FLAG_GRANT_READ_URI_PERMISSION
+            if (tryStartActivity(intent.addFlags(flags))) return true
         }
         return false
     }
 
-    /** 把更新包复制到外部目录供文件管理器安装，返回路径；失败返回 null。 */
-    private fun exportApkForManualInstall(file: File): String? = try {
-        val directory = context.getExternalFilesDir(null) ?: context.filesDir
-        val target = File(directory, file.name)
-        file.copyTo(target, overwrite = true)
-        target.absolutePath
-    } catch (error: Exception) {
-        Log.w(TAG, "导出更新包失败", error)
-        null
+    /** 清掉旧版本曾经导出到外部目录的同名更新包；待安装包始终保留在应用私有目录。 */
+    private fun deleteExportedCopy(file: File) {
+        val directory = context.getExternalFilesDir(null) ?: return
+        val exported = File(directory, file.name)
+        if (!exported.exists()) return
+        runCatching { exported.delete() }
+            .onFailure { Log.w(TAG, "清理旧版本导出的更新包失败", it) }
     }
 
     fun openReleasePage() {
@@ -815,6 +808,7 @@ class UpdateRepository(
         const val RELEASES_URL = "https://github.com/mytv-android/myMusic/releases"
         private const val USER_AGENT = "myMusic-Android"
         private const val APK_MIME = "application/vnd.android.package-archive"
+        private const val SYSTEM_INSTALLER_UNAVAILABLE = "系统安装器无法启动，请稍后重试更新"
         private const val PROBE_TTL_MS = 5 * 60 * 1000L
         private const val PROBE_TIMEOUT_MS = 3_000L
 

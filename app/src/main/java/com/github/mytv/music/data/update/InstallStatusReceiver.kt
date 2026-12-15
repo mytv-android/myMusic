@@ -145,6 +145,13 @@ class InstallStatusReceiver : BroadcastReceiver() {
         private const val CHANNEL_ID = "update_install"
         private const val NOTIFICATION_ID = 0x6d70
 
+        /** 转入系统安装器兜底前清掉旧的确认或失败通知，避免两条安装提示同时存在。 */
+        internal fun cancelNotification(context: Context) {
+            runCatching {
+                context.getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
+            }
+        }
+
         /** 显式组件 + 可变标志：Android 14 禁止隐式 mutable PendingIntent。 */
         fun resultPendingIntent(context: Context, sessionId: Int): PendingIntent {
             val intent = Intent(context, InstallStatusReceiver::class.java)
