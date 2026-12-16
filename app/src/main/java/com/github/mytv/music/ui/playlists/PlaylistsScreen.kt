@@ -1536,7 +1536,10 @@ private sealed interface CategoryEntry {
 private fun categoryEntries(categories: List<PlaylistCategory>): List<CategoryEntry> = buildList {
     add(CategoryEntry.All)
     categories.groupBy { it.group.ifBlank { "其他" } }.forEach { (group, items) ->
+        // id 为空的聚合项（如网易的“全部”）由固定的 CategoryEntry.All 负责，不重复列出
+        val visible = items.filter { it.id.isNotBlank() }
+        if (visible.isEmpty()) return@forEach
         add(CategoryEntry.Header(group))
-        items.forEachIndexed { index, category -> add(CategoryEntry.Item(category, index, items.size)) }
+        visible.forEachIndexed { index, category -> add(CategoryEntry.Item(category, index, visible.size)) }
     }
 }

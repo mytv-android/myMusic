@@ -32,4 +32,17 @@ class PlaylistsFiltersTest {
         assertEquals(listOf("1", "2", "3"), visibleCategories(categories, "全部").map { it.id })
         assertEquals(listOf("1", "2"), visibleCategories(categories, "流行").map { it.id })
     }
+
+    @Test
+    fun blankIdAggregateCategoryIsDropped() {
+        // 各平台（如网易）会在分类列表开头塞 id 为空的“全部”聚合项，界面有自己的固定“全部” chip，不能再重复渲染
+        val categories = listOf(
+            category("", "全部", "全部"),
+            category("1", "流行"),
+            category("2", "摇滚"),
+        )
+
+        assertEquals(listOf("1", "2"), visibleCategories(categories, "全部").map { it.id })
+        assertEquals(listOf("1"), visibleCategories(categories, "流行").map { it.id })
+    }
 }
