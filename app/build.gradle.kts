@@ -27,6 +27,27 @@ val hasReleaseKeystore = userKeystore.exists() || localKeystore.exists()
 // 安装包命名：软件名+版本号（与 myDV 一致）
 val appVersionName = "1.1"
 
+// Robolectric 默认在测试运行时临时从 Maven Central 下载 android-all-instrumented 沙箱 jar，
+// CI 偶发下载失败会让整批 Robolectric 用例挂在 classMethod 阶段。改为 Gradle 解析并缓存，
+// 测试时走离线目录，版本与测试 @Config 用到的 SDK（23、31、34，以及默认回落的 36）对齐。
+val robolectricSdkDir = layout.buildDirectory.dir("robolectric-sdk")
+val collectRobolectricSdk = tasks.register<Sync>("collectRobolectricSdk") {
+    // 每个 SDK 一个独立 configuration，否则 Gradle 会把同模块不同版本解析成最高版本
+    listOf(
+        "6.0.1_r3-robolectric-r1-i7",
+        "12-robolectric-7732740-i7",
+        "14-robolectric-10818077-i7",
+        "16-robolectric-13921718-i7",
+    ).forEach { version ->
+        from(
+            configurations.detachedConfiguration(
+                dependencies.create("org.robolectric:android-all-instrumented:$version")
+            )
+        )
+    }
+    into(robolectricSdkDir)
+}
+
 android {
     namespace = "com.github.mytv.music"
     compileSdk = libs.versions.compileSdk.get().toInt()
@@ -38,6 +59,12 @@ android {
             // NetworkSecurityConfigTest 直接读 res/xml 下的原文，而资源目录默认不算单元测试的输入，
             // 改了配置测试却不重跑、拿旧结果骗人；显式声明后才跟随增量
             test.inputs.dir("src/main/res/xml")
+            test.dependsOn(collectRobolectricSdk)
+            test.systemProperty("robolectric.offline", "true")
+            test.systemProperty(
+                "robolectric.dependency.dir",
+                robolectricSdkDir.get().asFile.absolutePath,
+            )
         }
     }
 
