@@ -121,6 +121,8 @@ import com.github.mytv.music.data.DOWNLOAD_FAILED
 import com.github.mytv.music.data.DownloadRecord
 import com.github.mytv.music.data.ListenTaskState
 import com.github.mytv.music.data.LibraryPlaylistSort
+import com.github.mytv.music.data.native.KugouWelfare
+import com.github.mytv.music.data.native.SodaProvider
 import com.github.mytv.music.ui.KugouWelfareUi
 import com.github.mytv.music.ui.SodaWelfareUi
 import com.github.mytv.music.data.ProviderInfo
@@ -229,6 +231,8 @@ fun LibraryScreen(
     statsBrief: StatsBrief = StatsBrief(),
 ) {
     val window = LocalAppWindow.current
+    val sodaLoggedIn = state.cookies[SodaProvider.SODA_PROVIDER_ID].orEmpty().isNotBlank()
+    val kugouLoggedIn = state.cookies[KugouWelfare.KUGOU_PROVIDER_ID].orEmpty().isNotBlank()
     var createOpen by remember { mutableStateOf(false) }
     var linkOpen by remember { mutableStateOf(false) }
     var playlistSource by rememberSaveable { mutableStateOf<String?>(null) }
@@ -257,9 +261,9 @@ fun LibraryScreen(
     }
 
     when {
-        window.isTv -> TvLibrary(state, history, libraryPlaylists, covers, sync, stats, listen, soda, kugou, actions, nav, menu, statsBrief)
-        window.isTablet && window.twoPane -> TabletLibrary(libraryPlaylists, covers, sync, stats, favorites, listen, soda, kugou, actions, nav, menu, detailPane, state.providers, statsBrief)
-        else -> PhoneLibrary(libraryPlaylists, covers, sync, stats, favorites, listen, soda, kugou, actions, nav, menu, state.providers, statsBrief)
+        window.isTv -> TvLibrary(state, history, libraryPlaylists, covers, sync, stats, listen, soda, kugou, sodaLoggedIn, kugouLoggedIn, actions, nav, menu, statsBrief)
+        window.isTablet && window.twoPane -> TabletLibrary(libraryPlaylists, covers, sync, stats, favorites, listen, soda, kugou, sodaLoggedIn, kugouLoggedIn, actions, nav, menu, detailPane, state.providers, statsBrief)
+        else -> PhoneLibrary(libraryPlaylists, covers, sync, stats, favorites, listen, soda, kugou, sodaLoggedIn, kugouLoggedIn, actions, nav, menu, state.providers, statsBrief)
     }
 
     if (createOpen) {
@@ -296,6 +300,8 @@ private fun PhoneLibrary(
     listen: ListenTaskState,
     soda: SodaWelfareUi,
     kugou: KugouWelfareUi,
+    sodaLoggedIn: Boolean,
+    kugouLoggedIn: Boolean,
     actions: MusicActions,
     nav: LibraryNav,
     menu: NewMenu,
@@ -342,7 +348,7 @@ private fun PhoneLibrary(
                     tileHeight = if (window.isPhone) 100.dp else 112.dp,
                 )
             }
-            libraryEntryItems(soda, kugou, listen, sync, nav, karaokeTakes, statsBrief)
+            libraryEntryItems(soda, kugou, sodaLoggedIn, kugouLoggedIn, listen, sync, nav, karaokeTakes, statsBrief)
             item(key = "plHead", contentType = "section") { PlaylistsHead(playlists, menu, actions) }
             playlistSourcesHeader(playlists, providers)
             playlistItems(playlists, covers, sync, conflictIds, settled, null, onOpen = nav.openPlaylist, onCreate = menu.onCreate, providers = providers)
@@ -505,6 +511,8 @@ private fun LazyListScope.syncAlertItem(sync: SyncUiState, nav: LibraryNav) {
 private fun LazyListScope.libraryEntryItems(
     soda: SodaWelfareUi,
     kugou: KugouWelfareUi,
+    sodaLoggedIn: Boolean,
+    kugouLoggedIn: Boolean,
     listen: ListenTaskState,
     sync: SyncUiState,
     nav: LibraryNav,
@@ -528,7 +536,7 @@ private fun LazyListScope.libraryEntryItems(
             modifier = Modifier.padding(top = 12.dp),
         )
     }
-    // 本地音乐是音乐库，单独一行（有 K 歌录音时和它一组）；两个会员入口另成一组
+    // 本地音乐是音乐库，单独一行（有 K 歌录音时和它一组）；已登录平台的会员入口另成一组
     val localCount = if (karaokeTakes > 0) 2 else 1
     item(key = "localMusic", contentType = "card") {
         LocalMusicEntryRow(nav.openLocalMusic, index = 0, count = localCount, modifier = Modifier.padding(top = 12.dp))
@@ -546,11 +554,22 @@ private fun LazyListScope.libraryEntryItems(
             )
         }
     }
-    item(key = "welfare", contentType = "card") {
-        WelfareEntryCard(soda, listen.todayMinutes, nav.openWelfare, index = 0, count = 2, modifier = Modifier.padding(top = 12.dp))
+    val welfareCount = listOf(sodaLoggedIn, kugouLoggedIn).count { it }
+    if (sodaLoggedIn) {
+        item(key = "welfare", contentType = "card") {
+            WelfareEntryCard(soda, listen.todayMinutes, nav.openWelfare, index = 0, count = welfareCount, modifier = Modifier.padding(top = 12.dp))
+        }
     }
-    item(key = "kugouWelfare", contentType = "card") {
-        KugouWelfareEntryCard(kugou, nav.openKugouWelfare, index = 1, count = 2, modifier = Modifier)
+    if (kugouLoggedIn) {
+        item(key = "kugouWelfare", contentType = "card") {
+            KugouWelfareEntryCard(
+                kugou,
+                nav.openKugouWelfare,
+                index = if (sodaLoggedIn) 1 else 0,
+                count = welfareCount,
+                modifier = if (sodaLoggedIn) Modifier else Modifier.padding(top = 12.dp),
+            )
+        }
     }
     // 没连接同步：仍在会员入口后面、歌单前面
     if (sync.account == null && !syncNeedsAttention(sync)) {
@@ -633,6 +652,8 @@ private fun TabletLibrary(
     listen: ListenTaskState,
     soda: SodaWelfareUi,
     kugou: KugouWelfareUi,
+    sodaLoggedIn: Boolean,
+    kugouLoggedIn: Boolean,
     actions: MusicActions,
     nav: LibraryNav,
     menu: NewMenu,
@@ -705,7 +726,7 @@ private fun TabletLibrary(
                         }
                     }
                 }
-                libraryEntryItems(soda, kugou, listen, sync, nav, karaokeTakes, statsBrief)
+                libraryEntryItems(soda, kugou, sodaLoggedIn, kugouLoggedIn, listen, sync, nav, karaokeTakes, statsBrief)
                 item(key = "plHead", contentType = "section") { PlaylistsHead(playlists, menu, actions) }
                 playlistSourcesHeader(playlists, providers)
                 playlistItems(playlists, covers, sync, conflictIds, settled, selected, onOpen = { selectedId = it }, onCreate = menu.onCreate, providers = providers)
@@ -755,6 +776,8 @@ private fun TvLibrary(
     listen: ListenTaskState,
     soda: SodaWelfareUi,
     kugou: KugouWelfareUi,
+    sodaLoggedIn: Boolean,
+    kugouLoggedIn: Boolean,
     actions: MusicActions,
     nav: LibraryNav,
     menu: NewMenu,
@@ -785,7 +808,7 @@ private fun TvLibrary(
                 // 磁贴加起来比屏宽：不横向滚动的话 Row 把后面几块压成一条缝，方向键也走不过去。
                 // 横向滚动后焦点移到哪块，哪块自己滚进来。
                 // 喜欢、最近播放、下载、本地音乐在前：宽 220 + 170 + 170 + 190，加间距和左边距 48 正好一屏（960dp 的电视去掉导航 872dp）；
-                // 两个会员往右走才看得到，颜色也压低一级
+                // 已登录平台的会员往右走才看得到，颜色也压低一级
                 Row(
                     Modifier
                         .horizontalScroll(rememberScrollState())
@@ -858,23 +881,27 @@ private fun TvLibrary(
                             Text("$karaokeTakes 条", style = MaterialTheme.typography.bodyMedium)
                         }
                     }
-                    TvTile(
-                        modifier = Modifier.width(220.dp),
-                        container = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        content = MaterialTheme.colorScheme.onSurface,
-                        onClick = nav.openWelfare,
-                    ) {
-                        Text("汽水天天送会员", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                        Text(welfareHeadline(soda, listen.todayMinutes), style = MaterialTheme.typography.bodyMedium)
+                    if (sodaLoggedIn) {
+                        TvTile(
+                            modifier = Modifier.width(220.dp),
+                            container = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            content = MaterialTheme.colorScheme.onSurface,
+                            onClick = nav.openWelfare,
+                        ) {
+                            Text("汽水天天送会员", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                            Text(welfareHeadline(soda, listen.todayMinutes), style = MaterialTheme.typography.bodyMedium)
+                        }
                     }
-                    TvTile(
-                        modifier = Modifier.width(240.dp),
-                        container = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        content = MaterialTheme.colorScheme.onSurface,
-                        onClick = nav.openKugouWelfare,
-                    ) {
-                        Text("酷狗概念版领会员", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                        Text(kugouWelfareHeadline(kugou), style = MaterialTheme.typography.bodyMedium)
+                    if (kugouLoggedIn) {
+                        TvTile(
+                            modifier = Modifier.width(240.dp),
+                            container = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            content = MaterialTheme.colorScheme.onSurface,
+                            onClick = nav.openKugouWelfare,
+                        ) {
+                            Text("酷狗概念版领会员", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                            Text(kugouWelfareHeadline(kugou), style = MaterialTheme.typography.bodyMedium)
+                        }
                     }
                 }
             }
