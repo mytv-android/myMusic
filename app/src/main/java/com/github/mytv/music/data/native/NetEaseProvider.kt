@@ -900,8 +900,16 @@ class NetEaseProvider internal constructor(
         return fetchTopListSongs(cookie, HOT_SONG_TOP_LIST_ID, safeLimit)
     }
 
-    /** 私人漫游（原私人 FM）：默认 / 熟悉 / 探索三种口味，外加场景子模式；心动模式排在最前。 */
+    /** 每日推荐（每日 30 首）排最前；私人漫游（原私人 FM）：默认 / 熟悉 / 探索三种口味，外加场景子模式。 */
     override suspend fun listeningModes(cookie: String): List<ListeningMode> {
+        val daily = ListeningMode(
+            id = DAILY_MODE_ID,
+            name = "每日推荐",
+            subtitle = "每天按你的口味更新 30 首",
+            source = info.id,
+            group = "推荐",
+            extra = mapOf("need_login" to "true"),
+        )
         val heartbeat = ListeningMode(
             id = "heartbeat",
             name = "心动模式",
@@ -923,7 +931,7 @@ class NetEaseProvider internal constructor(
             "FOCUS" to "专注",
             "NIGHT_EMO" to "夜间 emo",
         )
-        return listOf(heartbeat) + roam.map { (mode, name, subtitle) ->
+        return listOf(daily, heartbeat) + roam.map { (mode, name, subtitle) ->
             ListeningMode(
                 id = "fm:$mode",
                 name = name,
@@ -944,8 +952,9 @@ class NetEaseProvider internal constructor(
         }
     }
 
-    /** 私人漫游每次只回几首，连取几轮凑够起播长度；未登录时服务端不出歌。 */
+    /** 每日推荐按账号登录态出歌；私人漫游每次只回几首，连取几轮凑够起播长度；未登录时服务端不出歌。 */
     override suspend fun listeningModeSongs(cookie: String, mode: ListeningMode): List<Song> {
+        if (mode.id == DAILY_MODE_ID) return fetchDailySongs(cookie)
         if (mode.id == "heartbeat") return heartbeatSongs(cookie)
         val fmMode = mode.extra["fm_mode"]?.trim().orEmpty().ifBlank { mode.id.substringAfter(':').substringBefore(':') }
         val submode = mode.extra["fm_submode"]?.trim().orEmpty()
@@ -991,6 +1000,59 @@ class NetEaseProvider internal constructor(
             throw IllegalStateException(if (cookie.isBlank()) "「${mode.name}」需要登录后播放" else "「${mode.name}」暂时没有歌曲")
         }
         return songs
+    }
+
+    /**
+     * 每日推荐（官方客户端的「每日 30 首」）：账号自己的每日歌曲，按登录态读。
+     * 同一天多次调用返回同一批，所以在播放器续流时会被去重，30 首播完就结束。
+     */
+    private suspend fun fetchDailySongs(cookie: String): List<Song> {
+        if (cookie.isBlank()) throw IllegalStateException("「每日推荐」需要先登录网易云音乐")
+        val body = buildJsonObject {
+            put("limit", DAILY_SONG_LIMIT)
+            put("offset", 0)
+            put("total", true)
+            put("csrf_token", "")
+        }
+        val response = weapiPost(DAILY_SONGS_API, body, cookie)
+        return parseDailySongs(response.body)
+    }
+
+    /**
+     * 每日推荐的条目与心动模式一样有 ar/al/dt 和旧字段两套，统一交给 [heartbeatSong]。
+     * v3 接口把歌曲放在 data.dailySongs，旧接口用 recommend；两处都认。
+     * 放开到 internal 只为了直接喂样本 JSON 做单测，不在模块外使用。
+     */
+    internal fun parseDailySongs(body: String): List<Song> {
+        val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
+            ?: throw IllegalStateException("网易云每日推荐返回了无法识别的内容")
+        val code = root.int("code")
+        if (code != 200) {
+            val message = if (code == 301 || code == 302) "「每日推荐」需要先登录网易云音乐" else "网易云每日推荐失败（$code）"
+            throw IllegalStateException(message)
+        }
+        val data = root["data"] as? JsonObject
+        val entries = (data?.get("dailySongs") as? JsonArray)
+            ?: (data?.get("recommend") as? JsonArray)
+            ?: (root["dailySongs"] as? JsonArray)
+            ?: (root["recommend"] as? JsonArray)
+            ?: JsonArray(emptyList())
+        val songs = entries.mapNotNull { element ->
+            (element as? JsonObject)?.let(::dailySong)
+        }.distinctBy { it.id }
+        if (songs.isEmpty()) throw IllegalStateException("「每日推荐」今天没有歌曲")
+        return songs
+    }
+
+    private fun dailySong(element: JsonObject): Song? {
+        val song = heartbeatSong(element) ?: return null
+        val privilege = element["privilege"] as? JsonObject ?: return song
+        val level = privilege.string("maxBrLevel").ifBlank {
+            privilege.string("maxbrLevel").ifBlank {
+                privilege.string("playMaxBrLevel").ifBlank { privilege.string("plLevel") }
+            }
+        }.trim().lowercase()
+        return if (level.isEmpty()) song else song.copy(extra = song.extra + ("netease_level" to level))
     }
 
     /**
@@ -1600,6 +1662,9 @@ class NetEaseProvider internal constructor(
         const val PERSONAL_FM_API = "https://music.163.com/weapi/v1/radio/get"
         const val PLAYMODE_API = "https://music.163.com/weapi/playmode/intelligence/list"
         const val SIMI_SONG_API = "https://music.163.com/weapi/v1/discovery/simiSong"
+        const val DAILY_SONGS_API = "https://music.163.com/weapi/v3/discovery/recommend/songs"
+        const val DAILY_MODE_ID = "daily"
+        const val DAILY_SONG_LIMIT = 30
         const val HEARTBEAT_COUNT = 50
         const val NETEASE_FM_BATCH = 6
         const val NETEASE_FM_ROUNDS = 3
