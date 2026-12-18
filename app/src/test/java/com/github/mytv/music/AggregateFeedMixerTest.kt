@@ -2,6 +2,7 @@ package com.github.mytv.music
 
 import com.github.mytv.music.aggregate.AggregateFeedMetadata
 import com.github.mytv.music.aggregate.AggregateFeedMixer
+import com.github.mytv.music.aggregate.AggregateLane
 import com.github.mytv.music.aggregate.TrackMatcher
 import com.github.mytv.music.aggregate.aggregateSourceBatches
 import kotlinx.coroutines.NonCancellable
@@ -85,16 +86,52 @@ class AggregateFeedMixerTest {
             "migu" to listOf(ListeningMode(id = "daily", group = "推荐")),
         )
         assertEquals(
-            linkedMapOf("netease" to "fm:DEFAULT", "soda" to "pref:first"),
+            linkedMapOf("netease" to listOf("fm:DEFAULT"), "soda" to listOf("pref:first")),
             AggregateFeedMixer.defaultSelection(modes),
         )
         assertEquals(
-            linkedMapOf("netease" to "fm:DEFAULT", "soda" to "pref:first", "qq" to "radio:1", "migu" to "daily"),
-            AggregateFeedMixer.cleanSelection(mapOf("migu" to "daily", "qq" to "radio:1", "soda" to "pref:first", "netease" to "fm:DEFAULT")),
+            linkedMapOf(
+                "netease" to listOf("fm:DEFAULT", "fm:HEARTBEAT"),
+                "soda" to listOf("pref:first"),
+                "qq" to listOf("radio:1"),
+                "migu" to listOf("daily"),
+            ),
+            AggregateFeedMixer.cleanSelection(
+                mapOf(
+                    "migu" to listOf("daily"),
+                    "qq" to listOf("radio:1"),
+                    "soda" to listOf("pref:first", "pref:first"),
+                    "netease" to listOf("fm:DEFAULT", "fm:HEARTBEAT"),
+                ),
+            ),
         )
-        assertEquals(emptyMap<String, String>(), AggregateFeedMixer.cleanSelection(mapOf("netease" to "", "soda" to " ", "qq" to "")))
-        assertEquals(emptyMap<String, String>(), AggregateFeedMixer.defaultSelection(mapOf("netease" to modes.getValue("netease").take(1), "soda" to listOf(modes.getValue("soda").first()))))
-        assertEquals(emptyMap<String, String>(), AggregateFeedMixer.defaultSelection(mapOf("migu" to modes.getValue("migu"))))
+        assertEquals(
+            emptyMap<String, List<String>>(),
+            AggregateFeedMixer.cleanSelection(mapOf("netease" to listOf(""), "soda" to listOf(" "), "qq" to emptyList())),
+        )
+        assertEquals(emptyMap<String, List<String>>(), AggregateFeedMixer.defaultSelection(mapOf("netease" to modes.getValue("netease").take(1), "soda" to listOf(modes.getValue("soda").first()))))
+        assertEquals(emptyMap<String, List<String>>(), AggregateFeedMixer.defaultSelection(mapOf("migu" to modes.getValue("migu"))))
+        // 旧版一个平台只存一个模式：读进来当作只勾了那一个，空值不算。
+        assertEquals(
+            linkedMapOf("netease" to listOf("fm:DEFAULT"), "soda" to listOf("pref:1")),
+            AggregateFeedMixer.fromSingleModes(linkedMapOf("soda" to "pref:1", "netease" to "fm:DEFAULT", "qq" to "")),
+        )
+        // 一个平台选多个模式时，平台内按目录顺序混排；目录里没有的旧选择排在后面。
+        assertEquals(
+            listOf(
+                AggregateLane("netease", "fm:HEARTBEAT").key,
+                AggregateLane("netease", "fm:DEFAULT").key,
+                AggregateLane("soda", "pref:first").key,
+                AggregateLane("soda", "pref:second").key,
+            ),
+            AggregateFeedMixer.lanes(
+                mapOf(
+                    "soda" to listOf("pref:second", "pref:first"),
+                    "netease" to listOf("fm:DEFAULT", "fm:HEARTBEAT"),
+                ),
+                mapOf("netease" to listOf("fm:HEARTBEAT", "fm:DEFAULT"), "soda" to listOf("pref:first")),
+            ).map { it.key },
+        )
     }
 
     @Test
@@ -123,13 +160,13 @@ class AggregateFeedMixerTest {
             ),
         )
         assertEquals(
-            linkedMapOf("netease" to "fm:DEFAULT", "soda" to "pref:1", "qq" to "radio:suixin"),
+            linkedMapOf("netease" to listOf("fm:DEFAULT"), "soda" to listOf("pref:1"), "qq" to listOf("radio:suixin")),
             AggregateFeedMixer.defaultSelection(withShuixin),
         )
         // QQ 目录没有「随心听」时保持两源默认，不阻塞其他平台。
         val withoutShuixin = withShuixin + ("qq" to listOf(ListeningMode(id = "radio:hot", name = "热歌")))
         assertEquals(
-            linkedMapOf("netease" to "fm:DEFAULT", "soda" to "pref:1"),
+            linkedMapOf("netease" to listOf("fm:DEFAULT"), "soda" to listOf("pref:1")),
             AggregateFeedMixer.defaultSelection(withoutShuixin),
         )
     }
@@ -157,20 +194,44 @@ class AggregateFeedMixerTest {
                 weights = listOf(2, 1),
             ),
         )
+        val neteaseLane = AggregateLane("netease", "fm:DEFAULT")
+        val heartLane = AggregateLane("netease", "fm:HEARTBEAT")
+        val sodaLane = AggregateLane("soda", "pref:1")
+        // 旧配置只有平台键，搬到该平台的每条轨道；轨道自己的值优先，并限制在 1–3 档。
         assertEquals(
-            mapOf("netease" to 3, "soda" to 1),
-            AggregateFeedMixer.cleanWeights(
-                mapOf("netease" to 5, "soda" to 0, "qq" to 2),
-                mapOf("netease" to "fm:DEFAULT", "soda" to "pref:1"),
-            ),
+            mapOf(neteaseLane.key to 3, sodaLane.key to 1),
+            AggregateFeedMixer.cleanWeights(mapOf("netease" to 5, "soda" to 0, "qq" to 2), listOf(neteaseLane, sodaLane)),
         )
         assertEquals(
-            listOf(2, 1),
-            AggregateFeedMixer.weightList(
-                linkedMapOf("netease" to "fm:DEFAULT", "soda" to "pref:1"),
-                mapOf("netease" to 2),
+            mapOf(neteaseLane.key to 3, sodaLane.key to 2),
+            AggregateFeedMixer.cleanWeights(mapOf("netease" to 2, neteaseLane.key to 3, sodaLane.key to 2), listOf(neteaseLane, sodaLane)),
+        )
+        assertEquals(
+            listOf(2, 1, 1),
+            AggregateFeedMixer.weightList(listOf(neteaseLane, heartLane, sodaLane), mapOf(neteaseLane.key to 2)),
+        )
+        // 同一平台的两条轨道各按自己的频率取歌，再轮到下一个平台。
+        val s1 = song("s1", "S", source = "soda")
+        assertEquals(
+            listOf(a1, a2, b1, s1, a3),
+            AggregateFeedMixer.interleave(
+                listOf(listOf(a1, a2, a3), listOf(b1), listOf(s1)),
+                weights = AggregateFeedMixer.weightList(listOf(neteaseLane, heartLane, sodaLane), mapOf(neteaseLane.key to 2)),
             ),
         )
+    }
+
+    @Test
+    fun sourceErrorOnlyWhenEveryLaneOfThePlatformFailed() {
+        val selection = mapOf("netease" to listOf("fm:DEFAULT", "heartbeat"), "soda" to listOf("pref:1"))
+        val sodaError = AggregateLane("soda", "pref:1").key
+        val errors = mapOf(
+            AggregateLane("netease", "heartbeat").key to "心动模式暂时没有推荐歌曲",
+            sodaError to "登录已过期",
+        )
+        // 网易云还有一条轨道能给歌：只有整条失败的汽水进总错误块。
+        assertEquals(mapOf("soda" to "登录已过期"), AggregateFeedMixer.failedSourceErrors(selection, errors))
+        assertEquals(emptyMap<String, String>(), AggregateFeedMixer.failedSourceErrors(selection, errors - sodaError))
     }
 
     @Test
@@ -185,16 +246,20 @@ class AggregateFeedMixerTest {
 
     @Test
     fun firstReadySourceArrivesBeforeTimeoutAndOtherSourceFailure() = runTest {
-        val selection = mapOf("netease" to "fm:DEFAULT", "soda" to "pref:1", "migu" to "model:1")
+        val lanes = listOf(
+            AggregateLane("netease", "fm:DEFAULT"),
+            AggregateLane("soda", "pref:1"),
+            AggregateLane("migu", "model:1"),
+        )
         val ready = song("ready", source = "soda")
-        val batches = aggregateSourceBatches(selection, timeoutMs = 100) { provider, _ ->
-            when (provider) {
+        val batches = aggregateSourceBatches(lanes, timeoutMs = 100) { lane ->
+            when (lane.providerId) {
                 "netease" -> { delay(200); listOf(song("late")) }
                 "migu" -> { delay(50); error("账号过期") }
                 else -> { delay(10); listOf(ready) }
             }
         }.toList()
-        assertEquals(listOf("soda", "migu", "netease"), batches.map { it.providerId })
+        assertEquals(listOf("soda", "migu", "netease"), batches.map { it.lane.providerId })
         assertEquals(listOf(ready), batches.first().songs)
         assertEquals(listOf("账号过期", "请求超时"), batches.drop(1).map { it.error })
     }
@@ -203,13 +268,13 @@ class AggregateFeedMixerTest {
     fun cancellingSourceCollectionDropsLateResponseEvenIfProviderFinishes() = runTest {
         val batches = mutableListOf<String>()
         val old = launch {
-            aggregateSourceBatches(mapOf("netease" to "fm:DEFAULT")) { _, _ ->
+            aggregateSourceBatches(listOf(AggregateLane("netease", "fm:DEFAULT"))) { _ ->
                 withContext(NonCancellable) { delay(100); listOf(song("old")) }
             }.collect { batches += it.songs.single().id }
         }
         delay(10)
         old.cancel()
-        aggregateSourceBatches(mapOf("soda" to "pref:1")) { _, _ -> listOf(song("new")) }
+        aggregateSourceBatches(listOf(AggregateLane("soda", "pref:1"))) { _ -> listOf(song("new")) }
             .collect { batches += it.songs.single().id }
         old.join()
         assertEquals(listOf("new"), batches)
