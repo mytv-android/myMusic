@@ -98,6 +98,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -993,16 +995,18 @@ private const val SHAPE_COLUMNS = 7
 @Composable
 private fun TextFormatRow(format: ShareTextFormat, hasLink: Boolean, index: Int, count: Int, onSelect: (ShareTextFormat) -> Unit) {
     var open by remember { mutableStateOf(false) }
+    val triggerFocus = remember { FocusRequester() }
     ListRow(
         "文字格式",
         index,
         count,
         onClick = { open = true },
+        modifier = Modifier.focusRequester(triggerFocus),
         summary = "复制文字、分享时附带的文字：${format.label}",
         trailing = {
             Box {
                 Icon(Icons.Filled.ArrowDropDown, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                AppDropdownMenu(open, onDismissRequest = { open = false }, shape = RoundedCornerShape(16.dp)) {
+                AppDropdownMenu(open, onDismissRequest = { open = false }, restoreFocus = triggerFocus, shape = RoundedCornerShape(16.dp)) {
                     ShareTextFormat.entries.forEach { option ->
                         val enabled = option != ShareTextFormat.WithLink || hasLink
                         DropdownMenuItem(

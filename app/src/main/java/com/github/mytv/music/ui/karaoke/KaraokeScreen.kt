@@ -38,7 +38,6 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -65,6 +64,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -104,6 +104,7 @@ import com.github.mytv.music.ui.MusicUiState
 import com.github.mytv.music.ui.ParsedLyrics
 import com.github.mytv.music.ui.components.AdaptiveSheet
 import com.github.mytv.music.ui.components.AppAlertDialog
+import com.github.mytv.music.ui.components.AppDropdownMenu
 import com.github.mytv.music.ui.components.ConnectedToggleGroup
 import com.github.mytv.music.ui.components.LocalAppSnackbar
 import com.github.mytv.music.ui.components.LocalAppWindow
@@ -1055,22 +1056,35 @@ private fun StageHeader(c: StageControls, modifier: Modifier = Modifier) {
 @Composable
 private fun StageMore(c: StageControls) {
     var open by remember { mutableStateOf(false) }
+    val triggerFocus = remember { FocusRequester() }
     Box {
-        IconButton(onClick = { open = true }, modifier = Modifier.tvFocusRing(CircleShape)) { Icon(Icons.Filled.MoreVert, "更多") }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            DropdownMenuItem(text = { Text("伴奏来源") }, onClick = {
-                open = false
-                KaraokeUi.openSheet()
-            })
-            DropdownMenuItem(text = { Text("使用引导") }, onClick = {
-                open = false
-                c.onGuide()
-            })
-            if (c.session.scores.isNotEmpty() || c.recording) {
-                DropdownMenuItem(text = { Text("结束演唱") }, onClick = {
+        IconButton(onClick = { open = true }, modifier = Modifier.focusRequester(triggerFocus).tvFocusRing(CircleShape)) { Icon(Icons.Filled.MoreVert, "更多") }
+        AppDropdownMenu(expanded = open, onDismissRequest = { open = false }, restoreFocus = triggerFocus) {
+            DropdownMenuItem(
+                text = { Text("伴奏来源") },
+                onClick = {
                     open = false
-                    c.onFinish()
-                })
+                    KaraokeUi.openSheet()
+                },
+                modifier = Modifier.tvFocusRing(RoundedCornerShape(4.dp)),
+            )
+            DropdownMenuItem(
+                text = { Text("使用引导") },
+                onClick = {
+                    open = false
+                    c.onGuide()
+                },
+                modifier = Modifier.tvFocusRing(RoundedCornerShape(4.dp)),
+            )
+            if (c.session.scores.isNotEmpty() || c.recording) {
+                DropdownMenuItem(
+                    text = { Text("结束演唱") },
+                    onClick = {
+                        open = false
+                        c.onFinish()
+                    },
+                    modifier = Modifier.tvFocusRing(RoundedCornerShape(4.dp)),
+                )
             }
         }
     }

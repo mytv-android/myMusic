@@ -588,13 +588,17 @@ private fun SongModeRow(
             FilledTonalButton(onClick = onUnpin, modifier = Modifier.tvFocusRing(RoundedCornerShape(20.dp))) { Text("取消固定") }
         } else {
             var open by remember { mutableStateOf(false) }
+            val triggerFocus = remember { FocusRequester() }
             Box {
-                FilledTonalButton(onClick = { open = true }, modifier = Modifier.tvFocusRing(RoundedCornerShape(20.dp))) {
+                FilledTonalButton(
+                    onClick = { open = true },
+                    modifier = Modifier.focusRequester(triggerFocus).tvFocusRing(RoundedCornerShape(20.dp)),
+                ) {
                     Icon(Icons.Filled.PushPin, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(if (row.decision is SongDecision.Fixed) "单独指定…" else "改…")
                 }
-                ModeMenu(open, saved.cards(), current = row.shownId, onDismiss = { open = false }) { id ->
+                ModeMenu(open, saved.cards(), current = row.shownId, onDismiss = { open = false }, restoreFocus = triggerFocus) { id ->
                     open = false
                     onPin(id)
                 }
@@ -826,8 +830,15 @@ private val SONG_ROW_INLINE_WIDTH = 330.dp
 
 /** 列出全部卡片的下拉菜单，[current] 那个打勾。 */
 @Composable
-private fun ModeMenu(open: Boolean, cards: List<LyricVisualizer>, current: String?, onDismiss: () -> Unit, onPick: (String) -> Unit) {
-    AppDropdownMenu(open, onDismissRequest = onDismiss, shape = RoundedCornerShape(20.dp)) {
+private fun ModeMenu(
+    open: Boolean,
+    cards: List<LyricVisualizer>,
+    current: String?,
+    onDismiss: () -> Unit,
+    restoreFocus: FocusRequester? = null,
+    onPick: (String) -> Unit,
+) {
+    AppDropdownMenu(open, onDismissRequest = onDismiss, restoreFocus = restoreFocus, shape = RoundedCornerShape(20.dp)) {
         cards.forEach { mode ->
             DropdownMenuItem(
                 text = { Text(mode.label) },
@@ -990,7 +1001,7 @@ private fun ModeCard(
             }
         }
         if (menu != null) {
-            AppDropdownMenu(menuOpen, onDismissRequest = { menuOpen = false }, shape = RoundedCornerShape(20.dp)) {
+            AppDropdownMenu(menuOpen, onDismissRequest = { menuOpen = false }, restoreFocus = focus, shape = RoundedCornerShape(20.dp)) {
                 menu().forEach { item ->
                     DropdownMenuItem(
                         text = { Text(item.label, color = if (item.danger) MaterialTheme.colorScheme.error else Color.Unspecified) },
@@ -1096,16 +1107,18 @@ private fun TempoRows(rules: List<TempoRule>, prefs: LyricStagePrefs, onChange: 
     SegmentedGroup {
         rules.forEachIndexed { index, rule ->
             var open by remember { mutableStateOf(false) }
+            val triggerFocus = remember { FocusRequester() }
             Box {
                 ListRow(
                     title = TEMPO_NAMES.getOrElse(index) { "第 ${index + 1} 档" },
                     index = index,
                     count = rules.size,
                     onClick = { open = true },
+                    modifier = Modifier.focusRequester(triggerFocus),
                     summary = tempoRange(rules, index),
                     value = prefs.modeOf(rule.mode).label,
                 )
-                ModeMenu(open, prefs.cards(), current = rule.mode, onDismiss = { open = false }) { id ->
+                ModeMenu(open, prefs.cards(), current = rule.mode, onDismiss = { open = false }, restoreFocus = triggerFocus) { id ->
                     open = false
                     onChange(index, id)
                 }
@@ -1151,14 +1164,15 @@ private fun ModeSettings(
     val write: (String, String) -> Unit = { key, value -> onWrite { it + (key to value) } }
     SectionLabel("设置") {
         var open by remember { mutableStateOf(false) }
+        val triggerFocus = remember { FocusRequester() }
         Box {
             AssistChip(
                 onClick = { open = true },
                 label = { Text(mode.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 trailingIcon = { Icon(Icons.Filled.ArrowDropDown, null, Modifier.size(18.dp)) },
-                modifier = Modifier.widthIn(max = 200.dp).tvFocusRing(RoundedCornerShape(8.dp)),
+                modifier = Modifier.focusRequester(triggerFocus).widthIn(max = 200.dp).tvFocusRing(RoundedCornerShape(8.dp)),
             )
-            ModeMenu(open, draft.cards(), current = target, onDismiss = { open = false }) { id ->
+            ModeMenu(open, draft.cards(), current = target, onDismiss = { open = false }, restoreFocus = triggerFocus) { id ->
                 open = false
                 onTarget(id)
             }

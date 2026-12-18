@@ -1641,6 +1641,7 @@ private fun AccountRow(
     onResetPrompt: () -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
+    val triggerFocus = remember { FocusRequester() }
     // 已登录且拿到资料时展示账号卡片：头像、昵称、会员/等级；拿不到资料就保持原来的平台行
     val avatar = profile?.avatar.orEmpty()
     val summary = when {
@@ -1689,7 +1690,7 @@ private fun AccountRow(
                     Box {
                         IconButton(
                             onClick = { menuOpen = true },
-                            modifier = Modifier.tvFocusRing(CircleShape),
+                            modifier = Modifier.focusRequester(triggerFocus).tvFocusRing(CircleShape),
                         ) {
                             Icon(
                                 Icons.Filled.MoreVert,
@@ -1697,7 +1698,7 @@ private fun AccountRow(
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        AppDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        AppDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }, restoreFocus = triggerFocus) {
                             DropdownMenuItem(
                                 text = { Text("导入我的歌单…") },
                                 onClick = {

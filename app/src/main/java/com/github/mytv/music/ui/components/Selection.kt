@@ -623,11 +623,12 @@ fun SelectionRowTrailing(selection: SelectionState, key: String) {
 @Composable
 fun SelectionMenu(onSelect: () -> Unit) {
     var open by remember { mutableStateOf(false) }
+    val triggerFocus = remember { FocusRequester() }
     Box {
-        IconButton(onClick = { open = true }, modifier = Modifier.tvFocusRing(CircleShape)) {
+        IconButton(onClick = { open = true }, modifier = Modifier.focusRequester(triggerFocus).tvFocusRing(CircleShape)) {
             Icon(Icons.Filled.MoreVert, contentDescription = "更多操作")
         }
-        AppDropdownMenu(expanded = open, onDismissRequest = { open = false }, shape = RoundedCornerShape(20.dp)) {
+        AppDropdownMenu(expanded = open, onDismissRequest = { open = false }, restoreFocus = triggerFocus, shape = RoundedCornerShape(20.dp)) {
             DropdownMenuItem(
                 text = { Text("多选") },
                 leadingIcon = { Icon(Icons.Filled.Checklist, null) },

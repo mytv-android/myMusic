@@ -726,7 +726,7 @@ private fun TargetPicker(
             Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
             Icon(Icons.Filled.ArrowDropDown, null, tint = MaterialTheme.colorScheme.primary)
         }
-        AppDropdownMenu(expanded = open, onDismissRequest = { open = false }, shape = RoundedCornerShape(20.dp)) {
+        AppDropdownMenu(expanded = open, onDismissRequest = { open = false }, restoreFocus = focus, shape = RoundedCornerShape(20.dp)) {
             options.forEach { option ->
                 DropdownMenuItem(
                     text = { Text(targetLabel(plan, list, option)) },

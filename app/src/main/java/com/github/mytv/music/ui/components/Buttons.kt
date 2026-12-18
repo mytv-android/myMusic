@@ -292,13 +292,7 @@ fun PlayAllSplitButton(
     var expanded by remember { mutableStateOf(false) }
     val hasMenu = onShuffle != null || onQueue != null || onSave != null
     val menuFocus = remember { FocusRequester() }
-    val scope = rememberCoroutineScope()
-    val tv = LocalAppWindow.current.isTv
-    val dismissMenu: () -> Unit = {
-        expanded = false
-        // Popup 退出动画期间焦点还在独立窗口；等它收起后把遥控器焦点还给菜单按钮。
-        if (tv) scope.launch { menuFocus.requestFocusWithRetry() }
-    }
+    val dismissMenu: () -> Unit = { expanded = false }
     SplitButtonLayout(
         modifier = modifier,
         leadingButton = {
@@ -328,6 +322,7 @@ fun PlayAllSplitButton(
                     AppDropdownMenu(
                         expanded = expanded,
                         onDismissRequest = dismissMenu,
+                        restoreFocus = menuFocus,
                         shape = RoundedCornerShape(20.dp),
                     ) {
                         onShuffle?.let {

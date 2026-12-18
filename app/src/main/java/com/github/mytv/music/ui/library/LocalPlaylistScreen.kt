@@ -1136,11 +1136,12 @@ private fun PlaylistMoreMenu(
     onPosterView: (() -> Unit)? = null,
 ) {
     var open by remember { mutableStateOf(false) }
+    val triggerFocus = remember { FocusRequester() }
     Box {
-        IconButton(onClick = { open = true }, modifier = Modifier.tvFocusRing(CircleShape)) {
+        IconButton(onClick = { open = true }, modifier = Modifier.focusRequester(triggerFocus).tvFocusRing(CircleShape)) {
             Icon(Icons.Filled.MoreVert, "歌单更多操作")
         }
-        AppDropdownMenu(expanded = open, onDismissRequest = { open = false }, shape = RoundedCornerShape(20.dp)) {
+        AppDropdownMenu(expanded = open, onDismissRequest = { open = false }, restoreFocus = triggerFocus, shape = RoundedCornerShape(20.dp)) {
             // 操作行放不下、收进来的
             onAdd?.let { add ->
                 DropdownMenuItem(

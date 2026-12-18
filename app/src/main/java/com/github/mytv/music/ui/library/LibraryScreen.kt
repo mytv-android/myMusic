@@ -406,6 +406,7 @@ private fun PlaylistSortControls(
     modifier: Modifier = Modifier,
 ) {
     var expanded by remember { mutableStateOf(false) }
+    val triggerFocus = remember { FocusRequester() }
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
@@ -414,7 +415,7 @@ private fun PlaylistSortControls(
         Box {
             TextButton(
                 onClick = { expanded = true },
-                modifier = Modifier.tvFocusRing(RoundedCornerShape(50)),
+                modifier = Modifier.focusRequester(triggerFocus).tvFocusRing(RoundedCornerShape(50)),
             ) {
                 Icon(Icons.AutoMirrored.Filled.Sort, null, Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
@@ -424,6 +425,7 @@ private fun PlaylistSortControls(
             AppDropdownMenu(
                 expanded = expanded,
                 onDismissRequest = { expanded = false },
+                restoreFocus = triggerFocus,
                 shape = RoundedCornerShape(20.dp),
             ) {
                 LibraryPlaylistSort.entries.forEach { sort ->
@@ -1499,6 +1501,7 @@ internal fun CountTag(text: String) {
 @Composable
 private fun NewPlaylistSplitButton(menu: NewMenu, modifier: Modifier = Modifier) {
     var expanded by remember { mutableStateOf(false) }
+    val triggerFocus = remember { FocusRequester() }
     SplitButton(
         modifier = modifier,
         leadingButton = {
@@ -1513,14 +1516,14 @@ private fun NewPlaylistSplitButton(menu: NewMenu, modifier: Modifier = Modifier)
                 SplitButtonDefaults.TrailingButton(
                     checked = expanded,
                     onCheckedChange = { expanded = it },
-                    modifier = Modifier.tvFocusRing().semantics {
+                    modifier = Modifier.focusRequester(triggerFocus).tvFocusRing().semantics {
                         contentDescription = "更多新建方式"
                         stateDescription = if (expanded) "已展开" else "已收起"
                     },
                 ) {
                     Icon(Icons.Filled.KeyboardArrowDown, null, Modifier.size(SplitButtonDefaults.TrailingIconSize))
                 }
-                AppDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }, shape = RoundedCornerShape(20.dp)) {
+                AppDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }, restoreFocus = triggerFocus, shape = RoundedCornerShape(20.dp)) {
                     DropdownMenuItem(
                         text = { Text("导入歌单链接") },
                         leadingIcon = { Icon(Icons.Filled.Link, null) },

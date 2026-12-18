@@ -604,6 +604,7 @@ private fun LocalCloudCopies(localId: String, library: LocalLibrary, onUpload: (
     providers.forEachIndexed { at, provider ->
         val slot = slots.firstOrNull { it.provider == provider.id }
         var menu by remember(provider) { mutableStateOf(false) }
+        val triggerFocus = remember(provider) { FocusRequester() }
         // 队列里这首在这个云端的那一项：正在传、等着、失败了都写在说明里，不再给“上传”按钮
         val queued = uploadState?.find(localId)?.firstOrNull { it.provider == provider }?.item
         val queuedText = when {
@@ -644,10 +645,10 @@ private fun LocalCloudCopies(localId: String, library: LocalLibrary, onUpload: (
                         modifier = Modifier.tvFocusRing(RoundedCornerShape(20.dp)),
                     ) { Text(if (slot == null) "上传" else "重新上传") }
                     slot != null && slot.status != CloudRefStatus.DELETED -> Box {
-                        IconButton(onClick = { menu = true }, modifier = Modifier.tvFocusRing(androidx.compose.foundation.shape.CircleShape)) {
+                        IconButton(onClick = { menu = true }, modifier = Modifier.focusRequester(triggerFocus).tvFocusRing(androidx.compose.foundation.shape.CircleShape)) {
                             Icon(Icons.Filled.MoreVert, "${cloudInText(provider).trimStart()}副本的更多操作")
                         }
-                        AppDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        AppDropdownMenu(expanded = menu, onDismissRequest = { menu = false }, restoreFocus = triggerFocus) {
                             if (onUpload != null && provider.canUpload) {
                                 DropdownMenuItem(
                                     text = { Text("重新上传到${cloudInText(provider).trimEnd()}") },

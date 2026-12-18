@@ -2,6 +2,7 @@ package com.github.mytv.music.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.rememberScrollState
@@ -10,7 +11,14 @@ import androidx.compose.material3.AlertDialogDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.Dp
@@ -72,6 +80,11 @@ fun AppDropdownMenu(
     expanded: Boolean,
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
+    /**
+     * 电视：菜单关闭后把遥控器焦点还给展开它的那个按钮。
+     * 菜单在独立 Popup 窗口里，关闭后主窗口不会自动回到原来的焦点，不还回去 Direction 键会落空、页面切不动。
+     */
+    restoreFocus: FocusRequester? = null,
     offset: DpOffset = DpOffset(0.dp, 0.dp),
     scrollState: ScrollState = rememberScrollState(),
     properties: PopupProperties = PopupProperties(),
@@ -82,10 +95,27 @@ fun AppDropdownMenu(
     border: BorderStroke? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val tv = LocalAppWindow.current.isTv
+    val menuFocus = remember { FocusRequester() }
+    // 电视：菜单是独立的 Popup 窗口，打开后里面没有焦点目标，遥控器方向键和确认键落不到菜单项上。
+    // 把请求器挂在菜单容器（焦点组）上，打开后落到第一项；和对话框一样要等窗口拿到输入焦点，会被静默拒绝，按帧重试。
+    val focusModifier = if (tv) modifier.focusRequester(menuFocus).focusGroup() else modifier
+    var wasExpanded by remember { mutableStateOf(false) }
+    if (tv) {
+        LaunchedEffect(expanded) {
+            if (expanded) {
+                wasExpanded = true
+                menuFocus.requestFocusWithRetry(timeoutMs = 1_000L)
+            } else if (wasExpanded) {
+                wasExpanded = false
+                restoreFocus?.requestFocusWithRetry()
+            }
+        }
+    }
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismissRequest,
-        modifier = modifier.appTapHaptics(),
+        modifier = focusModifier.appTapHaptics(),
         offset = offset,
         scrollState = scrollState,
         properties = properties,
