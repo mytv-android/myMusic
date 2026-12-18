@@ -134,6 +134,11 @@ These are best-effort unofficial interfaces. They are only used when the user is
 - Upstream: https://github.com/MakcRe/KuGouMusicApi (MIT License), https://github.com/MoeKoeMusic/MoeKoeMusic
 - Usage: reference for the `fingerprint.service/v1/music_trackid_mulit` request format (8 kHz 16-bit mono PCM body plus the Android signature). The Kotlin implementation in `data/native/KugouProvider.kt` (`matchAudio`) is written against the protocol; no upstream code or binary is bundled.
 
+## Kugou accompaniment matching (protocol only)
+
+- Upstream: https://github.com/MakcRe/KuGouMusicApi (MIT License), `module/audio_accompany_matching.js`
+- Usage: K 歌 asks Kugou's accompaniment service (`nsongacsing.kugou.com/sing7/accompanywan/json/v2/cdn/optimal_matching_accompany_2_listen.do`) for the official accompaniment ("打分伴奏" / "和声伴奏") of the song being sung, using the same sorted-parameter MD5 signature. The Kotlin implementation in `data/native/KugouAccompany.kt` is written against the protocol; no upstream code is bundled.
+
 ## Kugou Concept Edition daily "listen for VIP" reward (protocol only)
 
 The Kugou **Concept Edition** client (`com.kugou.android.lite`) runs a daily activity that grants one day of listening VIP. `data/native/KugouWelfare.kt` calls that activity on the signed-in Kugou account, which in this app is already the Concept Edition app id (`appid=3116`) and signing salt, so no second login is involved.
@@ -474,12 +479,17 @@ These features were written from the mods' public descriptions only; none of the
 - Location: `lib-separation/src/main/jni/include/onnxruntime_c_api.h` (header taken from the AAR); the runtime library itself is not bundled.
 - Usage: K 歌「本机分离」. When the user downloads the component, the app fetches only `jni/<abi>/libonnxruntime.so` from the published AAR and loads it at runtime through `lib-separation`'s JNI bridge (`OrtGetApiBase`).
 
-## Spleeter (2stems model) / sherpa-onnx
+## Ultimate Vocal Remover (UVR) MDX-Net models and processing
 
-- Upstream model: https://github.com/deezer/spleeter (MIT License, © Deezer); ONNX conversion `sherpa-onnx-spleeter-2stems-fp16` by k2-fsa (https://huggingface.co/csukuangfj/sherpa-onnx-spleeter-2stems-fp16).
-- Upstream code: https://github.com/k2-fsa/sherpa-onnx (`sherpa-onnx/csrc/offline-source-separation-spleeter-impl.h`), Apache License 2.0
-- Location: `app/src/main/java/com/github/mytv/music/playback/karaoke/SpleeterDsp.kt`
-- Usage: the two model files are downloaded on demand, not bundled. `SpleeterDsp` ports sherpa-onnx's pre/post-processing (44.1 kHz, n_fft 4096, hop 1024, 1024-bin magnitude input in 512-frame chunks, soft mask v²/(v²+a²), inverse STFT). Local changes: chunks are streamed instead of expanding the whole song's spectrum, and the two channels' vocals are summed to mono.
+- Models: `UVR_MDXNET_9482.onnx` (K 歌「分离模型 · 标准」) and `UVR-MDX-NET-Inst_HQ_4.onnx` (「高质量」), trained by Ultimate Vocal Remover and its developers (Anjok07, aufr33) on KUIELab's MDX-Net (https://github.com/kuielab/mdx-net, MIT License). The files are UVR's originals from https://github.com/TRvlvr/model_repo/releases/tag/all_public_uvr_models, also fetched from the byte-identical copy at https://huggingface.co/nomadkaraoke/public_uvr_models (size and SHA-256 are checked). Downloaded only when the user taps download; not bundled.
+- Model license: no license file ships with the model files. The UVR v5.6 README (License section) says: "For all third-party application developers who wish to use our models, please honor the MIT license by providing credit to UVR and its developers." UVR 6's Download Center catalog (`uvr6/data/model_catalog.json`, 2026-12-16) records no license for these two models. We use them under MIT as the UVR authors ask and credit UVR here; beyond that statement the license is unverified.
+- Upstream code: https://github.com/Anjok07/ultimatevocalremovergui (v5.6 `separate.py` `SeperateMDX.demix` / `run_model`, `lib_v5/tfc_tdf_v3.py` `STFT`; MIT License) and https://github.com/nomadkaraoke/python-audio-separator (`audio_separator/separator/architectures/mdx_separator.py`; MIT License). Model parameters (n_fft, dim_f, dim_t, compensate, primary stem) are taken from UVR's `model_data_new.json` (https://github.com/TRvlvr/application_data), looked up by the md5 of each file's last 10,240,000 bytes.
+- Location: `app/src/main/java/com/github/mytv/music/playback/karaoke/MdxDsp.kt`, `SeparationEngine.kt`
+- Usage: `MdxDsp` re-implements UVR's chunked inference: hop 1024, 256-frame segments overlapped by 25 % and blended with `np.hanning` weights, `torch.stft`/`torch.istft` (center, reflect padding, periodic Hann) semantics, the lowest 3 bins zeroed, `[1, 4, dim_f, 256]` tensors, primary × compensate and the other stem = mix − primary. Local changes: segments are streamed instead of expanding the whole song, and the FFT is our own mixed-radix implementation.
+
+## Center Cut (formula only)
+
+- `app/src/main/java/com/github/mytv/music/playback/karaoke/CenterExtractor.kt` uses the per-bin soft mask α = 0.5 − 0.5·√(|L−R|² / |L+R|²) described by the Center Cut algorithm. Center Cut's implementations are GPL-2.0; only the published formula was used, no code was taken.
 
 ## Music platform brand marks
 

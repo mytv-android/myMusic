@@ -161,7 +161,7 @@ internal fun toggleAccompaniment(karaoke: KaraokeState) {
 /** 人声比例对应的名字；不是三档之一时写百分比。 */
 internal fun vocalName(karaoke: KaraokeState): String = when {
     !karaoke.enabled -> "原唱"
-    else -> Preset.entries.firstOrNull { it.percent == karaoke.effectivePercent }?.label ?: "人声 ${karaoke.vocalPercent}%"
+    else -> Preset.entries.firstOrNull { it.percent == karaoke.effectivePercent }?.labelFor(karaoke) ?: "人声 ${karaoke.vocalPercent}%"
 }
 
 /** 右下角的话筒状态。 */

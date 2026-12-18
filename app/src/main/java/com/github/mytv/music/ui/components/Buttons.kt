@@ -26,8 +26,10 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SplitButtonDefaults
 import androidx.compose.material3.SplitButtonLayout
@@ -150,6 +152,8 @@ fun <T> ConnectedToggleGroup(
     compact: Boolean = false,
     /** 某个选项此刻不能选（变灰、点不动）。 */
     enabled: (T) -> Boolean = { true },
+    /** 某个选项后台还在准备：文字前面一个小进度圈（0..1），null 不画。占图标的位置。 */
+    progress: ((T) -> Float?)? = null,
 ) {
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
@@ -159,7 +163,7 @@ fun <T> ConnectedToggleGroup(
         toggleGroupMinWidth(
             textWidths = options.map { measurer.measure(label(it).ifBlank { " " }, labelStyle).size.width },
             // 图标不是每个选项都有：有就按图标槽最宽的那格算余量
-            iconWidths = options.map { if (icon?.invoke(it) != null) TOGGLE_ICON_WIDTH else 0.dp }
+            iconWidths = options.map { if (icon?.invoke(it) != null || progress?.invoke(it) != null) TOGGLE_ICON_WIDTH else 0.dp }
                 .map { it.roundToPx() },
             sidePadding = padding.horizontalPx().roundToPx(),
             minTouchTarget = 48.dp.roundToPx(),
@@ -172,7 +176,7 @@ fun <T> ConnectedToggleGroup(
         // 换行分支也量一次：转屏、开合折叠屏变宽后要能切回连接式
         WrapToggleGroup(
             modifier.fillMaxWidth().onSizeChanged { width = it.width },
-            options, selected, onSelect, label, icon, selectedFocus, compact, enabled,
+            options, selected, onSelect, label, icon, selectedFocus, compact, enabled, progress,
         )
         return
     }
@@ -199,10 +203,7 @@ fun <T> ConnectedToggleGroup(
                 },
                 contentPadding = padding,
             ) {
-                icon?.invoke(option)?.let {
-                    Icon(it, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                }
+                ToggleLeading(icon?.invoke(option), progress?.invoke(option))
                 Text(label(option), maxLines = 1)
             }
         }
@@ -225,6 +226,7 @@ private fun <T> WrapToggleGroup(
     selectedFocus: FocusRequester?,
     compact: Boolean,
     enabled: (T) -> Boolean,
+    progress: ((T) -> Float?)?,
 ) {
     FlowRow(
         modifier,
@@ -244,13 +246,28 @@ private fun <T> WrapToggleGroup(
                     .semantics { role = Role.RadioButton },
                 contentPadding = if (compact) CompactTogglePadding else ToggleButtonDefaults.ContentPadding,
             ) {
-                icon?.invoke(option)?.let {
-                    Icon(it, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                }
+                ToggleLeading(icon?.invoke(option), progress?.invoke(option))
                 Text(label(option), maxLines = 1)
             }
         }
+    }
+}
+
+/** 按钮组选项文字前面的东西：进度圈优先，其次图标。 */
+@Composable
+private fun ToggleLeading(icon: ImageVector?, progress: Float?) {
+    if (progress != null) {
+        CircularProgressIndicator(
+            progress = { progress },
+            modifier = Modifier.size(16.dp),
+            color = LocalContentColor.current,
+            trackColor = LocalContentColor.current.copy(alpha = 0.24f),
+            strokeWidth = 2.dp,
+        )
+        Spacer(Modifier.width(8.dp))
+    } else if (icon != null) {
+        Icon(icon, null, Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
     }
 }
 

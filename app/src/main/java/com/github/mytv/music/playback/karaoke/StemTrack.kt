@@ -9,8 +9,9 @@ import java.nio.channels.FileChannel
 import kotlin.math.floor
 
 /**
- * 一首歌的人声轨：单声道 16 位，内存映射读，不占堆。音频线程按歌曲时间取样（线性插值）。
- * 「直接放」的平台伴奏版也存成这种文件，只是立体声（[channels] = 2），处理器拿它整段替换原曲。
+ * 一首歌的一条音轨（16 位 PCM，内存映射读，不占堆），音频线程按歌曲时间取样（线性插值）。
+ * 立体声的是伴奏轨（[channels] = 2，处理器放它），单声道的是干净人声（只拿来提参考音高）。
+ * 两种都已经换算到原曲的时间线上：第 0 帧就是原曲第 0 帧。
  *
  * 文件格式（小端）：魔数 `MVOX`、版本、采样率、帧数、第 5 个字段（版本 1 是增益 float，
  * 版本 2 是声道数），然后是交错的 PCM。
@@ -27,9 +28,6 @@ class StemTrack private constructor(
     val frames: Int = samples.limit() / channels
     val durationMs: Long get() = frames * 1000L / sampleRate
 
-    /** 立体声的伴奏版（直接放），不是人声。 */
-    val direct: Boolean get() = channels == 2
-
     /** 歌曲时间（秒）处第 [ch] 声道的样本，范围约 −1..1；超出轨道范围是 0。 */
     fun sampleAt(seconds: Double, ch: Int = 0): Float {
         val position = seconds * sampleRate
@@ -42,11 +40,57 @@ class StemTrack private constructor(
         return (a + (b - a) * fraction) * SCALE
     }
 
-    /** 从第 [start] 帧起读 [count] 帧第一声道到 [out]（越界补零）。 */
+    /** 第 [index] 帧第 [ch] 声道（越界是 0）。 */
+    fun frame(index: Long, ch: Int): Float =
+        if (index in 0 until frames) samples.get((index * channels).toInt() + ch) * SCALE else 0f
+
+    /**
+     * 帧位置 [position]（可以带小数）处第 [ch] 声道的样本：整数位置直接取，带小数时四点三次插值
+     * （线性插值在高频掉得多，采样率不一样时伴奏会发闷）。
+     */
+    fun frameAt(position: Double, ch: Int): Float {
+        val index = floor(position).toLong()
+        val fraction = (position - index).toFloat()
+        if (fraction == 0f) return frame(index, ch)
+        val y0 = frame(index - 1, ch)
+        val y1 = frame(index, ch)
+        val y2 = frame(index + 1, ch)
+        val y3 = frame(index + 2, ch)
+        val c1 = 0.5f * (y2 - y0)
+        val c2 = y0 - 2.5f * y1 + 2f * y2 - 0.5f * y3
+        val c3 = 0.5f * (y3 - y0) + 1.5f * (y1 - y2)
+        return ((c3 * fraction + c2) * fraction + c1) * fraction + y1
+    }
+
+    /** 从第 [start] 帧起读 [count] 帧到 [out]，多声道取平均（越界补零）。 */
     fun read(start: Int, out: FloatArray, count: Int) {
         for (i in 0 until count) {
             val index = start + i
-            out[i] = if (index in 0 until frames) samples.get(index * channels) * SCALE else 0f
+            out[i] = if (index in 0 until frames) {
+                if (channels == 1) {
+                    samples.get(index) * SCALE
+                } else {
+                    var sum = 0
+                    for (ch in 0 until channels) sum += samples.get(index * channels + ch)
+                    sum * SCALE / channels
+                }
+            } else {
+                0f
+            }
+        }
+    }
+
+    /** 从第 [start] 帧起读 [count] 帧立体声（单声道两路一样，越界补零）。 */
+    fun readStereo(start: Int, left: FloatArray, right: FloatArray, count: Int) {
+        for (i in 0 until count) {
+            val index = start + i
+            if (index in 0 until frames) {
+                left[i] = samples.get(index * channels) * SCALE
+                right[i] = samples.get(index * channels + if (channels > 1) 1 else 0) * SCALE
+            } else {
+                left[i] = 0f
+                right[i] = 0f
+            }
         }
     }
 

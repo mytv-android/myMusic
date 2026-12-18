@@ -1,15 +1,11 @@
 package com.github.mytv.music.playback.karaoke
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.PI
-import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
-import kotlin.random.Random
 
 class KaraokeTakeDspTest {
     private val rate = 44_100
@@ -94,51 +90,5 @@ class KaraokeTakeDspTest {
         val silence = FloatArray(1_000)
         reverb.process(silence, silence.size)
         assertTrue(silence.all { it == 0f })
-    }
-
-    /** 造一段话筒录音：底噪 + 5 个 2kHz 脉冲，比输出时间戳晚 [lateMs] 才收到。 */
-    private fun probeCapture(lateMs: Int, clicks: Int = 5): Pair<List<Pair<Long, ShortArray>>, Long> {
-        val micRate = MicEngine.SAMPLE_RATE
-        val lead = micRate * 3 / 10
-        val spacing = micRate * 4 / 10
-        val clickFrames = micRate * 4 / 1000
-        val startNanos = 5_000_000_000L
-        // 话筒比播放早 80ms 开始录
-        val firstNanos = startNanos - 80_000_000L
-        val total = lead + spacing * 5 + micRate
-        val random = Random(7)
-        val samples = ShortArray(total) { (random.nextInt(-40, 40)).toShort() }
-        for (k in 0 until clicks) {
-            val heardNanos = startNanos + (lead + k.toLong() * spacing) * 1_000_000_000L / micRate + lateMs * 1_000_000L
-            val at = ((heardNanos - firstNanos) * micRate / 1_000_000_000L).toInt()
-            for (i in 0 until clickFrames) {
-                val envelope = 0.5 - 0.5 * cos(2 * PI * i / clickFrames)
-                samples[at + i] = (samples[at + i] + sin(2 * PI * 2000.0 * i / micRate) * envelope * 9000).toInt().toShort()
-            }
-        }
-        // 切成话筒线程那样的 480 样本一段，时间戳是每段最后一个样本读出来的时刻
-        val chunks = ArrayList<Pair<Long, ShortArray>>()
-        var offset = 0
-        while (offset < total) {
-            val count = minOf(480, total - offset)
-            val endNanos = firstNanos + (offset + count).toLong() * 1_000_000_000L / micRate
-            chunks += endNanos to samples.copyOfRange(offset, offset + count)
-            offset += count
-        }
-        return chunks to startNanos
-    }
-
-    @Test
-    fun `latency probe finds how late the microphone hears the clicks`() {
-        val (chunks, start) = probeCapture(lateMs = 37)
-        val measured = LatencyProbe.detect(chunks, start)
-        assertNotNull(measured)
-        assertTrue("测得 $measured ms", measured!! in 35..41)
-    }
-
-    @Test
-    fun `latency probe gives up when too few clicks come back`() {
-        val (chunks, start) = probeCapture(lateMs = 30, clicks = 2)
-        assertNull(LatencyProbe.detect(chunks, start))
     }
 }

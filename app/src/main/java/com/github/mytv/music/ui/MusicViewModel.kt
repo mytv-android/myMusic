@@ -51,6 +51,7 @@ import com.github.mytv.music.aggregate.CollectionMatcher
 import com.github.mytv.music.aggregate.MatchJob
 import com.github.mytv.music.aggregate.MatchStrictness
 import com.github.mytv.music.data.playlist.OwnPlaylist
+import com.github.mytv.music.data.playlist.PlaylistSongHit
 import com.github.mytv.music.data.playlist.searchOwnPlaylists
 import com.github.mytv.music.data.transfer.PlaylistTransfer
 import com.github.mytv.music.aggregate.PlaybackMode
@@ -6766,6 +6767,51 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         return groups
+    }
+
+    /** 选伴奏的全网搜索：和搜索页同一个聚合搜索、同一份启用平台，各平台陆续回来就交出当时合并好的结果。 */
+    fun searchForAccompaniment(query: String): kotlinx.coroutines.flow.Flow<List<CanonicalTrack>> = kotlinx.coroutines.flow.flow {
+        val providers = enabledProviders()
+        if (providers.isEmpty()) {
+            emit(emptyList())
+            return@flow
+        }
+        searchEngine.search(query, providers).collect { update ->
+            when (update) {
+                is SearchUpdate.Groups -> emit(update.groups)
+                is SearchUpdate.FromCache -> emit(update.groups)
+                is SearchUpdate.Completed -> emit(update.groups)
+                else -> Unit
+            }
+        }
+    }
+
+    /**
+     * 选伴奏的「我的歌单」：自建、导入 / 绑定的平台歌单和我的收藏（和搜索页「我的歌单」同一套规则），
+     * 再加本地音乐（本地不在可搜的平台里，单独查本地库），不联网。
+     */
+    suspend fun searchMineForAccompaniment(query: String): List<PlaylistSongHit> = withContext(Dispatchers.IO) {
+        val entriesByList = libraryDao.allEntriesOnce().groupBy { it.playlistId }
+        val playlists = libraryDao.playlistsOnce()
+            .filter { it.deletedAt == null }
+            .sortedBy { it.createdAt }
+            .map { playlist ->
+                OwnPlaylist(
+                    id = playlist.id,
+                    name = playlist.name,
+                    songs = entriesByList[playlist.id].orEmpty()
+                        .sortedBy { it.position }
+                        .mapNotNull { entry -> runCatching { json.decodeFromString<Song>(entry.payload) }.getOrNull() },
+                )
+            }
+        val favorites = app.database.dao().songsOnce(PlaylistTransfer.FAVORITE_BUCKET)
+            .mapNotNull { saved -> runCatching { json.decodeFromString<Song>(saved.payload) }.getOrNull() }
+        val local = OwnPlaylist(
+            id = "local",
+            name = "本地音乐",
+            songs = app.localLibrary.index.value.items.filter { it.onDevice }.map { it.song },
+        )
+        searchOwnPlaylists(playlists + local, favorites, query)
     }
 
     /** 点歌台点「唱过」里的一首，同 [orderTrack]。 */

@@ -134,19 +134,19 @@ class TakeMixer(private val context: Context, initial: Take) : Closeable {
         val rate = decoded.sampleRate
         try {
             PcmFile(originalFile, rate).use { original ->
-                val stem = StemCache.open(context, song.key)?.first
+                val accompaniment = StemCache.open(context, song.key)?.first
                 var center: Pcm? = null
-                if (stem == null) {
-                    // 没有人声轨：按实时消人声的办法整首估一遍
+                if (accompaniment == null) {
+                    // 没有伴奏轨：按实时消人声的办法整首估一遍
                     val centerFile = File(work, "center.pcm")
                     writeCenter(original, centerFile)
                     center = Pcm.open(centerFile, rate, channels = 1)
                 }
                 mutablePhase.value = Phase.Preparing(80)
                 try {
-                    writeAccompaniment(original, stem, center, target)
+                    writeAccompaniment(original, accompaniment, center, target)
                 } finally {
-                    stem?.close()
+                    accompaniment?.close()
                     center?.close()
                     File(work, "center.pcm").delete()
                 }
@@ -177,10 +177,10 @@ class TakeMixer(private val context: Context, initial: Take) : Closeable {
     }
 
     /**
-     * 伴奏 = 原曲 − 比例 × 人声，对方的句子留原唱；升降调时整段过一遍 Sonic。
-     * 直接放的伴奏版（立体声轨）不减人声：按比例两档在原曲和伴奏版之间换，和播放时一样。
+     * 和播放时同一个公式：有伴奏轨时 (1 − v) × 伴奏轨 + v × 原曲（对不上原曲的伴奏版只有两档），
+     * 没有时原曲 − (1 − v) × 中置估计；对方的句子留原唱；升降调时整段过一遍 Sonic。
      */
-    private suspend fun writeAccompaniment(original: PcmFile, stem: StemTrack?, center: Pcm?, target: File) {
+    private suspend fun writeAccompaniment(original: PcmFile, accompaniment: Accompaniment?, center: Pcm?, target: File) {
         val rate = original.sampleRate
         val removal = 1f - take.vocalPercent / 100f
         val keeps = take.keepStarts.zip(take.keepEnds).sortedBy { it.first }
@@ -197,6 +197,8 @@ class TakeMixer(private val context: Context, initial: Take) : Closeable {
         val left = FloatArray(block)
         val right = FloatArray(block)
         val vocal = FloatArray(block)
+        val track = accompaniment?.track
+        val twoLevel = accompaniment?.aligned == false
         val bytes = ByteBuffer.allocateDirect(block * 4).order(ByteOrder.nativeOrder())
         val heap = ByteArray(block * 4 * 2)
         RandomAccessFile(target, "rw").use { raf ->
@@ -214,24 +216,19 @@ class TakeMixer(private val context: Context, initial: Take) : Closeable {
                 coroutineContext.ensureActive()
                 val count = minOf(block.toLong(), original.frames - start).toInt()
                 original.readStereo(start, count, left, right)
-                val direct = stem?.takeIf { it.direct }
-                if (direct != null) {
-                    java.util.Arrays.fill(vocal, 0, count, 0f)
-                } else if (stem != null) {
-                    for (i in 0 until count) vocal[i] = stem.sampleAt((start + i).toDouble() / rate)
-                } else {
-                    center?.readMono(start, count, vocal)
-                }
+                if (track == null) center?.readMono(start, count, vocal)
                 bytes.clear()
                 for (i in 0 until count) {
                     val ms = (start + i) * 1000 / rate
                     while (keep < keeps.size && keeps[keep].second <= ms) keep++
-                    val r = if (keep < keeps.size && ms >= keeps[keep].first) 0f else removal
-                    if (direct != null) {
+                    var r = if (keep < keeps.size && ms >= keeps[keep].first) 0f else removal
+                    if (track != null) {
+                        if (twoLevel) r = if (r >= 0.5f) 1f else 0f
                         val seconds = (start + i).toDouble() / rate
-                        val useDirect = r >= 0.5f
-                        bytes.putShort(toPcm16(if (useDirect) direct.sampleAt(seconds, 0) else left[i]))
-                        bytes.putShort(toPcm16(if (useDirect) direct.sampleAt(seconds, 1) else right[i]))
+                        val aL = track.sampleAt(seconds, 0)
+                        val aR = if (track.channels >= 2) track.sampleAt(seconds, 1) else aL
+                        bytes.putShort(toPcm16(left[i] + r * (aL - left[i])))
+                        bytes.putShort(toPcm16(right[i] + r * (aR - right[i])))
                     } else {
                         bytes.putShort(toPcm16(left[i] - r * vocal[i]))
                         bytes.putShort(toPcm16(right[i] - r * vocal[i]))

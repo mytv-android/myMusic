@@ -22,7 +22,7 @@ class StageResultTest {
         assertEquals("第三句", result.bestLine)
         assertEquals(93, result.bestScore)
         assertEquals(listOf(72, 93), result.lineScores)
-        assertEquals("B", result.grade)
+        assertEquals("A", result.grade)
     }
 
     @Test

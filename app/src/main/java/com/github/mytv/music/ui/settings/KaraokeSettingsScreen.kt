@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Refresh
@@ -41,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -52,6 +54,8 @@ import com.github.mytv.music.playback.karaoke.EngineState
 import com.github.mytv.music.playback.karaoke.KaraokePrefs
 import com.github.mytv.music.playback.karaoke.KaraokeSources
 import com.github.mytv.music.playback.karaoke.ScoreLevel
+import com.github.mytv.music.playback.karaoke.SeparationEngine
+import com.github.mytv.music.playback.karaoke.SeparationModel
 import com.github.mytv.music.playback.karaoke.StemCache
 import com.github.mytv.music.playback.karaoke.TakeMixer
 import com.github.mytv.music.ui.ConfirmDialog
@@ -67,25 +71,57 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.Locale
 
-private enum class KaraokeDialog { DeleteEngine, Stems, ClearStems, Enter, Score }
+private enum class KaraokeDialog { DeleteEngine, Model, Stems, ClearStems, Enter, Score }
 
-/** 设置 › K 歌：伴奏（分离组件、分离缓存、平台伴奏版）、演唱（进 K 歌时的人声、外放关导唱、打分难度）、录音位置。 */
+/** 设置 › K 歌：伴奏（分离组件、分离模型、分离缓存、平台伴奏版）、演唱（进 K 歌时的人声、外放关导唱、打分难度）、录音位置。 */
 @OptIn(UnstableApi::class)
 @Composable
 internal fun KaraokeSettingsScreen(onBack: () -> Unit, embedded: Boolean) {
+    val context = LocalContext.current
     val prefs by KaraokePrefs.state.collectAsState()
     val engine by KaraokeSources.engine.collectAsState()
     val cacheBytes by KaraokeSources.cacheBytes.collectAsState()
     var dialog by remember { mutableStateOf<KaraokeDialog?>(null) }
+    // 组件装好后换成一个还没下载的模型：先确认再下载
+    var pendingModel by remember { mutableStateOf<SeparationModel?>(null) }
+    val chooseModel: (SeparationModel) -> Unit = { choice ->
+        if (choice != prefs.separationModel) {
+            when {
+                // 本机已经有这个模型：直接换，装一遍只是核对文件、刷新状态，不联网
+                SeparationEngine.isComplete(context, choice) -> {
+                    KaraokePrefs.update { it.copy(separationModel = choice) }
+                    KaraokeSources.installEngine()
+                }
+                engine is EngineState.Installed -> pendingModel = choice
+                // 还没装组件：只记下选择，下载时下这个
+                else -> KaraokePrefs.update { it.copy(separationModel = choice) }
+            }
+        }
+    }
     SettingsPage(SettingsSection.Karaoke, embedded, onBack) {
         item(key = "accHead", contentType = "sectionHeader") { SectionLabel("伴奏") }
         item(key = "acc", contentType = "rows") {
             Column {
-                EngineRow(engine, index = 0, count = 3, onDelete = { dialog = KaraokeDialog.DeleteEngine })
+                EngineRow(
+                    engine,
+                    downloadMb = KaraokeSources.DOWNLOAD_MB,
+                    index = 0,
+                    count = 4,
+                    onDelete = { dialog = KaraokeDialog.DeleteEngine },
+                )
+                ListRow(
+                    title = "分离模型",
+                    index = 1,
+                    count = 4,
+                    // 下载中不能换，免得下到一半的和设置对不上
+                    onClick = if (engine is EngineState.Downloading) null else ({ dialog = KaraokeDialog.Model }),
+                    icon = Icons.Filled.GraphicEq,
+                    value = prefs.separationModel.label,
+                )
                 ListRow(
                     title = "分离好的伴奏",
-                    index = 1,
-                    count = 3,
+                    index = 2,
+                    count = 4,
                     onClick = { dialog = KaraokeDialog.Stems },
                     icon = Icons.Filled.FolderOpen,
                     value = formatBytes(cacheBytes),
@@ -94,8 +130,8 @@ internal fun KaraokeSettingsScreen(onBack: () -> Unit, embedded: Boolean) {
                     title = "优先用平台伴奏版",
                     checked = prefs.preferInstrumental,
                     onCheckedChange = { on -> KaraokePrefs.update { it.copy(preferInstrumental = on) } },
-                    index = 2,
-                    count = 3,
+                    index = 3,
+                    count = 4,
                     icon = Icons.Filled.MusicNote,
                 )
             }
@@ -152,6 +188,15 @@ internal fun KaraokeSettingsScreen(onBack: () -> Unit, embedded: Boolean) {
             onConfirm = KaraokeSources::deleteEngine,
             onDismiss = { dialog = null },
         )
+        KaraokeDialog.Model -> ChoiceSheet(
+            title = "分离模型",
+            options = SeparationModel.entries,
+            selected = prefs.separationModel,
+            label = { it.label },
+            value = { "${megabytes(SeparationEngine.model(it).bytes)} MB" },
+            onSelect = chooseModel,
+            onDismiss = { dialog = null },
+        )
         KaraokeDialog.Stems -> StemsSheet(
             onClearAll = { dialog = KaraokeDialog.ClearStems },
             onDismiss = { dialog = null },
@@ -182,6 +227,19 @@ internal fun KaraokeSettingsScreen(onBack: () -> Unit, embedded: Boolean) {
         )
         null -> Unit
     }
+    pendingModel?.let { choice ->
+        ConfirmDialog(
+            title = "换成${choice.label}模型？",
+            message = "要下载 ${megabytes(SeparationEngine.model(choice).bytes)} MB。下载好以后本机分离改用这个模型，" +
+                "已经分离好的伴奏不受影响。",
+            confirmLabel = "下载",
+            onConfirm = {
+                KaraokePrefs.update { it.copy(separationModel = choice) }
+                KaraokeSources.installEngine()
+            },
+            onDismiss = { pendingModel = null },
+        )
+    }
 }
 
 private fun enterLabel(percent: Int): String =
@@ -189,10 +247,10 @@ private fun enterLabel(percent: Int): String =
 
 private fun megabytes(bytes: Long): Long = (bytes + 512 * 1024) / (1024 * 1024)
 
-/** 本机分离组件：没装时点了下载；下载中这一行里画进度、右边能取消；装好了右边是删除。 */
+/** 本机分离组件：没装时点了下载（[downloadMb] 随选的模型变）；下载中这一行里画进度、右边能取消；装好了右边是删除。 */
 @OptIn(UnstableApi::class)
 @Composable
-private fun EngineRow(engine: EngineState, index: Int, count: Int, onDelete: () -> Unit) {
+private fun EngineRow(engine: EngineState, downloadMb: Int, index: Int, count: Int, onDelete: () -> Unit) {
     when (engine) {
         is EngineState.Installed -> ListRow(
             title = "本机分离组件",
@@ -237,7 +295,7 @@ private fun EngineRow(engine: EngineState, index: Int, count: Int, onDelete: () 
             count = count,
             onClick = KaraokeSources::installEngine,
             icon = Icons.Filled.Download,
-            value = "${KaraokeSources.DOWNLOAD_MB} MB",
+            value = "$downloadMb MB",
             trailing = { Icon(Icons.Filled.Download, "下载", tint = MaterialTheme.colorScheme.primary) },
         )
     }
@@ -299,7 +357,7 @@ private fun StemsSheet(onClearAll: () -> Unit, onDismiss: () -> Unit) {
     }
 }
 
-/** 单选面板：选了就关。 */
+/** 单选面板：选了就关；[value] 给了时每行右边显示它（如下载大小）。 */
 @Composable
 private fun <T> ChoiceSheet(
     title: String,
@@ -308,6 +366,7 @@ private fun <T> ChoiceSheet(
     label: (T) -> String,
     onSelect: (T) -> Unit,
     onDismiss: () -> Unit,
+    value: ((T) -> String)? = null,
 ) {
     val focus = remember { FocusRequester() }
     AdaptiveSheet(onDismiss = onDismiss, title = title) {
@@ -330,6 +389,7 @@ private fun <T> ChoiceSheet(
                         }
                         .then(if (on || (selected == null && i == 0)) Modifier.focusRequester(focus) else Modifier),
                     selected = on,
+                    value = value?.invoke(option).orEmpty(),
                     showChevron = false,
                     leading = { RadioButton(selected = on, onClick = null) },
                 )

@@ -52,6 +52,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -86,11 +87,13 @@ import com.github.mytv.music.data.Song
 import com.github.mytv.music.data.sync.KaraokePanelHandlers
 import com.github.mytv.music.playback.karaoke.AccompanimentSource
 import com.github.mytv.music.playback.karaoke.AudioRoutes
+import com.github.mytv.music.playback.karaoke.BleedGuard
 import com.github.mytv.music.playback.karaoke.Karaoke
 import com.github.mytv.music.playback.karaoke.KaraokePrefs
 import com.github.mytv.music.playback.karaoke.KaraokeState
-import com.github.mytv.music.playback.karaoke.LatencyProbe
+import com.github.mytv.music.playback.karaoke.MicCalibration
 import com.github.mytv.music.playback.karaoke.MicEngine
+import com.github.mytv.music.playback.karaoke.OutputReference
 import com.github.mytv.music.playback.karaoke.OutputRoute
 import com.github.mytv.music.playback.karaoke.PitchReference
 import com.github.mytv.music.playback.karaoke.ScoreLevel
@@ -172,7 +175,8 @@ fun KaraokeScreen(state: MusicUiState, position: State<Long>, actions: MusicActi
     val prefs by KaraokePrefs.state.collectAsState()
     RequestKeepScreenOn(true)
 
-    val clock = remember { SongClock() }
+    // 歌曲时间取音频输出端（AudioSink 报的位置，已扣输出延迟），不再只靠播放页 100ms 报一次的进度外推
+    val clock = remember { SongClock((app as? MyMusicApp)?.rhythmAnalyzer?.clock) }
     val audio = remember { StageAudio(app, clock) }
     val session = remember(song.key) { KaraokeSession(song.key) }
     val playing by rememberUpdatedState(state.playing)
@@ -189,6 +193,12 @@ fun KaraokeScreen(state: MusicUiState, position: State<Long>, actions: MusicActi
     val setAlign: (Int) -> Unit = { value ->
         alignMs = value
         KaraokePrefs.setAlignMs(route.key, value)
+    }
+    // 串音增益也按输出设备记（校准时测）
+    var couplingDb by remember(route) { mutableFloatStateOf(KaraokePrefs.couplingDb(route.key)) }
+    val setCoupling: (Float) -> Unit = { value ->
+        couplingDb = value
+        KaraokePrefs.setCouplingDb(route.key, value)
     }
 
     /** 这首的录音收尾、重开：跳进度时长的存下来，[keepLong] 为 false（重唱）时直接丢。 */
@@ -207,6 +217,8 @@ fun KaraokeScreen(state: MusicUiState, position: State<Long>, actions: MusicActi
     val onJump by rememberUpdatedState { restartRecorder(keepLong = true) }
 
     LaunchedEffect(clock, session) {
+        // 换了一首：渲染器时间轴上的偏移跟着换，重新估
+        clock.resetOffset()
         snapshotFlow { position.value to playing }.collect { (ms, on) ->
             val predicted = clock.now()
             clock.update(ms, on)
@@ -271,16 +283,20 @@ fun KaraokeScreen(state: MusicUiState, position: State<Long>, actions: MusicActi
         }
     }
 
-    // 参考音高：人声轨（平台伴奏版或本机分离）就绪才有；实时消人声的人声估计混着乐器，不拿来打分；
-    // 直接放的伴奏版没有人声轨
-    val stemKind = karaoke.active?.takeIf { it != AccompanimentSource.Live && !karaoke.direct }
-    LaunchedEffect(session, stemKind, karaoke.mediaId) {
-        session.notes = emptyList()
+    // 参考音高：干净人声轨（对上了的平台伴奏版做差、本机分离的人声）就绪才有；实时消人声没有干净人声不出线、不打分；
+    // 直接放的伴奏版自己没有人声轨，本机分离过就借分离的人声。逐帧音高离线提一次、按歌缓存；伴奏换了一版（来源状态变了）重提
+    val stemKind = karaoke.active?.takeIf { it != AccompanimentSource.Live && (!karaoke.direct || Karaoke.currentVocal != null) }
+    LaunchedEffect(session, stemKind, karaoke.mediaId, karaoke.instrumental.state, karaoke.stem.state) {
+        session.contour = null
         if (stemKind == null || karaoke.mediaId != song.key) return@LaunchedEffect
-        val stem = Karaoke.currentStem?.takeIf { it.mediaId == song.key } ?: return@LaunchedEffect
-        session.notes = withContext(Dispatchers.Default) {
-            stem.file?.let(PitchReference::cached) ?: PitchReference.extract(stem, stem.file) { !isActive }
-        }
+        val vocal = Karaoke.currentVocal?.takeIf { it.mediaId == song.key } ?: return@LaunchedEffect
+        session.contour = withContext(Dispatchers.Default) { PitchReference.contour(vocal) { !isActive } }
+    }
+    // 切音符：有逐字歌词按字切，没有按有声段 + 半音变化切；歌词偏移、对唱声部变了只重切
+    LaunchedEffect(session, session.contour, session.lines) {
+        val contour = session.contour
+        val cuts = syllableCuts(session.lines)
+        session.notes = if (contour == null) emptyList() else withContext(Dispatchers.Default) { PitchReference.notes(contour, cuts) }
     }
     LaunchedEffect(session, session.notes, session.lines, prefs.score) {
         session.scorer = if (session.notes.isNotEmpty() && session.lines.isNotEmpty() && prefs.score != ScoreLevel.Off) {
@@ -319,14 +335,38 @@ fun KaraokeScreen(state: MusicUiState, position: State<Long>, actions: MusicActi
         }
     }
     LaunchedEffect(prefs.micGain) { mic.gain = prefs.micGain }
-    val align by rememberUpdatedState(alignMs)
+
+    // 串音判定：K 歌页开着时接上伴唱处理器送出去的声音当参考，关页时摘掉
+    val reference = remember { OutputReference() }
+    val guard = remember(reference) { BleedGuard(reference) }
+    DisposableEffect(reference) {
+        Karaoke.outputTap = reference
+        onDispose { if (Karaoke.outputTap === reference) Karaoke.outputTap = null }
+    }
+    LaunchedEffect(guard, couplingDb) { guard.couplingDb = couplingDb }
+    LaunchedEffect(guard, karaoke.keyShift) { guard.keyShift = karaoke.keyShift }
+    LaunchedEffect(guard, session.lines) {
+        val own = session.lines.filter { it.own }
+        guard.setSinging(LongArray(own.size) { own[it].startMs }, LongArray(own.size) { own[it].endMs })
+    }
+    // 话筒帧在分析线程上按采集时刻换成歌曲时间（输出端时钟），只扣校准剩下的人声对齐
+    DisposableEffect(mic, clock, guard) {
+        mic.songTime = MicEngine.SongTime { nanos -> if (clock.playing) clock.at(nanos) - audio.alignMs else Long.MIN_VALUE }
+        mic.bleed = guard
+        onDispose {
+            mic.songTime = null
+            mic.bleed = null
+        }
+    }
     LaunchedEffect(mic, session) {
         mic.frames.collect { frame ->
-            if (!clock.playing) return@collect
-            val songMs = clock.at(frame.atNanos) - align
-            session.trail.add(songMs, frame.midi)
+            val songMs = frame.songMs
+            if (!clock.playing || songMs == Long.MIN_VALUE) return@collect
+            // 串音帧不画、不计分
+            val midi = if (frame.bleed) Float.NaN else frame.midi
+            session.trail.add(songMs, midi)
             val scorer = session.scorer ?: return@collect
-            scorer.addFrame(songMs, frame.midi)
+            scorer.addFrame(songMs, midi)
             session.onScored(scorer.completeUpTo(songMs), SystemClock.uptimeMillis())
         }
     }
@@ -458,7 +498,9 @@ fun KaraokeScreen(state: MusicUiState, position: State<Long>, actions: MusicActi
     val measure: () -> Unit = measure@{
         if (audio.measuring) return@measure
         if (route != OutputRoute.Speaker) {
-            setAlign(LatencyProbe.HEADPHONE_ESTIMATE_MS)
+            // 耳机：输入输出两头都按系统给的时延算，残差归零；也不会串音
+            setAlign(0)
+            setCoupling(KaraokePrefs.NO_COUPLING_DB)
             return@measure
         }
         if (!granted) {
@@ -475,9 +517,12 @@ fun KaraokeScreen(state: MusicUiState, position: State<Long>, actions: MusicActi
                 val wasPlaying = playing
                 if (wasPlaying) actions.transport("play")
                 delay(400)
-                val measured = LatencyProbe.measure(mic)
+                // 外放：放 440 Hz 校准音量剩余延迟，再放一段伴奏样声量串音耦合
+                val measured = MicCalibration.run(mic)
                 if (wasPlaying) actions.transport("play")
-                if (measured != null) setAlign(measured) else measureFailed = true
+                val latency = measured?.latencyMs
+                if (latency != null) setAlign(latency) else measureFailed = true
+                measured?.couplingDb?.let(setCoupling)
             } finally {
                 audio.measuring = false
             }
@@ -1090,7 +1135,7 @@ private fun StageMore(c: StageControls) {
     }
 }
 
-/** 原唱 / 导唱 / 伴奏三档；人声比例不是三档之一时都不选中。直接放伴奏版时导唱变灰。 */
+/** 原唱 / 导唱 / 伴奏（没有真伴奏轨时叫「消人声」）三档；人声比例不是三档之一时都不选中。直接放伴奏版时导唱变灰。 */
 @Composable
 private fun VocalToggle(karaoke: KaraokeState, modifier: Modifier = Modifier, compact: Boolean = false) {
     ConnectedToggleGroup(
@@ -1100,10 +1145,11 @@ private fun VocalToggle(karaoke: KaraokeState, modifier: Modifier = Modifier, co
             if (!karaoke.enabled) Karaoke.setEnabled(true)
             Karaoke.setVocalPercent(choice.percent)
         },
-        label = { it.label },
+        label = { it.labelFor(karaoke) },
         modifier = modifier,
         compact = compact,
         enabled = { !karaoke.direct || it != Preset.Guide },
+        progress = { it.progressFor(karaoke) },
     )
 }
 

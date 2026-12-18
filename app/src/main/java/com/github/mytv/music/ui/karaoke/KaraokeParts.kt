@@ -199,10 +199,11 @@ internal fun PitchLane(
                 continue
             }
             val ref = noteAt(notes, time)
-            val target = (ref?.midi?.plus(keyShift))?.toFloat() ?: (lo + span / 2)
+            // 判准和打分一样对连续音高（音符条画在取整的半音上）
+            val target = ref?.let { it.pitch + keyShift } ?: (lo + span / 2)
             val folded = foldOctave(midi, target)
             if (ref != null && abs(folded - target) * 100f <= toleranceCents) {
-                val y = yOf(target) - bar / 2
+                val y = yOf((ref.midi + keyShift).toFloat()) - bar / 2
                 drawRect(primary, Offset(xOf(time), y), Size(xOf(time + 12) - xOf(time), bar))
             }
             val x = xOf(time)

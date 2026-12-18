@@ -5,25 +5,25 @@ import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.AudioProcessor.UnhandledAudioFormatException
 import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
+import com.github.mytv.music.playback.karaoke.Accompaniment
 import com.github.mytv.music.playback.karaoke.CenterExtractor
 import com.github.mytv.music.playback.karaoke.Karaoke
-import com.github.mytv.music.playback.karaoke.StemTrack
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.abs
 import kotlin.math.exp
 
 /**
- * 伴唱：处理链最前面一级，输出 = 原曲 − (1 − 人声比例) × 人声轨。
+ * 伴唱：处理链最前面一级。v 是人声比例（1 原唱、0.3 导唱、0 伴奏）。
  *
- * 人声轨两种：
- * - 实时消人声：短时傅里叶变换（sqrt-sine 窗、50% 重叠，帧长约 46ms），逐频点估左右声道里
- *   「相位一致、响度相当」的中置成分，只在 120Hz–8kHz 里取，作为人声估计。单声道歌左右完全一样，
- *   估出来就是整首歌，所以检测到单声道就停用（报给 [Karaoke.reportLive]）；
- * - [StemTrack]：平台伴奏版或本机分离换算出的人声轨，按 pts 对齐取样。准备好后 0.3 秒淡过去。
+ * - 有真伴奏轨（[Accompaniment]：平台伴奏版或本机分离出的伴奏，离线对好了原曲的时间线和响度）：
+ *   输出 = (1 − v) × 伴奏轨 + v × 原曲，按歌曲时间取样。伴奏档放的就是伴奏轨本身，和对齐精度无关。
+ *   对不上原曲、用户选了「直接放」的伴奏版只有两档（v ≥ 0.5 原曲、其余伴奏版）。准备好后 0.3 秒淡过去；
+ * - 没有时退回实时消人声：输出 = 原曲 − (1 − v) × 中置估计。短时傅里叶变换（sqrt-sine 窗、50% 重叠，
+ *   帧长约 46ms），按左右声道的差和估每个频点的中置比例（软掩码），200Hz 以下不动。单声道歌左右完全一样，
+ *   估出来就是整首歌，所以检测到单声道就停用（报给 [Karaoke.reportLive]）。
  *
- * 「直接放」的平台伴奏版（立体声 [StemTrack]，对不上原曲、减不出人声时用户自己选的）：不算人声，
- * 按同一条时间线整段换成伴奏版，人声比例只分两档（≥ 50% 原曲、其余伴奏版），同样 0.3 秒淡过去。
+ * 送出去的声音同时交给 [Karaoke.tapOutput]（串音判定的参考）。
  *
  * 伴唱关着时原样直通、零延迟；开着时多一个跳步（约 23ms）的延迟。开关切换时先 8ms 淡出、
  * 换路、再 8ms 淡入，听不到咔哒。时间：[RhythmAudioSink] 在每个缓冲进来时报 pts（[onSinkInput]），
@@ -66,17 +66,14 @@ internal class VocalMixAudioProcessor(private val source: Int) : BaseAudioProces
     private var previousOffsetUs = 0L
     private var offsetFromIndex = 0L
 
-    // 人声轨
+    // 伴奏轨；淡出那 0.3 秒还要接着读它
     private var stemHold = false
     private var holdGeneration = 0
-    private var stemMix = 0f
+    private var playing: Accompaniment? = null
+    private var accMix = 0f
     private var stemStep = 0f
     private var removal = 0f
     private var removalCoefficient = 0f
-
-    // 直接放的伴奏版；淡出那 0.3 秒还要接着读它
-    private var direct: StemTrack? = null
-    private var directMix = 0f
 
     // 单声道检测
     private var midEnergy = 0.0
@@ -88,9 +85,15 @@ internal class VocalMixAudioProcessor(private val source: Int) : BaseAudioProces
     private var out = FloatArray(0)
     private var outCount = 0
 
+    // 这一块输出第一帧对应的输入帧序号（算歌曲时间交给串音参考）
+    private var outFirstIndex = 0L
+
     // 这段流的尾巴补过零了没有。AudioProcessingPipeline 每轮都会再调一次 queueEndOfStream，
     // 每次都补就永远有新输出、永远不结束：播放器放着无尽的静音过了结尾也不切歌
     private var drained = false
+
+    // 结尾补进去的零：算歌曲时间时接着往后数
+    private var padded = 0L
 
     /** [RhythmAudioSink.handleBuffer]：这个缓冲开头的 pts（渲染器时间，含输出段偏移）。 */
     fun onSinkInput(presentationTimeUs: Long) {
@@ -179,6 +182,7 @@ internal class VocalMixAudioProcessor(private val source: Int) : BaseAudioProces
 
     override fun onFlush() {
         drained = false
+        padded = 0
         anchorPtsUs = C.TIME_UNSET
         seenPtsUs = C.TIME_UNSET
         historyL.fill(0f)
@@ -192,6 +196,7 @@ internal class VocalMixAudioProcessor(private val source: Int) : BaseAudioProces
 
     override fun onReset() {
         drained = false
+        padded = 0
         armed = false
         switching = false
         fadeGain = 1f
@@ -200,15 +205,15 @@ internal class VocalMixAudioProcessor(private val source: Int) : BaseAudioProces
         anchorPtsUs = C.TIME_UNSET
         offsetUs = C.TIME_UNSET
         totalIn = 0
-        stemMix = 0f
+        accMix = 0f
         removal = 0f
         onNewStream()
     }
 
     private fun onNewStream() {
-        // 上一首的伴奏版不能淡进这一首
-        direct = null
-        directMix = 0f
+        // 上一首的伴奏不能淡进这一首
+        playing = null
+        accMix = 0f
         midEnergy = 0.0
         sideEnergy = 0.0
         analyzedFrames = 0
@@ -242,12 +247,24 @@ internal class VocalMixAudioProcessor(private val source: Int) : BaseAudioProces
         val anchor = anchorPtsUs
         if (anchor == C.TIME_UNSET) return C.TIME_UNSET
         val pts = anchor + (index - anchorIndex) * 1_000_000L / rate
-        val offset = when {
-            offsetUs == C.TIME_UNSET -> 0L
-            index >= offsetFromIndex -> offsetUs
-            else -> previousOffsetUs
-        }
-        return pts - offset
+        return pts - streamOffsetUs(index)
+    }
+
+    /**
+     * 第 [index] 个输入帧在歌曲里是第几帧（按输入采样率）；还没对上 pts 时返回 [Long.MIN_VALUE]。
+     * pts 那一部分取整到整帧，之后按采样数精确往后数：同采样率的伴奏轨逐样本取，不插值。
+     */
+    private fun songFrame(index: Long): Long {
+        val anchor = anchorPtsUs
+        if (anchor == C.TIME_UNSET) return Long.MIN_VALUE
+        val start = Math.round((anchor - streamOffsetUs(index)) * rate / 1_000_000.0)
+        return start + (index - anchorIndex)
+    }
+
+    private fun streamOffsetUs(index: Long): Long = when {
+        offsetUs == C.TIME_UNSET -> 0L
+        index >= offsetFromIndex -> offsetUs
+        else -> previousOffsetUs
     }
 
     private fun pushSample(l: Float, r: Float, countInput: Boolean = true) {
@@ -271,11 +288,11 @@ internal class VocalMixAudioProcessor(private val source: Int) : BaseAudioProces
             } else if (fadeGain < 1f) {
                 fadeGain = (fadeGain + fadeStep).coerceAtMost(1f)
             }
-            emit(l * fadeGain, r * fadeGain)
+            emit(l * fadeGain, r * fadeGain, totalIn)
             if (countInput) totalIn++
             return
         }
-        if (countInput) totalIn++
+        if (countInput) totalIn++ else padded++
         frameL[n - hop + pos] = l
         frameR[n - hop + pos] = r
         pos++
@@ -305,37 +322,27 @@ internal class VocalMixAudioProcessor(private val source: Int) : BaseAudioProces
     }
 
     private fun processFrame() {
-        val firstIndex = totalIn - n
-        val track = Karaoke.stemFor(source)?.takeIf { !holdStem() }
-        val stem = track?.takeIf { !it.direct }
-        val directNow = track?.takeIf { it.direct }
-        if (directNow != null) direct = directNow
-        val stemTarget = if (stem != null) 1f else 0f
-        val directTarget = if (directNow != null) 1f else 0f
-        val needLive = liveOk && (stemMix < 1f || stemTarget < 1f) && (directMix < 1f || directTarget < 1f)
+        val firstIndex = totalIn + padded - n
+        val accNow = Karaoke.accompanimentFor(source)?.takeIf { !holdStem() }
+        if (accNow != null) playing = accNow
+        val accTarget = if (accNow != null) 1f else 0f
+        val needLive = liveOk && (accMix < 1f || accTarget < 1f)
         if (needLive) analyzeCenter()
         val timeUs = songTimeUs(firstIndex)
         val asked = if (timeUs == C.TIME_UNSET) 0f else Karaoke.removalAt(timeUs / 1000)
-        // 直接放时只有原曲 / 伴奏版两档
-        val target = if (directNow != null) (if (asked >= 0.5f) 1f else 0f) else asked
-        val playing = direct
+        // 对不上原曲的伴奏版只有原曲 / 伴奏版两档
+        val target = if (accNow != null && !accNow.aligned) (if (asked >= 0.5f) 1f else 0f) else asked
+        val acc = playing?.track
+        val stereoAcc = acc != null && acc.channels >= 2
+        val baseFrame = songFrame(firstIndex)
+        // 伴奏轨的帧位置：同采样率时就是歌曲帧号，不同时按比例换算（三次插值）
+        val step = if (acc == null || acc.sampleRate == rate) 1.0 else acc.sampleRate.toDouble() / rate
         val want = Karaoke.armed
         for (m in 0 until hop) {
-            stemMix = when {
-                stemMix < stemTarget -> (stemMix + stemStep).coerceAtMost(1f)
-                stemMix > stemTarget -> (stemMix - stemStep).coerceAtLeast(0f)
-                else -> stemMix
-            }
-            directMix = when {
-                directMix < directTarget -> (directMix + stemStep).coerceAtMost(1f)
-                directMix > directTarget -> (directMix - stemStep).coerceAtLeast(0f)
-                else -> directMix
-            }
-            val live = if (needLive) ola[m] else 0f
-            var vocal = live * (1f - stemMix)
-            val t = if (timeUs != C.TIME_UNSET) (timeUs + m * 1_000_000L / rate) / 1_000_000.0 else -1.0
-            if (stemMix > 0f && stem != null && t >= 0.0) {
-                vocal += stem.sampleAt(t) * stemMix
+            accMix = when {
+                accMix < accTarget -> (accMix + stemStep).coerceAtMost(1f)
+                accMix > accTarget -> (accMix - stemStep).coerceAtLeast(0f)
+                else -> accMix
             }
             removal += (target - removal) * removalCoefficient
             if (!want) {
@@ -344,18 +351,26 @@ internal class VocalMixAudioProcessor(private val source: Int) : BaseAudioProces
                 fadeGain = (fadeGain + fadeStep).coerceAtMost(1f)
             }
             val g = fadeGain.coerceAtLeast(0f)
-            var outL = frameL[m] - removal * vocal
-            var outR = frameR[m] - removal * vocal
-            if (directMix > 0f && playing != null && t >= 0.0) {
-                // 原曲 ↔ 伴奏版按人声比例两档淡入淡出，整体再和上面的人声轨路线按 directMix 交叉淡化
-                val dL = frameL[m] + removal * (playing.sampleAt(t, 0) - frameL[m])
-                val dR = frameR[m] + removal * (playing.sampleAt(t, 1) - frameR[m])
-                outL += (dL - outL) * directMix
-                outR += (dR - outR) * directMix
+            val live = if (needLive) ola[m] else 0f
+            var outL = frameL[m] - removal * live
+            var outR = frameR[m] - removal * live
+            if (accMix > 0f && acc != null && baseFrame != Long.MIN_VALUE && baseFrame + m >= 0) {
+                val position = (baseFrame + m) * step
+                var aL = acc.frameAt(position, 0)
+                var aR = if (stereoAcc) acc.frameAt(position, 1) else aL
+                if (channels == 1) {
+                    aL = (aL + aR) * 0.5f
+                    aR = aL
+                }
+                // (1 − v) × 伴奏轨 + v × 原曲，再和消人声路线按 accMix 交叉淡化
+                val dL = frameL[m] + removal * (aL - frameL[m])
+                val dR = frameR[m] + removal * (aR - frameR[m])
+                outL += (dL - outL) * accMix
+                outR += (dR - outR) * accMix
             }
-            emit(outL * g, outR * g)
+            emit(outL * g, outR * g, firstIndex + m)
         }
-        if (directMix <= 0f && directNow == null) direct = null
+        if (accMix <= 0f && accNow == null) playing = null
         // 往前挪一个跳步
         System.arraycopy(frameL, hop, frameL, 0, n - hop)
         System.arraycopy(frameR, hop, frameR, 0, n - hop)
@@ -366,9 +381,8 @@ internal class VocalMixAudioProcessor(private val source: Int) : BaseAudioProces
             // 关掉伴唱：淡完了切回直通，从下一帧开始零延迟
             armed = false
             fadeGain = 0f
-            stemMix = 0f
-            directMix = 0f
-            direct = null
+            accMix = 0f
+            playing = null
             removal = 0f
         }
     }
@@ -403,7 +417,8 @@ internal class VocalMixAudioProcessor(private val source: Int) : BaseAudioProces
         if (out.size < need) out = FloatArray(need)
     }
 
-    private fun emit(l: Float, r: Float) {
+    private fun emit(l: Float, r: Float, index: Long) {
+        if (outCount == 0) outFirstIndex = index
         val i = outCount * 2
         if (i + 1 >= out.size) out = out.copyOf(out.size * 2)
         out[i] = l
@@ -427,6 +442,10 @@ internal class VocalMixAudioProcessor(private val source: Int) : BaseAudioProces
             }
         }
         output.flip()
+        if (outCount > 0 && rate > 0) {
+            val time = songTimeUs(outFirstIndex)
+            Karaoke.tapOutput(source, out, outCount, rate, if (time == C.TIME_UNSET) Long.MIN_VALUE else time)
+        }
     }
 
     private fun toPcm16(value: Float): Short =
@@ -436,7 +455,8 @@ internal class VocalMixAudioProcessor(private val source: Int) : BaseAudioProces
         const val FADE_SECONDS = 0.008f
         const val STEM_FADE_SECONDS = 0.3f
         const val REMOVAL_SMOOTH_SECONDS = 0.08
-        const val RESYNC_US = 60_000L
+        // pts 是按采样数推出来的，正常只差取整的几微秒；超过 2ms 就是跳转或断流，按新的重新对
+        const val RESYNC_US = 2_000L
         const val STEM_HOLD_GRACE_MS = 2_000L
         const val MONO_DECIDE_SECONDS = 2L
         const val MONO_SIDE_RATIO = 1e-4

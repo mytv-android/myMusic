@@ -5,8 +5,10 @@ import androidx.media3.common.audio.AudioProcessingPipeline
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.BaseAudioProcessor
 import com.google.common.collect.ImmutableList
+import com.github.mytv.music.playback.karaoke.Accompaniment
 import com.github.mytv.music.playback.karaoke.AccompanimentSource
 import com.github.mytv.music.playback.karaoke.Karaoke
+import com.github.mytv.music.playback.karaoke.OutputTap
 import com.github.mytv.music.playback.karaoke.SourceState
 import com.github.mytv.music.playback.karaoke.StemTrack
 import org.junit.After
@@ -17,6 +19,7 @@ import org.junit.Test
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -28,7 +31,8 @@ class VocalMixAudioProcessorTest {
     fun reset() {
         Karaoke.setEnabled(false)
         Karaoke.setVocalPercent(Karaoke.PRESET_GUIDE)
-        Karaoke.attachStem(null, AccompanimentSource.Stem)
+        Karaoke.attachAccompaniment(null, AccompanimentSource.Stem)
+        Karaoke.outputTap = null
     }
 
     @Test
@@ -44,39 +48,80 @@ class VocalMixAudioProcessorTest {
     }
 
     @Test
-    fun `removes the stem completely at zero percent`() {
-        val residual = residualWithStem(percent = 0, keep = 0f)
-        assertTrue("剩余 $residual", residual < 0.005)
+    fun `accompaniment preset plays the accompaniment track sample for sample`() {
+        val case = withAccompaniment(percent = 0)
+        val out = run(case.left, case.right)
+        // 伴奏轨按 16 位存，逐样本比：误差不超过 1 LSB
+        assertWithin(maxError(out.first, case.accL, settled(out.first)), 1.5f / 32768f)
+        assertWithin(maxError(out.second, case.accR, settled(out.second)), 1.5f / 32768f)
     }
 
     @Test
-    fun `keeps thirty percent of the stem as guide vocal`() {
-        val residual = residualWithStem(percent = 30, keep = 0.3f)
-        assertTrue("剩余 $residual", residual < 0.005)
+    fun `guide mixes seventy percent accompaniment with thirty percent original`() {
+        val case = withAccompaniment(percent = Karaoke.PRESET_GUIDE)
+        val out = run(case.left, case.right)
+        val expectedL = FloatArray(case.left.size) { 0.7f * case.accL[it] + 0.3f * case.left[it] }
+        val expectedR = FloatArray(case.right.size) { 0.7f * case.accR[it] + 0.3f * case.right[it] }
+        assertWithin(maxError(out.first, expectedL, settled(out.first)), 2f / 32768f)
+        assertWithin(maxError(out.second, expectedR, settled(out.second)), 2f / 32768f)
     }
 
     @Test
-    fun `keeps the original at one hundred percent`() {
-        val residual = residualWithStem(percent = 100, keep = 1f)
-        assertTrue("剩余 $residual", residual < 0.005)
+    fun `original preset keeps the original`() {
+        val case = withAccompaniment(percent = Karaoke.PRESET_ORIGINAL)
+        val out = run(case.left, case.right)
+        assertWithin(maxError(out.first, case.left, settled(out.first)), 1e-5f)
+    }
+
+    @Test
+    fun `a few samples of misalignment only comb the guide mix and never cancel it`() {
+        // 伴奏轨晚 3 个样本：7350Hz 处两路反相，0.7 − 0.3 = 0.4，最深 −8dB
+        val id = prepare(Karaoke.PRESET_GUIDE)
+        val n = rate * 2
+        val tone = FloatArray(n) { (0.5 * sin(2 * PI * 7350.0 * it / rate)).toFloat() }
+        val late = FloatArray(n) { if (it >= 3) tone[it - 3] else 0f }
+        attach(id, late, late)
+        val out = run(tone, tone)
+        val from = settled(out.first)
+        var sum = 0.0
+        for (k in from until out.first.size) sum += out.first[k] * out.first[k]
+        val rms = sqrt(sum / (out.first.size - from))
+        val ratio = rms / (0.5 / sqrt(2.0))
+        assertTrue("幅度比 $ratio", ratio in 0.38..0.42)
     }
 
     @Test
     fun `re-anchors on the reported pts after a seek`() {
-        val id = prepare(percent = 0)
-        val (music, vocal) = parts(4.0)
-        val left = FloatArray(music.size) { music[it] + vocal[it] }
-        Karaoke.attachStem(StemTrack.ofSamples(id, rate, vocal.toPcm16()), AccompanimentSource.Stem)
+        val case = withAccompaniment(percent = 0, seconds = 4.0)
         val processor = processor()
-        feed(processor, left, left, from = 0, to = rate)
+        feed(processor, case.left, case.right, from = 0, to = rate)
         processor.flush()
-        // 跳到 2.5 秒：渲染器报上新的 pts，后面的样本按它对人声轨
+        // 跳到 2.5 秒：渲染器报上新的 pts，后面的样本按它取伴奏轨
         processor.onSinkInput(2_500_000)
         val start = rate * 5 / 2
-        val out = feed(processor, left, left, from = start, to = left.size)
-        val expected = FloatArray(left.size - start) { music[start + it] }
-        val residual = bestResidual(out.first, expected, from = rate / 2, to = out.first.size - 2048)
-        assertTrue("剩余 $residual", residual < 0.005)
+        val out = feed(processor, case.left, case.right, from = start, to = case.left.size)
+        val expected = FloatArray(case.left.size - start) { case.accL[start + it] }
+        assertWithin(maxError(out.first, expected, rate), 1.5f / 32768f)
+    }
+
+    @Test
+    fun `live removal still runs without an accompaniment track`() {
+        prepare(percent = 0)
+        val (music, vocal) = parts(2.5)
+        val left = FloatArray(music.size) { music[it] + vocal[it] }
+        val right = FloatArray(music.size) { music[it] * 0.3f + vocal[it] }
+        val out = run(left, right)
+        // 中置的人声明显变小（实时消人声只是估计，不要求减干净）
+        val from = settled(out.first)
+        var before = 0.0
+        var after = 0.0
+        for (k in from until out.first.size - 2048) {
+            before += (left[k] + right[k]).let { it * it }
+            after += (out.first[k] + out.second[k]).let { it * it }
+        }
+        assertTrue("消人声前 $before 后 $after", after < before * 0.7)
+        assertTrue(Karaoke.state.value.active == AccompanimentSource.Live)
+        assertFalse(Karaoke.state.value.realAccompaniment)
     }
 
     @Test
@@ -130,56 +175,111 @@ class VocalMixAudioProcessorTest {
 
     @Test
     fun `plays the direct instrumental instead of the original`() {
-        val (left, right, directL, directR) = withDirect(percent = 0)
+        val case = withAccompaniment(percent = 0, aligned = false)
         assertTrue(Karaoke.state.value.direct)
-        val out = run(left, right)
-        val l = bestResidual(out.first, directL, from = (rate * 0.8).toInt(), to = out.first.size - 2048)
-        val r = bestResidual(out.second, directR, from = (rate * 0.8).toInt(), to = out.second.size - 2048)
-        assertTrue("左 $l 右 $r", l < 0.005 && r < 0.005)
+        assertTrue(Karaoke.state.value.realAccompaniment)
+        val out = run(case.left, case.right)
+        assertWithin(maxError(out.first, case.accL, settled(out.first)), 1.5f / 32768f)
+        assertWithin(maxError(out.second, case.accR, settled(out.second)), 1.5f / 32768f)
     }
 
     @Test
     fun `direct instrumental has only two levels so guide plays the instrumental`() {
-        val (left, right, directL, _) = withDirect(percent = Karaoke.PRESET_GUIDE)
+        val case = withAccompaniment(percent = Karaoke.PRESET_GUIDE, aligned = false)
         assertEquals(Karaoke.PRESET_ACCOMPANIMENT, Karaoke.state.value.effectivePercent)
-        val out = run(left, right)
-        val residual = bestResidual(out.first, directL, from = (rate * 0.8).toInt(), to = out.first.size - 2048)
-        assertTrue("剩余 $residual", residual < 0.005)
+        val out = run(case.left, case.right)
+        assertWithin(maxError(out.first, case.accL, settled(out.first)), 1.5f / 32768f)
     }
 
     @Test
     fun `direct instrumental at original percent keeps the original`() {
-        val (left, right, _, _) = withDirect(percent = Karaoke.PRESET_ORIGINAL)
-        val out = run(left, right)
-        val residual = bestResidual(out.first, left, from = (rate * 0.8).toInt(), to = out.first.size - 2048)
-        assertTrue("剩余 $residual", residual < 0.005)
+        val case = withAccompaniment(percent = Karaoke.PRESET_ORIGINAL, aligned = false)
+        val out = run(case.left, case.right)
+        assertWithin(maxError(out.first, case.left, settled(out.first)), 1e-5f)
     }
 
-    /** 原曲左右、直接放的伴奏版左右（另一套音高，立体声交错存）。 */
-    private fun withDirect(percent: Int): List<FloatArray> {
-        val id = prepare(percent)
-        val (left, right) = song(2.5)
-        val directL = FloatArray(left.size) { (0.2 * sin(2 * PI * 330.0 * it / rate)).toFloat() }
-        val directR = FloatArray(left.size) { (0.15 * sin(2 * PI * 660.0 * it / rate)).toFloat() }
-        val interleaved = ShortArray(left.size * 2) {
-            val v = if (it % 2 == 0) directL[it / 2] else directR[it / 2]
-            (v * 32767f).toInt().toShort()
+    @Test
+    fun `output tap sees what is played with its song time`() {
+        val case = withAccompaniment(percent = 0)
+        val tapped = ArrayList<Float>()
+        var firstTime = Long.MIN_VALUE
+        var lastTime = Long.MIN_VALUE
+        Karaoke.outputTap = OutputTap { samples, frames, sampleRate, songTimeUs ->
+            assertEquals(rate, sampleRate)
+            if (firstTime == Long.MIN_VALUE) firstTime = songTimeUs
+            lastTime = songTimeUs
+            for (k in 0 until frames * 2) tapped += samples[k]
         }
-        Karaoke.attachStem(StemTrack.ofSamples(id, rate, interleaved, channels = 2), AccompanimentSource.Instrumental)
-        return listOf(left, right, directL, directR)
+        val out = run(case.left, case.right)
+        assertEquals(0L, firstTime)
+        // 最后一块的歌曲时间落在歌尾前一个分析帧里（开伴唱后输出晚一个跳步）
+        val end = case.left.size * 1_000_000L / rate
+        assertTrue("最后一块 $lastTime", lastTime in end - 200_000..end)
+        assertEquals(out.first.size * 2, tapped.size)
+        for (k in out.first.indices step 97) assertEquals(out.first[k], tapped[k * 2], 1e-6f)
     }
 
-    private fun residualWithStem(percent: Int, keep: Float): Double {
+    private fun assertWithin(error: Float, limit: Float) = assertTrue("最大误差 $error（上限 $limit）", error <= limit)
+
+    private class Case(val left: FloatArray, val right: FloatArray, val accL: FloatArray, val accR: FloatArray)
+
+    /** 原曲 = 伴奏 + 人声（立体声），伴奏轨按 16 位存；返回的伴奏是量化后的值。 */
+    private fun withAccompaniment(percent: Int, seconds: Double = 2.5, aligned: Boolean = true): Case {
         val id = prepare(percent)
-        val (music, vocal) = parts(2.5)
-        val musicRight = FloatArray(music.size) { music[it] * 0.6f + 0.1f * sin(2 * PI * 97.0 * it / rate).toFloat() }
-        val left = FloatArray(music.size) { music[it] + vocal[it] }
-        val right = FloatArray(music.size) { musicRight[it] + vocal[it] }
-        Karaoke.attachStem(StemTrack.ofSamples(id, rate, vocal.toPcm16()), AccompanimentSource.Stem)
-        val out = run(left, right)
-        val expected = FloatArray(music.size) { music[it] + keep * vocal[it] }
-        // 前 0.8 秒是开伴唱的淡入和人声轨淡入
-        return bestResidual(out.first, expected, from = (rate * 0.8).toInt(), to = out.first.size - 2048)
+        val (music, vocal) = parts(seconds)
+        val accL = quantize(FloatArray(music.size) { music[it] })
+        val accR = quantize(FloatArray(music.size) { music[it] * 0.6f + 0.1f * sin(2 * PI * 97.0 * it / rate).toFloat() })
+        val left = FloatArray(music.size) { accL[it] + vocal[it] }
+        val right = FloatArray(music.size) { accR[it] + vocal[it] }
+        attach(id, accL, accR, aligned)
+        return Case(left, right, accL, accR)
+    }
+
+    private fun attach(id: String, accL: FloatArray, accR: FloatArray, aligned: Boolean = true) {
+        val interleaved = ShortArray(accL.size * 2) {
+            val v = if (it % 2 == 0) accL[it / 2] else accR[it / 2]
+            Math.round(v * 32768f).coerceIn(-32768, 32767).toShort()
+        }
+        val track = StemTrack.ofSamples(id, rate, interleaved, channels = 2)
+        Karaoke.attachAccompaniment(
+            Accompaniment(track, null, aligned),
+            if (aligned) AccompanimentSource.Stem else AccompanimentSource.Instrumental,
+        )
+    }
+
+    private fun quantize(values: FloatArray) = FloatArray(values.size) { Math.round(values[it] * 32768f).coerceIn(-32768, 32767) / 32768f }
+
+    /** 开伴唱的 8ms 淡入、伴奏轨 0.3 秒淡入、人声比例 80ms 平滑都走完：从 1 秒起看。 */
+    private fun settled(out: FloatArray) = minOf(rate, out.size)
+
+    /**
+     * 输出比输入晚一个固定延迟（开伴唱后多一个跳步）：先在 0..3000 里找贴合的延迟，再返回该延迟下最大的逐样本误差。
+     */
+    private fun maxError(out: FloatArray, expected: FloatArray, from: Int): Float {
+        var bestLag = 0
+        var best = Double.MAX_VALUE
+        for (lag in 0..3000) {
+            var sum = 0.0
+            var k = from
+            while (k < out.size - 2048) {
+                val j = k - lag
+                if (j in expected.indices) {
+                    val d = out[k] - expected[j]
+                    sum += d * d
+                }
+                k += 7
+            }
+            if (sum < best) {
+                best = sum
+                bestLag = lag
+            }
+        }
+        var worst = 0f
+        for (k in from until out.size - 2048) {
+            val j = k - bestLag
+            if (j in expected.indices) worst = maxOf(worst, abs(out[k] - expected[j]))
+        }
+        return worst
     }
 
     private fun prepare(percent: Int): String {
@@ -232,27 +332,6 @@ class VocalMixAudioProcessorTest {
         return outL.toFloatArray() to outR.toFloatArray()
     }
 
-    /** 输出比输入晚一个跳步左右：在 0..3000 样本里找最贴合的延迟，返回该延迟下的均方根误差。 */
-    private fun bestResidual(out: FloatArray, expected: FloatArray, from: Int, to: Int): Double {
-        var best = Double.MAX_VALUE
-        for (lag in 0..3000) {
-            var sum = 0.0
-            var count = 0
-            var k = from
-            while (k < to) {
-                val j = k - lag
-                if (j in expected.indices) {
-                    val d = out[k] - expected[j]
-                    sum += d * d
-                    count++
-                }
-                k += 3
-            }
-            if (count > 0) best = minOf(best, sqrt(sum / count))
-        }
-        return best
-    }
-
     private fun parts(seconds: Double): Pair<FloatArray, FloatArray> {
         val n = (seconds * rate).toInt()
         val music = FloatArray(n) {
@@ -270,8 +349,6 @@ class VocalMixAudioProcessorTest {
         val (music, vocal) = parts(seconds)
         return FloatArray(music.size) { music[it] + vocal[it] } to FloatArray(music.size) { music[it] * 0.5f + vocal[it] }
     }
-
-    private fun FloatArray.toPcm16(): ShortArray = ShortArray(size) { (this[it] * 32767f).toInt().toShort() }
 
     /** 原样交出去，垫在伴唱前面。 */
     private class PassThrough : BaseAudioProcessor() {

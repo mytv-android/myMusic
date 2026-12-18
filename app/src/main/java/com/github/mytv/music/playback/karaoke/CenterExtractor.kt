@@ -4,10 +4,16 @@ import kotlin.math.PI
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
- * 实时消人声的人声估计：短时傅里叶变换（sqrt-sine 窗、50% 重叠），逐频点估左右声道里「相位一致、响度相当」
- * 的中置成分，只在 120Hz–8kHz 里取。伴唱处理器逐帧调 [analyze]，录音合成时用 [extract] 整首离线跑。
+ * 实时消人声的人声估计：短时傅里叶变换（sqrt-sine 窗、50% 重叠），逐频点用软掩码估左右声道共有的中置成分。
+ * 伴唱处理器逐帧调 [analyze]，录音合成时用 [extract] 整首离线跑。
+ *
+ * 掩码照 Center Cut 的思路（只取公式，没用它的代码）：每个频点
+ * α = 0.5 − 0.5·√(|L − R|² / |L + R|²)，夹在 0..0.5，中置 = (L + R)·α。完全居中时 α = 0.5（中置就是原声），
+ * 只在一边或左右反相时 α = 0。[LOW_HZ] 以下不取（低音和底鼓留在伴奏里），往上一直取到 Nyquist；
+ * 掩码随时间轻微平滑（[ALPHA_MEMORY]），不做开关式的门限。
  *
  * 帧长 [n]（48kHz 及以下 2048，更高 4096），跳步 n/2。同一实例只给一个线程用。
  */
@@ -21,18 +27,19 @@ internal class CenterExtractor(val n: Int, rate: Int) {
     private val specIm = FloatArray(n)
     private val centerRe = FloatArray(n)
     private val centerIm = FloatArray(n)
-    private val maskSmooth = FloatArray(n / 2 + 1)
-    private val binLo = ceil(LOW_HZ * n / rate).toInt().coerceAtLeast(1)
-    private val binHi = floor(HIGH_HZ * n / rate).toInt().coerceAtMost(n / 2 - 1)
+    private val alphaSmooth = FloatArray(n / 2 + 1)
+    private val binLo = ceil(LOW_HZ * n / rate).toInt().coerceIn(1, n / 2)
+    private val detectLo = ceil(DETECT_LOW_HZ * n / rate).toInt().coerceAtLeast(1)
+    private val detectHi = floor(DETECT_HIGH_HZ * n / rate).toInt().coerceAtMost(n / 2 - 1)
 
-    /** 上一帧取样范围里的中、侧能量：判断单声道用。 */
+    /** 上一帧 120Hz–8kHz 里的中、侧能量：判断单声道用（和掩码的范围无关）。 */
     var mid = 0.0
         private set
     var side = 0.0
         private set
 
     fun reset() {
-        maskSmooth.fill(0f)
+        alphaSmooth.fill(0f)
     }
 
     /** 一帧（[n] 个未加窗的样本）估中置成分，合成后叠进 [ola]（已乘合成窗）。 */
@@ -59,23 +66,20 @@ internal class CenterExtractor(val n: Int, rate: Int) {
             val li = (zi + ci) * 0.5f
             val rr = (zi - ci) * 0.5f
             val ri = -(zr - cr) * 0.5f
-            if (k < binLo || k > binHi) continue
             val sr = lr + rr
             val si = li + ri
-            val dr = lr - rr
-            val di = li - ri
-            midSum += (sr * sr + si * si).toDouble()
-            sideSum += (dr * dr + di * di).toDouble()
-            val cross = lr * rr + li * ri
-            val power = lr * lr + li * li + rr * rr + ri * ri
-            val similarity = if (power > 1e-12f) 2f * cross / power else 0f
-            // 只要明显居中的：相似度 0.5 以下不取，往上平方增长
-            val raw = if (similarity <= 0.5f) 0f else ((similarity - 0.5f) * 2f).let { it * it }
-            val mask = maskSmooth[k] * MASK_MEMORY + raw * (1f - MASK_MEMORY)
-            maskSmooth[k] = mask
-            val edge = edgeTaper(k)
-            val cRe = mask * edge * sr * 0.5f
-            val cIm = mask * edge * si * 0.5f
+            if (k in detectLo..detectHi) {
+                val dr = lr - rr
+                val di = li - ri
+                midSum += (sr * sr + si * si).toDouble()
+                sideSum += (dr * dr + di * di).toDouble()
+            }
+            if (k < binLo) continue
+            val alpha = alphaSmooth[k] * ALPHA_MEMORY + centerWeight(lr, li, rr, ri) * (1f - ALPHA_MEMORY)
+            alphaSmooth[k] = alpha
+            val weight = alpha * edgeTaper(k)
+            val cRe = sr * weight
+            val cIm = si * weight
             centerRe[k] = cRe
             centerIm[k] = cIm
             if (k in 1 until half) {
@@ -129,19 +133,33 @@ internal class CenterExtractor(val n: Int, rate: Int) {
         return true
     }
 
+    /** 掩码从 [LOW_HZ] 起用几个频点慢慢升满，避免频域上一刀切带来的帧内振铃。 */
     private fun edgeTaper(k: Int): Float {
         val fromLow = k - binLo
-        val fromHigh = binHi - k
-        val edge = minOf(fromLow, fromHigh)
-        return if (edge >= EDGE_BINS) 1f else (edge + 1f) / (EDGE_BINS + 1f)
+        return if (fromLow >= EDGE_BINS) 1f else (fromLow + 1f) / (EDGE_BINS + 1f)
     }
 
     companion object {
-        const val LOW_HZ = 120.0
-        const val HIGH_HZ = 8000.0
+        const val LOW_HZ = 200.0
+        const val DETECT_LOW_HZ = 120.0
+        const val DETECT_HIGH_HZ = 8000.0
         const val EDGE_BINS = 4
-        const val MASK_MEMORY = 0.5f
+
+        /** 掩码的时间平滑：上一帧占的比例。 */
+        const val ALPHA_MEMORY = 0.3f
 
         fun frameSize(rate: Int): Int = if (rate > 64_000) 4096 else 2048
+
+        /** 一个频点的中置比例 α = 0.5 − 0.5·√(|L − R|² / |L + R|²)，夹在 0..0.5；L + R 几乎为零时取 0。 */
+        fun centerWeight(lr: Float, li: Float, rr: Float, ri: Float): Float {
+            val sr = lr + rr
+            val si = li + ri
+            val dr = lr - rr
+            val di = li - ri
+            val sum = sr * sr + si * si
+            if (sum <= 1e-20f) return 0f
+            val ratio = (dr * dr + di * di) / sum
+            return (0.5f - 0.5f * sqrt(ratio)).coerceIn(0f, 0.5f)
+        }
     }
 }

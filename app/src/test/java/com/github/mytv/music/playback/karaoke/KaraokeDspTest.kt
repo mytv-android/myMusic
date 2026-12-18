@@ -1,81 +1,117 @@
 package com.github.mytv.music.playback.karaoke
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.TemporaryFolder
-import java.io.File
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import kotlin.math.PI
-import kotlin.math.abs
+import kotlin.math.log10
 import kotlin.math.sin
-import kotlin.random.Random
+import kotlin.math.sqrt
 
 class KaraokeDspTest {
-    @get:Rule
-    val temp = TemporaryFolder()
+    private val rate = 44_100
 
     @Test
-    fun `spleeter pipeline reconstructs the mono mix when the mask is all vocal`() {
-        // 人声模型原样返回幅度谱、伴奏模型全零：掩码≈1，输出应还原 (L + R) / 2（11kHz 以下）
-        val total = 600_000
-        val left = FloatArray(total) { (0.3 * sin(2 * PI * 300.0 * it / 44_100) + 0.1 * sin(2 * PI * 2500.0 * it / 44_100)).toFloat() }
-        val right = FloatArray(total) { (0.2 * sin(2 * PI * 450.0 * it / 44_100)).toFloat() }
-        val dsp = SpleeterDsp(
-            vocals = { input, _, output -> input.copyInto(output) },
-            accompaniment = { _, _, output -> output.fill(0f) },
-        )
-        val out = ArrayList<Float>()
+    fun `mdx pipeline gives the mix back when the model returns its input`() {
+        // 模型原样返回、补偿 1、频点全留：主输出应还原混音（最低 3 个频点 < 22Hz 本来就没有内容），另一路≈0。
+        // 长度故意不整：覆盖补零、最后一段只有一截、段间交叠
+        val total = 500_001
+        val left = FloatArray(total) { (0.3 * sin(2 * PI * 300.0 * it / rate) + 0.1 * sin(2 * PI * 2500.0 * it / rate)).toFloat() }
+        val right = FloatArray(total) { (0.2 * sin(2 * PI * 450.0 * it / rate) + 0.05 * sin(2 * PI * 15_000.0 * it / rate)).toFloat() }
+        val config = MdxDsp.Config(nFft = 6144, dimF = 3073, compensate = 1f)
+        val dsp = MdxDsp(config) { input, output -> input.copyInto(output) }
+        val primaryL = FloatArray(total)
+        val primaryR = FloatArray(total)
+        var secondaryEnergy = 0.0
+        var written = 0
         var chunks = 0
         val ok = dsp.separate(
             totalSamples = total.toLong(),
             reader = { start, count, l, r ->
-                for (i in 0 until count) {
-                    val s = start + i
-                    l[i] = if (s < total) left[s.toInt()] else 0f
-                    r[i] = if (s < total) right[s.toInt()] else 0f
-                }
+                left.copyInto(l, 0, start.toInt(), start.toInt() + count)
+                right.copyInto(r, 0, start.toInt(), start.toInt() + count)
             },
-            write = { samples, count -> for (i in 0 until count) out += samples[i] },
+            writer = { pl, pr, sl, sr, count ->
+                pl.copyInto(primaryL, written, 0, count)
+                pr.copyInto(primaryR, written, 0, count)
+                for (i in 0 until count) secondaryEnergy += sl[i].toDouble() * sl[i] + sr[i].toDouble() * sr[i]
+                written += count
+            },
             progress = { done, _ -> chunks = done },
         )
         assertTrue(ok)
-        assertEquals(total, out.size)
-        assertEquals(2, chunks)
-        var worst = 0f
-        for (i in 200 until total - 200) worst = maxOf(worst, abs(out[i] - (left[i] + right[i]) / 2))
-        assertTrue("最大误差 $worst", worst < 2e-3f)
+        assertEquals(total, written)
+        // 补零后 3072 + 500001 + 13023 = 516096 个样本，每段挪 195840 → 3 段
+        assertEquals(3, chunks)
+        // 歌曲首尾是突然起落的正弦，最低 3 个频点置零会在那里改掉一点（UVR 的 numpy 参考整段也只有 59.7 dB），
+        // 所以避开首尾各一个 n_fft 比较；中间各段交界处都在比较范围里（参考实现约 118 dB）
+        val from = 6144
+        val to = total - 6144
+        assertTrue("左 ${snr(left, primaryL, from, to)} dB", snr(left, primaryL, from, to) > 90)
+        assertTrue("右 ${snr(right, primaryR, from, to)} dB", snr(right, primaryR, from, to) > 90)
+        val mixEnergy = left.sumOf { it.toDouble() * it } + right.sumOf { it.toDouble() * it }
+        assertTrue(10 * log10(mixEnergy / secondaryEnergy) > 55)
     }
 
     @Test
-    fun `aligns an instrumental with the original and finds the gain`() {
-        val rate = 16_000
-        val seconds = 20
-        val n = rate * seconds
-        val random = Random(7)
-        // 伴奏：带节奏起伏的噪声，包络能对上
-        val instrumental = FloatArray(n) {
-            val t = it.toDouble() / rate
-            val beat = if ((t * 2).toInt() % 2 == 0) 1.0 else 0.35
-            ((random.nextFloat() - 0.5f) * 0.5 * beat * (0.6 + 0.4 * sin(2 * PI * 0.31 * t))).toFloat()
-        }
-        val offset = 1234
-        val vocal = FloatArray(n) { (0.1 * sin(2 * PI * 440.0 * it / rate)).toFloat() }
-        val original = FloatArray(n) { i ->
-            val j = i - offset
-            (if (j in 0 until n) 0.8f * instrumental[j] else 0f) + vocal[i]
-        }
-        val a = PcmFile(write(original), rate)
-        val b = PcmFile(write(instrumental), rate)
-        val result = InstrumentalAlign.align(a, b)
-        a.close()
-        b.close()
-        assertNotNull(result)
-        assertEquals(offset, result!!.offset)
-        assertEquals(0.8f, result.gain, 0.05f)
+    fun `mdx pipeline handles a song shorter than one segment and stops when cancelled`() {
+        val config = MdxDsp.Config(nFft = 5120, dimF = 2560, compensate = 1.019f)
+        val dsp = MdxDsp(config) { input, output -> input.copyInto(output) }
+        var written = 0
+        val ok = dsp.separate(
+            totalSamples = 1_000,
+            reader = { _, count, l, r -> for (i in 0 until count) { l[i] = 0.1f; r[i] = -0.1f } },
+            writer = { _, _, _, _, count -> written += count },
+        )
+        assertTrue(ok)
+        assertEquals(1_000, written)
+
+        var calls = 0
+        val stopped = MdxDsp(config) { input, output ->
+            calls++
+            input.copyInto(output)
+        }.separate(
+            totalSamples = 2_000_000,
+            reader = { _, _, _, _ -> },
+            writer = { _, _, _, _, _ -> },
+            cancelled = { calls >= 2 },
+        )
+        assertFalse(stopped)
+        assertEquals(2, calls)
+    }
+
+    @Test
+    fun `soft mask weight follows the center cut formula`() {
+        // 完全居中 0.5，只在一边 0，左右反相 0；L = 1、R = 0.5：|L−R|/|L+R| = 1/3 → 0.5 − 1/6
+        assertEquals(0.5f, CenterExtractor.centerWeight(0.7f, -0.2f, 0.7f, -0.2f), 1e-6f)
+        assertEquals(0f, CenterExtractor.centerWeight(0.7f, -0.2f, 0f, 0f), 1e-6f)
+        assertEquals(0f, CenterExtractor.centerWeight(0.7f, -0.2f, -0.7f, 0.2f), 1e-6f)
+        assertEquals(1f / 3f, CenterExtractor.centerWeight(1f, 0f, 0.5f, 0f), 1e-6f)
+        assertEquals(0f, CenterExtractor.centerWeight(0f, 0f, 0f, 0f), 0f)
+    }
+
+    @Test
+    fun `soft mask takes a centred tone whole and leaves a hard-panned one`() {
+        val total = rate * 2
+        val tone = FloatArray(total) { (0.4 * sin(2 * PI * 1000.0 * it / rate)).toFloat() }
+        val silent = FloatArray(total)
+        val center = extract(tone, tone)
+        val panned = extract(tone, silent)
+        val from = rate / 2
+        val to = total - rate / 2
+        assertEquals(1.0, rms(center, from, to) / rms(tone, from, to), 0.02)
+        assertTrue(rms(panned, from, to) < 0.01 * rms(tone, from, to))
+    }
+
+    @Test
+    fun `soft mask leaves content below 200 Hz untouched`() {
+        val total = rate * 2
+        val bass = FloatArray(total) { (0.4 * sin(2 * PI * 100.0 * it / rate)).toFloat() }
+        val out = extract(bass, bass)
+        val from = rate / 2
+        val to = total - rate / 2
+        assertTrue(rms(out, from, to) < 0.02 * rms(bass, from, to))
     }
 
     @Test
@@ -95,15 +131,44 @@ class KaraokeDspTest {
         assertEquals(1f, lines.removalAt(5500, 0.7f), 0f)
     }
 
-    private fun write(mono: FloatArray): File {
-        val file = temp.newFile()
-        val buffer = ByteBuffer.allocate(mono.size * 4).order(ByteOrder.LITTLE_ENDIAN)
-        for (v in mono) {
-            val s = (v * 32767f).toInt().coerceIn(-32768, 32767).toShort()
-            buffer.putShort(s)
-            buffer.putShort(s)
+    /** 整段跑一遍离线中置提取。 */
+    private fun extract(left: FloatArray, right: FloatArray): FloatArray {
+        val extractor = CenterExtractor(CenterExtractor.frameSize(rate), rate)
+        val out = FloatArray(left.size)
+        var written = 0
+        val done = extractor.extract(
+            frames = left.size.toLong(),
+            read = { start, count, l, r ->
+                for (i in 0 until count) {
+                    val at = start + i
+                    val inside = at >= 0 && at < left.size
+                    l[i] = if (inside) left[at.toInt()] else 0f
+                    r[i] = if (inside) right[at.toInt()] else 0f
+                }
+            },
+            write = { samples, count ->
+                samples.copyInto(out, written, 0, count)
+                written += count
+            },
+        )
+        assertTrue(done)
+        return out
+    }
+
+    private fun rms(values: FloatArray, from: Int, to: Int): Double {
+        var sum = 0.0
+        for (i in from until to) sum += values[i].toDouble() * values[i]
+        return sqrt(sum / (to - from))
+    }
+
+    private fun snr(reference: FloatArray, test: FloatArray, from: Int, to: Int): Double {
+        var signal = 0.0
+        var noise = 0.0
+        for (i in from until to) {
+            signal += reference[i].toDouble() * reference[i]
+            val d = reference[i].toDouble() - test[i]
+            noise += d * d
         }
-        file.writeBytes(buffer.array())
-        return file
+        return 10 * log10(signal / maxOf(noise, 1e-30))
     }
 }

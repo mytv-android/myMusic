@@ -137,6 +137,19 @@ internal enum class Preset(val label: String, val percent: Int) {
     Original("原唱", Karaoke.PRESET_ORIGINAL),
     Guide("导唱", Karaoke.PRESET_GUIDE),
     Accompaniment("伴奏", Karaoke.PRESET_ACCOMPANIMENT),
+    ;
+
+    /** 第三档写实：放的是真伴奏轨才叫「伴奏」，只是在原曲上消人声就叫「消人声」。 */
+    fun labelFor(state: KaraokeState): String =
+        if (this == Accompaniment && !state.realAccompaniment) "消人声" else label
+
+    /** 本机分离还在跑：「消人声」前面画进度圈，分离完淡到真伴奏、字变回「伴奏」。 */
+    fun progressFor(state: KaraokeState): Float? =
+        if (this == Accompaniment && !state.realAccompaniment && state.stem.state == SourceState.Working) {
+            state.stem.percent / 100f
+        } else {
+            null
+        }
 }
 
 private enum class SourceDialog { Stem, Install, Live }
@@ -149,6 +162,7 @@ private enum class SourceDialog { Stem, Install, Live }
 fun VocalSheet(song: Song, onDismiss: () -> Unit, showStageButton: Boolean = true) {
     val state by Karaoke.state.collectAsState()
     val engine by KaraokeSources.engine.collectAsState()
+    val pendingSeparation by KaraokeSources.pendingSeparation.collectAsState()
     var dialog by remember { mutableStateOf<SourceDialog?>(null) }
     var picking by remember { mutableStateOf(false) }
     val window = LocalAppWindow.current
@@ -186,7 +200,7 @@ fun VocalSheet(song: Song, onDismiss: () -> Unit, showStageButton: Boolean = tru
                         index = 1,
                         count = 3,
                         onClick = { dialog = if (engine is EngineState.Installed) SourceDialog.Stem else SourceDialog.Install },
-                        value = stemLabel(state, engine),
+                        value = stemLabel(state, engine, waiting = pendingSeparation != null && state.mediaId.isEmpty()),
                         selected = state.active == AccompanimentSource.Stem,
                         showChevron = false,
                     )
@@ -290,10 +304,11 @@ private fun VocalCard(state: KaraokeState, focus: FocusRequester? = null) {
                 if (!state.enabled) Karaoke.setEnabled(true)
                 Karaoke.setVocalPercent(choice.percent)
             },
-            label = { it.label },
+            label = { it.labelFor(state) },
             modifier = Modifier.fillMaxWidth(),
             selectedFocus = focus?.takeIf { state.direct },
             enabled = { !state.direct || it != Preset.Guide },
+            progress = { it.progressFor(state) },
         )
     }
 }
@@ -374,10 +389,10 @@ private fun instrumentalLabel(state: KaraokeState): String = when (state.instrum
     else -> "未查找"
 }
 
-private fun stemLabel(state: KaraokeState, engine: EngineState): String = when (engine) {
+private fun stemLabel(state: KaraokeState, engine: EngineState, waiting: Boolean): String = when (engine) {
     is EngineState.Downloading -> "下载 ${engine.percent}%"
     is EngineState.NotInstalled, is EngineState.Failed -> "未安装"
-    is EngineState.Installed -> when (state.stem.state) {
+    is EngineState.Installed -> if (waiting) "排队中" else when (state.stem.state) {
         SourceState.Ready -> if (state.active == AccompanimentSource.Stem) "正在用" else "已分离"
         SourceState.Working -> if (state.stem.percent > 0) "${state.stem.percent}%" else "排队中"
         SourceState.Failed -> "失败"

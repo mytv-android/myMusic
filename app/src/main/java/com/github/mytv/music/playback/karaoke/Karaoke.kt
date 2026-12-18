@@ -4,6 +4,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import java.io.Closeable
 import java.util.concurrent.atomic.AtomicIntegerArray
 import java.util.concurrent.atomic.AtomicLongArray
 import java.util.concurrent.atomic.AtomicReferenceArray
@@ -33,7 +34,7 @@ data class KaraokeState(
     /** K 歌整页开着。 */
     val stage: Boolean = false,
     /**
-     * 平台伴奏版是「直接放」的那种：对不上原曲、减不出人声，处理器整段换成伴奏版。
+     * 平台伴奏版是「直接放」的那种：对不上原曲，按原曲时间线整段换成伴奏版。
      * 这时人声比例只有原唱 / 伴奏两档，没有音准线和打分。
      */
     val direct: Boolean = false,
@@ -41,14 +42,44 @@ data class KaraokeState(
     /** 实际听到的人声比例：直接放时只有 100（原曲）和 0（伴奏版）两档。 */
     val effectivePercent: Int
         get() = if (direct) (if (vocalPercent >= 50) Karaoke.PRESET_ORIGINAL else Karaoke.PRESET_ACCOMPANIMENT) else vocalPercent
+
+    /** 放的是真伴奏轨（平台伴奏版或分离出的伴奏）；否则只是在原曲上实时消人声。 */
+    val realAccompaniment: Boolean
+        get() = active == AccompanimentSource.Instrumental || active == AccompanimentSource.Stem
+}
+
+/**
+ * 一首歌挂上的伴奏：[track] 是立体声伴奏轨，已经按原曲的时间线和响度对好（离线做完，播放时只按歌曲时间取样）；
+ * [vocal] 是单声道的干净人声（原曲 − 伴奏，或分离模型的人声），只拿来提参考音高，不参与播放。
+ * [aligned] 为 false 是对不上原曲、用户选了「直接放」的伴奏版：人声比例只有两档，也没有人声参考。
+ */
+class Accompaniment(
+    val track: StemTrack,
+    val vocal: StemTrack?,
+    val aligned: Boolean,
+) : Closeable {
+    val mediaId: String get() = track.mediaId
+
+    override fun close() {
+        track.close()
+        vocal?.close()
+    }
+}
+
+/**
+ * 伴唱处理器送出去的声音（升降调之前），串音判定拿它当参考。音频线程调用，实现只能做拷贝之类的轻活。
+ * [samples] 是交错立体声 [frames] 帧；[songTimeUs] 是第一帧的歌曲时间（微秒），还没对上时间时是 [Long.MIN_VALUE]。
+ */
+fun interface OutputTap {
+    fun onOutput(samples: FloatArray, frames: Int, sampleRate: Int, songTimeUs: Long)
 }
 
 /**
  * K 歌 / 伴唱的会话状态。界面改它，音频线程（[com.github.mytv.music.playback.VocalMixAudioProcessor]）
  * 每个处理块读一次 volatile 字段，不加锁。
  *
- * 输出 = 原曲 − (1 − 人声比例) × 人声轨。人声轨按来源不同：实时消人声在处理器里现算，
- * 平台伴奏版和本机分离都换算成一条单声道人声轨（[StemTrack]），按 pts 对齐读取。
+ * 有真伴奏轨（[Accompaniment]）时输出 = (1 − v) × 伴奏轨 + v × 原曲，v 是人声比例；
+ * 没有时退回实时消人声：输出 = 原曲 − (1 − v) × 中置估计，在处理器里现算。
  */
 object Karaoke {
     const val PRESET_ORIGINAL = 100
@@ -72,7 +103,11 @@ object Karaoke {
     var lines: VocalLines? = null
 
     @Volatile
-    private var stem: StemTrack? = null
+    private var accompaniment: Accompaniment? = null
+
+    /** 串音判定的参考信号；K 歌页开着时由打分那边挂上。 */
+    @Volatile
+    var outputTap: OutputTap? = null
 
     private val slotMedia = AtomicReferenceArray<String?>(2)
     private val slotGeneration = AtomicIntegerArray(2)
@@ -98,19 +133,17 @@ object Karaoke {
         mutableState.update { it.copy(keyShift = semitones.coerceIn(-KEY_RANGE, KEY_RANGE)) }
     }
 
-    /** 进 K 歌页之前的伴唱开关、人声比例、升降调（连同当时是哪首）：退出时还原。 */
-    private data class BeforeStage(val enabled: Boolean, val vocalPercent: Int, val keyShift: Int, val mediaId: String)
-
+    /** 进 K 歌页之前的人声比例：退出时比例回到它（伴唱本身一律关掉）。 */
     @Volatile
-    private var beforeStage: BeforeStage? = null
+    private var percentBeforeStage: Int? = null
 
     /**
-     * 进 K 歌整页：先记下进来前的伴唱状态，伴唱没开就按 [enterPercent] 打开。
-     * 已经在页里（页里换歌、重复进）不重记，免得把页里调过的当成进来前的。
+     * 进 K 歌整页：记下进来前的人声比例，伴唱没开就按 [enterPercent] 打开。
+     * 已经在页里（页里换歌、重复进）不重记。
      */
     fun enterStage(enterPercent: Int) {
         val now = state.value
-        if (!now.stage) beforeStage = BeforeStage(now.enabled, now.vocalPercent, now.keyShift, now.mediaId)
+        if (!now.stage) percentBeforeStage = now.vocalPercent
         if (!now.enabled) {
             setVocalPercent(enterPercent)
             setEnabled(true)
@@ -119,20 +152,21 @@ object Karaoke {
     }
 
     /**
-     * 开关 K 歌页。关掉（×、返回、电视「再按一次退出」、队列放完）时把伴唱还原成进来前那样：
-     * 进来前没开就关掉，开着就回到原来的人声比例；升降调回到进来前（页里换过歌就是原调）。
+     * 开关 K 歌页。关掉（×、返回、电视「再按一次退出」、队列放完）一律回到原唱：伴唱关、原调；
+     * 人声比例回到进来前的值，下次开伴唱还是它。不去还原「进来前开没开」——进 K 歌的入口在伴唱面板里，
+     * 面板上点任何一档都会先打开伴唱，记下来的「进来前」往往已经是伴奏。
      */
     fun setStage(open: Boolean) {
         val wasOpen = state.value.stage
         mutableState.update { it.copy(stage = open) }
         if (open) return
         lines = null
-        val before = beforeStage ?: return
-        beforeStage = null
+        val before = percentBeforeStage
+        percentBeforeStage = null
         if (!wasOpen) return
-        setVocalPercent(before.vocalPercent)
-        setEnabled(before.enabled)
-        setKey(if (before.mediaId == state.value.mediaId) before.keyShift else 0)
+        if (before != null) setVocalPercent(before)
+        setEnabled(false)
+        setKey(0)
     }
 
     /** 升降调换算成 Sonic 的音高倍数。 */
@@ -143,8 +177,15 @@ object Karaoke {
     /** 音频线程：这一刻要减掉多少人声（0 = 不减，1 = 全减）。 */
     fun removalAt(songTimeMs: Long): Float = lines?.removalAt(songTimeMs, baseRemoval) ?: baseRemoval
 
-    /** 音频线程：这一路正在放的歌有没有对得上的人声轨。 */
-    fun stemFor(source: Int): StemTrack? = stem?.takeIf { it.mediaId == slotMedia.get(source) }
+    /** 音频线程：这一路正在放的歌有没有挂上的伴奏轨。 */
+    fun accompanimentFor(source: Int): Accompaniment? = accompaniment?.takeIf { it.mediaId == slotMedia.get(source) }
+
+    /** 音频线程：这一路送出去的声音交给 [outputTap]（只交当前这首的）。 */
+    fun tapOutput(source: Int, samples: FloatArray, frames: Int, sampleRate: Int, songTimeUs: Long) {
+        val tap = outputTap ?: return
+        if (slotMedia.get(source) != state.value.mediaId) return
+        tap.onOutput(samples, frames, sampleRate, songTimeUs)
+    }
 
     fun slotGeneration(source: Int): Int = slotGeneration.get(source)
 
@@ -167,9 +208,9 @@ object Karaoke {
         if (mediaId == state.value.mediaId) return
         // 句子覆盖是上一首的：K 歌页给新歌算好之前按整首比例走
         lines = null
-        val current = stem
+        val current = accompaniment
         if (current != null && current.mediaId != mediaId) {
-            stem = null
+            accompaniment = null
             current.close()
         }
         mutableState.update {
@@ -197,26 +238,29 @@ object Karaoke {
         }
     }
 
-    /** 人声轨准备好了（或清掉）：处理器会在 0.3 秒里从实时消人声淡到它。立体声的轨道是直接放的伴奏版。 */
-    fun attachStem(track: StemTrack?, kind: AccompanimentSource) {
-        val old = stem
-        if (track != null && track.mediaId != state.value.mediaId) {
-            track.close()
+    /** 伴奏轨准备好了（或清掉）：处理器会在 0.3 秒里从实时消人声淡到它。 */
+    fun attachAccompaniment(value: Accompaniment?, kind: AccompanimentSource) {
+        val old = accompaniment
+        if (value != null && value.mediaId != state.value.mediaId) {
+            value.close()
             return
         }
-        stem = track
-        if (old != null && old !== track) old.close()
+        accompaniment = value
+        if (old != null && old !== value) old.close()
         mutableState.update {
-            val status = SourceStatus(if (track != null) SourceState.Ready else SourceState.Idle)
+            val status = SourceStatus(if (value != null) SourceState.Ready else SourceState.Idle)
             when (kind) {
-                AccompanimentSource.Instrumental -> it.copy(instrumental = status, direct = track?.direct == true)
+                AccompanimentSource.Instrumental -> it.copy(instrumental = status, direct = value?.aligned == false)
                 AccompanimentSource.Stem -> it.copy(stem = status, direct = false)
                 AccompanimentSource.Live -> it
-            }.withActive(track?.let { kind })
+            }.withActive(value?.let { kind })
         }
     }
 
-    val currentStem: StemTrack? get() = stem
+    val currentAccompaniment: Accompaniment? get() = accompaniment
+
+    /** 当前这首的干净人声（单声道，原曲时间线），提参考音高用；没有就是 null。 */
+    val currentVocal: StemTrack? get() = accompaniment?.vocal
 
     fun updateSource(kind: AccompanimentSource, status: SourceStatus, mediaId: String) {
         if (mediaId != state.value.mediaId) return
@@ -230,7 +274,7 @@ object Karaoke {
     }
 
     private fun KaraokeState.withActive(stemKind: AccompanimentSource? = null): KaraokeState {
-        val kind = stemKind ?: stem?.let {
+        val kind = stemKind ?: accompaniment?.let {
             if (instrumental.state == SourceState.Ready) AccompanimentSource.Instrumental else AccompanimentSource.Stem
         }
         return copy(active = kind ?: if (live.state == SourceState.Unavailable) null else AccompanimentSource.Live)

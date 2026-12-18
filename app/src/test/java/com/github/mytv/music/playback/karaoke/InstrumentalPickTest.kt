@@ -1,7 +1,12 @@
 package com.github.mytv.music.playback.karaoke
 
+import com.github.mytv.music.aggregate.CanonicalTrack
+import com.github.mytv.music.aggregate.TrackSource
+import com.github.mytv.music.aggregate.VersionKind
 import com.github.mytv.music.data.Song
+import com.github.mytv.music.data.playlist.PlaylistSongHit
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -12,7 +17,6 @@ import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
-import kotlin.math.abs
 import kotlin.math.sin
 import kotlin.random.Random
 
@@ -42,7 +46,7 @@ class InstrumentalPickTest {
                 assertEquals(null, InstrumentalAlign.align(a, b))
                 val result = InstrumentalAlign.align(a, b, InstrumentalAlign.MANUAL_OFFSET_SECONDS)
                 assertNotNull(result)
-                assertEquals(offset, result!!.offset)
+                assertEquals(offset.toDouble(), result!!.offset, 1.0)
                 assertEquals(0.8f, result.gain, 0.05f)
             }
         }
@@ -70,7 +74,7 @@ class InstrumentalPickTest {
     }
 
     @Test
-    fun `direct track keeps both channels and survives the file round trip`() {
+    fun `stereo accompaniment track keeps both channels and survives the file round trip`() {
         val file = temp.newFile()
         val frames = 100
         RandomAccessFile(file, "rw").use { raf ->
@@ -86,7 +90,7 @@ class InstrumentalPickTest {
         val track = StemTrack.open("m", file)
         assertNotNull(track)
         track!!
-        assertTrue(track.direct)
+        assertEquals(2, track.channels)
         assertEquals(frames, track.frames)
         assertEquals(1000f / 32768f, track.sampleAt(1.0, 0), 1e-5f)
         assertEquals(-1000f / 32768f, track.sampleAt(1.0, 1), 1e-5f)
@@ -95,21 +99,65 @@ class InstrumentalPickTest {
         track.close()
         // 单声道照旧
         val mono = StemTrack.ofSamples("m", 10, shortArrayOf(0, 16384, 32767))
-        assertEquals(false, mono.direct)
+        assertEquals(1, mono.channels)
         assertEquals(3, mono.frames)
+    }
+
+    @Test
+    fun `net results drop the group the playing song belongs to`() {
+        val song = Song(id = "1", name = "晴天 (Live)", artist = "周杰伦", duration = 249, source = "kuwo")
+        fun group(id: String, title: String, vararg songs: Song) = CanonicalTrack(
+            id = id,
+            title = title,
+            artists = listOf("周杰伦"),
+            album = "",
+            durationSec = 249,
+            version = VersionKind.Unknown,
+            cover = "",
+            sources = songs.map { TrackSource(it.source, it.source, it) },
+        )
+        val self = group("self", "晴天 (Live)", song, song.copy(id = "2", source = "netease"))
+        val ktv = Song(id = "3", name = "晴天 (KTV版伴奏)", artist = "周杰伦", duration = 270, source = "kugou")
+        val rows = KaraokeSources.netRows(song, listOf(self, group("ktv", ktv.name, ktv)))
+        // 同一录音在别的平台的那几份也是原唱，不能当伴奏
+        assertEquals(listOf("n:ktv"), rows.map { it.key })
+        assertTrue(rows.single().accompaniment)
     }
 
     @Test
     fun `results put recognised instrumentals first then sort by duration gap`() {
         val song = Song(id = "1", name = "晚风信笺", artist = "林间", duration = 228, source = "qq")
         val live = Song(id = "2", name = "晚风信笺 (Live)", artist = "林间", duration = 245, source = "qq")
-        val piano = Song(id = "3", name = "晚风信笺 (钢琴版)", artist = "白键", duration = 200, source = "netease")
+        val piano = Song(id = "3", name = "晚风信笺 (钢琴伴奏版)", artist = "白键", duration = 200, source = "netease")
         val unknown = Song(id = "4", name = "晚风信笺 伴奏", artist = "伴奏小站", duration = 0, source = "kuwo")
         val close = Song(id = "5", name = "晚风信笺 (KTV 版)", artist = "K 歌之王", duration = 226, source = "kuwo")
         val auto = Song(id = "6", name = "晚风信笺 (伴奏)", artist = "林间", duration = 229, source = "kugou")
-        val ranked = KaraokeSources.rank(song, listOf(live, piano, unknown, close, auto))
-        assertEquals(listOf(auto, close, live, piano, unknown).map { it.id }, ranked.map { it.id })
-        assertTrue(abs(ranked[1].duration - song.duration) <= abs(ranked[2].duration - song.duration))
+        val other = Song(id = "7", name = "又见晚风信笺 (伴奏)", artist = "路人", duration = 228, source = "netease")
+        val rows = KaraokeSources.mineRows(song, listOf(live, piano, other, unknown, close, auto).map { PlaylistSongHit(it, listOf("K 歌")) })
+        val ranked = KaraokeSources.rank(song, rows)
+        // 伴奏版：同名同歌手的在前，再是同名的按时长差（时长未知的最后），别的歌最后；钢琴伴奏版是改编，归其它版本
+        assertEquals(listOf(auto, close, unknown, other).map { it.key }, ranked.filter { it.accompaniment }.map { it.candidates.single().key })
+        assertEquals(listOf(live, piano).map { it.key }, ranked.filterNot { it.accompaniment }.map { it.candidates.single().key })
+        assertEquals(listOf("K 歌"), ranked.first().lists)
+    }
+
+    @Test
+    fun `accompaniment titles exclude arrangements`() {
+        listOf(
+            "晴天 (伴奏)", "晴天 打分伴奏", "晴天(和声伴奏)", "晴天 KTV版伴奏", "Sunny Day (Instrumental)",
+            "Sunny Day (Inst.)", "Sunny Day - Off Vocal", "晴天 (Karaoke Version)", "晴天 KTV 版",
+        ).forEach { assertTrue(it, KaraokeSources.isAccompanimentTitle(it)) }
+        listOf(
+            "晴天", "晴天 (钢琴伴奏)", "晴天 (Live 伴奏)", "晴天 纯音乐", "晴天 (DJ 伴奏)", "晴天 女声版伴奏",
+            "Institute", "晴天 (Remix)",
+        ).forEach { assertFalse(it, KaraokeSources.isAccompanimentTitle(it)) }
+    }
+
+    @Test
+    fun `my playlists skip the song itself`() {
+        val song = Song(id = "1", name = "晴天", artist = "周杰伦", duration = 269, source = "kugou")
+        val rows = KaraokeSources.mineRows(song, listOf(PlaylistSongHit(song, listOf("我的收藏"))))
+        assertTrue(rows.isEmpty())
     }
 
     private fun write(mono: FloatArray): File {

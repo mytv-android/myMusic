@@ -2,7 +2,7 @@ plugins {
     alias(libs.plugins.android.library)
 }
 
-// 本机分离人声的 JNI 桥：只有几十 KB。ONNX Runtime 本体和 Spleeter 模型都在用户点下载时才取，
+// 本机分离人声的 JNI 桥：只有几十 KB。ONNX Runtime 本体和 UVR MDX-Net 模型都在用户点下载时才取，
 // 运行时 dlopen 下载好的 libonnxruntime.so，按它的 C API（OrtGetApiBase）建会话、跑推理。
 android {
     namespace = "com.github.mytv.music.separation"
