@@ -93,7 +93,7 @@ fun StatsRecapScreen(app: AppNav, period: StatsPeriod) {
     var sharing by remember { mutableStateOf(false) }
 
     LaunchedEffect(period) { app.model.loadListeningStats(period) }
-    TvExitBackHandler()
+    TvExitBackHandler(app.model)
 
     val data = ui.data?.takeIf { it.period == period }
     val gradient = Brush.verticalGradient(listOf(RecapTop, RecapMid, RecapBottom))

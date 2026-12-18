@@ -29,7 +29,7 @@ import kotlinx.coroutines.launch
  */
 fun NavGraphBuilder.libraryRoutes(app: AppNav) {
     composable("library") {
-        TvExitBackHandler()
+        TvExitBackHandler(app.model)
         val state by app.model.state.collectAsState()
         val favorites by app.model.favorites.collectAsState()
         val history by app.model.history.collectAsState()
@@ -163,7 +163,7 @@ fun NavGraphBuilder.libraryRoutes(app: AppNav) {
         )
     }
     composable("welfare") {
-        TvExitBackHandler()
+        TvExitBackHandler(app.model)
         val soda by app.model.sodaWelfare.collectAsState()
         val listen by app.model.listenTaskState.collectAsState()
         val snackbar = LocalAppSnackbar.current
@@ -183,7 +183,7 @@ fun NavGraphBuilder.libraryRoutes(app: AppNav) {
         )
     }
     composable("kugouWelfare") {
-        TvExitBackHandler()
+        TvExitBackHandler(app.model)
         val kugou by app.model.kugouWelfare.collectAsState()
         val state by app.model.state.collectAsState()
         val snackbar = LocalAppSnackbar.current

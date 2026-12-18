@@ -637,6 +637,7 @@ class SettingsStore(private val context: Context) {
             coverShape = values[coverShapeKey].toCoverShapeChoice(),
             tvAmbientClock = values[tvAmbientClockKey] ?: true,
             tvPlayerDigitShortcuts = values[tvPlayerDigitShortcutsKey] ?: true,
+            tvDock = TvDockPrefsCodec.read(values),
             tvProgressStyle = values[tvProgressStyleKey].toTvProgressStyle(),
             tvNowPlaying = values[tvNowPlayingKey].toTvNowPlaying(),
             tabletopTop = values[tabletopTopKey].toTabletopTop(),
@@ -778,6 +779,9 @@ class SettingsStore(private val context: Context) {
     suspend fun coverShape(value: CoverShapeChoice) = context.dataStore.edit { it[coverShapeKey] = value.name }
     suspend fun tvAmbientClock(value: Boolean) = context.dataStore.edit { it[tvAmbientClockKey] = value }
     suspend fun tvPlayerDigitShortcuts(value: Boolean) = context.dataStore.edit { it[tvPlayerDigitShortcutsKey] = value }
+    suspend fun tvDock(transform: (TvDockPrefs) -> TvDockPrefs) = context.dataStore.edit {
+        TvDockPrefsCodec.write(it, transform(TvDockPrefsCodec.read(it)))
+    }
     suspend fun tvProgressStyle(value: TvProgressStyle) = context.dataStore.edit { it[tvProgressStyleKey] = value.name }
     suspend fun tvNowPlaying(value: TvNowPlaying) = context.dataStore.edit { it[tvNowPlayingKey] = value.name }
     suspend fun tabletopTop(value: TabletopTop) = context.dataStore.edit { it[tabletopTopKey] = value.name }
@@ -1503,8 +1507,9 @@ data class AppSettings(
     val coverShape: CoverShapeChoice = CoverShapeChoice.Random,
     /** 电视环境模式右上角是否显示时钟。 */
     val tvAmbientClock: Boolean = true,
-    /** 电视播放页数字键 1–4 打开队列、音质、评论、音源右侧面板；默认开。 */
+    /** 电视播放页数字键按控制条右侧可见按钮的顺序触发；默认开。 */
     val tvPlayerDigitShortcuts: Boolean = true,
+    val tvDock: TvDockPrefs = TvDockPrefs(),
     val tvProgressStyle: TvProgressStyle = TvProgressStyle.Flush,
     val tvNowPlaying: TvNowPlaying = TvNowPlaying.Always,
     /** 折叠屏桌面姿态播放页的上半屏：默认歌词。 */

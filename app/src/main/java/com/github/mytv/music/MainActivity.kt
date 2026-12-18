@@ -207,7 +207,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         // 电视根页面连按两次返回是 finish()：activity 直接结束，不算「用户离开」，onUserLeaveHint 不会来。
-        // 退出应用是用户明确要停，回前台不接着放
+        // 双击返回的退出弹窗已在 ViewModel 记录本次选择；未选择后台播放时沿用原暂停退出。
         if (isFinishing) pauseOnLeave(resumeOnReturn = false)
     }
 
@@ -219,7 +219,7 @@ class MainActivity : ComponentActivity() {
     private fun pauseOnLeave(resumeOnReturn: Boolean) {
         // 旋转等配置变更只是重建 activity，人还在应用里
         if (isChangingConfigurations) return
-        // 退出应用是用户明确要停，回前台不接着放：屏保在不在盖着都停
+        // 无后台许可的 finish 回前台不续播：屏保在不在盖着都按退出处理
         if (!resumeOnReturn) {
             handler.removeCallbacks(leaveGuard)
             model.onAppBackgrounded(false)

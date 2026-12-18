@@ -52,6 +52,8 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -103,6 +105,7 @@ import com.github.mytv.music.ui.adaptive.PhoneBottomBar
 import com.github.mytv.music.ui.adaptive.TabletNavRail
 import com.github.mytv.music.ui.adaptive.phoneOverlayHeight
 import com.github.mytv.music.ui.charts.discoverRoutes
+import com.github.mytv.music.ui.components.AppAlertDialog
 import com.github.mytv.music.ui.components.LocalAppSnackbar
 import com.github.mytv.music.ui.components.LocalSongSwipeEnv
 import com.github.mytv.music.ui.components.LocalSwipeNotifier
@@ -867,19 +870,23 @@ internal fun tvPlayerBackToOrigin(
  * 放在各入口路由里，页面自己的返回处理（编辑、菜单、播放页）比它晚注册，仍然优先。
  */
 @Composable
-fun TvExitBackHandler() {
+fun TvExitBackHandler(model: MusicViewModel) {
     if (!LocalAppWindow.current.isTv) return
     val context = LocalContext.current
+    val activity = context as? Activity
     val snackbar = LocalAppSnackbar.current
     val scope = rememberCoroutineScope()
+    val state by model.state.collectAsState()
     var lastBackAt by remember { mutableStateOf(0L) }
+    var exitOpen by remember { mutableStateOf(false) }
     // 电视没有手势，按键返回时事件流直接完成；统一走预测性返回，和触摸设备同一套分发
     PredictiveBackHandler { events ->
         try {
             events.collect { }
             val now = SystemClock.elapsedRealtime()
             if (now - lastBackAt in 1L..EXIT_BACK_WINDOW_MS) {
-                (context as? Activity)?.finish()
+                lastBackAt = 0L
+                if (state.current == null) activity?.finish() else exitOpen = true
             } else {
                 lastBackAt = now
                 scope.launch {
@@ -889,6 +896,27 @@ fun TvExitBackHandler() {
             }
         } catch (_: CancellationException) {
         }
+    }
+    if (exitOpen) {
+        AppAlertDialog(
+            onDismissRequest = { exitOpen = false },
+            title = { Text("退出应用") },
+            text = { Text("后台播放会保留当前音乐；强制退出会停止播放并关闭播放服务。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    model.keepPlayingOnExit()
+                    exitOpen = false
+                    activity?.finish()
+                }) { Text("后台播放") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    model.forceExit()
+                    exitOpen = false
+                    activity?.finish()
+                }) { Text("强制退出") }
+            },
+        )
     }
 }
 

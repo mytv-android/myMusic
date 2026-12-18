@@ -128,6 +128,7 @@ import com.github.mytv.music.data.RhythmIntensity
 import com.github.mytv.music.data.SavedSong
 import com.github.mytv.music.data.Song
 import com.github.mytv.music.data.TabletopTop
+import com.github.mytv.music.data.TvDockAction
 import com.github.mytv.music.playback.PlaybackSpeed
 import com.github.mytv.music.playback.SleepTimerState
 import com.github.mytv.music.data.LyricTextPrefs
@@ -440,13 +441,20 @@ fun PlayerScreen(
         // 收起播放页，打开第一位歌手的歌手页（专辑在歌手页里点得到）
         val artist = if (song.isLive) "" else splitArtistNames(song.artist).firstOrNull().orEmpty()
         buildList {
-            add(TvDockItem(Icons.Filled.Bedtime, if (sleep.active) "定时 ${sleepLabel(sleep)}" else "定时关闭", onOpenTimer, sleep.active))
+            add(TvDockItem(
+                Icons.Filled.Bedtime,
+                if (sleep.active) "定时 ${sleepLabel(sleep)}" else "定时关闭",
+                onOpenTimer,
+                sleep.active,
+                action = TvDockAction.Timer,
+            ))
             add(TvDockItem(
                 Icons.Filled.Speed,
                 "播放速度 ${PlaybackSpeed.label(speedEntry.speed)}",
                 { speedOpen = true },
                 speedEntry.speed != PlaybackSpeed.DEFAULT,
                 state = "当前 ${PlaybackSpeed.label(speedEntry.speed)}",
+                action = TvDockAction.Speed,
             ))
             add(TvDockItem(
                 if (favorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
@@ -454,6 +462,7 @@ fun PlayerScreen(
                 { actions.favorite(song) },
                 favorite,
                 state = if (favorite) "已收藏" else "未收藏",
+                action = TvDockAction.Favorite,
             ))
             // 确认键打开右侧的加到歌单面板，返回键关掉后焦点回到这里
             add(TvDockItem(
@@ -463,24 +472,39 @@ fun PlayerScreen(
                 addedToPlaylist,
                 state = if (addedToPlaylist) "已在歌单里" else "不在歌单里",
                 focus = TvDockFocus.AddToPlaylist,
+                action = TvDockAction.AddToPlaylist,
             ))
-            add(TvDockItem(Icons.AutoMirrored.Filled.QueueMusic, "播放队列", onOpenQueue))
-            add(TvDockItem(Icons.Filled.GridView, "海报墙", actions::openPosterWall))
-            add(TvDockItem(Icons.Filled.SwapHoriz, "换音源", onOpenSource))
+            add(TvDockItem(Icons.AutoMirrored.Filled.QueueMusic, "播放队列", onOpenQueue, action = TvDockAction.Queue))
+            add(TvDockItem(Icons.Filled.GridView, "海报墙", actions::openPosterWall, action = TvDockAction.PosterWall))
+            add(TvDockItem(Icons.Filled.SwapHoriz, "换音源", onOpenSource, action = TvDockAction.Source))
             add(TvDockItem(
                 Icons.Filled.Mic,
                 if (vocal.enabled) "伴唱：人声 ${vocal.vocalPercent}%" else "伴唱",
                 com.github.mytv.music.ui.karaoke.KaraokeUi::openSheet,
                 vocal.enabled,
                 state = if (vocal.enabled) "已开启" else "未开启",
+                action = TvDockAction.Karaoke,
             ))
-            qualityEntry?.let { add(TvDockItem(Icons.Filled.HighQuality, "当前歌曲音质", it.open)) }
-            add(TvDockItem(Icons.Filled.Timer, "歌词延迟", lyricOffsetEntry.open))
-            if (artist.isNotBlank()) {
-                add(TvDockItem(Icons.Filled.Person, "歌手：$artist", { actions.openArtistByName(artist, song) }))
+            qualityEntry?.let {
+                add(TvDockItem(Icons.Filled.HighQuality, "当前歌曲音质", it.open, action = TvDockAction.Quality))
             }
-            add(TvDockItem(Icons.Filled.AutoAwesome, "歌词动画", stage.onOpenSheet, focus = TvDockFocus.Animation))
-        }
+            add(TvDockItem(Icons.Filled.Timer, "歌词延迟", lyricOffsetEntry.open, action = TvDockAction.LyricOffset))
+            if (artist.isNotBlank()) {
+                add(TvDockItem(
+                    Icons.Filled.Person,
+                    "歌手：$artist",
+                    { actions.openArtistByName(artist, song) },
+                    action = TvDockAction.Artist,
+                ))
+            }
+            add(TvDockItem(
+                Icons.Filled.AutoAwesome,
+                "歌词动画",
+                stage.onOpenSheet,
+                focus = TvDockFocus.Animation,
+                action = TvDockAction.Animation,
+            ))
+        }.filter { state.tvDock.isVisible(it.action) }
     } else {
         emptyList()
     }

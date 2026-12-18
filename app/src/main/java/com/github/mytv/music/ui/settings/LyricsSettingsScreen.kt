@@ -76,6 +76,8 @@ import com.github.mytv.music.data.RHYTHM_OFFSET_MAX_MS
 import com.github.mytv.music.data.RhythmIntensity
 import com.github.mytv.music.data.StageBackdropStyle
 import com.github.mytv.music.data.TabletopTop
+import com.github.mytv.music.data.TvDockAction
+import com.github.mytv.music.data.TvDockPrefs
 import com.github.mytv.music.data.TvNowPlaying
 import com.github.mytv.music.data.TvProgressStyle
 import com.github.mytv.music.lyricon.LyriconSubscriptionState
@@ -777,8 +779,33 @@ internal fun LyricsSettingsScreen(
                     onCheckedChange = actions::setTvPlayerDigitShortcuts,
                     index = 0,
                     count = 1,
-                    summary = "按数字键触发控制条右侧按钮：从月亮开始从左到右依次是 1–9、0（第 10 个）、* 和 #（第 11、12 个）。方向键照旧切歌、快进快退和移动焦点",
+                    summary = "按数字键触发控制条右侧已显示的按钮：从左到右依次是 1–9、0（第 10 个）、* 和 #（第 11、12 个），隐藏项不占号。方向键照旧切歌、快进快退和移动焦点",
                 )
+            }
+            item(key = "tvDockHead", contentType = "sectionHeader") { SectionLabel("控制条按钮") }
+            item(key = "tvDockActions", contentType = "switches") {
+                Column {
+                    TvDockAction.entries.forEachIndexed { index, action ->
+                        SwitchRow(
+                            title = action.label,
+                            checked = state.tvDock.isVisible(action),
+                            onCheckedChange = { visible ->
+                                actions.setTvDockPrefs { prefs ->
+                                    prefs.copy(hidden = if (visible) prefs.hidden - action else prefs.hidden + action)
+                                }
+                            },
+                            index = index,
+                            count = TvDockAction.entries.size,
+                        )
+                    }
+                }
+            }
+            item(key = "tvDockReset", contentType = "reset") {
+                TextButton(
+                    onClick = { actions.setTvDockPrefs { TvDockPrefs() } },
+                    enabled = state.tvDock.hidden.isNotEmpty(),
+                    modifier = Modifier.tvFocusRing(RoundedCornerShape(20.dp)),
+                ) { Text("恢复默认") }
             }
             item(key = "tvProgressHead", contentType = "sectionHeader") { SectionLabel("环境模式进度条") }
             item(key = "tvProgress", contentType = "toggleGroup") {
@@ -820,11 +847,11 @@ internal fun LyricsSettingsScreen(
                     onCheckedChange = actions::setTvBackgroundPlay,
                     index = 0,
                     count = 1,
-                    summary = "离开应用后音乐不中断：按 Home、切到别的应用、退出应用都接着放，和手机上一样",
+                    summary = "按 Home、切到别的应用或退出应用后，音乐都不中断，和手机一样",
                 )
             }
             item(key = "tvBackgroundPlayNote", contentType = "note") {
-                SettingsNote("要停就进应用按暂停，或者用通知栏、系统媒体控件上的停止。少数电视系统会自己清理后台应用，那种情况下音乐还是会停。")
+                SettingsNote("双击返回退出时会显示“后台播放 / 强制退出”。少数电视系统会自己清理后台应用，那种情况下音乐还是会停。")
             }
         }
     }

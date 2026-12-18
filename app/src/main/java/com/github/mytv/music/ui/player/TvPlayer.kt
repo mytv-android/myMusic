@@ -80,6 +80,7 @@ import androidx.compose.ui.util.lerp
 import com.github.mytv.music.data.CoverShapeChoice
 import com.github.mytv.music.data.CrossfadeAnimation
 import com.github.mytv.music.data.Song
+import com.github.mytv.music.data.TvDockAction
 import com.github.mytv.music.playback.SleepTimerState
 import com.github.mytv.music.ui.MusicActions
 import com.github.mytv.music.ui.ParsedLyrics
@@ -462,12 +463,13 @@ internal data class TvDockItem(
     val on: Boolean = false,
     val state: String? = null,
     val focus: TvDockFocus = TvDockFocus.None,
+    val action: TvDockAction,
 )
 
 internal enum class TvDockFocus { None, AddToPlaylist, Animation }
 
 /**
- * 浮动控制条：surfaceContainerHighest 90%、38dp 圆角。上行按钮组和四个圆形按钮，下行进度条和时间。
+ * 浮动控制条：surfaceContainerHighest 90%、38dp 圆角。上行传输键和可选动作按钮，下行进度条和时间。
  * 环境模式下只是淡出（[alpha]），不移出组合：焦点占位和唤醒逻辑依赖播放键一直在。
  */
 @Composable

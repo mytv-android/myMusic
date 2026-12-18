@@ -40,10 +40,12 @@ enum class LayoutMode(val label: String) {
 }
 
 /**
- * 界面文字大小：把 [scale] 乘到系统字号上，只放大文字，dp 尺寸不变。
- * 电视三米开外看不清小字时往上调；列表和卡片会随着文字变高。
+ * 界面文字大小：把 [scale] 乘到系统字号上，只调整文字，dp 尺寸不变。
+ * 列表和卡片会随着文字变高或变矮。
  */
 enum class FontScale(val label: String, val scale: Float) {
+    Small("小", 0.8f),
+    Medium("中", 0.9f),
     Standard("标准", 1f),
     Large("大", 1.15f),
     Larger("更大", 1.3f),

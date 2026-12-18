@@ -21,7 +21,7 @@ import kotlinx.coroutines.withContext
 /** 发现：榜单、歌单，以及两者共用的榜单 / 歌单 / 专辑详情页。 */
 fun NavGraphBuilder.discoverRoutes(app: AppNav) {
     composable("charts") {
-        TvExitBackHandler()
+        TvExitBackHandler(app.model)
         val state by app.model.state.collectAsState()
         val charts by app.model.chartsState.collectAsState()
         val favorites by app.model.favorites.collectAsState()
@@ -45,7 +45,7 @@ fun NavGraphBuilder.discoverRoutes(app: AppNav) {
         )
     }
     composable("playlists") {
-        TvExitBackHandler()
+        TvExitBackHandler(app.model)
         val state by app.model.state.collectAsState()
         val playlists by app.model.playlistsState.collectAsState()
         val categoryEnd by app.model.categoryEnd.collectAsState()

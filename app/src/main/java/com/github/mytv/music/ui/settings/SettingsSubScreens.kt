@@ -249,8 +249,8 @@ fun AppearanceSettingsScreen(
                     modifier = groupWidth,
                 )
                 SettingsNote(
-                    if (tv) "电视三米开外看着调，调到看得清为止。只放大文字，卡片和列表会跟着长高。"
-                    else "只放大界面文字和歌词，间距、图标尺寸不变。",
+                    if (tv) "电视三米开外看着调，调到看得清为止。只调整文字大小，卡片和列表会跟着变化。"
+                    else "只调整界面文字和歌词大小，间距、图标尺寸不变。",
                 )
             }
         }

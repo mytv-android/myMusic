@@ -9,7 +9,7 @@ import com.github.mytv.music.ui.TvExitBackHandler
 
 fun NavGraphBuilder.searchRoutes(app: AppNav) {
     composable("search") {
-        TvExitBackHandler()
+        TvExitBackHandler(app.model)
         val state by app.model.state.collectAsState()
         val search by app.model.searchState.collectAsState()
         val favorites by app.model.favorites.collectAsState()

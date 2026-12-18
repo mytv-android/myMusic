@@ -10,14 +10,14 @@ import com.github.mytv.music.ui.TvExitBackHandler
 
 fun NavGraphBuilder.statsRoutes(app: AppNav) {
     composable("stats") {
-        TvExitBackHandler()
+        TvExitBackHandler(app.model)
         StatsScreen(app)
     }
     composable(
         "stats/recap/{period}",
         arguments = listOf(navArgument("period") { type = NavType.StringType }),
     ) { entry ->
-        TvExitBackHandler()
+        TvExitBackHandler(app.model)
         val period = StatsPeriod.entries.firstOrNull { it.name == entry.arguments?.getString("period") }
             ?: StatsPeriod.Week
         StatsRecapScreen(app, period)
