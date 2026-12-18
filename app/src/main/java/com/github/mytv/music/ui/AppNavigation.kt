@@ -5,7 +5,10 @@ import android.os.SystemClock
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.animation.AnimatedVisibility
@@ -30,6 +33,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
@@ -63,6 +67,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -81,6 +86,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import com.github.mytv.music.CrashReport
@@ -213,6 +219,12 @@ fun MyMusicApp(model: MusicViewModel) {
     val snackbar = remember { SnackbarHostState() }
     val nav = rememberNavController()
     val window = rememberAppWindow(state.appearance.layout)
+    // 电视：焦点在内容区里。返回时被 pop 掉的页面连同焦点一起销毁，靠它判断要不要把焦点收回来
+    val contentFocus = remember { FocusRequester() }
+    var contentFocused by remember { mutableStateOf(false) }
+    // 返回后找不到原来那一项时的落脚点（内容区左上角 1dp 不可见点），平时不可聚焦
+    val anchorFocus = remember { FocusRequester() }
+    var anchorFocusable by remember { mutableStateOf(false) }
     // 播放页打开时它自己上报底部控件区的高度，更新胶囊读它让开
     val playerChrome = remember { PlayerBottomChrome() }
     val hazeState = rememberHazeState()
@@ -260,7 +272,14 @@ fun MyMusicApp(model: MusicViewModel) {
     val visibleEntries by nav.visibleEntries.collectAsState()
     fun navigating() = nav.visibleEntries.value.size > 1
 
+    // 电视离开当前页（push 新页或切入口）前记下内容区正聚焦的那一项，返回时回到它
+    fun captureContentFocus() {
+        if (!window.isTv) return
+        runCatching { contentFocus.saveFocusedChild() }
+    }
+
     fun navigateRoute(route: String, options: NavOptionsBuilder.() -> Unit = {}) {
+        captureContentFocus()
         if (navigating()) {
             pendingNav = PendingNav.Route(route, options)
         } else {
@@ -270,6 +289,7 @@ fun MyMusicApp(model: MusicViewModel) {
 
     fun openDetailRoute(base: String, key: String) {
         if (key.isBlank()) return
+        captureContentFocus()
         if (navigating()) {
             pendingNav = PendingNav.Detail(base, key)
         } else {
@@ -283,6 +303,7 @@ fun MyMusicApp(model: MusicViewModel) {
             nav.popBackStack(tab, inclusive = false)
             return
         }
+        captureContentFocus()
         selectedTab = tab
         nav.navigate(tab) {
             popUpTo(nav.graph.findStartDestination().id) { saveState = true }
@@ -301,6 +322,7 @@ fun MyMusicApp(model: MusicViewModel) {
         ) {
             return
         }
+        captureContentFocus()
         nav.navigate(route) { launchSingleTop = true }
     }
 
@@ -385,6 +407,37 @@ fun MyMusicApp(model: MusicViewModel) {
         if (route == null) return@LaunchedEffect
         val owner = nav.currentBackStack.value.asReversed().firstNotNullOfOrNull { tabOf(it.destination.route, window.isPhone) }
         if (owner != null) selectedTab = owner
+    }
+
+    // 电视返回：被 pop 掉的页面连同里面聚焦的控件一起销毁，焦点随之落空，下一次按键的焦点搜索先碰到
+    // 导航抽屉，抽屉就弹出来了。转场结束后把焦点收回内容区：先还给离开这一页时聚焦的那一项（见
+    // captureContentFocus），交给页面自己的默认焦点，最后才落到隐形锚点上（下一次方向键进入页面第一项）。
+    val stackEntries by nav.currentBackStack.collectAsState()
+    var stackDepth by remember { mutableStateOf(stackEntries.size) }
+    val contentFocusedNow = rememberUpdatedState(contentFocused)
+    LaunchedEffect(window.isTv, stackEntries.size) {
+        val depth = stackEntries.size
+        val popped = depth < stackDepth
+        stackDepth = depth
+        if (!window.isTv || !popped || !contentFocusedNow.value) return@LaunchedEffect
+        // 先等一帧让退场转场挂上
+        withFrameNanos { }
+        var frames = 0
+        while (nav.visibleEntries.value.size > 1 && frames < 180) {
+            withFrameNanos { }
+            frames += 1
+        }
+        // 退场页面拆掉之后再看焦点有没有回来
+        withFrameNanos { }
+        withFrameNanos { }
+        if (contentFocused) return@LaunchedEffect
+        if (runCatching { contentFocus.restoreFocusedChild() }.getOrDefault(false)) return@LaunchedEffect
+        // 页面自己的默认焦点（「我的」延迟 120ms 才请求）再等一下
+        delay(200)
+        if (contentFocused) return@LaunchedEffect
+        anchorFocusable = true
+        withFrameNanos { }
+        runCatching { anchorFocus.requestFocus() }
     }
 
     // 每次回到前台都通知一次：从“安装未知来源”设置页授权返回后要靠它继续安装
@@ -531,7 +584,34 @@ fun MyMusicApp(model: MusicViewModel) {
                     }
                 }
                 Column(Modifier.weight(1f).fillMaxHeight()) {
-                    Box(Modifier.weight(1f)) {
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            // 电视：返回后焦点要落回内容区，而不是外壳那一行里的导航抽屉（见上面的返回恢复）
+                            .then(
+                                if (window.isTv) Modifier
+                                    .focusRequester(contentFocus)
+                                    .onFocusChanged { contentFocused = it.hasFocus }
+                                    .focusProperties {
+                                        // 按左键进抽屉再按右键回来时，回到刚才聚焦的那一项
+                                        onEnter = { contentFocus.restoreFocusedChild() }
+                                        onExit = { contentFocus.saveFocusedChild() }
+                                    }
+                                    .focusGroup()
+                                else Modifier,
+                            ),
+                    ) {
+                        if (window.isTv) {
+                            // 返回后找不到原来那一项时的落脚点：内容区左上角 1dp 不可见，平时不参与焦点搜索
+                            Box(
+                                Modifier
+                                    .size(1.dp)
+                                    .focusRequester(anchorFocus)
+                                    .onFocusChanged { if (!it.isFocused) anchorFocusable = false }
+                                    .focusProperties { canFocus = anchorFocusable }
+                                    .focusGroup(),
+                            )
+                        }
                         CompositionLocalProvider(LocalOverlayPadding provides PaddingValues(bottom = overlayBottom)) {
                             NavHost(
                                 navController = nav,
