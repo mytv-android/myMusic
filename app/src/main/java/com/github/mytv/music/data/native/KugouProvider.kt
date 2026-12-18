@@ -7,6 +7,7 @@ import com.github.mytv.music.data.ArtistAlbumPage
 import com.github.mytv.music.data.ArtistDetail
 import com.github.mytv.music.data.ArtistProfile
 import com.github.mytv.music.data.CollectionResult
+import com.github.mytv.music.data.ListeningMode
 import com.github.mytv.music.data.Playlist
 import com.github.mytv.music.data.PlaylistCategory
 import com.github.mytv.music.data.ProviderInfo
@@ -71,6 +72,7 @@ private val KUGOU_INFO = ProviderInfo(
     topLists = true,
     topListSongs = true,
     hotSongs = true,
+    listeningModes = true,
     playlistWrite = true,
     playlistReorder = true,
 )
@@ -1183,6 +1185,379 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
         }
         return fetchTopListSongs(cookie, HOT_SONG_TOP_LIST_ID, safeLimit)
     }
+
+    /** 每日推荐（账号的每日推荐）与猜你喜欢（私人电台）都按账号口味出歌。 */
+    override suspend fun listeningModes(cookie: String): List<ListeningMode> = listOf(
+        ListeningMode(
+            id = KUGOU_DAILY_MODE_ID,
+            name = "每日推荐",
+            subtitle = "每天按你的口味更新推荐歌曲",
+            source = info.id,
+            group = "推荐",
+            extra = mapOf("need_login" to "true"),
+        ),
+        ListeningMode(
+            id = KUGOU_GUESS_MODE_ID,
+            name = "猜你喜欢",
+            subtitle = "私人电台 · 越听越懂你",
+            source = info.id,
+            group = "推荐",
+            extra = mapOf("need_login" to "true"),
+        ),
+    )
+
+    override suspend fun listeningModeSongs(cookie: String, mode: ListeningMode): List<Song> = when (mode.id) {
+        KUGOU_DAILY_MODE_ID -> fetchKugouDailySongs(cookie)
+        KUGOU_GUESS_MODE_ID -> fetchKugouGuessSongs(cookie)
+        else -> throw IllegalArgumentException("invalid kugou listening mode: ${mode.id}")
+    }
+
+    private fun kugouListeningCookie(cookie: String, modeName: String): Map<String, String> {
+        val cookieMap = parseKugouCookie(cookie)
+        val userId = cookieMap["userid"].orEmpty().trim()
+        val token = cookieMap["token"].orEmpty().trim()
+        if (token.isEmpty() || userId.isEmpty() || userId == "0") {
+            throw IllegalStateException("「$modeName」需要先登录酷狗音乐")
+        }
+        return cookieMap
+    }
+
+    private fun kugouListeningMid(cookieMap: Map<String, String>): String = firstNonEmpty(
+        cookieMap["KUGOU_API_MID"].orEmpty(),
+        cookieMap["kg_mid"].orEmpty(),
+        cookieMap["mid"].orEmpty(),
+        "-",
+    )
+
+    private fun kugouListeningDfid(cookieMap: Map<String, String>): String = firstNonEmpty(
+        cookieMap["dfid"].orEmpty(),
+        cookieMap["KUGOU_API_DFID"].orEmpty(),
+        cookieMap["kg_dfid"].orEmpty(),
+        "-",
+    )
+
+    private suspend fun fetchKugouDailySongs(cookie: String): List<Song> {
+        val cookieMap = kugouListeningCookie(cookie, "每日推荐")
+        val userId = cookieMap["userid"].orEmpty().trim()
+        val token = cookieMap["token"].orEmpty().trim()
+        val mid = kugouListeningMid(cookieMap)
+        val dfid = kugouListeningDfid(cookieMap)
+        val clienttime = nowSeconds()
+        val params = mapOf(
+            "dfid" to dfid,
+            "mid" to mid,
+            "uuid" to "-",
+            "appid" to KUGOU_LITE_APP_ID,
+            "clientver" to KUGOU_LITE_VER,
+            "clienttime" to clienttime,
+            "token" to token,
+            "userid" to userId,
+            "platform" to KUGOU_DAILY_RECOMMEND_PLATFORM,
+        )
+        val url = buildAndroidUrl(KUGOU_GATEWAY + KUGOU_DAILY_RECOMMEND_PATH, params, "")
+        val body = NativeHttp.postJson(
+            url,
+            "",
+            headers = androidHeaders(dfid, mid, clienttime, KUGOU_DAILY_RECOMMEND_ROUTER),
+            cookie = cookie,
+            randomIp = true,
+            userAgent = KUGOU_ANDROID_UA,
+        ).body
+        return parseListeningModeSongs(body, "每日推荐")
+    }
+
+    /** 私人电台每次回一小批，连取几轮凑够起播长度；同一批重复给时提前收手。 */
+    private suspend fun fetchKugouGuessSongs(cookie: String): List<Song> {
+        val cookieMap = kugouListeningCookie(cookie, "猜你喜欢")
+        val userId = cookieMap["userid"].orEmpty().trim()
+        val token = cookieMap["token"].orEmpty().trim()
+        val mid = kugouListeningMid(cookieMap)
+        val dfid = kugouListeningDfid(cookieMap)
+        val songs = mutableListOf<Song>()
+        val seen = mutableSetOf<String>()
+        for (round in 0 until KUGOU_GUESS_ROUNDS) {
+            val batch = runCatching {
+                fetchKugouGuessBatch(cookie, userId, token, mid, dfid)
+            }.getOrElse { error ->
+                if (error is CancellationException) throw error
+                if (songs.isEmpty()) throw error else break
+            }
+            var added = 0
+            batch.forEach { song ->
+                if (seen.add(song.id)) {
+                    songs += song
+                    added++
+                }
+            }
+            if (batch.isEmpty() || added == 0 || songs.size >= KUGOU_GUESS_TARGET) break
+        }
+        if (songs.isEmpty()) throw IllegalStateException("「猜你喜欢」暂时没有歌曲")
+        return songs
+    }
+
+    private suspend fun fetchKugouGuessBatch(
+        cookie: String,
+        userId: String,
+        token: String,
+        mid: String,
+        dfid: String,
+    ): List<Song> {
+        val nowMs = System.currentTimeMillis()
+        val clienttime = (nowMs / 1000).toString()
+        val body = buildJsonObject {
+            put("appid", KUGOU_LITE_APP_ID)
+            put("clienttime", nowMs)
+            put("mid", mid)
+            put("action", "play")
+            put("recommend_source_locked", 0)
+            put("song_pool_id", 0)
+            put("callerid", 0)
+            put("m_type", 1)
+            put("platform", KUGOU_DAILY_RECOMMEND_PLATFORM)
+            put("area_code", 1)
+            put("remain_songcnt", 0)
+            put("clientver", KUGOU_LITE_VER)
+            put("is_overplay", 0)
+            put("mode", "normal")
+            put("fakem", KUGOU_GUESS_FAKEM)
+            put("key", NativeCrypto.md5Hex("$KUGOU_LITE_APP_ID$KUGOU_LITE_SIGN$KUGOU_LITE_VER$nowMs"))
+            put("userid", userId)
+            put("kguid", userId)
+            put("token", token)
+        }.toString()
+        val params = mapOf(
+            "dfid" to dfid,
+            "mid" to mid,
+            "uuid" to "-",
+            "appid" to KUGOU_LITE_APP_ID,
+            "clientver" to KUGOU_LITE_VER,
+            "clienttime" to clienttime,
+            "token" to token,
+            "userid" to userId,
+        )
+        val url = buildAndroidUrl(KUGOU_GATEWAY + KUGOU_GUESS_PATH, params, body)
+        val response = NativeHttp.postJson(
+            url,
+            body,
+            headers = androidHeaders(dfid, mid, clienttime, KUGOU_GUESS_ROUTER),
+            cookie = cookie,
+            randomIp = true,
+            userAgent = KUGOU_ANDROID_UA,
+        ).body
+        return parseListeningModeSongs(response, "猜你喜欢")
+    }
+
+    /**
+     * 每日推荐 / 猜你喜欢两个接口的条目形状不完全一致：平铺字段（songname、秒级 duration）
+     * 和嵌套字段（base + audio_info，毫秒级时长）都认。放开到 internal 只为了单测直接喂样本 JSON。
+     */
+    internal fun parseListeningModeSongs(body: String, modeName: String): List<Song> {
+        val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
+            ?: throw IllegalStateException("kugou $modeName response is not json: ${body.take(200)}")
+        val status = root.primitiveInt("status")
+        val errorCode = root.primitiveInt("error_code") ?: 0
+        val errcode = root.primitiveInt("errcode") ?: 0
+        if (status == 0 || errorCode != 0 || errcode != 0) {
+            val hint = root.stringValue("error", "msg").takeIf { it.isNotEmpty() }?.let { " $it" }.orEmpty()
+            throw IllegalStateException(
+                "kugou $modeName api error: status=${status ?: "-"} error_code=$errorCode errcode=$errcode$hint",
+            )
+        }
+        val data = root["data"]
+        val dataObject = data as? JsonObject
+        val entries = dataObject?.arrayValue("song_list", "songs", "list", "info")
+            ?: (data as? JsonArray)
+            ?: root.arrayValue("song_list", "songs", "list", "info")
+            ?: JsonArray(emptyList())
+        val songs = entries.mapNotNull { (it as? JsonObject)?.let(::listeningModeSong) }.distinctBy { it.id }
+        if (songs.isEmpty()) throw IllegalStateException("「$modeName」暂时没有歌曲")
+        return songs
+    }
+
+    private fun listeningModeSong(item: JsonObject): Song? {
+        val base = item["base"] as? JsonObject
+        val audioInfo = item["audio_info"] as? JsonObject
+        val transParam = item["trans_param"] as? JsonObject
+
+        val fileHash = firstNonEmpty(
+            item.stringValue("hash", "FileHash", "file_hash"),
+            audioInfo?.stringValue("hash", "fileHash").orEmpty(),
+        ).lowercase(Locale.ROOT)
+        val sqHash = firstNonEmpty(
+            item.stringValue("sqhash", "sq_hash", "SQFileHash"),
+            audioInfo?.stringValue("sqhash", "sq_hash").orEmpty(),
+        )
+        val hqHash = firstNonEmpty(
+            item.stringValue("320hash", "hq_hash", "HQFileHash"),
+            audioInfo?.stringValue("320hash", "hq_hash").orEmpty(),
+        )
+        val hashHigh = firstNonEmpty(
+            item.stringValue("hash_high", "high_hash"),
+            audioInfo?.stringValue("hash_high").orEmpty(),
+        )
+        val hashSuper = firstNonEmpty(
+            item.stringValue("hash_super", "res_hash", "ResFileHash"),
+            audioInfo?.stringValue("hash_super", "res_hash").orEmpty(),
+        )
+        val ogg320Hash = firstNonEmpty(
+            transParam?.stringValue("ogg_320_hash").orEmpty(),
+            item.stringValue("ogg_320_hash"),
+        )
+        val ogg128Hash = firstNonEmpty(
+            transParam?.stringValue("ogg_128_hash").orEmpty(),
+            item.stringValue("ogg_128_hash"),
+        )
+        val finalHash = firstNonEmpty(fileHash, sqHash, hqHash, hashHigh, ogg320Hash, ogg128Hash)
+        if (!isValidHash(finalHash)) return null
+
+        var name = firstNonEmpty(
+            item.stringValue("songname", "SongName"),
+            base?.stringValue("audio_name").orEmpty(),
+            audioInfo?.stringValue("audio_name").orEmpty(),
+        )
+        var artist = firstNonEmpty(
+            item.stringValue("author_name", "singername", "SingerName"),
+            base?.stringValue("author_name", "singer_name", "singername").orEmpty(),
+        )
+        if (artist.isEmpty()) {
+            val authors = item["authors"] as? JsonArray
+            if (authors != null) {
+                artist = authors.mapNotNull { author ->
+                    (author as? JsonObject)?.stringValue("author_name", "name")?.takeIf { it.isNotEmpty() }
+                }.joinToString(", ")
+            }
+        }
+        val filename = firstNonEmpty(
+            item.stringValue("filename", "FileName"),
+            item.stringValue("name", "audio_name"),
+            base?.stringValue("audio_name").orEmpty(),
+        )
+        if (name.isEmpty() || artist.isEmpty()) {
+            val parts = filename.split(" - ")
+            if (parts.size >= 2) {
+                if (artist.isEmpty()) artist = parts[0].trim()
+                if (name.isEmpty()) name = parts.drop(1).joinToString(" - ").trim()
+            } else if (name.isEmpty()) {
+                name = filename.trim()
+            }
+        }
+        if (name.isEmpty()) return null
+
+        val album = firstNonEmpty(
+            item.stringValue("album_name", "AlbumName", "remark"),
+            base?.stringValue("album_name", "remark").orEmpty(),
+            (item["album_info"] as? JsonObject)?.stringValue("album_name", "name").orEmpty(),
+            (item["albuminfo"] as? JsonObject)?.stringValue("name", "album_name").orEmpty(),
+        )
+        val albumIdRaw = firstNonEmpty(
+            item.stringValue("album_id", "AlbumID"),
+            base?.stringValue("album_id", "albumid").orEmpty(),
+        )
+        val albumId = albumIdRaw.takeUnless { it == "0" }.orEmpty()
+
+        val nestedDurationMs = maxOf(
+            audioInfo?.num("duration") ?: 0L,
+            audioInfo?.num("timelength") ?: 0L,
+        )
+        val duration = when {
+            nestedDurationMs > 0 -> (nestedDurationMs / 1000).toInt()
+            else -> {
+                val timelen = item.num("timelen") ?: 0L
+                if (timelen > 0) {
+                    (timelen / 1000).toInt()
+                } else {
+                    val flat = item.num("duration")
+                        ?: item.num("Duration")
+                        ?: item.num("time_length")
+                        ?: item.num("timelength")
+                        ?: 0L
+                    if (flat > 10_000) (flat / 1000).toInt() else flat.toInt()
+                }
+            }
+        }
+
+        val nestedSize = audioInfo?.num("filesize") ?: audioInfo?.num("file_size") ?: 0L
+        val size = if (nestedSize > 0) {
+            nestedSize
+        } else {
+            item.num("filesize") ?: item.num("file_size") ?: item.num("FileSize") ?: item.num("fileSize") ?: 0L
+        }
+        val bitrate = ((audioInfo?.num("bitrate") ?: 0L).takeIf { it > 0 } ?: (item.num("bitrate") ?: 0L)).let { raw ->
+            if (raw > 0) raw.toInt()
+            else if (size > 0 && duration > 0) (size * 8 / 1000 / duration).toInt()
+            else 0
+        }
+
+        val audioId = firstNonEmpty(
+            item.stringValue("audio_id", "Audioid"),
+            base?.stringValue("audio_id").orEmpty(),
+        )
+        val albumAudioId = firstNonEmpty(
+            item.stringValue("album_audio_id", "MixSongID", "mixsongid"),
+            base?.stringValue("album_audio_id", "mixsongid").orEmpty(),
+            audioId,
+        )
+        val privilege = item.primitiveInt("privilege") ?: item.primitiveInt("Privilege") ?: 0
+        val cover = kugouTopListSongCover(
+            item.stringValue("sizable_cover", "album_sizable_cover", "cover", "image", "img"),
+            transParam?.stringValue("union_cover").orEmpty(),
+            base?.stringValue("sizable_cover", "cover").orEmpty(),
+        )
+
+        return Song(
+            id = finalHash,
+            name = cleanKugouText(name),
+            artist = cleanKugouText(artist),
+            album = cleanKugouText(album),
+            albumId = albumId,
+            duration = duration,
+            size = size,
+            bitrate = bitrate,
+            source = "kugou",
+            cover = cover,
+            link = "https://www.kugou.com/song/#hash=$finalHash",
+            extra = mapOf(
+                "hash" to finalHash,
+                "file_hash" to fileHash,
+                "sq_hash" to sqHash,
+                "hq_hash" to hqHash,
+                "res_hash" to hashSuper,
+                "high_hash" to hashHigh,
+                "ogg_320_hash" to ogg320Hash,
+                "ogg_128_hash" to ogg128Hash,
+                "mv_hash" to item.stringValue("mvhash", "mv_hash", "MvHash"),
+                "audio_id" to audioId,
+                "album_audio_id" to albumAudioId,
+                "album_id" to albumId,
+                "privilege" to privilege.toString(),
+            ),
+        )
+    }
+
+    private fun JsonObject.primitiveInt(key: String): Int? {
+        val primitive = this[key] as? JsonPrimitive ?: return null
+        val content = primitive.content.trim()
+        return content.toIntOrNull() ?: content.toDoubleOrNull()?.toInt()
+    }
+
+    private fun JsonObject.stringValue(vararg keys: String): String {
+        for (key in keys) {
+            val value = this[key]?.numericString().orEmpty().trim()
+            if (value.isNotEmpty()) return value
+        }
+        return ""
+    }
+
+    private fun JsonObject.arrayValue(vararg keys: String): JsonArray? {
+        for (key in keys) {
+            val array = this[key] as? JsonArray
+            if (array != null) return array
+        }
+        return null
+    }
+
+    private fun JsonObject?.num(key: String): Long? =
+        this?.get(key)?.numericString()?.takeIf { it.isNotEmpty() }?.toLongOrNull()
 
     override suspend fun createLogin(type: String): QRCreateResult {
         val cookies = initLoginDevice()
@@ -3972,6 +4347,16 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
         const val KUGOU_CLOUD_DELETE_SONGS = "/v4/delete_songs"
         const val KUGOU_CLOUD_SORT = "/v1/modify_song_sort"
         const val KUGOU_CLOUD_ROUTER = "cloudlist.service.kugou.com"
+        const val KUGOU_DAILY_MODE_ID = "daily"
+        const val KUGOU_GUESS_MODE_ID = "guess"
+        const val KUGOU_DAILY_RECOMMEND_PATH = "/everyday_song_recommend"
+        const val KUGOU_DAILY_RECOMMEND_ROUTER = "everydayrec.service.kugou.com"
+        const val KUGOU_DAILY_RECOMMEND_PLATFORM = "ios"
+        const val KUGOU_GUESS_PATH = "/v2/personal_recommend"
+        const val KUGOU_GUESS_ROUTER = "persnfm.service.kugou.com"
+        const val KUGOU_GUESS_FAKEM = "ca981cfc583a4c37f28d2d49000013c16a0a"
+        const val KUGOU_GUESS_ROUNDS = 5
+        const val KUGOU_GUESS_TARGET = 20
         const val KUGOU_CLOUD_APP_KEY = "LnT6xpN3khm36zse0QzvmgTZ3waWdRSA"
         /** 云歌单单页上限（服务端认的 pagesize 上限），一千多首的歌单靠翻页拿全。 */
         const val CLOUDLIST_PAGE_SIZE = 300
