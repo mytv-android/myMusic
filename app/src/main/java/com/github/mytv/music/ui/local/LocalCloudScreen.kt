@@ -36,6 +36,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -401,6 +402,7 @@ private fun CloudEntryRow(
         entry.fileSize.takeIf { artist.isBlank() && duration.isBlank() && it > 0 }?.let(CloudMessages::formatSize).orEmpty(),
     ).filter { it.isNotBlank() }.joinToString(" · ")
     var menu by remember { mutableStateOf(false) }
+    val triggerFocus = remember { FocusRequester() }
     Box {
         SongRow(
             title = cloudEntryName(entry, localId, index),
@@ -418,8 +420,14 @@ private fun CloudEntryRow(
                 )
             },
             onMore = { menu = true },
+            moreFocus = triggerFocus,
         )
-        AppDropdownMenu(expanded = menu, onDismissRequest = { menu = false }, modifier = Modifier.align(Alignment.TopEnd)) {
+        AppDropdownMenu(
+            expanded = menu,
+            onDismissRequest = { menu = false },
+            modifier = Modifier.align(Alignment.TopEnd),
+            restoreFocus = triggerFocus,
+        ) {
             DropdownMenuItem(
                 text = { Text("从${if (provider == CloudProvider.WebDav) " WebDAV " else provider.label}删除", color = MaterialTheme.colorScheme.error) },
                 leadingIcon = { Icon(Icons.Filled.Delete, null, tint = MaterialTheme.colorScheme.error) },

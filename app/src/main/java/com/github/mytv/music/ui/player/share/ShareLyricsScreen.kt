@@ -154,6 +154,7 @@ import com.github.mytv.music.ui.components.Posture
 import com.github.mytv.music.ui.components.SectionLabel
 import com.github.mytv.music.ui.components.SegmentedGroup
 import com.github.mytv.music.ui.components.SwitchRow
+import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.player.playerFoldSplit
 import com.github.mytv.music.ui.player.rememberSystemAnimationsOff
 import com.github.mytv.music.ui.player.stage.ColorPickerSheet
@@ -1016,6 +1017,7 @@ private fun TextFormatRow(format: ShareTextFormat, hasLink: Boolean, index: Int,
                                 onSelect(option)
                             },
                             enabled = enabled,
+                            modifier = Modifier.tvFocusRing(RoundedCornerShape(4.dp)),
                         )
                     }
                 }

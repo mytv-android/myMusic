@@ -120,6 +120,7 @@ import com.github.mytv.music.ui.components.LocalPageChromeScheme
 import com.github.mytv.music.ui.components.LocalSelectionChrome
 import com.github.mytv.music.ui.components.PageChromeScheme
 import com.github.mytv.music.ui.components.SelectionActionDock
+import com.github.mytv.music.ui.components.requestFocusWithRetry
 import com.github.mytv.music.ui.components.SelectionChrome
 import com.github.mytv.music.ui.components.rememberAppWindow
 import com.github.mytv.music.ui.library.libraryRoutes
@@ -879,6 +880,10 @@ fun TvExitBackHandler(model: MusicViewModel) {
     val state by model.state.collectAsState()
     var lastBackAt by remember { mutableStateOf(0L) }
     var exitOpen by remember { mutableStateOf(false) }
+    val confirmFocus = remember { FocusRequester() }
+    LaunchedEffect(exitOpen) {
+        if (exitOpen) confirmFocus.requestFocusWithRetry()
+    }
     // 电视没有手势，按键返回时事件流直接完成；统一走预测性返回，和触摸设备同一套分发
     PredictiveBackHandler { events ->
         try {
@@ -886,7 +891,10 @@ fun TvExitBackHandler(model: MusicViewModel) {
             val now = SystemClock.elapsedRealtime()
             if (now - lastBackAt in 1L..EXIT_BACK_WINDOW_MS) {
                 lastBackAt = 0L
-                if (state.current == null) activity?.finish() else exitOpen = true
+                if (state.current == null) activity?.finish() else {
+                    snackbar.currentSnackbarData?.dismiss()
+                    exitOpen = true
+                }
             } else {
                 lastBackAt = now
                 scope.launch {
@@ -903,11 +911,14 @@ fun TvExitBackHandler(model: MusicViewModel) {
             title = { Text("退出应用") },
             text = { Text("后台播放会保留当前音乐；强制退出会停止播放并关闭播放服务。") },
             confirmButton = {
-                TextButton(onClick = {
-                    model.keepPlayingOnExit()
-                    exitOpen = false
-                    activity?.finish()
-                }) { Text("后台播放") }
+                TextButton(
+                    onClick = {
+                        model.keepPlayingOnExit()
+                        exitOpen = false
+                        activity?.finish()
+                    },
+                    modifier = Modifier.focusRequester(confirmFocus),
+                ) { Text("后台播放") }
             },
             dismissButton = {
                 TextButton(onClick = {

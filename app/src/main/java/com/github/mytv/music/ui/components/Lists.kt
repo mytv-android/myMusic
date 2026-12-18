@@ -30,6 +30,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -116,6 +118,7 @@ fun SongRow(
     badges: @Composable (RowScope.() -> Unit)? = null,
     trailing: @Composable (RowScope.() -> Unit)? = null,
     onMore: (() -> Unit)? = null,
+    moreFocus: FocusRequester? = null,
     onLongClick: (() -> Unit)? = onMore,
     container: Color = MaterialTheme.colorScheme.surfaceContainerLow,
     dimmed: Boolean = false,
@@ -171,7 +174,7 @@ fun SongRow(
                 .padding(padding),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            SongRowBody(title, subtitle, cover, rank, playing, badges, effectiveTrailing, effectiveOnMore, dimmed, showCover, rankEmphasis, rankLabel)
+            SongRowBody(title, subtitle, cover, rank, playing, badges, effectiveTrailing, effectiveOnMore, moreFocus, dimmed, showCover, rankEmphasis, rankLabel)
         }
         return
     }
@@ -194,7 +197,7 @@ fun SongRow(
         } else {
             effectiveTrailing
         }
-        SongRowBody(title, subtitle, cover, rank, playing, badges, shownTrailing, effectiveOnMore, dimmed, showCover, rankEmphasis, rankLabel)
+        SongRowBody(title, subtitle, cover, rank, playing, badges, shownTrailing, effectiveOnMore, moreFocus, dimmed, showCover, rankEmphasis, rankLabel)
     }
 }
 
@@ -208,6 +211,7 @@ private fun RowScope.SongRowBody(
     badges: @Composable (RowScope.() -> Unit)?,
     trailing: @Composable (RowScope.() -> Unit)?,
     onMore: (() -> Unit)?,
+    moreFocus: FocusRequester? = null,
     dimmed: Boolean,
     showCover: Boolean,
     rankEmphasis: Boolean,
@@ -253,7 +257,12 @@ private fun RowScope.SongRowBody(
     }
     trailing?.invoke(this)
     if (onMore != null) {
-        IconButton(onClick = onMore, modifier = Modifier.tvFocusRing(CircleShape)) {
+        IconButton(
+            onClick = onMore,
+            modifier = Modifier
+                .then(if (moreFocus != null) Modifier.focusRequester(moreFocus) else Modifier)
+                .tvFocusRing(CircleShape),
+        ) {
             Icon(Icons.Filled.MoreVert, "更多操作：$title", tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }

@@ -1476,23 +1476,30 @@ private fun MoreActionButton(
     onExpandedChange: (Boolean) -> Unit,
 ) {
     val tablet = LocalAppWindow.current.isTablet
+    val triggerFocus = remember { FocusRequester() }
     Box {
         IconButton(
             onClick = { if (tablet) onExpandedChange(true) else ctx.openActions(track) },
-            modifier = Modifier.tvFocusRing(CircleShape),
+            modifier = Modifier.focusRequester(triggerFocus).tvFocusRing(CircleShape),
         ) {
             Icon(Icons.Filled.MoreVert, "更多操作：${track.title}")
         }
-        if (tablet) TrackMenu(ctx, track, expanded) { onExpandedChange(false) }
+        if (tablet) TrackMenu(ctx, track, expanded, triggerFocus) { onExpandedChange(false) }
     }
 }
 
 @Composable
-private fun TrackMenu(ctx: SearchCtx, track: CanonicalTrack, expanded: Boolean, onDismiss: () -> Unit) {
+private fun TrackMenu(
+    ctx: SearchCtx,
+    track: CanonicalTrack,
+    expanded: Boolean,
+    restoreFocus: FocusRequester? = null,
+    onDismiss: () -> Unit,
+) {
     val song = preferredSong(track, ctx.cookies.value) ?: return
     val favorite = favoriteSong(track, ctx.favoriteKeys.value)
     var pickPlaylist by remember(expanded) { mutableStateOf(false) }
-    AppDropdownMenu(expanded = expanded, onDismissRequest = onDismiss, shape = RoundedCornerShape(20.dp)) {
+    AppDropdownMenu(expanded = expanded, onDismissRequest = onDismiss, restoreFocus = restoreFocus, shape = RoundedCornerShape(20.dp)) {
         if (!pickPlaylist) {
             MenuItem("播放", Icons.Filled.PlayArrow) { onDismiss(); ctx.play(track) }
             MenuItem("下一首播放", Icons.Filled.QueuePlayNext) { onDismiss(); ctx.playNext(track) }

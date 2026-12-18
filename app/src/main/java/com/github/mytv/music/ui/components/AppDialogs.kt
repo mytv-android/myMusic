@@ -18,6 +18,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -87,7 +88,8 @@ fun AppDropdownMenu(
     restoreFocus: FocusRequester? = null,
     offset: DpOffset = DpOffset(0.dp, 0.dp),
     scrollState: ScrollState = rememberScrollState(),
-    properties: PopupProperties = PopupProperties(),
+    // 和 Material3 DropdownMenu 的默认保持一致：可聚焦的弹窗窗口才能收到遥控器方向键和确认键
+    properties: PopupProperties = PopupProperties(focusable = true),
     shape: Shape = MenuDefaults.shape,
     containerColor: Color = MenuDefaults.containerColor,
     tonalElevation: Dp = MenuDefaults.TonalElevation,
@@ -100,11 +102,14 @@ fun AppDropdownMenu(
     // 电视：菜单是独立的 Popup 窗口，打开后里面没有焦点目标，遥控器方向键和确认键落不到菜单项上。
     // 把请求器挂在菜单容器（焦点组）上，打开后落到第一项；和对话框一样要等窗口拿到输入焦点，会被静默拒绝，按帧重试。
     val focusModifier = if (tv) modifier.focusRequester(menuFocus).focusGroup() else modifier
+    val focusManager = LocalFocusManager.current
     var wasExpanded by remember { mutableStateOf(false) }
     if (tv) {
         LaunchedEffect(expanded) {
             if (expanded) {
                 wasExpanded = true
+                // 弹窗拿走输入焦点后主窗口不会自动清掉自己的焦点，背后的触发按钮还会继续画焦点框
+                focusManager.clearFocus(force = true)
                 menuFocus.requestFocusWithRetry(timeoutMs = 1_000L)
             } else if (wasExpanded) {
                 wasExpanded = false
