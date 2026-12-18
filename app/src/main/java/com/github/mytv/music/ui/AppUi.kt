@@ -156,8 +156,9 @@ class MusicActions(private val model: MusicViewModel) {
     fun refreshListeningModes() = model.refreshListeningModes()
     fun retryListenSource(providerId: String) = model.retryListenSource(providerId)
     fun startAggregateListen() = model.startAggregateListen()
-    fun setAggregateListenSelection(selection: Map<String, String>) = model.setAggregateListenSelection(selection)
-    fun setAggregateListenWeight(providerId: String, weight: Int) = model.setAggregateListenWeight(providerId, weight)
+    fun setAggregateListenSelection(selection: Map<String, List<String>>) = model.setAggregateListenSelection(selection)
+    fun setAggregateListenWeight(providerId: String, modeId: String, weight: Int) =
+        model.setAggregateListenWeight(providerId, modeId, weight)
     fun refreshAggregateListen() = model.refreshAggregateListen()
     fun retryAggregateListen() = model.retryAggregateListen()
     fun playListeningMode(mode: com.github.mytv.music.data.ListeningMode) = model.playListeningMode(mode)
@@ -584,6 +585,8 @@ fun MusicChip(
     text: String,
     selected: Boolean = false,
     description: String? = null,
+    // 多选用的地方传 Checkbox，其余默认读成单选。
+    role: androidx.compose.ui.semantics.Role = androidx.compose.ui.semantics.Role.RadioButton,
     onClick: () -> Unit,
 ) {
     androidx.compose.material3.FilterChip(
@@ -591,8 +594,8 @@ fun MusicChip(
         onClick = onClick,
         // 同名选项分属不同组时（浏览页 / 播放页风格），用 description 说明是哪一组
         label = { Text(text, if (description != null) Modifier.semantics { contentDescription = description } else Modifier, maxLines = 1) },
-        // 用到的地方都是单选（平台、分类、预设），FilterChip 默认读成“复选框”
-        modifier = Modifier.tvFocusRing(RoundedCornerShape(16.dp)).semantics { role = androidx.compose.ui.semantics.Role.RadioButton },
+        // 多选时读成“复选框”，单选读成“单选按钮”，看 [role]。
+        modifier = Modifier.tvFocusRing(RoundedCornerShape(16.dp)).semantics { this.role = role },
         leadingIcon = if (selected) ({ Icon(Icons.Filled.Check, null, Modifier.size(18.dp)) }) else null,
         shape = RoundedCornerShape(if (selected) 16.dp else 8.dp),
     )

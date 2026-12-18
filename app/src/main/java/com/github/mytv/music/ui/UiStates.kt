@@ -54,13 +54,15 @@ data class ListenSourceUi(
 )
 
 data class AggregateListenUi(
-    val selectedModes: Map<String, String> = emptyMap(),
-    /** 每个来源的交错权重 1–3；未出现的来源按普通处理。 */
+    /** 每个平台勾选的模式，可同时勾多个；混排时平台固定顺序、平台内按目录顺序。 */
+    val selectedModes: Map<String, List<String>> = emptyMap(),
+    /** 每条「平台 · 模式」轨道的推荐频率 1–3，键见 AggregateFeedMixer.laneKey；缺省按普通。 */
     val weights: Map<String, Int> = emptyMap(),
     val settingsReady: Boolean = false,
     val active: Boolean = false,
     val starting: Boolean = false,
     val appending: Boolean = false,
+    /** 各轨道最近一次失败，键见 laneKey；只有整个平台都失败才进总错误块。 */
     val sourceErrors: Map<String, String> = emptyMap(),
     val message: String = "",
     val retryable: Boolean = false,

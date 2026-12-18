@@ -38,6 +38,7 @@ import com.github.mytv.music.MyMusicApp
 import com.github.mytv.music.aggregate.AggregateSearchEngine
 import com.github.mytv.music.aggregate.AggregateFeedMixer
 import com.github.mytv.music.aggregate.AggregateFeedMetadata
+import com.github.mytv.music.aggregate.AggregateLane
 import com.github.mytv.music.aggregate.AggregateSourceBatch
 import com.github.mytv.music.aggregate.aggregateSourceBatches
 import com.github.mytv.music.aggregate.Attempt
@@ -683,12 +684,12 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         var appending: Boolean = false,
     )
     private class AggregateActiveFeed(
-        initialSelection: Map<String, String>,
+        initialSelection: Map<String, List<String>>,
         initialWeights: Map<String, Int>,
         // 恢复上次队列时复用原会话 id，旧尾部才能继续被识别。
         val id: String = java.util.UUID.randomUUID().toString(),
     ) {
-        var selection: Map<String, String> = initialSelection
+        var selection: Map<String, List<String>> = initialSelection
         var weights: Map<String, Int> = initialWeights
         val playedTrackIds = mutableSetOf<String>()
         val manualTrackIds = mutableSetOf<String>()
@@ -701,7 +702,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private var aggregateWeightJob: Job? = null
     /** 本进程内主动结束过漫游；队列里残留的聚合歌不再被目录刷新重新接上。 */
     private var aggregateStopped = false
-    private var aggregatePreference: Map<String, String>? = null
+    private var aggregatePreference: Map<String, List<String>>? = null
     private var aggregateWeights: Map<String, Int> = emptyMap()
     /** 从单平台切到全音源前记住的页签；返回单平台时恢复。 */
     private var singleSourcePlaylistMode: PlaylistMode? = null
@@ -1055,9 +1056,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             audioQualitySettings = settings ?: AppSettings()
             qualityTracker.sync(effectiveAudioQuality())
             // null 才用动态默认值，空对象是用户已经关掉全部来源。
-            aggregatePreference = settings?.aggregateListenSources?.let { raw ->
-                runCatching { AggregateFeedMixer.cleanSelection(json.decodeFromString<Map<String, String>>(raw)) }.getOrNull()
-            }
+            aggregatePreference = settings?.aggregateListenSources?.let(::parseAggregateSources)
             // 旧版本没有权重键：保留来源选择，权重全部按普通处理。
             aggregateWeights = settings?.aggregateListenWeights?.let { raw ->
                 runCatching { json.decodeFromString<Map<String, Int>>(raw) }.getOrNull()
@@ -1449,10 +1448,23 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         _playlists.update { it.copy(aggregateListen = transform(it.aggregateListen)) }
     }
 
+    /** 目录顺序：平台的模式按界面里的先后排，混排时轨道顺序据此决定。 */
+    private fun aggregateDirectory(): Map<String, List<String>> =
+        _playlists.value.listenSources.associate { it.providerId to it.modes.map { mode -> mode.id } }
+
+    private fun aggregateLanes(selection: Map<String, List<String>>): List<AggregateLane> =
+        AggregateFeedMixer.lanes(selection, aggregateDirectory())
+
+    /** 旧版一个平台只存一个模式：读进来当作只勾了那一个。 */
+    private fun parseAggregateSources(raw: String): Map<String, List<String>>? =
+        runCatching { json.decodeFromString<Map<String, List<String>>>(raw) }.getOrNull()
+            ?: runCatching { json.decodeFromString<Map<String, String>>(raw) }.getOrNull()
+                ?.let(AggregateFeedMixer::fromSingleModes)
+
     private fun publishAggregateSelection() {
         val modes = _playlists.value.listenSources.associate { it.providerId to it.modes }
         val selected = aggregatePreference ?: AggregateFeedMixer.defaultSelection(modes)
-        val weights = AggregateFeedMixer.cleanWeights(aggregateWeights, selected)
+        val weights = AggregateFeedMixer.cleanWeights(aggregateWeights, aggregateLanes(selected))
         updateAggregateListen { it.copy(selectedModes = selected, weights = weights) }
         // 恢复队列或设置晚于会话创建时，把最新权重补进已存在的会话。
         aggregateActiveFeed?.weights = weights
@@ -1471,7 +1483,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         if (selection.isEmpty()) return
         val feed = AggregateActiveFeed(
             selection,
-            AggregateFeedMixer.cleanWeights(aggregateWeights, selection),
+            AggregateFeedMixer.cleanWeights(aggregateWeights, aggregateLanes(selection)),
             id = feedId,
         )
         // 当前曲之前的聚合曲目算已播，续取时不会把它们再当成未播尾部。
@@ -1486,13 +1498,13 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         updateAggregateListen { it.copy(active = true) }
     }
 
-    fun setAggregateListenSelection(selection: Map<String, String>) {
+    fun setAggregateListenSelection(selection: Map<String, List<String>>) {
         if (!_settingsReady.value) return
         // 换来源会重取批次，之前攒着的权重请求随即作废。
         aggregateWeightJob?.cancel()
         val clean = AggregateFeedMixer.cleanSelection(selection)
         if (clean == aggregatePreference) return
-        val cleanWeights = AggregateFeedMixer.cleanWeights(aggregateWeights, clean)
+        val cleanWeights = AggregateFeedMixer.cleanWeights(aggregateWeights, aggregateLanes(clean))
         aggregatePreference = clean
         aggregateWeights = cleanWeights
         updateAggregateListen {
@@ -1530,13 +1542,13 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** 播放中改权重也立即生效：只替换当前曲之后未播的聚合推荐。 */
-    fun setAggregateListenWeight(providerId: String, weight: Int) {
+    fun setAggregateListenWeight(providerId: String, modeId: String, weight: Int) {
         if (!_settingsReady.value) return
         val selection = _playlists.value.aggregateListen.selectedModes
         if (providerId !in selection) return
-        val next = aggregateWeights + (providerId to weight.coerceIn(1, 3))
-        if (next == aggregateWeights) return
-        val cleanWeights = AggregateFeedMixer.cleanWeights(next, selection)
+        val lane = AggregateLane(providerId, modeId)
+        val cleanWeights = AggregateFeedMixer.cleanWeights(aggregateWeights + (lane.key to weight), aggregateLanes(selection))
+        if (cleanWeights == aggregateWeights) return
         aggregateWeights = cleanWeights
         updateAggregateListen { it.copy(weights = cleanWeights) }
         viewModelScope.launch {
@@ -1584,7 +1596,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             updateAggregateListen { it.copy(message = "请先启用一个推荐来源") }
             return
         }
-        val weights = AggregateFeedMixer.cleanWeights(_playlists.value.aggregateListen.weights, selection)
+        val lanes = aggregateLanes(selection)
+        val weights = AggregateFeedMixer.cleanWeights(_playlists.value.aggregateListen.weights, lanes)
         directPlayJob?.cancel()
         _playlists.update { it.copy(listenStarting = "", quickListenStarting = false) }
         val generation = ++playbackStartGeneration
@@ -1594,8 +1607,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             val batches = mutableMapOf<String, AggregateSourceBatch>()
             var queueId: Int? = null
             var tried = 0
-            fetchAggregateBatches(feed, selection) { batch ->
-                batches[batch.providerId] = batch
+            fetchAggregateBatches(feed, lanes) { batch ->
+                batches[batch.lane.key] = batch
                 if (queueId == null && generation == playbackStartGeneration) {
                     // 首个可用来源先起播；各源都有独立尝试额度，不因先来的歌没版权而挡住其他平台。
                     for (song in AggregateFeedMixer.interleave(listOf(batch.songs)).take(3)) {
@@ -1616,16 +1629,16 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             val startedQueue = queueId
             if (startedQueue == null && generation != playbackStartGeneration) return@launch
             if (startedQueue != null && (aggregateActiveFeed !== feed || base.value.queueId != startedQueue)) return@launch
-            val errors = batches.values.filter { it.error.isNotBlank() }.associate { it.providerId to it.error }
+            val errors = batches.values.filter { it.error.isNotBlank() }.associate { it.lane.key to it.error }
             if (startedQueue == null) {
                 val notice = if (tried > 0) "暂时没有能播放的推荐歌曲" else "暂时没有来源能提供歌曲"
                 updateAggregateListen { it.copy(starting = false, sourceErrors = errors, message = notice, retryable = true) }
                 return@launch
             }
-            val songs = selection.keys.map { batches[it]?.songs.orEmpty() }
+            val songs = lanes.map { batches[it.key]?.songs.orEmpty() }
             awaitAggregateQueueEdit()
             if (aggregateActiveFeed !== feed || base.value.queueId != startedQueue) return@launch
-            val appended = applyAggregateBatch(feed, selection, songs, replace = false)
+            val appended = applyAggregateBatch(feed, lanes, songs, replace = false)
             updateAggregateListen {
                 it.copy(
                     appending = false,
@@ -1664,11 +1677,13 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     private suspend fun fetchAggregateBatches(
         feed: AggregateActiveFeed,
-        selection: Map<String, String>,
+        lanes: List<AggregateLane>,
         onBatch: suspend (AggregateSourceBatch) -> Unit,
     ) {
         val directory = _playlists.value.listenSources.associateBy { it.providerId }
-        aggregateSourceBatches(selection) { providerId, modeId ->
+        aggregateSourceBatches(lanes) { lane ->
+            val providerId = lane.providerId
+            val modeId = lane.modeId
             val source = directory[providerId]
             val cookie = cookieFor(providerId)
             check(cookie.isNotBlank()) { "请先登录${providerName(providerId)}" }
@@ -1690,25 +1705,26 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }.collect { onBatch(it) }
     }
 
-    private fun extendAggregateFeed(feed: AggregateActiveFeed, selection: Map<String, String>, replace: Boolean) {
+    private fun extendAggregateFeed(feed: AggregateActiveFeed, selection: Map<String, List<String>>, replace: Boolean) {
         aggregateFeedJob?.cancel()
         val queueId = base.value.queueId
+        val lanes = aggregateLanes(selection)
         updateAggregateListen { it.copy(appending = true, message = "", retryable = false) }
         publishFeed()
         aggregateFeedJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
             val batches = mutableMapOf<String, AggregateSourceBatch>()
-            fetchAggregateBatches(feed, selection) { batches[it.providerId] = it }
+            fetchAggregateBatches(feed, lanes) { batches[it.lane.key] = it }
             awaitAggregateQueueEdit()
             if (aggregateActiveFeed !== feed || base.value.queueId != queueId) return@launch
-            val appended = applyAggregateBatch(feed, selection, selection.keys.map { batches[it]?.songs.orEmpty() }, replace)
+            val appended = applyAggregateBatch(feed, lanes, lanes.map { batches[it.key]?.songs.orEmpty() }, replace)
             if (appended) {
                 feed.selection = selection
-                feed.weights = AggregateFeedMixer.cleanWeights(feed.weights, selection)
+                feed.weights = AggregateFeedMixer.cleanWeights(feed.weights, lanes)
             }
             updateAggregateListen { it.copy(
                 appending = false,
                 retryable = !appended,
-                sourceErrors = batches.values.filter { batch -> batch.error.isNotBlank() }.associate { batch -> batch.providerId to batch.error },
+                sourceErrors = batches.values.filter { batch -> batch.error.isNotBlank() }.associate { batch -> batch.lane.key to batch.error },
                 message = when {
                     !appended && replace -> "新来源暂未接入，保留原队列"
                     !appended -> "暂时没有接上新歌，可重试"
@@ -1745,7 +1761,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun applyAggregateBatch(
         feed: AggregateActiveFeed,
-        selection: Map<String, String>,
+        lanes: List<AggregateLane>,
         batches: List<List<Song>>,
         replace: Boolean,
     ): Boolean {
@@ -1770,7 +1786,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         val fresh = AggregateFeedMixer.interleave(
             batches,
             known,
-            weights = AggregateFeedMixer.weightList(selection, feed.weights),
+            weights = AggregateFeedMixer.weightList(lanes, feed.weights),
         ).filterNot { it.key in feed.attemptedStartKeys }
         if (fresh.isEmpty()) return false
         val tracks = fresh.map(::aggregateTrack)
