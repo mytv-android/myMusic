@@ -33,6 +33,8 @@ data class KaraokeSettings(
     val duet: DuetPart = DuetPart.All,
     val showTranslation: Boolean = false,
     val stemCacheMb: Int = 1024,
+    /** K 歌使用引导已经看过（第一次进 K 歌页自动弹一次）。 */
+    val guideSeen: Boolean = false,
 )
 
 /**
@@ -57,6 +59,7 @@ object KaraokePrefs {
             duet = DuetPart.entries.getOrElse(sp.getInt("duet", 0)) { DuetPart.All },
             showTranslation = sp.getBoolean("translation", false),
             stemCacheMb = sp.getInt("stem_cache_mb", 1024),
+            guideSeen = sp.getBoolean("guide_seen", false),
         )
     }
 
@@ -74,6 +77,7 @@ object KaraokePrefs {
             ?.putInt("duet", next.duet.ordinal)
             ?.putBoolean("translation", next.showTranslation)
             ?.putInt("stem_cache_mb", next.stemCacheMb)
+            ?.putBoolean("guide_seen", next.guideSeen)
             ?.apply()
     }
 
@@ -89,5 +93,17 @@ object KaraokePrefs {
 
     fun setLyricOffsetMs(mediaId: String, value: Int) {
         prefs?.edit()?.putInt("lyric_${mediaId.hashCode()}", value)?.apply()
+    }
+
+    /** 用户在选伴奏面板里给这首歌定的自动查找关键词；没改过是空串（用默认的「歌名 伴奏」）。 */
+    fun autoQuery(mediaId: String): String =
+        prefs?.getString("auto_query_${mediaId.hashCode()}", "").orEmpty()
+
+    fun setAutoQuery(mediaId: String, value: String) {
+        if (mediaId.isBlank()) return
+        val key = "auto_query_${mediaId.hashCode()}"
+        val editor = prefs?.edit() ?: return
+        if (value.isBlank()) editor.remove(key) else editor.putString(key, value)
+        editor.apply()
     }
 }

@@ -56,6 +56,9 @@ data class PickerState(
     val mismatch: Song? = null,
     val chosen: String? = null,
     val auto: SourceState = SourceState.Idle,
+    /** 自动查找用的关键词（默认「歌名 伴奏」，可自定义并按歌记住）。 */
+    val autoQuery: String = "",
+    val autoQueryCustom: Boolean = false,
 )
 
 /**
@@ -230,7 +233,12 @@ object KaraokeSources {
         if (mediaId != Karaoke.state.value.mediaId) return
         closePicker()
         val auto = lastAuto?.takeIf { it.first == mediaId }?.second
-        mutablePicker.value = PickerState(mediaId = mediaId, auto = auto ?: SourceState.Idle)
+        mutablePicker.value = PickerState(
+            mediaId = mediaId,
+            auto = auto ?: SourceState.Idle,
+            autoQuery = autoQuery(song),
+            autoQueryCustom = KaraokePrefs.autoQuery(mediaId).isNotBlank(),
+        )
         scope.launch {
             val chosen = StemCache.pickedKey(appContext, mediaId)
             mutablePicker.update { state ->
@@ -240,10 +248,30 @@ object KaraokeSources {
                 state.copy(chosen = chosen, auto = if (fromCache) SourceState.Ready else state.auto)
             }
         }
-        searchPicker(defaultQuery(song))
+        searchPicker(autoQuery(song))
     }
 
     fun defaultQuery(song: Song): String = "${song.name} 伴奏"
+
+    /** 自动查找实际用的关键词：用户按歌改过就用改过的。 */
+    fun autoQuery(song: Song): String = KaraokePrefs.autoQuery(song.key).ifBlank { defaultQuery(song) }
+
+    /** 保存自定义的自动查找关键词（空串或默认关键词都算恢复默认），并马上按新词重新自动查找。 */
+    fun saveAutoQuery(song: Song, query: String) {
+        if (!::appContext.isInitialized) return
+        val keyword = query.trim()
+        val default = defaultQuery(song)
+        val custom = keyword.isNotEmpty() && keyword != default
+        KaraokePrefs.setAutoQuery(song.key, if (custom) keyword else "")
+        mutablePicker.update {
+            if (it.mediaId == song.key) {
+                it.copy(autoQuery = if (custom) keyword else default, autoQueryCustom = custom)
+            } else {
+                it
+            }
+        }
+        useAuto()
+    }
 
     fun searchPicker(query: String) {
         val opened = mutablePicker.value
@@ -573,7 +601,7 @@ object KaraokeSources {
     /** 找同名伴奏版、对齐、换算成人声轨。 */
     private suspend fun fromInstrumental(mediaId: String, song: Song, original: PcmFile, work: File): Boolean {
         val target = TrackNormalizer.normalize(song)
-        val candidates = searchAll(song, defaultQuery(song), AUTO_PROVIDERS)
+        val candidates = searchAll(song, autoQuery(song), AUTO_PROVIDERS)
             .filter { autoMatch(song, target, it) }
             .take(3)
         if (candidates.isEmpty()) return false

@@ -14,6 +14,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Speaker
 import androidx.compose.material.icons.filled.Translate
@@ -84,6 +85,7 @@ internal fun TuneSheet(
     onMeasure: () -> Unit,
     onRecord: (Boolean) -> Unit,
     onSource: () -> Unit,
+    onGuide: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val prefs by KaraokePrefs.state.collectAsState()
@@ -107,6 +109,13 @@ internal fun TuneSheet(
                     value = sourceName(karaoke.active),
                 )
             }
+            ListRow(
+                title = "使用引导",
+                index = 0,
+                count = 1,
+                onClick = onGuide,
+                icon = Icons.Filled.Info,
+            )
             MicCard(mic, session.micOn, prefs.micGain)
             MonitorRow(
                 on = prefs.monitor && monitorAvailable,

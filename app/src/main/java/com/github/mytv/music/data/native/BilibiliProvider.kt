@@ -10,7 +10,9 @@ import com.github.mytv.music.data.Song
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -24,6 +26,7 @@ private val BILIBILI_INFO = ProviderInfo(
     name = "Bilibili",
     search = true,
     download = true,
+    lyrics = true,
     parseSong = true,
     searchPlaylist = true,
     // 音乐分区排行里的合集 / 分P稿就是歌单；没有分类接口，所以只开推荐
@@ -44,6 +47,7 @@ private const val BILIBILI_SEARCH_API = "https://api.bilibili.com/x/web-interfac
 private const val BILIBILI_VIEW_API = "https://api.bilibili.com/x/web-interface/view"
 private const val BILIBILI_PAGE_LIST_API = "https://api.bilibili.com/x/player/pagelist"
 private const val BILIBILI_PLAY_URL_API = "https://api.bilibili.com/x/player/playurl"
+private const val BILIBILI_PLAYER_WBI_API = "https://api.bilibili.com/x/player/wbi/v2"
 private const val BILIBILI_NAV_API = "https://api.bilibili.com/x/web-interface/nav"
 /** 音乐分区排行（rid=3）：合集就是这张榜单里的条目，旧的 `x/space/ugc/season` 已经 404。 */
 private const val BILIBILI_MUSIC_RANKING_API = "https://api.bilibili.com/x/web-interface/ranking/v2?rid=3&type=all"
@@ -67,6 +71,7 @@ private const val RECOMMENDED_PLAYLIST_META_LIMIT = 12
 private const val QR_SESSION_TTL_MS = 3 * 60 * 1000L
 private const val LOGIN_SESSION_TTL_MS = 10 * 60 * 1000L
 private const val BILIBILI_SESSION_CACHE_TTL_MS = 10 * 60 * 1000L
+private const val BILIBILI_WBI_TTL_MS = 30 * 60 * 1000L
 
 class BilibiliProvider : BaseNativeProvider(BILIBILI_INFO) {
     private val json = NativeHttp.json
@@ -74,6 +79,11 @@ class BilibiliProvider : BaseNativeProvider(BILIBILI_INFO) {
     private val loginSessions = ConcurrentHashMap<String, BilibiliLoginSession>()
     /** 音质探测结果按 cookie 缓存：探测要打一次 playurl，不能每次进设置页都重跑。 */
     private val availableQualityCache = ConcurrentHashMap<String, QualityCacheEntry>()
+    private val wbiLock = Mutex()
+    @Volatile
+    private var wbiKeys: Pair<String, String>? = null
+    @Volatile
+    private var wbiKeysAt = 0L
 
     private data class VipCacheEntry(val value: Boolean, val at: Long)
     private data class QualityCacheEntry(val options: List<AudioQualityOption>, val at: Long)
@@ -370,9 +380,65 @@ class BilibiliProvider : BaseNativeProvider(BILIBILI_INFO) {
 
     override suspend fun lyrics(cookie: String, song: Song): String {
         if (song.source != "bilibili") throw IllegalArgumentException("source mismatch")
-        // The Go provider has no lyric endpoint and returns an empty string
-        // (bridge.go wires Bilibili to emptyLyrics); BILIBILI_INFO.lyrics is false.
-        return ""
+        val (bvid, cid) = bilibiliSongIdentity(song)
+        var refreshed = false
+        while (true) {
+            val keys = fetchWbiKeys(cookie, force = refreshed) ?: return ""
+            val query = BilibiliLyrics.signedQuery(
+                mapOf("bvid" to bvid, "cid" to cid),
+                keys.first,
+                keys.second,
+                System.currentTimeMillis() / 1000,
+            )
+            val body = NativeHttp.get(
+                "$BILIBILI_PLAYER_WBI_API?$query",
+                headers = mapOf("Referer" to BilibiliCdn.REFERER),
+                cookie = effectiveCookie(cookie),
+                userAgent = BilibiliCdn.USER_AGENT,
+            )
+            val page = BilibiliLyrics.parseSubtitlePage(body)
+            if (page.code != 0) {
+                // w_rid 过期时接口回 -403 / -799：换一份密钥再签一次
+                if (!refreshed) {
+                    refreshed = true
+                    continue
+                }
+                return ""
+            }
+            val picked = BilibiliLyrics.pickSubtitle(page.subtitles) ?: return ""
+            val url = BilibiliLyrics.normalizeSubtitleUrl(picked.subtitleUrl)
+            if (url.isBlank()) return ""
+            val subtitle = NativeHttp.get(
+                url,
+                headers = mapOf("Referer" to BilibiliCdn.REFERER),
+                cookie = effectiveCookie(cookie),
+                userAgent = BilibiliCdn.USER_AGENT,
+            )
+            return BilibiliLyrics.subtitleToLrc(subtitle)
+        }
+    }
+
+    private suspend fun fetchWbiKeys(cookie: String, force: Boolean): Pair<String, String>? {
+        val now = System.currentTimeMillis()
+        if (!force) wbiKeys?.takeIf { now - wbiKeysAt < BILIBILI_WBI_TTL_MS }?.let { return it }
+        return wbiLock.withLock {
+            val at = System.currentTimeMillis()
+            if (!force) wbiKeys?.takeIf { at - wbiKeysAt < BILIBILI_WBI_TTL_MS }?.let { return@withLock it }
+            val body = runCatching {
+                NativeHttp.get(
+                    BILIBILI_NAV_API,
+                    headers = mapOf("Referer" to BilibiliCdn.REFERER),
+                    cookie = effectiveCookie(cookie),
+                    userAgent = BilibiliCdn.USER_AGENT,
+                )
+            }.getOrNull() ?: return@withLock null
+            val keys = BilibiliLyrics.parseWbiKeys(body)
+            if (keys != null) {
+                wbiKeys = keys
+                wbiKeysAt = System.currentTimeMillis()
+            }
+            keys
+        }
     }
 
     override suspend fun playlistSongs(cookie: String, id: String): List<Song> {

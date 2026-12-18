@@ -1,6 +1,7 @@
 package com.github.mytv.music.ui.karaoke
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -8,13 +9,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -41,11 +46,13 @@ import com.github.mytv.music.playback.karaoke.SourceState
 import com.github.mytv.music.ui.ConfirmDialog
 import com.github.mytv.music.ui.charts.TvDefaultFocus
 import com.github.mytv.music.ui.components.AdaptiveSheet
+import com.github.mytv.music.ui.components.AppAlertDialog
 import com.github.mytv.music.ui.components.CollectionSearchField
 import com.github.mytv.music.ui.components.ListRow
 import com.github.mytv.music.ui.components.ProviderIcon
 import com.github.mytv.music.ui.components.SectionLabel
 import com.github.mytv.music.ui.components.SegmentGap
+import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.formatDuration
 import kotlinx.coroutines.delay
 
@@ -63,8 +70,10 @@ private const val SEARCH_DEBOUNCE_MS = 600L
 fun InstrumentalPicker(song: Song, onDismiss: () -> Unit) {
     val picker by KaraokeSources.picker.collectAsState()
     val karaoke by Karaoke.state.collectAsState()
-    var query by rememberSaveable(song.key) { mutableStateOf(KaraokeSources.defaultQuery(song)) }
+    var query by rememberSaveable(song.key) { mutableStateOf(KaraokeSources.autoQuery(song)) }
     var opened by remember { mutableStateOf(false) }
+    var autoDialog by remember { mutableStateOf(false) }
+    var autoDialogQuery by remember { mutableStateOf("") }
     LaunchedEffect(song.key) {
         // 面板开着时换了歌：跟着关
         if (opened) {
@@ -94,6 +103,12 @@ fun InstrumentalPicker(song: Song, onDismiss: () -> Unit) {
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
         ) {
             item(key = "auto") { AutoRow(picker, karaoke, song) }
+            item(key = "autoQuery") {
+                AutoQueryRow(picker) {
+                    autoDialogQuery = picker.autoQuery
+                    autoDialog = true
+                }
+            }
             item(key = "field") {
                 CollectionSearchField(
                     query = query,
@@ -143,6 +158,68 @@ fun InstrumentalPicker(song: Song, onDismiss: () -> Unit) {
             dismissLabel = "换一个",
         )
     }
+    if (autoDialog) {
+        AppAlertDialog(
+            onDismissRequest = { autoDialog = false },
+            title = { Text("自动查找关键词", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        "开启伴唱、进入 K 歌或换歌时会自动查找平台伴奏版：按这个词在已启用的平台里搜索，最多试 3 个平台；要求同名、同歌手、时长差不超过 2 秒，对齐成功才会用。",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    OutlinedTextField(
+                        value = autoDialogQuery,
+                        onValueChange = { autoDialogQuery = it },
+                        modifier = Modifier.fillMaxWidth().tvFocusRing(RoundedCornerShape(4.dp)),
+                        singleLine = true,
+                        placeholder = { Text(KaraokeSources.defaultQuery(song), maxLines = 1) },
+                        leadingIcon = { Icon(Icons.Filled.Search, null) },
+                    )
+                    if (picker.autoQueryCustom) {
+                        TextButton(
+                            onClick = {
+                                query = KaraokeSources.defaultQuery(song)
+                                KaraokeSources.saveAutoQuery(song, "")
+                                autoDialog = false
+                            },
+                            modifier = Modifier.tvFocusRing(RoundedCornerShape(20.dp)),
+                        ) { Text("恢复默认关键词") }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val next = autoDialogQuery.trim().ifBlank { KaraokeSources.defaultQuery(song) }
+                        query = next
+                        KaraokeSources.saveAutoQuery(song, next)
+                        autoDialog = false
+                    },
+                    modifier = Modifier.tvFocusRing(RoundedCornerShape(20.dp)),
+                ) { Text("保存并重新查找") }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { autoDialog = false },
+                    modifier = Modifier.tvFocusRing(RoundedCornerShape(20.dp)),
+                ) { Text("取消") }
+            },
+        )
+    }
+}
+
+/** 自动查找关键词：行上显示当前用的词和是否自定义，点了弹框改，按歌记住。 */
+@Composable
+private fun AutoQueryRow(picker: PickerState, onEdit: () -> Unit) {
+    ListRow(
+        title = "自动查找关键词",
+        index = 0,
+        count = 1,
+        onClick = onEdit,
+        icon = Icons.Filled.Search,
+        value = picker.autoQuery,
+    )
 }
 
 /** 「自动查找」：正在用自动找到的那版时打勾，否则行尾写自动查找的结果。 */

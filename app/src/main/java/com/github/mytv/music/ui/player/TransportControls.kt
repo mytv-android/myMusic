@@ -420,11 +420,13 @@ fun ToolbarIconButton(
     modifier: Modifier = Modifier,
     selected: Boolean = false,
     tint: Color = Color.Unspecified,
+    size: Dp = 48.dp,
+    iconSize: Dp = 24.dp,
 ) {
     Surface(
         onClick = onClick,
         modifier = modifier
-            .size(48.dp)
+            .size(size)
             .tvFocusRing(CircleShape)
             .semantics {
                 this.contentDescription = contentDescription
@@ -438,7 +440,7 @@ fun ToolbarIconButton(
             else -> MaterialTheme.colorScheme.onSurface
         },
     ) {
-        Box(contentAlignment = Alignment.Center) { Icon(icon, null) }
+        Box(contentAlignment = Alignment.Center) { Icon(icon, null, Modifier.size(iconSize)) }
     }
 }
 

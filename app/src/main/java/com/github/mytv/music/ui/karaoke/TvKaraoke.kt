@@ -14,6 +14,7 @@ import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -470,33 +471,48 @@ private fun StageDock(
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Row(Modifier.fillMaxWidth().focusGroup(), verticalAlignment = Alignment.CenterVertically) {
-            TransportButtonGroup(
-                playing = c.playing,
-                onPrevious = c.onRestart,
-                onPlayPause = c.onPlayPause,
-                onNext = c.onNext,
-                size = TransportGroupSize.Tv,
-                leadIcon = Icons.Filled.Replay,
-                leadLabel = "重唱",
-                trailIcon = Icons.Filled.SkipNext,
-                trailLabel = "切歌",
+        BoxWithConstraints(Modifier.fillMaxWidth().focusGroup()) {
+            val actionCount = if (qr) 7 else 6
+            val gap = if (maxWidth < 760.dp) 8.dp else 12.dp
+            val chipWidth = 116.dp
+            val button = ((maxWidth - TransportGroupSize.Tv.width - 12.dp - chipWidth - gap * actionCount).value / actionCount)
+                .coerceIn(24f, 48f).dp
+            val icon = button * 0.5f
+            val actionWidth = chipWidth + gap * actionCount + button * actionCount
+            val transport = scaledTransportSize(
+                TransportGroupSize.Tv,
+                (maxWidth - 12.dp - actionWidth).coerceIn(120.dp, TransportGroupSize.Tv.width),
             )
-            Spacer(Modifier.weight(1f))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                VocalChip(c.karaoke, Modifier.focusRequester(chipFocus))
-                StageDockAction(Icons.Filled.Piano, "升降调", c.onKey, on = c.karaoke.keyShift != 0)
-                StageDockAction(
-                    Icons.Filled.FiberManualRecord,
-                    if (c.recording) "停止录音" else "录音",
-                    c.onRecord,
-                    tint = if (c.recording) MaterialTheme.colorScheme.error else null,
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                TransportButtonGroup(
+                    playing = c.playing,
+                    onPrevious = c.onRestart,
+                    onPlayPause = c.onPlayPause,
+                    onNext = c.onNext,
+                    size = transport,
+                    leadIcon = Icons.Filled.Replay,
+                    leadLabel = "重唱",
+                    trailIcon = Icons.Filled.SkipNext,
+                    trailLabel = "切歌",
                 )
-                StageDockAction(Icons.Filled.Tune, "调音", c.onTune)
-                StageDockAction(Icons.Filled.AutoAwesome, "歌词动效", c.onAnimation)
-                StageDockAction(Icons.AutoMirrored.Filled.QueueMusic, "已点", onOpenQueue)
-                if (qr) StageDockAction(Icons.Filled.QrCode2, "扫码点歌", onOpenQr)
-                StageDockAction(Icons.Filled.Close, "退出 K 歌", c.onExit)
+                Spacer(Modifier.weight(1f))
+                Row(horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
+                    VocalChip(c.karaoke, Modifier.focusRequester(chipFocus))
+                    StageDockAction(Icons.Filled.Piano, "升降调", c.onKey, on = c.karaoke.keyShift != 0, size = button, iconSize = icon)
+                    StageDockAction(
+                        Icons.Filled.FiberManualRecord,
+                        if (c.recording) "停止录音" else "录音",
+                        c.onRecord,
+                        tint = if (c.recording) MaterialTheme.colorScheme.error else null,
+                        size = button,
+                        iconSize = icon,
+                    )
+                    StageDockAction(Icons.Filled.Tune, "调音", c.onTune, size = button, iconSize = icon)
+                    StageDockAction(Icons.Filled.AutoAwesome, "歌词动效", c.onAnimation, size = button, iconSize = icon)
+                    StageDockAction(Icons.AutoMirrored.Filled.QueueMusic, "已点", onOpenQueue, size = button, iconSize = icon)
+                    if (qr) StageDockAction(Icons.Filled.QrCode2, "扫码点歌", onOpenQr, size = button, iconSize = icon)
+                    StageDockAction(Icons.Filled.Close, "退出 K 歌", c.onExit, size = button, iconSize = icon)
+                }
             }
         }
         Row(
@@ -544,11 +560,19 @@ private fun VocalChip(karaoke: KaraokeState, modifier: Modifier = Modifier) {
 
 /** 控制条上的 48dp 圆钮：12% onSurface 底，开着时图标染主色（和播放页控制条一个规则）。 */
 @Composable
-private fun StageDockAction(icon: ImageVector, label: String, onClick: () -> Unit, on: Boolean = false, tint: Color? = null) {
+private fun StageDockAction(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    on: Boolean = false,
+    tint: Color? = null,
+    size: Dp = 48.dp,
+    iconSize: Dp = 24.dp,
+) {
     Surface(
         onClick = onClick,
         modifier = Modifier
-            .size(48.dp)
+            .size(size)
             .tvFocusRing(CircleShape)
             .semantics {
                 role = Role.Button
@@ -558,7 +582,7 @@ private fun StageDockAction(icon: ImageVector, label: String, onClick: () -> Uni
         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
         contentColor = tint ?: if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
     ) {
-        Box(contentAlignment = Alignment.Center) { Icon(icon, label) }
+        Box(contentAlignment = Alignment.Center) { Icon(icon, label, Modifier.size(iconSize)) }
     }
 }
 

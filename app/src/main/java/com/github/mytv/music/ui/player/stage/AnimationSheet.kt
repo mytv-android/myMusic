@@ -124,6 +124,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.github.mytv.music.data.LyricAutoSwitch
@@ -486,7 +487,13 @@ internal fun AnimationSheet(
  * ✦：打开歌词动画面板，48dp，和收藏按钮同款。还没打开过面板时外面一圈主色呼吸（减少动态效果时是静止的一圈）。
  */
 @Composable
-internal fun AnimationSheetButton(hint: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+internal fun AnimationSheetButton(
+    hint: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    size: Dp = 48.dp,
+    iconSize: Dp = 24.dp,
+) {
     val scheme = MaterialTheme.colorScheme
     val reduceMotion = LocalAppearance.current.reduceMotion
     val breath = if (hint && !reduceMotion) {
@@ -502,7 +509,7 @@ internal fun AnimationSheetButton(hint: Boolean, onClick: () -> Unit, modifier: 
     IconButton(
         onClick = onClick,
         modifier = modifier
-            .size(48.dp)
+            .size(size)
             .tvFocusRing(CircleShape)
             .then(
                 if (hint) {
@@ -511,7 +518,7 @@ internal fun AnimationSheetButton(hint: Boolean, onClick: () -> Unit, modifier: 
                         val stroke = 2.dp.toPx()
                         drawCircle(
                             scheme.primary.copy(alpha = 0.35f + 0.55f * t),
-                            radius = size.minDimension / 2 - stroke / 2 - 2.dp.toPx() * (1f - t),
+                            radius = this.size.minDimension / 2 - stroke / 2 - 2.dp.toPx() * (1f - t),
                             style = Stroke(stroke),
                         )
                     }
@@ -520,7 +527,7 @@ internal fun AnimationSheetButton(hint: Boolean, onClick: () -> Unit, modifier: 
                 },
             ),
     ) {
-        Icon(Icons.Filled.AutoAwesome, "歌词动画", tint = scheme.onSurface)
+        Icon(Icons.Filled.AutoAwesome, "歌词动画", Modifier.size(iconSize), tint = scheme.onSurface)
     }
 }
 

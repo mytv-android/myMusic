@@ -11,6 +11,7 @@ import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -29,7 +31,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Piano
@@ -64,7 +65,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -116,7 +116,6 @@ import com.github.mytv.music.ui.player.BackdropScrim
 import com.github.mytv.music.ui.player.LyricsBackdrop
 import com.github.mytv.music.ui.player.PlayerToolbar
 import com.github.mytv.music.ui.player.ToolbarIconButton
-import com.github.mytv.music.ui.player.TransportButtonGroup
 import com.github.mytv.music.ui.player.TransportGroupSize
 import com.github.mytv.music.ui.player.rememberBackdropPulse
 import com.github.mytv.music.ui.player.rememberParsedLyrics
@@ -129,6 +128,7 @@ import com.github.mytv.music.ui.player.stage.isKnown
 import com.github.mytv.music.ui.player.stage.pin
 import com.github.mytv.music.ui.player.stage.rememberAnimationDraft
 import com.github.mytv.music.ui.player.stage.rememberLyricDirector
+import com.github.mytv.music.ui.theme.LocalAppearance
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -262,6 +262,13 @@ fun KaraokeScreen(state: MusicUiState, position: State<Long>, actions: MusicActi
     val lyricMode = lyricDirector.mode(state.lyricStage)
     var animationOpen by remember { mutableStateOf(false) }
     val animationDraft = rememberAnimationDraft(animationOpen, state.lyricStage)
+    var guideOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (!KaraokePrefs.state.value.guideSeen) {
+            KaraokePrefs.update { it.copy(guideSeen = true) }
+            guideOpen = true
+        }
+    }
 
     // 参考音高：人声轨（平台伴奏版或本机分离）就绪才有；实时消人声的人声估计混着乐器，不拿来打分；
     // 直接放的伴奏版没有人声轨
@@ -500,7 +507,7 @@ fun KaraokeScreen(state: MusicUiState, position: State<Long>, actions: MusicActi
             }
         }
     }
-    BackHandler(enabled = result == null && editing == null, onBack = if (window.isTv) tvBack else exit)
+    BackHandler(enabled = result == null && editing == null && !guideOpen, onBack = if (window.isTv) tvBack else exit)
 
     val index = state.queue.indexOfFirst { it.key == song.key }
     val next = if (index >= 0 && !state.shuffle) state.queue.getOrNull(index + 1) else null
@@ -516,6 +523,7 @@ fun KaraokeScreen(state: MusicUiState, position: State<Long>, actions: MusicActi
         recording = audio.recordOn,
         next = next,
         queued = queued,
+        onGuide = { guideOpen = true },
         onExit = exit,
         onRestart = {
             actions.seek(0)
@@ -571,13 +579,16 @@ fun KaraokeScreen(state: MusicUiState, position: State<Long>, actions: MusicActi
         null
     }
 
+    val appearance = LocalAppearance.current
+    val effWidth = window.widthDp * 100f / appearance.interfaceScale.coerceAtLeast(50)
+    val effHeight = window.heightDp * 100f / appearance.interfaceScale.coerceAtLeast(50)
     val tabletop = window.posture == Posture.Tabletop
-    val book = window.posture == Posture.Book && window.widthDp >= 600
+    val book = window.posture == Posture.Book && window.widthDp >= 600 && effWidth >= 600f
     val layout = when {
         tabletop -> StageLayout.Tabletop
         book -> StageLayout.Book
-        window.widthDp >= 840 && window.heightDp >= 480 -> StageLayout.Tablet
-        window.widthDp > window.heightDp -> StageLayout.Landscape
+        effWidth >= 840f && effHeight >= 480f -> StageLayout.Tablet
+        effWidth > effHeight -> StageLayout.Landscape
         else -> StageLayout.Phone
     }
     val wide = layout != StageLayout.Phone && layout != StageLayout.Tabletop
@@ -678,6 +689,7 @@ fun KaraokeScreen(state: MusicUiState, position: State<Long>, actions: MusicActi
                 )
             }
         }
+        if (guideOpen) KaraokeGuideOverlay { guideOpen = false }
     }
 
     if (tuneOpen) {
@@ -701,6 +713,10 @@ fun KaraokeScreen(state: MusicUiState, position: State<Long>, actions: MusicActi
             onSource = {
                 tuneOpen = false
                 KaraokeUi.openSheet()
+            },
+            onGuide = {
+                tuneOpen = false
+                guideOpen = true
             },
             onDismiss = { tuneOpen = false },
         )
@@ -802,6 +818,7 @@ internal class StageControls(
     val recording: Boolean,
     val next: Song?,
     val queued: Int,
+    val onGuide: () -> Unit,
     val onExit: () -> Unit,
     val onRestart: () -> Unit,
     val onPlayPause: () -> Unit,
@@ -871,46 +888,67 @@ private fun PhoneStage(
         NextChip(c.next, c.queued, Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
         WavySeekBar(position, duration, c.playing, actions::seek, Modifier.fillMaxWidth().padding(horizontal = 24.dp))
         VocalToggle(c.karaoke, Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp))
-        Row(
+        StageControlBar(
+            c,
+            TransportGroupSize.Phone.copy(sideWidth = 44.dp, pressGrow = 12.dp),
             Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            StageTransport(c, TransportGroupSize.Phone.copy(sideWidth = 44.dp, pressGrow = 12.dp))
-            StageTools(c, height = 56.dp)
+            gap = 8.dp,
+        )
+    }
+}
+
+/** 手机横屏：顶上浮动工具栏放全部按钮；宽屏一行放歌名、原唱 / 伴奏、总分，窄屏（大字号）拆成两行；下面音准线和歌词。 */
+@Composable
+private fun LandscapeStage(c: StageControls, lane: @Composable ColumnScope.(Dp, TextUnit, TextUnit) -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 16.dp)) {
+        val compact = maxHeight < 460.dp
+        val singleRow = maxWidth >= 880.dp
+        val button = if (singleRow) 48.dp else ((maxWidth.value - 52f) / 8f).coerceIn(24f, 48f).dp
+        Column(Modifier.fillMaxSize()) {
+            if (singleRow) {
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    LandscapeToolbar(c, 48.dp, 56.dp)
+                    Text(buildTitle(c.song), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    VocalToggle(c.karaoke, Modifier.width(228.dp), compact = true)
+                    if (c.session.scoring) ScoreRing(c.session.total)
+                }
+            } else {
+                Column(Modifier.fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    LandscapeToolbar(c, button, toolBarHeight(button))
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(buildTitle(c.song), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        VocalToggle(c.karaoke, Modifier.weight(1.2f, fill = false).widthIn(max = 228.dp), compact = true)
+                        if (c.session.scoring) ScoreRing(c.session.total)
+                    }
+                }
+            }
+            Column(Modifier.weight(1f).padding(top = if (compact) 4.dp else 8.dp)) {
+                if (compact) lane(84.dp, 22.sp, 26.sp) else lane(116.dp, 28.sp, 32.sp)
+            }
         }
     }
 }
 
-/** 手机横屏：顶上一条浮动工具栏放全部按钮，旁边歌名、原唱 / 伴奏、总分；下面音准线和歌词。 */
 @Composable
-private fun LandscapeStage(c: StageControls, lane: @Composable ColumnScope.(Dp, TextUnit, TextUnit) -> Unit) {
-    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 16.dp)) {
-        Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            PlayerToolbar(height = 56.dp) {
-                ToolbarIconButton(Icons.Filled.Close, "退出 K 歌", c.onExit)
-                ToolbarIconButton(Icons.Filled.Replay, "重唱", c.onRestart)
-                ToolbarIconButton(if (c.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (c.playing) "暂停" else "播放", c.onPlayPause, selected = true)
-                ToolbarIconButton(Icons.Filled.SkipNext, "切歌", c.onNext)
-                VerticalDivider(Modifier.height(24.dp).padding(horizontal = 4.dp))
-                ToolbarIconButton(Icons.Filled.Piano, "升降调", c.onKey, selected = c.karaoke.keyShift != 0)
-                RecordButton(c)
-                ToolbarIconButton(Icons.Filled.Tune, "调音", c.onTune)
-                AnimationSheetButton(hint = c.animationHint, onClick = c.onAnimation)
-            }
-            Text(
-                buildTitle(c.song),
-                Modifier.weight(1f),
-                style = MaterialTheme.typography.titleMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            VocalToggle(c.karaoke, Modifier.width(228.dp), compact = true)
-            if (c.session.scoring) ScoreRing(c.session.total)
-        }
-        Column(Modifier.weight(1f).padding(top = 8.dp)) {
-            lane(116.dp, 28.sp, 32.sp)
-        }
+private fun LandscapeToolbar(c: StageControls, button: Dp, height: Dp) {
+    val icon = button * 0.5f
+    PlayerToolbar(height = height) {
+        ToolbarIconButton(Icons.Filled.Close, "退出 K 歌", c.onExit, size = button, iconSize = icon)
+        ToolbarIconButton(Icons.Filled.Replay, "重唱", c.onRestart, size = button, iconSize = icon)
+        ToolbarIconButton(
+            if (c.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+            if (c.playing) "暂停" else "播放",
+            c.onPlayPause,
+            selected = true,
+            size = button,
+            iconSize = icon,
+        )
+        ToolbarIconButton(Icons.Filled.SkipNext, "切歌", c.onNext, size = button, iconSize = icon)
+        VerticalDivider(Modifier.height((button * 0.5f).coerceAtLeast(16.dp)).padding(horizontal = 4.dp))
+        ToolbarIconButton(Icons.Filled.Piano, "升降调", c.onKey, selected = c.karaoke.keyShift != 0, size = button, iconSize = icon)
+        RecordButton(c, button, icon)
+        ToolbarIconButton(Icons.Filled.Tune, "调音", c.onTune, size = button, iconSize = icon)
+        AnimationSheetButton(hint = c.animationHint, onClick = c.onAnimation, size = button, iconSize = icon)
     }
 }
 
@@ -952,10 +990,12 @@ private fun SideStage(
             Spacer(Modifier.weight(1f))
             WavySeekBar(position, duration, c.playing, actions::seek, Modifier.fillMaxWidth())
             VocalToggle(c.karaoke, Modifier.fillMaxWidth())
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                StageTransport(c, TransportGroupSize.Tablet.copy(sideWidth = 64.dp, pressGrow = 14.dp))
-                StageTools(c, height = 56.dp)
-            }
+            StageControlBar(
+                c,
+                TransportGroupSize.Tablet.copy(sideWidth = 64.dp, pressGrow = 14.dp),
+                Modifier.fillMaxWidth(),
+                gap = 12.dp,
+            )
             NextChip(c.next, c.queued)
         }
         Column(Modifier.weight(1f).fillMaxHeight().padding(top = 40.dp)) {
@@ -985,10 +1025,12 @@ private fun TabletopStage(
         ) {
             WavySeekBar(position, duration, c.playing, actions::seek, Modifier.widthIn(max = 560.dp).fillMaxWidth())
             VocalToggle(c.karaoke, Modifier.widthIn(max = 560.dp).fillMaxWidth())
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                StageTransport(c, TransportGroupSize.Tablet.copy(sideWidth = 64.dp, pressGrow = 14.dp))
-                StageTools(c, height = 56.dp)
-            }
+            StageControlBar(
+                c,
+                TransportGroupSize.Tablet.copy(sideWidth = 64.dp, pressGrow = 14.dp),
+                Modifier.widthIn(max = 560.dp).fillMaxWidth(),
+                gap = 24.dp,
+            )
             NextChip(c.next, c.queued)
         }
     }
@@ -997,7 +1039,7 @@ private fun TabletopStage(
 /** 标题行：退出、歌名 + 歌手（升降调写在歌手后面）、总分圈、更多。 */
 @Composable
 private fun StageHeader(c: StageControls, modifier: Modifier = Modifier) {
-    Row(modifier.fillMaxWidth().height(64.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.fillMaxWidth().heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = c.onExit, modifier = Modifier.tvFocusRing(CircleShape)) { Icon(Icons.Filled.Close, "退出 K 歌") }
         Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
             Text(c.song.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1019,6 +1061,10 @@ private fun StageMore(c: StageControls) {
             DropdownMenuItem(text = { Text("伴奏来源") }, onClick = {
                 open = false
                 KaraokeUi.openSheet()
+            })
+            DropdownMenuItem(text = { Text("使用引导") }, onClick = {
+                open = false
+                c.onGuide()
             })
             if (c.session.scores.isNotEmpty() || c.recording) {
                 DropdownMenuItem(text = { Text("结束演唱") }, onClick = {
@@ -1044,46 +1090,6 @@ private fun VocalToggle(karaoke: KaraokeState, modifier: Modifier = Modifier, co
         modifier = modifier,
         compact = compact,
         enabled = { !karaoke.direct || it != Preset.Guide },
-    )
-}
-
-/** 按钮组：左右换成「重唱」「切歌」，K 歌里上一首没意义。 */
-@Composable
-private fun StageTransport(c: StageControls, size: TransportGroupSize) {
-    val window = LocalAppWindow.current
-    val focus = remember { FocusRequester() }
-    TransportButtonGroup(
-        playing = c.playing,
-        onPrevious = c.onRestart,
-        onPlayPause = c.onPlayPause,
-        onNext = c.onNext,
-        size = size,
-        playFocusRequester = focus.takeIf { window.isTv },
-        leadIcon = Icons.Filled.Replay,
-        leadLabel = "重唱",
-        trailIcon = Icons.Filled.SkipNext,
-        trailLabel = "切歌",
-    )
-    if (window.isTv) LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
-}
-
-/** 工具栏：升降调（不是原调时染主色）、录音（录音中变红）、调音。 */
-@Composable
-private fun StageTools(c: StageControls, height: Dp) {
-    PlayerToolbar(height = height) {
-        ToolbarIconButton(Icons.Filled.Piano, "升降调", c.onKey, selected = c.karaoke.keyShift != 0)
-        RecordButton(c)
-        ToolbarIconButton(Icons.Filled.Tune, "调音", c.onTune)
-    }
-}
-
-@Composable
-private fun RecordButton(c: StageControls) {
-    ToolbarIconButton(
-        Icons.Filled.FiberManualRecord,
-        if (c.recording) "停止录音" else "录音",
-        c.onRecord,
-        tint = if (c.recording) MaterialTheme.colorScheme.error else Color.Unspecified,
     )
 }
 
