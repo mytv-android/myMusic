@@ -2,6 +2,7 @@ package com.github.mytv.music.data.native
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class QQProviderLoginCookieTest {
@@ -30,6 +31,17 @@ class QQProviderLoginCookieTest {
         )
 
         assertEquals("real-music-key", provider.qqMusicKey(cookies))
+    }
+
+    @Test
+    fun `qr data url must be a real image payload`() {
+        val image = "data:image/png;base64," + "A".repeat(256)
+        assertTrue(isUsableQrDataUrl(image))
+        assertFalse(isUsableQrDataUrl(""))
+        // 部分 WebView 画布编码失败时返回非空但解不出图的串，不能当成二维码
+        assertFalse(isUsableQrDataUrl("data:,"))
+        assertFalse(isUsableQrDataUrl("data:image/png;base64,"))
+        assertFalse(isUsableQrDataUrl("https://xui.ptlogin2.qq.com/ssl/ptqrshow?$image"))
     }
 
     @Test

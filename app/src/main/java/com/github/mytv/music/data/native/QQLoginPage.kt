@@ -9,13 +9,23 @@ import android.webkit.CookieManager
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.github.mytv.music.ForegroundActivity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import java.lang.ref.WeakReference
+
+/**
+ * WebView 里 canvas 读出来的二维码 data URL 是否可用。
+ * 有些 WebView 编码失败时 `toDataURL()` 会返回 `"data:,"` 这类非空但解不出图的串，
+ * 不能当成「二维码已经有了」。
+ */
+internal fun isUsableQrDataUrl(value: String): Boolean =
+    value.startsWith("data:image/") && value.length > 200
 
 /**
  * QQ 扫码登录的隐藏 WebView：把官方登录页跑起来，让浏览器自己去轮询 ptqrlogin。
@@ -96,13 +106,22 @@ internal object QQLoginPage {
         return withContext(Dispatchers.Main) {
             val activity = ForegroundActivity.get() ?: return@withContext false
             val created = LoginPage(activity)
-            created.load(loginPageUrl)
+            try {
+                created.load(loginPageUrl)
+            } catch (error: Throwable) {
+                created.destroy()
+                throw error
+            }
             page = created
             val ready = withTimeoutOrNull(QR_READY_TIMEOUT_MS) {
-                created.awaitReady()
-                // 等到图能读出来为止：src 挂上时图片可能还没解码，那时候 canvas 读不到东西
-                while (created.evaluateQuietly(QR_DATA_JS).isBlank()) delay(250)
-                true
+                if (!created.awaitReady()) {
+                    false
+                } else {
+                    // 等到图能读出来为止：src 挂上时图片可能还没解码，那时候 canvas 读不到东西；
+                    // 读到 `data:,` 这种坏值也不算数，留给调用方退回原生取码
+                    while (!isUsableQrDataUrl(created.evaluateQuietly(QR_DATA_JS))) delay(250)
+                    true
+                }
             } ?: false
             if (!ready) {
                 page = null
@@ -156,7 +175,13 @@ internal object QQLoginPage {
     private suspend fun <T> withPage(block: suspend (LoginPage) -> T): T? {
         val current = page ?: return null
         if (!current.isAlive) return null
-        return runCatching { block(current) }.getOrNull()
+        return try {
+            block(current)
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -197,7 +222,11 @@ internal object QQLoginPage {
             webView.loadUrl(url)
         }
 
-        suspend fun awaitReady() = withTimeout(PAGE_LOAD_TIMEOUT_MS) { loaded.await() }
+        suspend fun awaitReady(): Boolean =
+            withTimeoutOrNull(PAGE_LOAD_TIMEOUT_MS) {
+                loaded.await()
+                true
+            } ?: false
 
         /** evaluateJavascript 只能在主线程调；返回值是 JSON 编码过的字符串。 */
         suspend fun evaluate(script: String): String = withContext(Dispatchers.Main) {
@@ -209,7 +238,15 @@ internal object QQLoginPage {
 
         /** 读页面状态的兜底版本：页面正在导航之类的异常只当没读到，不往上传。 */
         suspend fun evaluateQuietly(script: String): String =
-            runCatching { evaluate(script) }.getOrNull()?.let(::unquoteJsString).orEmpty()
+            try {
+                unquoteJsString(evaluate(script))
+            } catch (_: TimeoutCancellationException) {
+                ""
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Throwable) {
+                ""
+            }
 
         fun cookieHeader(url: String): String =
             runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull().orEmpty()

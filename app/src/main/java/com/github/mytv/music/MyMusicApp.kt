@@ -211,6 +211,8 @@ class MyMusicApp : Application(), ViewModelStoreOwner, Configuration.Provider {
                 .onFailure { android.util.Log.w("MyMusicApp", "音源能力表重探失败：${it.message}") }
         }
         AppleTokenCache.attach(this)
+        // 电视没有可靠的 System WebView：QQ 扫码直接用原生取码，不再先等隐藏 WebView 超时
+        com.github.mytv.music.data.native.configureQQPreferNativeQr(isTelevision())
         val backgroundWork = BackgroundWork.available(this)
         if (!backgroundWork) {
             android.util.Log.w("MyMusicApp", "设备保护存储或未解锁上下文：跳过桌面组件与 WorkManager 后台调度")

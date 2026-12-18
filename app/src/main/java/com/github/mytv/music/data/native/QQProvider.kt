@@ -71,6 +71,18 @@ private val QQ_INFO = ProviderInfo(
     comments = true,
 )
 
+/**
+ * 不走隐藏 WebView、直接用原生 ptqrshow 取码。电视（以及没有 System WebView 的设备）
+ * 上隐藏 WebView 要么起不来、要么页面/画布一直读不出二维码，先等二十多秒超时再兜底；
+ * 由 [MyMusicApp] 在启动时按设备形态置位。
+ */
+@Volatile
+private var preferNativeQr = false
+
+internal fun configureQQPreferNativeQr(value: Boolean) {
+    preferNativeQr = value
+}
+
 class QQProvider : BaseNativeProvider(QQ_INFO) {
     private val json = NativeHttp.json
     private val vipCache = ConcurrentHashMap<String, Boolean>()
@@ -1849,16 +1861,18 @@ class QQProvider : BaseNativeProvider(QQ_INFO) {
         val shown = state.cookies["qr"].orEmpty()
         val current = QQLoginPage.qrImageUrl()
         if (current.isNotEmpty() && current != shown) {
-            loginSessions[sessionId] = state.copy(cookies = state.cookies + ("qr" to current))
             val dataUrl = QQLoginPage.qrImageDataUrl()
-            if (dataUrl.isNotEmpty()) {
-                return QRCheckResult(
-                    status = "waiting",
-                    message = "二维码已刷新，请重新扫描",
-                    cookie = "",
-                    imageUrl = dataUrl,
-                )
+            // 页面已经换了新码，但图读不出来：明说失败让用户刷新，别继续挂着旧码等
+            if (!isUsableQrDataUrl(dataUrl)) {
+                return QRCheckResult("failed", "登录二维码读取失败，请刷新重试", "")
             }
+            loginSessions[sessionId] = state.copy(cookies = state.cookies + ("qr" to current))
+            return QRCheckResult(
+                status = "waiting",
+                message = "二维码已刷新，请重新扫描",
+                cookie = "",
+                imageUrl = dataUrl,
+            )
         }
         if (!QQLoginPage.hasLoginCookie()) {
             return QRCheckResult("waiting", "等待扫码", "")
@@ -2615,25 +2629,34 @@ class QQProvider : BaseNativeProvider(QQ_INFO) {
      */
     private suspend fun createQqLogin(sessionId: String): QRCreateResult {
         QQLoginPage.close()
-        QQLoginPage.clearLoginCookies()
-        val pageUrl = qqLoginPageUrl()
-        val pageUp = runCatching { QQLoginPage.begin(pageUrl) }.getOrDefault(false)
-        if (pageUp) {
-            val imageUrl = QQLoginPage.qrImageUrl()
-            // 图必须从页面里读：ptqrshow 每调一次就换一张码，自己拉到的和页面轮询的那张对不上
-            val dataUrl = if (imageUrl.isNotEmpty()) QQLoginPage.qrImageDataUrl() else ""
-            if (imageUrl.isNotEmpty() && dataUrl.isNotEmpty()) {
-                loginSessions[sessionId] = QQLoginState(QQ_MODE_WEB, mapOf("qr" to imageUrl))
-                return QRCreateResult(
-                    sessionId = sessionId,
-                    session = QRSession(
-                        key = qqQuery("mode" to QQ_MODE_WEB),
-                        url = pageUrl,
-                        imageUrl = dataUrl,
-                    ),
-                )
+        if (!preferNativeQr) {
+            // 只有 WebView 通道靠 CookieManager 的登录态；原生通道不碰 WebView，电视上连初始化都省掉
+            QQLoginPage.clearLoginCookies()
+            val pageUrl = qqLoginPageUrl()
+            val pageUp = try {
+                QQLoginPage.begin(pageUrl)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Throwable) {
+                false
             }
-            QQLoginPage.close()
+            if (pageUp) {
+                val imageUrl = QQLoginPage.qrImageUrl()
+                // 图必须从页面里读：ptqrshow 每调一次就换一张码，自己拉到的和页面轮询的那张对不上
+                val dataUrl = if (imageUrl.isNotEmpty()) QQLoginPage.qrImageDataUrl() else ""
+                if (imageUrl.isNotEmpty() && isUsableQrDataUrl(dataUrl)) {
+                    loginSessions[sessionId] = QQLoginState(QQ_MODE_WEB, mapOf("qr" to imageUrl))
+                    return QRCreateResult(
+                        sessionId = sessionId,
+                        session = QRSession(
+                            key = qqQuery("mode" to QQ_MODE_WEB),
+                            url = pageUrl,
+                            imageUrl = dataUrl,
+                        ),
+                    )
+                }
+                QQLoginPage.close()
+            }
         }
         return createQqLoginNative(sessionId)
     }
@@ -2707,6 +2730,9 @@ class QQProvider : BaseNativeProvider(QQ_INFO) {
         }
         val qrsig = cookies["qrsig"]?.trim().orEmpty()
         if (qrsig.isEmpty()) throw IllegalStateException("qq qr show missing qrsig")
+        // 网关拦截/风控页可能也是 200：不是 PNG 就别当成二维码塞给界面，否则只显示一个空白框
+        val qrBytes = showResponse.bytes
+        if (!isPng(qrBytes)) throw IllegalStateException("qq qr show returned non-image")
         val loginSig = cookies["pt_login_sig"]?.trim().orEmpty()
         val keyParams = linkedMapOf("qrsig" to qrsig)
         if (loginSig.isNotEmpty()) keyParams["login_sig"] = loginSig
@@ -2719,12 +2745,21 @@ class QQProvider : BaseNativeProvider(QQ_INFO) {
                 key = qqQuery(keyParams),
                 url = "",
                 // ptqrshow 的响应体就是二维码 PNG，界面用 data URI 直接显示
-                imageUrl = showResponse.bytes.takeIf { it.isNotEmpty() }
-                    ?.let { "data:image/png;base64," + android.util.Base64.encodeToString(it, android.util.Base64.NO_WRAP) }
-                    .orEmpty(),
+                imageUrl = "data:image/png;base64," + android.util.Base64.encodeToString(qrBytes, android.util.Base64.NO_WRAP),
             ),
         )
     }
+
+    private fun isPng(bytes: ByteArray): Boolean =
+        bytes.size >= 8 &&
+            bytes[0] == 0x89.toByte() &&
+            bytes[1] == 'P'.code.toByte() &&
+            bytes[2] == 'N'.code.toByte() &&
+            bytes[3] == 'G'.code.toByte() &&
+            bytes[4] == 0x0D.toByte() &&
+            bytes[5] == 0x0A.toByte() &&
+            bytes[6] == 0x1A.toByte() &&
+            bytes[7] == 0x0A.toByte()
 
     private suspend fun checkQqLogin(key: String): QRCheckResult {
         val params = parseQuery(key)

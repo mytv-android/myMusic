@@ -1861,22 +1861,30 @@ private fun QrLoginBody(
             val url = login?.session?.url.orEmpty()
             when {
                 image.startsWith("data:") -> {
-                    // 平台直接返回的二维码图片：解码放后台线程，放大时用最近邻，保持边缘清晰
-                    val bitmap by produceState<ImageBitmap?>(initialValue = null, image) {
+                    // 平台直接返回的二维码图片：解码放后台线程，放大时用最近邻，保持边缘清晰。
+                    // 解不出来（坏 data URL）不能让方框一直空着，给个错误图标让用户去刷新
+                    val decoded by produceState<Pair<Boolean, ImageBitmap?>>(false to null, image) {
                         value = withContext(Dispatchers.Default) {
-                            runCatching {
+                            val bitmap = runCatching {
                                 val bytes = android.util.Base64.decode(image.substringAfter(','), android.util.Base64.DEFAULT)
                                 android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
                             }.getOrNull()
+                            true to bitmap
                         }
                     }
-                    val decoded = bitmap
-                    if (decoded != null) {
-                        androidx.compose.foundation.Image(
-                            decoded,
+                    val (done, bitmap) = decoded
+                    when {
+                        bitmap != null -> androidx.compose.foundation.Image(
+                            bitmap,
                             "登录二维码",
                             Modifier.fillMaxSize(),
                             filterQuality = androidx.compose.ui.graphics.FilterQuality.None,
+                        )
+                        done -> Icon(
+                            Icons.Filled.ErrorOutline,
+                            "没有二维码",
+                            Modifier.size(48.dp),
+                            tint = MaterialTheme.colorScheme.error,
                         )
                     }
                 }
