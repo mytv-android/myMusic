@@ -8,7 +8,12 @@
   const connecting = $("#connecting");
   const terminal = $("#terminal");
   const toastElement = $("#toast");
-  const scenes = ["home", "source", "sync", "storage", "signer"];
+  const scenes = ["home", "queue", "settings", "section", "source", "sync", "storage", "signer"];
+  /** 顶层分页；其余是从设置里点进去的子页，带返回键。 */
+  const TABS = ["queue", "home", "settings"];
+  // charset 必须显式带上：fetch 原样发送这里设的 Content-Type（不会像测试用的 OkHttp 那样补 charset），
+  // 而服务端按 Content-Type 里的 charset 解 body，缺了就退成 US-ASCII，中文全变成替换字符。
+  const JSON_HEADERS = { "Content-Type": "application/json; charset=utf-8", "X-MyMusic-Input": "1" };
   const presetUrls = {
     jianguoyun: "https://dav.jianguoyun.com/dav/",
     nextcloud: "https://",
@@ -27,6 +32,11 @@
   let supportsEnter = true;
   let allowSearch = true;
   let allowSettings = true;
+  let allowQueue = false;
+  let allSettings = false;
+  let tabs = ["home"];
+  let tab = "home";
+  let backStack = [];
   let connected = false;
   let busy = false;
   let finished = false;
@@ -135,11 +145,46 @@
     $("#send-text").setAttribute("aria-label", target === "search" ? "在电视上搜索" : "发送到电视");
   }
 
-  function openScene(next) {
-    if (!scenes.includes(next) || (next !== "home" && !allowSettings)) return;
+  function sceneAllowed(next) {
+    if (!scenes.includes(next)) return false;
+    if (next === "home") return true;
+    if (next === "queue") return allowQueue;
+    return allowSettings;
+  }
+
+  /** 点分页：回到这一页的顶层，子页的返回路径清空。 */
+  function openTab(next) {
+    if (!tabs.includes(next)) return;
+    backStack = [];
+    showScene(next);
+  }
+
+  /** 从当前页点进子页（设置分区、表单），返回键回到这里。 */
+  function pushScene(next) {
+    if (!sceneAllowed(next) || next === scene) return;
+    backStack.push(scene);
+    showScene(next);
+  }
+
+  function goBack() {
+    showScene(backStack.pop() || tab);
+  }
+
+  function showScene(next) {
+    if (!sceneAllowed(next)) return;
     scene = next;
+    if (TABS.includes(next)) tab = next;
+    const sub = !TABS.includes(next);
     $$(".p-scene", panel).forEach((section) => { section.hidden = section.dataset.scene !== next; });
-    $("#back").hidden = next === "home";
+    $("#back").hidden = !sub;
+    $("#tabs").hidden = sub || tabs.length < 2;
+    $$("[data-tab]", panel).forEach((button) => {
+      button.setAttribute("aria-selected", String(button.dataset.tab === tab));
+    });
+    if (next === "queue") loadQueue();
+    else window.clearTimeout(queueTimer);
+    if (next === "settings") loadSettings();
+    if (next === "section") renderSection();
     hideResults();
     if (!busy && lastStatus && lastStatus.scene === next && lastStatus.state !== "idle") {
       handleStatus(lastStatus, false);
@@ -208,7 +253,7 @@
   function tvRequest(path, payload) {
     return request(path, {
       method: "POST",
-      headers: { "Content-Type": "application/json; charset=utf-8", "X-MyMusic-Input": "1" },
+      headers: JSON_HEADERS,
       body: JSON.stringify(payload),
     });
   }
@@ -427,7 +472,15 @@
 
   function updateButtons() {
     const locked = busy || finished || !connected;
-    $$("input, textarea", panel).forEach((element) => { element.disabled = locked; });
+    // 点歌和设置页不走 operation 回执，表单忙不锁它们
+    $$(".p-scene:not([data-live]) input, .p-scene:not([data-live]) textarea", panel)
+      .forEach((element) => { element.disabled = locked; });
+    const offline = finished || !connected;
+    $$("[data-live] input, [data-live] button", panel).forEach((element) => {
+      if (offline) element.disabled = true;
+      else if (element.dataset.offline === "1") element.disabled = false;
+      element.dataset.offline = offline ? "1" : "";
+    });
     $$('[data-target], [data-provider], [data-preset], [data-reveal], [data-signer-mode], [data-source-mode], #clear-text, #write-mode, #paste-source, #tv-up, #tv-refresh, #tv-permission-retry', panel)
       .forEach((element) => { element.disabled = locked; });
     // 电视文件夹的列表项也是按钮：忙的时候别让人再点；读不了的行本来就点不动
@@ -522,9 +575,7 @@
     try {
       const data = await request(path, {
         method: "POST",
-        // charset 必须显式带上：fetch 原样发送这里设的 Content-Type（不会像测试用的 OkHttp 那样补 charset），
-        // 而服务端按 Content-Type 里的 charset 解 body，缺了就退成 US-ASCII，中文全变成替换字符。
-        headers: { "Content-Type": "application/json; charset=utf-8", "X-MyMusic-Input": "1" },
+        headers: JSON_HEADERS,
         body: JSON.stringify(payload),
         timeout,
       });
@@ -594,11 +645,529 @@
   function updateExpiry() {
     if (!expiresAt || finished) return;
     const minutes = Math.max(1, Math.ceil((expiresAt - Date.now()) / 60000));
-    $("#expiry").textContent = minutes + " 分钟后失效";
+    // 电视搜索页的二维码一挂几个小时，按小时说
+    $("#expiry").textContent = minutes > 90 ? "约 " + Math.round(minutes / 60) + " 小时后失效" : minutes + " 分钟后失效";
   }
 
-  $$("[data-open]", panel).forEach((button) => button.addEventListener("click", () => openScene(button.dataset.open)));
-  $("#back").addEventListener("click", () => openScene("home"));
+  // ---- 点歌：正在播放、接下来、搜歌点歌（同 K 歌点歌台的问答方式，结果马上回） ----
+
+  let queueTimer = 0;
+  let queueData = null;
+  let queueAt = 0;
+  let queueRendered = "";
+  let openKey = "";
+  let results = null;
+  let searching = false;
+
+  function iconNode(name) {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("class", "icon");
+    svg.setAttribute("aria-hidden", "true");
+    const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+    use.setAttribute("href", "#" + name);
+    svg.append(use);
+    return svg;
+  }
+
+  function node(tag, className, text) {
+    const element = document.createElement(tag);
+    if (className) element.className = className;
+    if (text !== undefined) element.textContent = text;
+    return element;
+  }
+
+  function clock(ms) {
+    const total = Math.max(0, Math.floor((ms || 0) / 1000));
+    const minutes = Math.floor(total / 60);
+    const seconds = total % 60;
+    return minutes + ":" + String(seconds).padStart(2, "0");
+  }
+
+  /** 同步问答：成功返回数据，失败弹一句原因返回 null；二维码过期整页停下。 */
+  async function ask(path, payload, timeout = 12000) {
+    if (finished || !connected) return null;
+    try {
+      const data = await request(path, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(payload), timeout });
+      if (data.message) toast(data.message);
+      return data;
+    } catch (error) {
+      if (error.status === 410) {
+        stop("二维码已过期", "回电视重新扫码。");
+        return null;
+      }
+      toast(error.message || "电视没有完成操作，请重试");
+      return null;
+    }
+  }
+
+  async function loadQueue() {
+    window.clearTimeout(queueTimer);
+    if (finished || !connected || scene !== "queue") return;
+    try {
+      const data = await request("api/queue");
+      queueData = data;
+      queueAt = Date.now();
+      renderQueue();
+    } catch (error) {
+      if (error.status === 410) {
+        stop("二维码已过期", "回电视重新扫码。");
+        return;
+      }
+    }
+    if (scene === "queue" && !finished) queueTimer = window.setTimeout(loadQueue, document.hidden ? 6000 : 2000);
+  }
+
+  function renderNow() {
+    const data = queueData || {};
+    const current = data.current;
+    $("#q-state").textContent = current ? (data.playing ? "正在播放" : "已暂停") : "正在播放";
+    $("#q-title").textContent = current ? current.name : "电视没有在放歌";
+    $("#q-artist").textContent = current ? current.artist : "";
+    $("#q-play-icon").setAttribute("href", data.playing ? "#i-pause" : "#i-play");
+    $(".q-play", panel).setAttribute("aria-label", data.playing ? "暂停" : "播放");
+    tickProgress();
+  }
+
+  function tickProgress() {
+    const data = queueData || {};
+    const duration = data.durationMs || 0;
+    let position = data.positionMs || 0;
+    if (data.playing && queueAt) position += Date.now() - queueAt;
+    if (duration > 0) position = Math.min(position, duration);
+    $("#q-bar").style.width = duration > 0 ? (position / duration * 100).toFixed(2) + "%" : "0";
+    $("#q-pos").textContent = clock(data.current ? position : 0);
+    $("#q-dur").textContent = clock(data.current ? duration : 0);
+  }
+
+  function songText(name, detail) {
+    const text = node("span", "q-text");
+    text.append(node("b", "", name || "未知歌曲"));
+    if (detail) text.append(node("small", "", detail));
+    return text;
+  }
+
+  function actionButton(iconName, label, onClick, disabled, danger) {
+    const button = node("button", "q-act" + (danger ? " danger" : ""));
+    button.type = "button";
+    button.disabled = !!disabled;
+    button.append(iconNode(iconName), node("span", "", label));
+    button.addEventListener("click", onClick);
+    return button;
+  }
+
+  async function queueAction(path, payload, button) {
+    if (button) button.disabled = true;
+    const data = await ask(path, payload);
+    if (data && path !== "api/queue/move") openKey = "";
+    if (button && !data) button.disabled = false;
+    loadQueue();
+  }
+
+  function renderQueue() {
+    renderNow();
+    const data = queueData || {};
+    const upcoming = data.upcoming || [];
+    const signature = JSON.stringify([upcoming, data.more || 0, openKey]);
+    if (signature === queueRendered) return;
+    queueRendered = signature;
+    const total = upcoming.length + (data.more || 0);
+    $("#q-count").textContent = total ? total + " 首" : "";
+    const list = $("#q-list");
+    list.textContent = "";
+    if (!upcoming.length) {
+      list.append(node("div", "q-empty", "后面没有歌了，搜一首点上吧"));
+      return;
+    }
+    if (openKey && !upcoming.some((song) => song.key === openKey)) openKey = "";
+    upcoming.forEach((song, index) => {
+      const open = song.key === openKey;
+      const row = node("div", "q-row" + (open ? " open" : ""));
+      const main = node("button", "q-main");
+      main.type = "button";
+      main.setAttribute("aria-expanded", String(open));
+      main.append(node("span", "q-idx", String(index + 1)), songText(song.name, song.artist));
+      main.addEventListener("click", () => {
+        openKey = open ? "" : song.key;
+        renderQueue();
+      });
+      row.append(main);
+      if (open) {
+        const actions = node("div", "q-actions");
+        const last = index === upcoming.length - 1 && !(data.more > 0);
+        actions.append(
+          actionButton("i-play", "立即播放", (event) => queueAction("api/queue/play", { key: song.key }, event.currentTarget)),
+          actionButton("i-totop", "下一首播放", (event) => queueAction("api/queue/move", { key: song.key, to: "next" }, event.currentTarget), index === 0),
+          actionButton("i-arrup", "上移", (event) => queueAction("api/queue/move", { key: song.key, to: "up" }, event.currentTarget), index === 0),
+          actionButton("i-arrdown", "下移", (event) => queueAction("api/queue/move", { key: song.key, to: "down" }, event.currentTarget), last),
+          actionButton("i-delete", "删除", (event) => queueAction("api/queue/remove", { key: song.key }, event.currentTarget), false, true),
+        );
+        row.append(actions);
+      }
+      list.append(row);
+    });
+    if (data.more > 0) list.append(node("div", "q-more", "还有 " + data.more + " 首"));
+  }
+
+  function renderResults() {
+    const block = $("#q-results-block");
+    const list = $("#q-results");
+    list.textContent = "";
+    if (!searching && !results) {
+      block.hidden = true;
+      return;
+    }
+    block.hidden = false;
+    if (searching) {
+      list.append(node("div", "q-empty", "正在搜索…"));
+      return;
+    }
+    if (!results.length) {
+      list.append(node("div", "q-empty", "没有搜到，换个关键词试试"));
+      return;
+    }
+    results.forEach((result) => {
+      const row = node("div", "q-row");
+      const main = node("div", "q-main");
+      const detail = [result.artist, result.source, result.instrumental ? "伴奏版" : ""].filter(Boolean).join(" · ");
+      main.append(songText(result.name, detail));
+      if (result.queued) {
+        const done = node("span", "q-done");
+        done.append(iconNode("i-check"), node("span", "", "已点"));
+        main.append(done);
+      } else {
+        const next = node("button", "q-icon");
+        next.type = "button";
+        next.setAttribute("aria-label", "下一首播放：" + result.name);
+        next.append(iconNode("i-totop"));
+        next.addEventListener("click", () => orderResult(result, true, next));
+        const add = node("button", "q-add");
+        add.type = "button";
+        add.setAttribute("aria-label", "点歌：" + result.name);
+        add.append(iconNode("i-add"), node("span", "", "点歌"));
+        add.addEventListener("click", () => orderResult(result, false, add));
+        main.append(next, add);
+      }
+      row.append(main);
+      list.append(row);
+    });
+  }
+
+  async function orderResult(result, next, button) {
+    if (button.disabled) return;
+    button.disabled = true;
+    const data = await ask("api/queue/order", { id: result.id, next });
+    if (data) {
+      result.queued = true;
+      renderResults();
+      loadQueue();
+    } else {
+      button.disabled = false;
+    }
+  }
+
+  async function searchSongs(event) {
+    event.preventDefault();
+    const query = $("#q-query").value.trim();
+    if (!query || searching) return;
+    $("#q-query").blur();
+    searching = true;
+    renderResults();
+    const data = await ask("api/queue/search", { q: query }, 25000);
+    searching = false;
+    results = data ? (data.results || []) : null;
+    renderResults();
+  }
+
+  // ---- 设置：电视上的设置按分区列出来，开关、单选、滑块就地改 ----
+
+  const SECTION_ICONS = {
+    "外观": "i-palette", "播放页": "i-play", "播放与换源": "i-swap", "播放上报": "i-chart", "均衡器": "i-eq",
+    "K 歌": "i-mic", "音乐源": "i-tune", "搜索与浏览": "i-search", "音乐库同步": "i-cloud", "本地音乐": "i-music",
+    "存储": "i-storage", "关于与更新": "i-info",
+  };
+  // App 设置页的顺序；# 开头的是原来就有的表单页
+  const APP_ORDER = ["外观", "播放页", "播放与换源", "播放上报", "均衡器", "K 歌", "音乐源", "#source", "搜索与浏览",
+    "#signer", "音乐库同步", "本地音乐", "存储", "关于与更新"];
+  const formRows = {};
+  let settingsData = null;
+  let sectionTitle = "";
+  let openSetting = "";
+  let refreshTimer = 0;
+
+  async function loadSettings() {
+    if (allSettings) {
+      try {
+        const fresh = await request("api/settings");
+        // 改完稍后重读时多半没变化，别重画打断正在拖的滑块
+        if (scene === "section" && JSON.stringify(fresh) === JSON.stringify(settingsData)) return;
+        settingsData = fresh;
+      } catch (error) {
+        if (error.status === 410) {
+          stop("二维码已过期", "回电视重新扫码。");
+          return;
+        }
+        toast(error.message || "读不到电视设置，请重试");
+      }
+    }
+    if (scene === "settings") renderSettingsHome();
+    if (scene === "section") renderSection();
+  }
+
+  function sectionNamed(title) {
+    return ((settingsData && settingsData.sections) || []).find((section) => section.title === title) || null;
+  }
+
+  function navRow(title, iconName, onClick) {
+    const row = node("button", "p-setting");
+    row.type = "button";
+    const iconBox = node("span", "p-setting-icon");
+    iconBox.append(iconNode(iconName));
+    const text = node("span", "p-setting-text");
+    text.append(node("b", "", title));
+    const chevron = iconNode("i-chevron");
+    chevron.setAttribute("class", "icon p-chevron");
+    row.append(iconBox, text, chevron);
+    row.addEventListener("click", onClick);
+    return row;
+  }
+
+  function renderSettingsHome() {
+    const list = $("#settings-list");
+    list.textContent = "";
+    const sections = (settingsData && settingsData.sections) || [];
+    const seen = new Set();
+    const addSection = (section) => {
+      seen.add(section.title);
+      list.append(navRow(section.title, SECTION_ICONS[section.title] || "i-settings", () => openSection(section.title)));
+    };
+    APP_ORDER.forEach((entry) => {
+      if (entry.startsWith("#")) {
+        const row = formRows[entry.slice(1)];
+        if (row) list.append(row);
+        return;
+      }
+      const section = sectionNamed(entry);
+      if (section) addSection(section);
+      // 没连同步时没有开关可改，这一行直接进连接表单；本地音乐分区里带 WebDAV 入口，没有分区时单列
+      else if (entry === "音乐库同步" && formRows.sync) list.append(formRows.sync);
+      else if (entry === "本地音乐" && formRows.storage) list.append(formRows.storage);
+    });
+    sections.filter((section) => !seen.has(section.title) && !APP_ORDER.includes(section.title)).forEach(addSection);
+  }
+
+  function openSection(title) {
+    sectionTitle = title;
+    openSetting = "";
+    pushScene("section");
+    renderSection();
+  }
+
+  function scheduleSettingsRefresh() {
+    // 有的项改了会让别的项出现或消失（比如开切歌过渡才有「方式」），稍后重读一遍
+    window.clearTimeout(refreshTimer);
+    refreshTimer = window.setTimeout(() => { if (scene === "section") loadSettings(); }, 600);
+  }
+
+  async function writeSetting(item, value, holder) {
+    if (holder) holder.classList.add("busy");
+    const data = await ask("api/settings", { id: item.id, value });
+    if (holder) holder.classList.remove("busy");
+    if (data && data.ok) {
+      item.value = data.value;
+      item.display = data.display;
+      openSetting = item.kind === "slider" ? openSetting : "";
+      renderSection();
+      scheduleSettingsRefresh();
+      return true;
+    }
+    renderSection();
+    return false;
+  }
+
+  function trimNumber(value, decimals) {
+    const fixed = Number(value).toFixed(Math.max(0, decimals || 0));
+    return decimals > 0 ? String(Number(fixed)) : fixed;
+  }
+
+  function localDisplay(item, value) {
+    if (item.minLabel && Math.abs(value - item.min) < 1e-9) return item.minLabel;
+    return trimNumber(value, item.decimals) + (item.unit || "");
+  }
+
+  function switchRow(item) {
+    const row = node("label", "s-row s-switch");
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.setAttribute("role", "switch");
+    input.checked = item.value === true;
+    row.append(node("span", "s-title", item.title), input, node("span", "p-switch-track"));
+    input.addEventListener("change", () => writeSetting(item, input.checked, row));
+    return row;
+  }
+
+  function expandRow(item, holder) {
+    const row = node("button", "s-row");
+    row.type = "button";
+    row.setAttribute("aria-expanded", String(openSetting === item.id));
+    const caret = iconNode("i-down");
+    caret.setAttribute("class", "icon s-caret");
+    row.append(node("span", "s-title", item.title), node("span", "s-value", item.display || ""), caret);
+    row.addEventListener("click", () => {
+      openSetting = openSetting === item.id ? "" : item.id;
+      renderSection();
+    });
+    holder.append(row);
+    return openSetting === item.id;
+  }
+
+  function choiceItem(item) {
+    const holder = node("div", "s-item");
+    if (!expandRow(item, holder)) return holder;
+    const options = node("div", "s-options");
+    (item.options || []).forEach((option) => {
+      const chip = node("button", "p-chip");
+      chip.type = "button";
+      chip.setAttribute("aria-pressed", String(option.value === item.value));
+      if (option.color) {
+        const dot = node("span", "s-dot");
+        dot.style.backgroundColor = option.color;
+        chip.append(dot);
+      }
+      chip.append(node("span", "", option.label));
+      chip.addEventListener("click", () => {
+        if (option.value === item.value) {
+          openSetting = "";
+          renderSection();
+          return;
+        }
+        writeSetting(item, option.value, holder);
+      });
+      options.append(chip);
+    });
+    holder.append(options);
+    return holder;
+  }
+
+  function stepButton(iconName, label, onClick) {
+    const button = node("button", "s-step");
+    button.type = "button";
+    button.setAttribute("aria-label", label);
+    button.append(iconNode(iconName));
+    button.addEventListener("click", onClick);
+    return button;
+  }
+
+  function sliderItem(item) {
+    const holder = node("div", "s-item");
+    if (!expandRow(item, holder)) return holder;
+    const box = node("div", "s-slider");
+    const range = document.createElement("input");
+    range.type = "range";
+    range.min = String(item.min);
+    range.max = String(item.max);
+    range.step = String(item.step);
+    range.value = String(typeof item.value === "number" ? item.value : item.min);
+    range.setAttribute("aria-label", item.title);
+    const valueLabel = $(".s-value", holder);
+    const clamp = (value) => Math.min(item.max, Math.max(item.min, value));
+    const send = (value) => {
+      const snapped = Number(trimNumber(clamp(value), item.decimals));
+      if (snapped === item.value) return;
+      writeSetting(item, snapped, holder);
+    };
+    range.addEventListener("input", () => { valueLabel.textContent = localDisplay(item, Number(range.value)); });
+    range.addEventListener("change", () => send(Number(range.value)));
+    box.append(
+      stepButton("i-remove", "减小" + item.title, () => send(Number(range.value) - item.step)),
+      range,
+      stepButton("i-add", "增大" + item.title, () => send(Number(range.value) + item.step)),
+    );
+    holder.append(box);
+    return holder;
+  }
+
+  function textItem(item) {
+    const holder = node("div", "s-item");
+    if (!expandRow(item, holder)) return holder;
+    const box = node("form", "s-text");
+    const control = node("div", "p-control");
+    const input = document.createElement("input");
+    input.maxLength = item.maxLength || 256;
+    input.value = typeof item.value === "string" ? item.value : "";
+    input.placeholder = item.placeholder || "";
+    input.setAttribute("aria-label", item.title);
+    control.append(input);
+    const save = node("button", "p-trailing", "保存");
+    save.type = "submit";
+    box.append(control, save);
+    box.addEventListener("submit", (event) => {
+      event.preventDefault();
+      writeSetting(item, input.value.trim(), holder);
+    });
+    holder.append(box);
+    return holder;
+  }
+
+  function settingNode(item) {
+    if (item.kind === "switch") return switchRow(item);
+    if (item.kind === "choice") return choiceItem(item);
+    if (item.kind === "slider") return sliderItem(item);
+    return textItem(item);
+  }
+
+  function renderSection() {
+    if (scene !== "section") return;
+    $("#section-title").textContent = sectionTitle;
+    const body = $("#section-body");
+    body.textContent = "";
+    const section = sectionNamed(sectionTitle);
+    const groups = section ? section.groups || [] : [];
+    groups.forEach((group) => {
+      const items = group.items || [];
+      // 一组只有一项、标题和组名一样时不重复写组名
+      const lone = items.length === 1 && items[0].title === group.title;
+      if (group.title && !lone) body.append(node("h2", "s-group", group.title));
+      const card = node("div", "s-card");
+      items.forEach((item) => card.append(settingNode(item)));
+      if (sectionTitle === "本地音乐" && group.title === "上传") card.append(navLink("WebDAV 服务器", "storage"));
+      body.append(card);
+    });
+    if (sectionTitle === "音乐库同步") {
+      const card = node("div", "s-card");
+      card.append(navLink("同步位置", "sync"));
+      body.append(card);
+    }
+    if (!groups.length) body.append(node("div", "q-empty", "这里现在没有能在手机上改的设置"));
+  }
+
+  function navLink(title, target) {
+    const row = node("button", "s-row");
+    row.type = "button";
+    const chevron = iconNode("i-chevron");
+    chevron.setAttribute("class", "icon s-caret");
+    row.append(node("span", "s-title", title), chevron);
+    row.addEventListener("click", () => pushScene(target));
+    return row;
+  }
+
+  $$("[data-control]", panel).forEach((button) => button.addEventListener("click", async () => {
+    button.disabled = true;
+    await ask("api/queue/control", { action: button.dataset.control });
+    button.disabled = finished || !connected;
+    loadQueue();
+  }));
+  $("#q-search-form").addEventListener("submit", searchSongs);
+  $("#q-results-close").addEventListener("click", () => {
+    results = null;
+    renderResults();
+  });
+  window.setInterval(() => { if (scene === "queue" && queueData) tickProgress(); }, 1000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && scene === "queue") loadQueue(); });
+  ["source", "sync", "storage", "signer"].forEach((name) => { formRows[name] = $(`[data-open="${name}"]`, panel); });
+
+  $$("[data-open]", panel).forEach((button) => button.addEventListener("click", () => pushScene(button.dataset.open)));
+  $("#back").addEventListener("click", goBack);
+  $$("[data-tab]", panel).forEach((button) => button.addEventListener("click", () => openTab(button.dataset.tab)));
   $$("[data-target]", panel).forEach((button) => button.addEventListener("click", () => selectTarget(button.dataset.target)));
   $("#write-mode").addEventListener("click", () => {
     writeMode = writeMode === "replace" ? "append" : "replace";
@@ -706,8 +1275,11 @@
       expiresAt = session.expiresAt || 0;
       allowSearch = session.allowSearch !== false;
       allowSettings = session.allowSettings !== false;
+      allowQueue = session.allowQueue === true;
+      allSettings = allowSettings && session.allSettings === true;
+      tabs = TABS.filter((name) => name === "home" || (name === "queue" ? allowQueue : allowSettings));
+      $$("[data-tab]", panel).forEach((button) => { button.hidden = !tabs.includes(button.dataset.tab); });
       $(".p-chip[data-target=search]", panel).hidden = !allowSearch;
-      $(".p-settings", panel).hidden = !allowSettings;
       setProvider(session.provider || "gist");
       setSourceMode("online");
       if (session.webdav) {
@@ -732,7 +1304,7 @@
       selectTarget(targetId ? "field" : "search");
       connected = true;
       connecting.hidden = true;
-      openScene(scenes.includes(session.initialScene) ? session.initialScene : "home");
+      openTab(tabs.includes(session.initialScene) ? session.initialScene : "home");
       updateTargetCopy();
       updateButtons();
       updateExpiry();

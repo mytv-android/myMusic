@@ -319,6 +319,8 @@ fun SearchScreen(
     onOpenSearchSettings: () -> Unit,
     widgetRequest: SearchRequest? = null,
     onWidgetRequestHandled: () -> Unit = {},
+    /** 电视搜索首页右侧的一栏（手机点歌二维码），只在电视上给。 */
+    tvSidePanel: (@Composable (Modifier) -> Unit)? = null,
 ) {
     val window = LocalAppWindow.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -441,7 +443,7 @@ fun SearchScreen(
             },
     ) {
         if (window.isTv) {
-            TvSearch(ctx, showHome, onEdit = onEdit)
+            TvSearch(ctx, showHome, onEdit = onEdit, sidePanel = tvSidePanel)
         } else {
             TouchSearch(ctx, showHome, editing.value, onEdit = onEdit, onRecognize = onRecognize, focusSignal = focusSignal)
         }
@@ -2247,11 +2249,16 @@ private fun SourcePill(ctx: SearchCtx, source: CollectionSource, focusRequester:
 /* ======================== 电视 ======================== */
 
 @Composable
-private fun TvSearch(ctx: SearchCtx, showHome: Boolean, onEdit: (Boolean) -> Unit) {
+private fun TvSearch(
+    ctx: SearchCtx,
+    showHome: Boolean,
+    onEdit: (Boolean) -> Unit,
+    sidePanel: (@Composable (Modifier) -> Unit)? = null,
+) {
     val window = LocalAppWindow.current
     BoxWithConstraints(Modifier.fillMaxSize().padding(start = 28.dp, end = window.gutter, top = 32.dp)) {
         when {
-            showHome -> TvSearchHome(ctx)
+            showHome -> TvSearchHome(ctx, sidePanel)
             ctx.kind.value == SearchKind.Song -> TvSongResults(ctx, onEdit, rowWidth = maxWidth - TvLeft - 32.dp)
             ctx.kind.value == SearchKind.MyPlaylists -> TvMyPlaylistResults(ctx, onEdit, rowWidth = maxWidth - TvLeft - 32.dp)
             else -> TvCollectionResults(ctx, onEdit)
@@ -2259,9 +2266,12 @@ private fun TvSearch(ctx: SearchCtx, showHome: Boolean, onEdit: (Boolean) -> Uni
     }
 }
 
-/** 电视输入：左侧输入框 + 6 列屏幕键盘（焦点在键上），右侧最近搜索大 chip。 */
+/**
+ * 电视输入：左侧输入框 + 6 列屏幕键盘（焦点在键上），中间最近搜索大 chip；[sidePanel] 是最右边
+ * 单独一栏（手机点歌二维码），自成一栏而不是盖在中间栏上，「清除」「调整」照旧贴在中间栏右缘。
+ */
 @Composable
-private fun TvSearchHome(ctx: SearchCtx) {
+private fun TvSearchHome(ctx: SearchCtx, sidePanel: (@Composable (Modifier) -> Unit)? = null) {
     val firstKey = remember { FocusRequester() }
     val fieldFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) {
@@ -2314,8 +2324,11 @@ private fun TvSearchHome(ctx: SearchCtx) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+        sidePanel?.invoke(Modifier.width(TvSidePanelWidth))
     }
 }
+
+private val TvSidePanelWidth = 196.dp
 
 @Composable
 private fun TvKeyboard(

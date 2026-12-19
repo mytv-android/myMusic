@@ -3,6 +3,7 @@ package com.github.mytv.music.ui.settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -22,6 +23,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -50,6 +52,9 @@ import com.github.mytv.music.data.lx.LxTvStorage
 import com.github.mytv.music.data.lx.openAppDetailsForStorage
 import com.github.mytv.music.data.lx.requestStorageAccess
 import com.github.mytv.music.data.lx.storageErrorMessage
+import com.github.mytv.music.data.sync.PanelSettingResult
+import com.github.mytv.music.data.sync.PanelSettingsAccess
+import com.github.mytv.music.data.sync.SYNC_SETUP_SESSION_MILLIS
 import com.github.mytv.music.data.sync.SyncSetupPhase
 import com.github.mytv.music.data.sync.SyncSetupSubmission
 import com.github.mytv.music.data.sync.TvInputPanelHandlers
@@ -64,6 +69,7 @@ import com.github.mytv.music.ui.ErrorBlock
 import com.github.mytv.music.ui.adaptive.DialogAvoidsFold
 import com.github.mytv.music.ui.components.LocalAppWindow
 import com.github.mytv.music.ui.components.tvFocusRing
+import com.github.mytv.music.ui.karaoke.RequestLocalNetworkOnce
 import com.github.mytv.music.ui.library.InitialMergeDialog
 import com.github.mytv.music.ui.library.LocalNetworkHint
 import com.github.mytv.music.ui.library.currentSyncSetupTheme
@@ -74,9 +80,11 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import java.util.concurrent.atomic.AtomicReference
 
-private sealed interface TvInputPanelUi {
+internal sealed interface TvInputPanelUi {
     data object Starting : TvInputPanelUi
     data class Ready(val url: String, val server: TvInputPanelServer) : TvInputPanelUi
     data class Error(val message: String) : TvInputPanelUi
@@ -85,23 +93,82 @@ private sealed interface TvInputPanelUi {
 
 @Composable
 internal fun TvInputPanelScreen(app: AppNav, onBack: () -> Unit, embedded: Boolean) {
-    val state by app.model.state.collectAsState()
     val sync by app.model.syncState.collectAsState()
     val context = LocalContext.current.applicationContext
-    val musicApp = context as MyMusicApp
-    val scope = rememberCoroutineScope()
     val serverRef = remember { AtomicReference<TvInputPanelServer?>(null) }
     // 面板「电视文件夹」渠道：手机翻这台电视的存储，权限状态跟着系统设置变
     val storage = remember(context) { LxTvStorage(context) }
     var generation by rememberSaveable { mutableIntStateOf(0) }
-    val snapshot = TvInputPanelSnapshot(
+    val snapshot = rememberTvPanelSnapshot(app, allowQueue = true, initialScene = "home")
+    val handlers = rememberTvPanelHandlers(app, serverRef, storage)
+    val session = rememberTvInputPanelSession(generation, snapshot, handlers, serverRef)
+    val status = rememberTvInputStatus(session)
+    // 手机面板的「电视文件夹」渠道要读电视存储。**主动把权限要过来**，别等用户在手机上
+    // 翻到 U 盘撞了墙、再把一句「去电视上授权」推给他：Android 10 及以前弹系统对话框，
+    // Android 11 以上 requestStorageAccess 直接送到本应用的「所有文件管理」开关页。
+    // 只在这一屏进现场问一次，拒绝不反复弹（LaunchedEffect 的 key 不变就不会再跑）。
+    val uiContext = LocalContext.current
+    var storageDialogSeen by rememberSaveable { mutableStateOf(false) }
+    val runtimeStorage = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        // 对话框回来过一次以后再拒绝，系统就不会再弹了（勾了「不再询问」）：
+        // 这时候才送他去本应用的详情页，别让面板上只剩一句「去电视上授权」
+        if (!granted && storageDialogSeen) openAppDetailsForStorage(uiContext)
+        storageDialogSeen = true
+    }
+    LaunchedEffect(Unit) {
+        if (storage.needsPermission()) {
+            if (!requestStorageAccess(uiContext)) {
+                runtimeStorage.launch(android.Manifest.permission.READ_EXTERNAL_STORAGE)
+            }
+        }
+    }
+    // 用户从权限设置页回来时不用在这里刷新：服务端每次请求都现场问一次
+    // storage.needsPermission()，面板上的提示自然就对了
+    SettingsPage(SettingsSection.InputPanel, embedded, onBack) {
+        item(key = "inputPanel", contentType = "inputPanel") {
+            TvInputPanelBody(
+                session = session,
+                status = status,
+                onRetry = { generation++ },
+            )
+        }
+    }
+    sync.initialMerge?.let { preview ->
+        InitialMergeDialog(preview, sync, app.actions, dismissible = true)
+    }
+}
+
+/** 面板此刻看到的电视状态：配色、同步账号、签名器；[allowQueue] 决定开不开手机点歌。 */
+@Composable
+internal fun rememberTvPanelSnapshot(app: AppNav, allowQueue: Boolean, initialScene: String): TvInputPanelSnapshot {
+    val state by app.model.state.collectAsState()
+    val sync by app.model.syncState.collectAsState()
+    return TvInputPanelSnapshot(
         theme = currentSyncSetupTheme(),
+        allowQueue = allowQueue,
+        initialScene = initialScene,
         syncProvider = sync.account?.provider?.takeIf { it in TvInputPanelServer.PROVIDERS } ?: "gist",
         sync = sync,
         signerUrl = state.sodaSignerUrl,
         signerEnabled = state.sodaSignerEnabled,
     )
-    val handlers = remember(app, scope, musicApp, serverRef, storage) {
+}
+
+/**
+ * 整页面板（设置里的「手机辅助输入」、电视搜索页右上角的「手机点歌」）共用的动作：输入、音源、同步、
+ * 签名器走 operation 回执；点歌和全部设置是同步问答，切到主线程执行完就回话。
+ */
+@Composable
+internal fun rememberTvPanelHandlers(
+    app: AppNav,
+    serverRef: AtomicReference<TvInputPanelServer?>,
+    storage: LxTvStorage,
+): TvInputPanelHandlers {
+    val context = LocalContext.current.applicationContext
+    val musicApp = context as MyMusicApp
+    val scope = rememberCoroutineScope()
+    val settings = rememberPanelSettingsAccess(app)
+    return remember(app, scope, musicApp, serverRef, storage, settings) {
         TvInputPanelHandlers(
             search = { text, operationId ->
                 scope.launch {
@@ -161,44 +228,88 @@ internal fun TvInputPanelScreen(app: AppNav, onBack: () -> Unit, embedded: Boole
                     serverRef.get()?.finish(operationId)
                 }
             },
+            queueState = { tvQueueState(app.model.state.value, app.actions.position.value) },
+            queueSearch = { query -> withContext(Dispatchers.Main.immediate) { app.actions.searchForKaraoke(query) } },
+            queueCommand = { command ->
+                withContext(Dispatchers.Main.immediate) { runTvQueueCommand(command, app.model.state.value, app.actions) }
+            },
+            settings = settings,
         )
     }
-    val session = rememberTvInputPanelSession(generation, snapshot, handlers, serverRef)
-    val status = rememberTvInputStatus(session)
-    // 手机面板的「电视文件夹」渠道要读电视存储。**主动把权限要过来**，别等用户在手机上
-    // 翻到 U 盘撞了墙、再把一句「去电视上授权」推给他：Android 10 及以前弹系统对话框，
-    // Android 11 以上 requestStorageAccess 直接送到本应用的「所有文件管理」开关页。
-    // 只在这一屏进现场问一次，拒绝不反复弹（LaunchedEffect 的 key 不变就不会再跑）。
-    val uiContext = LocalContext.current
-    var storageDialogSeen by rememberSaveable { mutableStateOf(false) }
-    val runtimeStorage = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        // 对话框回来过一次以后再拒绝，系统就不会再弹了（勾了「不再询问」）：
-        // 这时候才送他去本应用的详情页，别让面板上只剩一句「去电视上授权」
-        if (!granted && storageDialogSeen) openAppDetailsForStorage(uiContext)
-        storageDialogSeen = true
-    }
-    LaunchedEffect(Unit) {
-        if (storage.needsPermission()) {
-            if (!requestStorageAccess(uiContext)) {
-                runtimeStorage.launch(android.Manifest.permission.READ_EXTERNAL_STORAGE)
+}
+
+/**
+ * 电视搜索页右上角的「手机点歌」：搜索页在前台（RESUMED）时开着，退到后台或离开搜索页就关。
+ * 会话按 [TV_SEARCH_PANEL_SESSION_MILLIS] 到期后悄悄换一个新的二维码，不留「已过期」的死角；
+ * 开不起来（没连网）30 秒后再试。扫码后先进点歌页，搜索、队列和设置都开放。
+ */
+@Composable
+internal fun rememberTvPhonePanel(app: AppNav): TvInputPanelUi {
+    RequestLocalNetworkOnce()
+    val context = LocalContext.current.applicationContext
+    val serverRef = remember { AtomicReference<TvInputPanelServer?>(null) }
+    val storage = remember(context) { LxTvStorage(context) }
+    val snapshot = rememberTvPanelSnapshot(app, allowQueue = true, initialScene = "queue")
+    val handlers = rememberTvPanelHandlers(app, serverRef, storage)
+    return rememberTvInputPanelSession(
+        generation = 0,
+        snapshot = snapshot,
+        handlers = handlers,
+        serverRef = serverRef,
+        sessionMillis = TV_SEARCH_PANEL_SESSION_MILLIS,
+        renew = true,
+    )
+}
+
+/** 搜索页右上角的小卡：标题、二维码、ip:端口。不抢焦点，遥控器照常在键盘和结果之间走。 */
+@Composable
+internal fun TvPhonePanelCard(session: TvInputPanelUi, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier,
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text("手机点歌", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Box(Modifier.padding(top = 10.dp).size(TvPhoneQrSize), contentAlignment = Alignment.Center) {
+                when (session) {
+                    is TvInputPanelUi.Ready -> Surface(
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+                        color = Color.White,
+                    ) {
+                        QrCodeImage(
+                            text = session.url,
+                            modifier = Modifier.size(TvPhoneQrSize).padding(8.dp),
+                            description = "扫描后用手机点歌、调整播放顺序和设置",
+                        )
+                    }
+                    is TvInputPanelUi.Error -> Text(
+                        session.message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                    else -> LoadingIndicator(Modifier.size(40.dp))
+                }
             }
-        }
-    }
-    // 用户从权限设置页回来时不用在这里刷新：服务端每次请求都现场问一次
-    // storage.needsPermission()，面板上的提示自然就对了
-    SettingsPage(SettingsSection.InputPanel, embedded, onBack) {
-        item(key = "inputPanel", contentType = "inputPanel") {
-            TvInputPanelBody(
-                session = session,
-                status = status,
-                onRetry = { generation++ },
+            Text(
+                (session as? TvInputPanelUi.Ready)?.url?.substringBefore("/s/")?.removePrefix("http://").orEmpty(),
+                Modifier.padding(top = 8.dp),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
             )
         }
     }
-    sync.initialMerge?.let { preview ->
-        InitialMergeDialog(preview, sync, app.actions, dismissible = true)
-    }
 }
+
+private val TvPhoneQrSize = 148.dp
+
+/** 搜索页的二维码一直挂在屏幕上：会话给长一点，到期悄悄换新的（同 K 歌点歌台）。 */
+internal const val TV_SEARCH_PANEL_SESSION_MILLIS = 6 * 60 * 60 * 1000L
 
 private suspend fun connectFromPanel(app: AppNav, submission: SyncSetupSubmission) {
     val webDav = submission.webDav
@@ -396,13 +507,18 @@ private fun rememberTvInputStatus(session: TvInputPanelUi): TvInputPanelStatus {
     return status
 }
 
-/** 服务只在页面 RESUMED 时存在；墙上时钟过期与协程 delay 分开校准。 */
+/**
+ * 服务只在页面 RESUMED 时存在；墙上时钟过期与协程 delay 分开校准。[renew] 时到期不停在「已过期」，
+ * 直接换一个新会话（新令牌、新二维码），开不起来 30 秒后再试。
+ */
 @Composable
 private fun rememberTvInputPanelSession(
     generation: Int,
     snapshot: TvInputPanelSnapshot,
     handlers: TvInputPanelHandlers,
     serverRef: AtomicReference<TvInputPanelServer?>,
+    sessionMillis: Long = SYNC_SETUP_SESSION_MILLIS,
+    renew: Boolean = false,
 ): TvInputPanelUi {
     val context = LocalContext.current.applicationContext
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -418,7 +534,8 @@ private fun rememberTvInputPanelSession(
     }
     val currentSnapshot = rememberUpdatedState(snapshot)
     val currentHandlers = rememberUpdatedState(handlers)
-    return produceState<TvInputPanelUi>(TvInputPanelUi.Starting, generation, resumed, context) {
+    var renewal by remember { mutableIntStateOf(0) }
+    return produceState<TvInputPanelUi>(TvInputPanelUi.Starting, generation, renewal, resumed, context) {
         value = TvInputPanelUi.Starting
         serverRef.set(null)
         if (!resumed) return@produceState
@@ -431,17 +548,8 @@ private fun rememberTvInputPanelSession(
                     },
                     snapshot = { currentSnapshot.value },
                     storage = LxTvStorage(context),
-                    handlers = TvInputPanelHandlers(
-                        write = { write, id -> currentHandlers.value.write(write, id) },
-                        search = { text, id -> currentHandlers.value.search(text, id) },
-                        source = { url, id -> currentHandlers.value.source(url, id) },
-                        sourceScript = { script, id -> currentHandlers.value.sourceScript(script, id) },
-                        sourcePath = { path, id -> currentHandlers.value.sourcePath(path, id) },
-                        sync = { submission -> currentHandlers.value.sync(submission) },
-                        testWebDav = { account, id -> currentHandlers.value.testWebDav(account, id) },
-                        saveStorage = { account, id -> currentHandlers.value.saveStorage(account, id) },
-                        signer = { submission, id -> currentHandlers.value.signer(submission, id) },
-                    ),
+                    handlers = forwardingHandlers(currentHandlers),
+                    sessionMillis = sessionMillis,
                 ).also {
                     server = it
                     serverRef.set(it)
@@ -455,13 +563,17 @@ private fun rememberTvInputPanelSession(
                     delay(left.coerceAtMost(EXPIRY_CHECK_MILLIS))
                 }
                 server?.stop()
-                value = TvInputPanelUi.Expired
+                if (renew) renewal++ else value = TvInputPanelUi.Expired
             }
             awaitCancellation()
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
             value = TvInputPanelUi.Error(error.message ?: "无法开启局域网输入面板，请检查网络后重试")
+            if (renew) {
+                delay(RENEW_RETRY_MILLIS)
+                renewal++
+            }
         } finally {
             server?.stop()
             serverRef.set(null)
@@ -469,4 +581,29 @@ private fun rememberTvInputPanelSession(
     }.value
 }
 
+/** 转发到最新一份 handlers：服务端一开就是一个实例，宿主重组换了 lambda 也要跟上。 */
+private fun forwardingHandlers(current: State<TvInputPanelHandlers>): TvInputPanelHandlers = TvInputPanelHandlers(
+    write = { write, id -> current.value.write(write, id) },
+    search = { text, id -> current.value.search(text, id) },
+    source = { url, id -> current.value.source(url, id) },
+    sourceScript = { script, id -> current.value.sourceScript(script, id) },
+    sourcePath = { path, id -> current.value.sourcePath(path, id) },
+    sync = { submission -> current.value.sync(submission) },
+    testWebDav = { account, id -> current.value.testWebDav(account, id) },
+    saveStorage = { account, id -> current.value.saveStorage(account, id) },
+    signer = { submission, id -> current.value.signer(submission, id) },
+    queueState = { current.value.queueState() },
+    queueSearch = { query -> current.value.queueSearch(query) },
+    queueCommand = { command -> current.value.queueCommand(command) },
+    settings = current.value.settings?.let {
+        object : PanelSettingsAccess {
+            override suspend fun snapshot(): JsonObject = current.value.settings?.snapshot() ?: JsonObject(emptyMap())
+
+            override suspend fun write(id: String, value: JsonElement?): PanelSettingResult =
+                current.value.settings?.write(id, value) ?: PanelSettingResult.Unknown
+        }
+    },
+)
+
 private const val EXPIRY_CHECK_MILLIS = 30_000L
+private const val RENEW_RETRY_MILLIS = 30_000L

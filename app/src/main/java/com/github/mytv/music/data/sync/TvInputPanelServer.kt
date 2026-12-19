@@ -1,5 +1,7 @@
 package com.github.mytv.music.data.sync
 
+import com.github.mytv.music.aggregate.CanonicalTrack
+import com.github.mytv.music.aggregate.VersionKind
 import com.github.mytv.music.data.lx.EmptyTvStorage
 import com.github.mytv.music.data.lx.LxFolderPage
 import com.github.mytv.music.data.lx.LxPlatform
@@ -11,8 +13,11 @@ import com.github.mytv.music.data.lx.unreadableVolumeReason
 import com.github.mytv.music.data.webdav.WebDavAccount
 import com.github.mytv.music.data.webdav.WebDavPaths
 import fi.iki.elonen.NanoHTTPD
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -32,6 +37,10 @@ internal data class TvInputPanelSnapshot(
     val target: TvInputTarget? = null,
     val allowSearch: Boolean = true,
     val allowSettings: Boolean = true,
+    /** 手机点歌：看播放队列、调整顺序、搜歌点歌。字段级输入框不开。 */
+    val allowQueue: Boolean = false,
+    /** 扫码后先打开哪一页：home（输入）、queue（点歌）、settings（设置）。 */
+    val initialScene: String = "home",
     val syncProvider: String = "gist",
     val sync: SyncUiState = SyncUiState(),
     val signerUrl: String = "",
@@ -62,6 +71,12 @@ internal class TvInputPanelHandlers(
     val testWebDav: (WebDavAccount, Long) -> Unit = { _, _ -> },
     val saveStorage: (WebDavAccount, Long) -> Unit = { _, _ -> },
     val signer: (TvSignerSubmission, Long) -> Unit = { _, _ -> },
+    /** 下面几项是同步问答（手机等着结果），不走 operation 回执；都要切到电视主线程执行。 */
+    val queueState: suspend () -> TvQueueState = { TvQueueState() },
+    val queueSearch: suspend (String) -> List<CanonicalTrack> = { emptyList() },
+    val queueCommand: suspend (TvQueueCommand) -> TvPanelReply = { TvPanelReply(false, "电视没有接收这次操作") },
+    /** 为空表示这个会话没有接「全部设置」。 */
+    val settings: PanelSettingsAccess? = null,
 )
 
 internal enum class TvInputSubmitResult { Accepted, Busy, Invalid, Expired, Failed, Unavailable, Forbidden }
@@ -367,6 +382,7 @@ internal class TvInputPanelServer private constructor(
     assets: (String) -> ByteArray?,
     private val snapshot: () -> TvInputPanelSnapshot,
     private val session: TvInputPanelSession,
+    private val handlers: TvInputPanelHandlers,
     private val storage: TvStorageProvider,
     bindHost: String?,
 ) : LanPanelServer(bindHost, assets, session.accessToken) {
@@ -382,11 +398,18 @@ internal class TvInputPanelServer private constructor(
         assets,
         snapshot,
         TvInputPanelSession(snapshot, handlers, storage, clock, sessionMillis),
+        handlers,
         storage,
         bindHost,
     )
 
     private val json = Json { ignoreUnknownKeys = true }
+
+    /** 点歌的搜索结果只把编号发给手机，曲目留在这里（同 K 歌点歌台）；手机传不进任意的歌。 */
+    private val hits = object : LinkedHashMap<String, CanonicalTrack>(64, 0.75f, false) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CanonicalTrack>?): Boolean = size > MAX_HITS
+    }
+    private var nextHit = 0
     override val expiresAt: Long get() = session.expiresAt
     override fun isExpired(): Boolean = session.isExpired()
     override val expiredMessage: String = "二维码已过期，请扫描电视上的新二维码"
@@ -410,8 +433,27 @@ internal class TvInputPanelServer private constructor(
         "", "index.html" -> page("index.html", "input.css", "input.js", themeCss(snapshot().theme))
         "api/session" -> jsonResponse(Response.Status.OK, sessionJson(snapshot()))
         "api/status" -> jsonResponse(Response.Status.OK, statusJson(session.status(), snapshot().target))
+        "api/queue" -> if (!snapshot().allowQueue) forbidden() else {
+            val state = ask { handlers.queueState() }
+            if (state == null) errorResponse(Response.Status.INTERNAL_ERROR, "电视没有响应，请重试")
+            else jsonResponse(Response.Status.OK, state.toJson())
+        }
+        "api/settings" -> {
+            val access = handlers.settings
+            if (!snapshot().allowSettings || access == null) forbidden() else {
+                val body = ask { access.snapshot() }
+                if (body == null) errorResponse(Response.Status.INTERNAL_ERROR, "电视没有响应，请重试")
+                else jsonResponse(Response.Status.OK, body)
+            }
+        }
         else -> errorResponse(Response.Status.NOT_FOUND, "资源不存在")
     }
+
+    private fun forbidden() = errorResponse(Response.Status.FORBIDDEN, "这个会话没有开放该功能")
+
+    /** 同步问答：服务端线程等电视主线程给结果，超时当没响应。 */
+    private fun <T : Any> ask(timeoutMs: Long = COMMAND_TIMEOUT_MS, block: suspend () -> T): T? =
+        runBlocking { withTimeoutOrNull(timeoutMs) { runCatching { block() }.getOrNull() } }
 
     private fun post(http: IHTTPSession, route: String): Response {
         if (route !in WRITE_ROUTES) return errorResponse(Response.Status.NOT_FOUND, "接口不存在")
@@ -425,6 +467,8 @@ internal class TvInputPanelServer private constructor(
             tooLargeMessage = limit.tooLarge,
         )?.let { return it }
         val raw = readBody(http, limit.bytes) ?: return errorResponse(Response.Status.BAD_REQUEST, "请求内容为空或过大")
+        if (route in QUEUE_ROUTES) return queue(route, raw)
+        if (route == "api/settings") return setting(raw)
         // 读电视存储是同步返回的，不走 operation 回执
         if (route == "api/source/roots") return storageRoots()
         if (route == "api/source/folders") {
@@ -462,6 +506,109 @@ internal class TvInputPanelServer private constructor(
             TvInputSubmitResult.Unavailable -> errorResponse(Response.Status.CONFLICT, "电视已离开这个输入框，请重新打开扫码输入")
             TvInputSubmitResult.Forbidden -> errorResponse(Response.Status.FORBIDDEN, "这个会话没有开放该功能")
         }
+    }
+
+    private fun queue(route: String, raw: String): Response {
+        if (!snapshot().allowQueue) return forbidden()
+        if (route == "api/queue/search") return searchQueue(raw)
+        val command = try {
+            when (route) {
+                // 410 留给二维码过期（手机会整页换成过期提示），搜索结果过期用 409
+                "api/queue/order" -> {
+                    val request = json.decodeFromString<OrderRequest>(raw)
+                    val track = synchronized(hits) { hits[request.id.trim()] } ?: return errorResponse(
+                        Response.Status.CONFLICT,
+                        "搜索结果过期了，请重新搜索",
+                    )
+                    TvQueueCommand.Order(track, request.next)
+                }
+                "api/queue/move" -> {
+                    val request = json.decodeFromString<MoveRequest>(raw)
+                    require(request.to in TvQueueCommand.MOVES)
+                    TvQueueCommand.Move(request.key.requireKey(), request.to)
+                }
+                "api/queue/remove" -> TvQueueCommand.Remove(json.decodeFromString<KeyRequest>(raw).key.requireKey())
+                "api/queue/play" -> TvQueueCommand.Play(json.decodeFromString<KeyRequest>(raw).key.requireKey())
+                "api/queue/control" -> {
+                    val action = json.decodeFromString<ControlRequest>(raw).action
+                    require(action in TvQueueCommand.CONTROLS)
+                    TvQueueCommand.Control(action)
+                }
+                else -> throw IllegalArgumentException(route)
+            }
+        } catch (_: Exception) {
+            return errorResponse(Response.Status.BAD_REQUEST, "内容格式不正确")
+        }
+        val reply = ask { handlers.queueCommand(command) }
+            ?: return errorResponse(Response.Status.INTERNAL_ERROR, "电视没有响应，请重试")
+        if (!reply.ok) return errorResponse(Response.Status.CONFLICT, reply.message ?: "电视没有接收这次操作")
+        return jsonResponse(
+            Response.Status.OK,
+            buildJsonObject {
+                put("ok", true)
+                reply.message?.let { put("message", it) }
+            },
+        )
+    }
+
+    private fun searchQueue(raw: String): Response {
+        val query = try {
+            json.decodeFromString<SearchRequest>(raw).q
+        } catch (_: Exception) {
+            return errorResponse(Response.Status.BAD_REQUEST, "内容格式不正确")
+        }.trim().take(MAX_QUERY_CHARS)
+        if (query.isEmpty()) return errorResponse(Response.Status.BAD_REQUEST, "请输入歌名或歌手")
+        val found = ask(SEARCH_TIMEOUT_MS) { handlers.queueSearch(query) }
+            ?: return errorResponse(Response.Status.INTERNAL_ERROR, "搜索没有结果，请换个关键词重试")
+        val state = ask { handlers.queueState() } ?: TvQueueState()
+        val taken = buildSet {
+            state.current?.let { add(it.key) }
+            state.upcoming.forEach { add(it.key) }
+        }
+        val results = found.take(MAX_RESULTS).map { track ->
+            val id = synchronized(hits) { "r${nextHit++}".also { hits[it] = track } }
+            buildJsonObject {
+                put("id", id)
+                put("name", track.title)
+                put("artist", track.artistLabel)
+                put("source", track.primarySource?.providerName.orEmpty())
+                put("instrumental", track.version == VersionKind.Instrumental)
+                put("queued", track.sources.any { it.song.key in taken })
+            }
+        }
+        return jsonResponse(Response.Status.OK, buildJsonObject { put("results", buildJsonArray { results.forEach { add(it) } }) })
+    }
+
+    private fun setting(raw: String): Response {
+        val access = handlers.settings
+        if (!snapshot().allowSettings || access == null) return forbidden()
+        val request = try {
+            json.decodeFromString<SettingRequest>(raw)
+        } catch (_: Exception) {
+            return errorResponse(Response.Status.BAD_REQUEST, "内容格式不正确")
+        }
+        if (request.id.isBlank() || request.id.length > MAX_SETTING_ID_CHARS) {
+            return errorResponse(Response.Status.BAD_REQUEST, "内容格式不正确")
+        }
+        return when (val result = ask { access.write(request.id, request.value) }) {
+            null -> errorResponse(Response.Status.INTERNAL_ERROR, "电视没有响应，请重试")
+            PanelSettingResult.Unknown -> errorResponse(Response.Status.NOT_FOUND, "没有这项设置")
+            PanelSettingResult.Invalid -> errorResponse(Response.Status.BAD_REQUEST, "这个值不能用")
+            PanelSettingResult.Hidden -> errorResponse(Response.Status.CONFLICT, "这项设置现在不能改")
+            is PanelSettingResult.Ok -> jsonResponse(
+                Response.Status.OK,
+                buildJsonObject {
+                    put("ok", true)
+                    put("id", request.id)
+                    put("value", result.value)
+                    put("display", result.display)
+                },
+            )
+        }
+    }
+
+    private fun String.requireKey(): String = trim().also {
+        require(it.isNotEmpty() && it.length <= MAX_KEY_CHARS)
     }
 
     private fun readBody(http: IHTTPSession, maxBytes: Long = MAX_BODY_BYTES): String? {
@@ -562,7 +709,9 @@ internal class TvInputPanelServer private constructor(
         put("expiresAt", expiresAt)
         put("allowSearch", current.allowSearch)
         put("allowSettings", current.allowSettings)
-        put("initialScene", "home")
+        put("allowQueue", current.allowQueue)
+        put("allSettings", current.allowSettings && handlers.settings != null)
+        put("initialScene", current.initialScene.takeIf { it in INITIAL_SCENES } ?: "home")
         put("provider", current.syncProvider.takeIf { it in PROVIDERS } ?: "gist")
         current.target?.let { target -> put("target", targetJson(target)) }
         put("signer", buildJsonObject {
@@ -603,12 +752,25 @@ internal class TvInputPanelServer private constructor(
             ),
         )
         val PROVIDERS = setOf("gist", "gitee", WebDavSyncProvider.ID)
+        val INITIAL_SCENES = setOf("home", "queue", "settings")
+        val QUEUE_ROUTES = setOf(
+            "api/queue/search", "api/queue/order", "api/queue/move", "api/queue/remove",
+            "api/queue/play", "api/queue/control",
+        )
         val WRITE_ROUTES = setOf(
             "api/input", "api/source", "api/source/file", "api/source/path",
             "api/source/roots", "api/source/folders",
             "api/sync", "api/sync/test",
             "api/storage", "api/storage/test", "api/signer",
-        )
+            "api/settings",
+        ) + QUEUE_ROUTES
+        private const val MAX_QUERY_CHARS = 64
+        private const val MAX_KEY_CHARS = 512
+        private const val MAX_SETTING_ID_CHARS = 64
+        private const val MAX_RESULTS = 30
+        private const val MAX_HITS = 300
+        private const val SEARCH_TIMEOUT_MS = 20_000L
+        private const val COMMAND_TIMEOUT_MS = 5_000L
     }
 }
 
@@ -633,6 +795,24 @@ internal data class TvTextRequest(
 
 @Serializable
 private data class SourceRequest(val url: String = "")
+
+@Serializable
+private data class SearchRequest(val q: String = "")
+
+@Serializable
+private data class OrderRequest(val id: String = "", val next: Boolean = false)
+
+@Serializable
+private data class MoveRequest(val key: String = "", val to: String = "")
+
+@Serializable
+private data class KeyRequest(val key: String = "")
+
+@Serializable
+private data class ControlRequest(val action: String = "")
+
+@Serializable
+private data class SettingRequest(val id: String = "", val value: JsonElement? = null)
 
 @Serializable
 private data class SourceScriptRequest(val script: String = "")

@@ -6596,6 +6596,39 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         return base.value.queue.indexOfFirst { it.key == songKey }.takeIf { it >= 0 }
     }
 
+    /**
+     * 手机点歌的上移 / 下移：[songKey]（点的时候在第 [from] 位）挪到第 [to] 位，语义同 Player.moveMediaItem。
+     * 位置在这期间变了就按歌找回，挪动的距离不变。随机播放时 QueueShuffleOrder 把它接到新位置前一首的后面，
+     * 和「下一首播放」一样。挪不成（播放器没好、队列正在换）返回 false。
+     */
+    fun moveQueueItem(from: Int, to: Int, songKey: String): Boolean {
+        val player = controller ?: run {
+            message("播放器尚未就绪")
+            return false
+        }
+        if (!player.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS)) {
+            message("播放器尚未就绪，请稍后再试")
+            return false
+        }
+        materializeDormant(player)
+        val state = base.value
+        val at = if (state.queue.getOrNull(from)?.key == songKey) from else state.queue.indexOfFirst { it.key == songKey }
+        if (at < 0) return false
+        val target = (to + at - from).coerceIn(0, state.queue.lastIndex)
+        if (player.mediaItemCount != state.queue.size || state.canonicalQueue.size != state.queue.size ||
+            player.getMediaItemAt(at).mediaId != songKey
+        ) {
+            message("播放队列正在更新，请稍后再试")
+            return false
+        }
+        if (target == at) return true
+        player.moveMediaItem(at, target)
+        // 手动排过的推荐，之后切推荐来源也不能删掉它（同 editPlayNext）
+        aggregateActiveFeed?.let { feed -> feed.manualTrackIds += state.canonicalQueue[at].id }
+        base.update { it.copy(queue = state.queue.moved(at, target), canonicalQueue = state.canonicalQueue.moved(at, target)) }
+        return true
+    }
+
     private val playNextMutex = Mutex()
 
     /**
