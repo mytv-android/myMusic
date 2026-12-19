@@ -27,9 +27,9 @@ import com.github.mytv.music.data.ProviderInfo
 import com.github.mytv.music.data.RHYTHM_OFFSET_MAX_MS
 import com.github.mytv.music.data.RhythmIntensity
 import com.github.mytv.music.data.StageBackdropStyle
-import com.github.mytv.music.data.TvDockAction
 import com.github.mytv.music.data.TvNowPlaying
 import com.github.mytv.music.data.TvProgressStyle
+import com.github.mytv.music.data.TvTransportAlign
 import com.github.mytv.music.data.local.LocalLibrary
 import com.github.mytv.music.data.local.LocalMusicSettings
 import com.github.mytv.music.data.local.LocalTitlePolicy
@@ -385,8 +385,15 @@ private fun CatalogBuilder.playerPage(state: PanelSettingsState) {
     switch("tv.digitShortcuts", "数字键快捷操作", visible = tv, read = { it.ui.tvPlayerDigitShortcuts }) {
         actions.setTvPlayerDigitShortcuts(it)
     }
+    group = "上一首 / 播放 / 下一首"
+    choice(
+        "tv.transport", "上一首 / 播放 / 下一首", TvTransportAlign.entries, { it.id }, { it.label },
+        visible = tv,
+        read = { it.ui.tvDock.transport },
+    ) { align -> actions.setTvDockPrefs { it.copy(transport = align) } }
     group = "控制条按钮"
-    TvDockAction.entries.forEach { action ->
+    // 和电视设置页一样按排好的顺序列（排序本身只在电视上调）
+    state.ui.tvDock.arranged.forEach { action ->
         switch("tv.dock.${action.id}", action.label, visible = tv, read = { it.ui.tvDock.isVisible(action) }) { visible ->
             actions.setTvDockPrefs { prefs ->
                 prefs.copy(hidden = if (visible) prefs.hidden - action else prefs.hidden + action)

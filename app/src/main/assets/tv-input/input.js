@@ -1272,7 +1272,8 @@
     try {
       const session = await request("api/session");
       $("#device-name").textContent = (session.deviceName || "电视") + " · 已连接";
-      expiresAt = session.expiresAt || 0;
+      // 用剩余时长按手机自己的钟倒数：电视的钟常常不准，直接比 expiresAt 会显示「1 分钟后失效」
+      expiresAt = typeof session.expiresIn === "number" ? Date.now() + session.expiresIn : (session.expiresAt || 0);
       allowSearch = session.allowSearch !== false;
       allowSettings = session.allowSettings !== false;
       allowQueue = session.allowQueue === true;

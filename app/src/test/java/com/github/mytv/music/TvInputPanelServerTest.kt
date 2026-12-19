@@ -27,6 +27,7 @@ import com.github.mytv.music.data.sync.TvInputWriteMode
 import com.github.mytv.music.data.sync.TvSignerSubmission
 import com.github.mytv.music.data.sync.TvTextRequest
 import com.github.mytv.music.data.sync.WebDavCheckUi
+import com.github.mytv.music.data.sync.newPanelToken
 import com.github.mytv.music.data.webdav.WebDavAccount
 import com.github.mytv.music.data.webdav.WebDavAccountInfo
 import kotlinx.serialization.Serializable
@@ -35,6 +36,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -531,12 +533,30 @@ class TvInputPanelServerTest {
         post(base, "api/input", body).use { assertEquals(410, it.code) }
     }
 
+    /**
+     * 电视的钟常常不准（模拟器、没联网的盒子），手机拿 expiresAt 和自己的钟比会显示「1 分钟后失效」；
+     * 会话里要带剩余时长。重启服务时沿用同一个令牌，手机上已经打开的页面和电视上的二维码都不变。
+     */
+    @Test
+    fun sessionReportsRemainingTimeAndCanKeepItsToken() {
+        var now = 5_000_000L
+        val (base, server) = start(TvInputPanelSnapshot(), clock = { now }, sessionMillis = 60_000, accessToken = "kept-token")
+        assertEquals("kept-token", server.accessToken)
+        assertTrue(base.encodedPath.contains("/s/kept-token/"))
+        now += 15_000
+        get(base, "api/session").use { response ->
+            val session = Json.parseToJsonElement(response.body.string()).jsonObject
+            assertEquals(45_000L, session.getValue("expiresIn").jsonPrimitive.long)
+        }
+    }
+
     private fun start(
         snapshot: TvInputPanelSnapshot,
         handlers: TvInputPanelHandlers = TvInputPanelHandlers(),
         storage: TvStorageProvider = EmptyTvStorage,
         clock: () -> Long = System::currentTimeMillis,
         sessionMillis: Long = 60_000,
+        accessToken: String? = null,
     ): Pair<HttpUrl, TvInputPanelServer> {
         val assets = mapOf(
             // 和真实 index.html 同形：样式与脚本是带 nonce 的内联块，占位符由服务端替换
@@ -553,6 +573,7 @@ class TvInputPanelServerTest {
             bindHost = "127.0.0.1",
             clock = clock,
             sessionMillis = sessionMillis,
+            accessToken = accessToken ?: newPanelToken(),
         )
         servers += server
         return server.startPanel().url.toHttpUrl() to server

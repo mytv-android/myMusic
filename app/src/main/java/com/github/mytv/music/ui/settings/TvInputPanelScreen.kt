@@ -23,7 +23,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -64,6 +67,7 @@ import com.github.mytv.music.data.sync.TvInputPanelStatus
 import com.github.mytv.music.data.sync.TvInputTarget
 import com.github.mytv.music.data.sync.TvInputWriteMode
 import com.github.mytv.music.data.sync.WebDavSyncProvider
+import com.github.mytv.music.data.sync.newPanelToken
 import com.github.mytv.music.ui.AppNav
 import com.github.mytv.music.ui.ErrorBlock
 import com.github.mytv.music.ui.adaptive.DialogAvoidsFold
@@ -239,12 +243,36 @@ internal fun rememberTvPanelHandlers(
 }
 
 /**
- * 电视搜索页右上角的「手机点歌」：搜索页在前台（RESUMED）时开着，退到后台或离开搜索页就关。
- * 会话按 [TV_SEARCH_PANEL_SESSION_MILLIS] 到期后悄悄换一个新的二维码，不留「已过期」的死角；
+ * 电视「手机点歌」的宿主，挂在应用根上（[TvPhonePanelRoot]）。第一次进搜索页才开服（本地网络权限也是那时才问），
+ * 之后整个应用在前台都开着：换到榜单、歌单、播放页，手机照样能点歌、排队。搜索页右上角的二维码只是把它亮出来。
+ */
+@Stable
+internal class TvPhonePanelHost {
+    /** 搜索页出现过一次就一直要；不再关，免得手机点到一半连不上。 */
+    var wanted by mutableStateOf(false)
+
+    var ui by mutableStateOf<TvInputPanelUi>(TvInputPanelUi.Starting)
+        internal set
+}
+
+internal val LocalTvPhonePanel = staticCompositionLocalOf<TvPhonePanelHost?> { null }
+
+/** 放在电视界面根上：[TvPhonePanelHost.wanted] 之后开服，结果写回宿主给搜索页的二维码卡片读。 */
+@Composable
+internal fun TvPhonePanelRoot(app: AppNav, host: TvPhonePanelHost) {
+    if (!host.wanted) return
+    val ui = rememberTvPhonePanel(app)
+    SideEffect { host.ui = ui }
+}
+
+/**
+ * 电视「手机点歌」的服务：应用在前台（RESUMED）时开着，退到后台、屏保盖上就关，回来再开。
+ * 中途关掉再开沿用同一个地址（令牌和到期时间不变），手机不用重新扫码；会话按
+ * [TV_SEARCH_PANEL_SESSION_MILLIS] 到期后才悄悄换一个新的二维码，不留「已过期」的死角。
  * 开不起来（没连网）30 秒后再试。扫码后先进点歌页，搜索、队列和设置都开放。
  */
 @Composable
-internal fun rememberTvPhonePanel(app: AppNav): TvInputPanelUi {
+private fun rememberTvPhonePanel(app: AppNav): TvInputPanelUi {
     RequestLocalNetworkOnce()
     val context = LocalContext.current.applicationContext
     val serverRef = remember { AtomicReference<TvInputPanelServer?>(null) }
@@ -260,6 +288,12 @@ internal fun rememberTvPhonePanel(app: AppNav): TvInputPanelUi {
         renew = true,
     )
 }
+
+/** [renew] 面板这一轮会话的地址：停服重开时沿用，到期才换。 */
+private class PanelLease(val token: String, val expiresAt: Long)
+
+/** 重开时剩不到这么久就干脆换新码，免得手机刚扫上就过期。 */
+private const val LEASE_MIN_LEFT_MILLIS = 10 * 60 * 1000L
 
 /** 搜索页右上角的小卡：标题、二维码、ip:端口。不抢焦点，遥控器照常在键盘和结果之间走。 */
 @Composable
@@ -535,12 +569,15 @@ private fun rememberTvInputPanelSession(
     val currentSnapshot = rememberUpdatedState(snapshot)
     val currentHandlers = rememberUpdatedState(handlers)
     var renewal by remember { mutableIntStateOf(0) }
+    val lease = remember { AtomicReference<PanelLease?>(null) }
     return produceState<TvInputPanelUi>(TvInputPanelUi.Starting, generation, renewal, resumed, context) {
         value = TvInputPanelUi.Starting
         serverRef.set(null)
         if (!resumed) return@produceState
         var server: TvInputPanelServer? = null
         try {
+            val now = System.currentTimeMillis()
+            val held = lease.get()?.takeIf { renew && it.expiresAt - now > LEASE_MIN_LEFT_MILLIS }
             val started = withContext(Dispatchers.IO) {
                 TvInputPanelServer(
                     assets = { name ->
@@ -549,12 +586,14 @@ private fun rememberTvInputPanelSession(
                     snapshot = { currentSnapshot.value },
                     storage = LxTvStorage(context),
                     handlers = forwardingHandlers(currentHandlers),
-                    sessionMillis = sessionMillis,
+                    sessionMillis = held?.let { it.expiresAt - now } ?: sessionMillis,
+                    accessToken = held?.token ?: newPanelToken(),
                 ).also {
                     server = it
                     serverRef.set(it)
                 }.startPanel()
             }
+            if (renew) lease.set(PanelLease(server!!.accessToken, started.expiresAt))
             value = TvInputPanelUi.Ready(started.url, server!!)
             launch {
                 while (true) {
@@ -563,6 +602,7 @@ private fun rememberTvInputPanelSession(
                     delay(left.coerceAtMost(EXPIRY_CHECK_MILLIS))
                 }
                 server?.stop()
+                lease.set(null)
                 if (renew) renewal++ else value = TvInputPanelUi.Expired
             }
             awaitCancellation()

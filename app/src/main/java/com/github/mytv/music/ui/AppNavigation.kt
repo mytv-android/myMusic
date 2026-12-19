@@ -138,6 +138,9 @@ import com.github.mytv.music.ui.player.SleepTimerSheet
 import com.github.mytv.music.ui.poster.PosterWallBottomChrome
 import com.github.mytv.music.ui.poster.PosterWallScreen
 import com.github.mytv.music.ui.search.searchRoutes
+import com.github.mytv.music.ui.settings.LocalTvPhonePanel
+import com.github.mytv.music.ui.settings.TvPhonePanelHost
+import com.github.mytv.music.ui.settings.TvPhonePanelRoot
 import com.github.mytv.music.ui.settings.settingsRoutes
 import com.github.mytv.music.ui.theme.LocalHazeState
 import com.github.mytv.music.ui.theme.PlayerTheme
@@ -352,6 +355,8 @@ fun MyMusicApp(model: MusicViewModel) {
     val app = remember(nav, model, actions) {
         AppNav(nav, model, actions, ::openTab, ::openSettings, ::navigateRoute, ::openDetailRoute)
     }
+    // 电视「手机点歌」：搜索页亮二维码，服务挂在根上（见下面 TvPhonePanelRoot），换页不断
+    val phonePanel = remember { TvPhonePanelHost() }
     LaunchedEffect(window.showNowPlayingPane) { model.setAutoOpenPlayer(!window.showNowPlayingPane) }
 
     // 桌面小组件点进来要去的页面：冷启动和已在前台都从这里走（MainActivity 把 Intent 里的目标交给 ViewModel）
@@ -552,7 +557,10 @@ fun MyMusicApp(model: MusicViewModel) {
         LocalSelectionChrome provides selectionChrome,
         // 播放页在这里往上报底部控件高度，胶囊在同一个范围里读
         LocalPlayerBottomChrome provides playerChrome,
+        LocalTvPhonePanel provides if (window.isTv) phonePanel else null,
     ) {
+        // 放在这些 Local 里面：面板的设置目录要按 LocalAppWindow 判断电视
+        if (window.isTv) TvPhonePanelRoot(app, phonePanel)
         // 共享元素：手机上正在播放的封面从迷你播放器飞到播放页。
         // 底色跟着页面的外壳配色走：平板右侧播放栏顶上状态栏那一条露的是它，深色页面（海报视图）时状态栏图标是浅色的
         val shellSurface = MaterialTheme.colorScheme.surface

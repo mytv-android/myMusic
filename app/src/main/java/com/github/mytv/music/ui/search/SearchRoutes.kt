@@ -1,14 +1,14 @@
 package com.github.mytv.music.ui.search
 
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.compose.composable
 import com.github.mytv.music.ui.AppNav
 import com.github.mytv.music.ui.TvExitBackHandler
-import com.github.mytv.music.ui.components.LocalAppWindow
+import com.github.mytv.music.ui.settings.LocalTvPhonePanel
 import com.github.mytv.music.ui.settings.TvPhonePanelCard
-import com.github.mytv.music.ui.settings.rememberTvPhonePanel
 
 fun NavGraphBuilder.searchRoutes(app: AppNav) {
     composable("search") {
@@ -19,8 +19,10 @@ fun NavGraphBuilder.searchRoutes(app: AppNav) {
         val playlists by app.model.localPlaylists.collectAsState()
         val recognition by app.model.recognitionState.collectAsState()
         val widgetRequest by app.model.searchRequest.collectAsState()
-        // 电视搜索页右上角挂手机点歌二维码：页面在前台时服务开着，离开搜索页就关
-        val phonePanel = if (LocalAppWindow.current.isTv) rememberTvPhonePanel(app) else null
+        // 电视搜索页右上角挂手机点歌二维码。服务在应用根上（TvPhonePanelRoot），第一次来这页才开，
+        // 之后换页、开播放页都不断，手机一直连着
+        val phonePanel = LocalTvPhonePanel.current
+        LaunchedEffect(phonePanel) { phonePanel?.wanted = true }
         SearchScreen(
             state = state,
             search = search,
@@ -31,7 +33,7 @@ fun NavGraphBuilder.searchRoutes(app: AppNav) {
             onOpenSearchSettings = { app.openSettings("settings/search") },
             widgetRequest = widgetRequest,
             onWidgetRequestHandled = app.model::consumeSearchRequest,
-            tvSidePanel = phonePanel?.let { panel -> { modifier -> TvPhonePanelCard(panel, modifier) } },
+            tvSidePanel = phonePanel?.let { host -> { modifier -> TvPhonePanelCard(host.ui, modifier) } },
         )
     }
 }
