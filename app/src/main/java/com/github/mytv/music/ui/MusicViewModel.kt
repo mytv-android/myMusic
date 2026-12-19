@@ -10600,8 +10600,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         BackgroundFocus.restore()
         controller?.pause()
         releasePlayer()
-        val context = getApplication<Application>()
-        context.stopService(Intent(context, PlaybackService::class.java))
+        if (!PlaybackService.stopNow()) {
+            val context = getApplication<Application>()
+            context.stopService(Intent(context, PlaybackService::class.java))
+        }
     }
 
     /**
