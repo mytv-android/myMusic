@@ -31,12 +31,14 @@ import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -287,22 +289,27 @@ private fun GroupSegment(
     accentFocus: Boolean = false,
     icon: @Composable () -> Unit,
 ) {
-    Surface(
-        onClick = onClick,
-        modifier = modifier
-            // 焦点环放在裁切图层外面：放在里面时放大被裁掉、描边也只剩内侧一半
-            .then(if (accentFocus) Modifier.tvAccentFocusRing(focusShape, focusScale) else Modifier.tvFocusRing(focusShape, focusScale))
-            .graphicsLayer {
-                this.shape = shape()
-                clip = true
-            }
-            .semantics { role = Role.Button },
-        shape = RectangleShape,
-        color = container,
-        contentColor = content,
-        interactionSource = interaction,
-    ) {
-        Box(contentAlignment = Alignment.Center) { icon() }
+    // 段宽可以比 48dp 窄（歌词页两侧段播放中只有 40dp，按下让位时更窄）。可点的 Surface 默认把自己撑到
+    // 最小触控尺寸再居中摆：裁切形状按撑大后的 48dp 算，底色却只有段宽，两侧圆角落到外面，
+    // 看起来按钮左右被切平（#137）。三段连成一块，触控区就按段宽，不再撑
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+        Surface(
+            onClick = onClick,
+            modifier = modifier
+                // 焦点环放在裁切图层外面：放在里面时放大被裁掉、描边也只剩内侧一半
+                .then(if (accentFocus) Modifier.tvAccentFocusRing(focusShape, focusScale) else Modifier.tvFocusRing(focusShape, focusScale))
+                .graphicsLayer {
+                    this.shape = shape()
+                    clip = true
+                }
+                .semantics { role = Role.Button },
+            shape = RectangleShape,
+            color = container,
+            contentColor = content,
+            interactionSource = interaction,
+        ) {
+            Box(contentAlignment = Alignment.Center) { icon() }
+        }
     }
 }
 
