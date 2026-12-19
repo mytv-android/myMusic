@@ -753,6 +753,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private var qualitySwitchInFlight: QualitySwitch? = null
     private var failoverInProgress = false
 
+    /** 正在跑的换源重试；换了整份队列就取消，不然它占着 [failoverInProgress]，新队列的播放错误全被忽略。 */
+    private var failoverJob: Job? = null
+
     /** 本轮播放里已经试过并失败的平台（按曲目）：换源重试要累积排除，不然会在两个源之间来回切。 */
     private val failoverExcluded = mutableMapOf<String, MutableSet<String>>()
     private var updateDownloadJob: Job? = null
@@ -5651,6 +5654,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         activeFeed = listening
         _playlists.update { it.copy(listenActive = listening?.mode?.id.orEmpty()) }
         dormant = null
+        // 上一份队列还在换源重试：它占着 failoverInProgress，新队列放不出来时的错误会被直接忽略
+        failoverJob?.cancel()
+        failoverJob = null
+        failoverInProgress = false
         resolvedSources.clear()
         prefetchedNotices.clear()
         resolvedSources[playableTrack.id] = source
@@ -7891,6 +7898,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         // 队列里还没解析的歌（空地址）的解析任务；同一首只解析一次
         private var resolving: Job? = null
         private var resolvingIndex = -1
+        private var resolvingQueueId = -1
 
         // 连续跳过的放不了的歌数，整个队列都试过一遍就停下；跳过时的提示要留到下一首解析完
         private var unplayableSkips = 0
@@ -8010,11 +8018,14 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
          * 所以换上解析出的地址后要重新准备；解析不出来就提示原因并跳到下一首，不停在一首放不了的歌上。
          */
         private fun resolveQueueItem(index: Int, track: CanonicalTrack) {
-            if (resolvingIndex == index && resolving?.isActive == true) return
-            resolvingIndex = index
             // 记下解析开始时的队列项与代次，避免旧解析结果改到新队列。
-            val queued = base.value.queue.getOrNull(index) ?: return
             val queueId = base.value.queueId
+            if (resolvingIndex == index && resolvingQueueId == queueId && resolving?.isActive == true) return
+            // 换了整份队列，旧队列那首还在解析就不用等了
+            if (resolvingQueueId != queueId) resolving?.cancel()
+            val queued = base.value.queue.getOrNull(index) ?: return
+            resolvingIndex = index
+            resolvingQueueId = queueId
             resolving = viewModelScope.launch {
                 val local = localFileFor(track)
                 if (local != null) {
@@ -8038,6 +8049,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 val result = resolvePlayable(track, pinned)
                 val resolution = result.resolution as? Resolution.Ready
                 if (resolution == null) {
+                    // 解析期间换了整份队列：skipUnplayable 只认下标，会把新队列同一位置的歌跳掉
+                    if (base.value.queueId != queueId) return@launch
                     skipUnplayable(index, track.title, noSourceMessage(result.track, result.resolution))
                     return@launch
                 }
@@ -8211,8 +8224,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 base.value = base.value.copy(playbackNotice = "直播中断，正在重连…")
             }
             val position = controller?.currentPosition ?: 0L
+            // 换源要等解析（开着洛雪能拖几十秒）：期间换了整份队列，结果按下标落下去会改到新队列的歌
+            val failoverQueueId = base.value.queueId
             failoverInProgress = true
-            viewModelScope.launch {
+            failoverJob = viewModelScope.launch {
                 val local = localFileFor(track)
                 // 坏的就是这个本机文件（下载的 file://、本地音乐的 content://）时别再换回它，交给下面换源，免得原地循环
                 if (local != null && local.second != queued?.url) {
@@ -8255,6 +8270,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     resolvePlayable(track, pinnedProvider = failedSource?.providerId ?: SODA_SOURCE)
                 } else {
                     resolvePlayable(track, null, excluded)
+                }
+                if (base.value.queueId != failoverQueueId) {
+                    failoverInProgress = false
+                    return@launch
                 }
                 val resolution = result.resolution as? Resolution.Ready
                 if (resolution != null) {
