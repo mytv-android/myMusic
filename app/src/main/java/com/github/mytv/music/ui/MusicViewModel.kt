@@ -5579,14 +5579,20 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         resetQualitySession()
         // 队列里已经有这首就照队列给的顺序放（newQueue 已把起点轮转过），从它的位置起播；不在就排到最前面
         val ordered = (if (queue.any { it.id == track.id }) queue else listOf(track) + queue).distinctBy { it.id }
-        val startIndex = ordered.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
-        val local = localFileFor(track)
-        var playableTrack = track
+        var startIndex = ordered.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+        // 实际起播的那首：点中的这首全源失败时往后顺延，见下面的循环
+        var target = track
+        var local = localFileFor(target)
+        var playableTrack = target
         var ready: Resolution.Ready? = null
         var autoMatched = false
         var autoNotice = ""
-        if (local == null) {
-            val result = resolvePlayable(track, pinnedProvider)
+        var startSkipNotice = ""
+        var skipped = 0
+        var firstFailure: Pair<String, String>? = null
+        while (local == null) {
+            // 用户点名的平台只对点中的这首有效，顺延到后面的歌按正常换源规则走
+            val result = resolvePlayable(target, pinnedProvider.takeIf { target.id == track.id })
             // 不让解析较慢的旧点播覆盖后来选中的队列，或清空后重新起播。
             currentCoroutineContext().ensureActive()
             if (!canStart() || !player.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS)) return false
@@ -5594,22 +5600,37 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             ready = result.resolution as? Resolution.Ready
             autoMatched = result.autoMatched
             autoNotice = result.notice
-            if (ready == null) {
+            if (ready != null) break
+            val reason = noSourceMessage(playableTrack, result.resolution)
+            val (firstReason, firstLink) = firstFailure
+                ?: (reason to (result.resolution as? Resolution.None)?.deepLink.orEmpty()).also { firstFailure = it }
+            skipped++
+            // 「播放全部」碰上第一首全源失败：和放到一半遇到放不了的歌一样，提示原因并从下一首起播，
+            // 不能整份队列都不装、停在提示条上不动（#138）。只有这一首、或者连着
+            // MAX_UNPLAYABLE_SKIPS 首都不行（多半是断网或账号问题）才停下，给「在平台打开」
+            if (startIndex + 1 >= ordered.size || skipped >= MAX_UNPLAYABLE_SKIPS) {
                 base.value = base.value.copy(
-                    playbackNotice = noSourceMessage(playableTrack, result.resolution),
-                    deepLink = (result.resolution as? Resolution.None)?.deepLink.orEmpty(),
+                    playbackNotice = if (skipped > 1) "连续 $skipped 首都没有可用音源：$firstReason" else firstReason,
+                    deepLink = firstLink,
                 )
                 return false
             }
+            AppLog.w("Player", "起播跳过《${target.title}》：$reason")
+            if (startSkipNotice.isEmpty()) startSkipNotice = "已跳过《${target.title}》：$reason"
+            startIndex++
+            target = ordered[startIndex]
+            playableTrack = target
+            local = localFileFor(target)
         }
-        if (pinnedProvider != null) pinnedProviders[playableTrack.id] = pinnedProvider
+        val pinned = pinnedProvider.takeIf { target.id == track.id }
+        if (pinned != null) pinnedProviders[playableTrack.id] = pinned
         val source = local?.first ?: ready!!.source
         // 聚合推荐起播时保留推荐来源元数据；本地文件替换只改播放地址。
         val resolvedSong = AggregateFeedMetadata.preserve(
-            track.sources.first().song,
+            target.sources.first().song,
             source.song.copy(url = if (local != null) local.second else ready!!.url),
         )
-        val canonicalQueue = ordered.map { if (it.id == track.id) playableTrack else it }
+        val canonicalQueue = ordered.map { if (it.id == target.id) playableTrack else it }
         val queueSongs = canonicalQueue.map { item ->
             if (item.id == playableTrack.id) resolvedSong else preferredSong(item)
         }
@@ -5617,10 +5638,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             local != null -> ""
             ready!!.isPreview -> "当前为试听片段"
             autoMatched -> autoNotice.ifBlank { "原音源不可用，已自动匹配到${ready.source.providerName}" }
-            pinnedProvider != null && ready.source.providerId != pinnedProvider ->
+            pinned != null && ready.source.providerId != pinned ->
                 "所选平台没有返回可播放地址，已切换到${ready.source.providerName}"
             else -> ""
-        }
+        }.let { notice -> listOf(startSkipNotice, notice).filter { it.isNotBlank() }.joinToString("；") }
         if (aggregate == null) stopAggregateListen()
         aggregateActiveFeed = aggregate
         aggregate?.let {

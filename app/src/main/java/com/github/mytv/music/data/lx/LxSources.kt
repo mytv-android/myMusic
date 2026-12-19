@@ -441,6 +441,8 @@ object LxSources : LxPlayback {
         if (record.desktop) {
             val engine = engineFor(record)
             val url = runCatching { engine.musicUrl(song.source, audioQuality, song) }.getOrElse { error ->
+                // 被取消（超时、换源那边不再等）要原样抛出去，包成普通异常会被当成这个脚本失败记一分钟
+                if (error is CancellationException) throw error
                 throw IllegalStateException("${record.name}：${error.readableMessage()}")
             }
             return measuredResolved(record, url, audioQuality, song.duration).resolved

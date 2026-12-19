@@ -11,7 +11,10 @@ import com.github.mytv.music.data.Song
 import com.github.mytv.music.data.lx.LxPlaybackResult
 import com.github.mytv.music.data.native.AudioQuality
 import com.github.mytv.music.data.native.PlayableStream
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -28,17 +31,22 @@ class LxSourceResolverTest {
         val nativeCalls = AtomicInteger()
         val lxCalls = AtomicInteger()
         var songSelector: (List<Song>) -> Song = { it.first() }
+        /** 模拟卡在网络请求上的脚本：取流要等这么久（虚拟时间）。 */
+        var lxDelayMs = 0L
+        var nativeFails = false
 
         override fun supportsCustomSource(provider: String): Boolean = provider in supported
         override fun customSourceGeneration(): Long = generation
 
         override suspend fun playableStream(song: Song, cookie: String, workDir: File, quality: AudioQuality): PlayableStream {
             nativeCalls.incrementAndGet()
+            if (nativeFails) return PlayableStream(url = "")
             return PlayableStream(url = "https://native.example.com/${song.source}.mp3", ext = "mp3", bitrate = 320)
         }
 
         override suspend fun playableLxStream(songs: List<Song>, quality: AudioQuality): LxPlaybackResult? {
             lxCalls.incrementAndGet()
+            if (lxDelayMs > 0) delay(lxDelayMs)
             if (fail || songs.isEmpty()) return null
             val song = songSelector(songs)
             return LxPlaybackResult(
@@ -199,5 +207,63 @@ class LxSourceResolverTest {
         val ready = resolver.resolve(expanded, pinnedProvider = "lx", policy = lxOnly) as Resolution.Ready
         assertEquals("lx", ready.source.providerId)
         assertEquals(2, repository.lxCalls.get())
+    }
+
+    // ---------- #138 「按音质」：原生已有地址时不陪慢脚本干等 ----------
+
+    private fun nativeTrack(): com.github.mytv.music.aggregate.CanonicalTrack {
+        val kg = nativeSource("kugou", "kg")
+        return TrackMatcher.singleSource(kg.song, "酷狗音乐", "kugou").copy(sources = listOf(kg))
+    }
+
+    @Test
+    fun slowCustomScriptDoesNotHoldReadyNativeSource() = runTest {
+        val repository = CustomRepository().apply { lxDelayMs = 30_000L }
+        val ready = resolver(repository).resolve(nativeTrack(), policy = policy("kugou", "lx")) as Resolution.Ready
+        assertEquals("kugou", ready.source.providerId)
+        assertEquals(1, repository.lxCalls.get())
+        // 脚本最多再等 5 秒，不是整轮 30 秒
+        assertTrue("等了 ${currentTime}ms", currentTime <= 5_000L)
+    }
+
+    @Test
+    fun quickCustomScriptStillCompetesOnQuality() = runTest {
+        val repository = CustomRepository().apply { lxDelayMs = 2_000L }
+        val resolver = SourceResolver(
+            repository = object : MusicRepository() {
+                override fun supportsCustomSource(provider: String) = repository.supportsCustomSource(provider)
+                override fun customSourceGeneration() = 0L
+                override suspend fun playableStream(song: Song, cookie: String, workDir: File, quality: AudioQuality) =
+                    PlayableStream(url = "https://native.example.com/low.mp3", ext = "mp3", bitrate = 128)
+                override suspend fun playableLxStream(songs: List<Song>, quality: AudioQuality) =
+                    repository.playableLxStream(songs, quality)
+            },
+            cookies = { emptyMap() },
+            settings = { AggregationSettings() },
+            workDir = { File(".") },
+        )
+        val ready = resolver.resolve(nativeTrack(), policy = policy("kugou", "lx")) as Resolution.Ready
+        // 脚本在等待窗口内回来、码率更高，照样用它
+        assertEquals("lx", ready.source.providerId)
+    }
+
+    @Test
+    fun customScriptIsAwaitedWhenNoNativeSourceIsPlayable() = runTest {
+        val repository = CustomRepository().apply {
+            lxDelayMs = 20_000L
+            nativeFails = true
+        }
+        val ready = resolver(repository).resolve(nativeTrack(), policy = policy("kugou", "lx")) as Resolution.Ready
+        assertEquals("lx", ready.source.providerId)
+        assertEquals(20_000L, currentTime)
+    }
+
+    @Test
+    fun explicitlyChosenCustomScriptIsAwaited() = runTest {
+        val repository = CustomRepository().apply { lxDelayMs = 20_000L }
+        val chosen = SourcePolicy(priority = listOf("lx", "kugou"), pinnedProvider = "lx")
+        val ready = resolver(repository).resolve(nativeTrack(), pinnedProvider = "lx", policy = chosen) as Resolution.Ready
+        // 换源面板里点名要洛雪：原生早就好了也要等脚本
+        assertEquals("lx", ready.source.providerId)
     }
 }

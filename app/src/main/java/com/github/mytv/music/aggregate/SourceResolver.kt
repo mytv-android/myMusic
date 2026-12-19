@@ -10,6 +10,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.util.LinkedHashMap
 
@@ -186,12 +187,31 @@ class SourceResolver(
         customGeneration: Long,
         customSongs: Lazy<List<Song>>,
     ): Resolution = coroutineScope {
+        val startedAt = System.currentTimeMillis()
+        val probes = ordered.map { source ->
+            source to async { probeSource(track, source, policy, explicitProvider, cookieMap, customGeneration, customSongs) }
+        }
+        // 洛雪伪源跑的是脚本，单个脚本 15 秒、整轮 30 秒才判超时。原生候选已经有能放的地址时，
+        // 不能让每首歌都陪着慢脚本干等（#138：开着洛雪「播放全部」半天不响）——脚本从起跑算最多
+        // 再给 CUSTOM_QUALITY_WAIT_MS 去抢更高码率，过时不候；原生全都不行时脚本是唯一指望，照常等完。
+        // 用户点名要洛雪的（换源面板里选了它）不在此列，等多久都是他要的
+        val (custom, native) = probes.partition { it.first.providerId == LxPlatform.PROVIDER_ID }
+        native.map { it.second }.awaitAll()
+        val nativeReady = native.any { (_, probe) -> probe.await() is Probe.Ready }
+        if (nativeReady && custom.isNotEmpty() && explicitProvider != LxPlatform.PROVIDER_ID) {
+            val remaining = CUSTOM_QUALITY_WAIT_MS - (System.currentTimeMillis() - startedAt)
+            if (remaining > 0) withTimeoutOrNull(remaining) { custom.map { it.second }.awaitAll() }
+            custom.forEach { (_, probe) -> if (!probe.isCompleted) probe.cancel() }
+        }
         val attempts = mutableListOf<Attempt>()
-        var ready = mutableListOf<Probe.Ready>()
-        for ((source, probe) in ordered.map { source ->
-            async { source to probeSource(track, source, policy, explicitProvider, cookieMap, customGeneration, customSongs) }
-        }.awaitAll()) {
-            when (probe) {
+        val ready = mutableListOf<Probe.Ready>()
+        for ((source, deferred) in probes) {
+            if (deferred.isCancelled) {
+                AppLog.d("SourceResolver", "洛雪取流较慢《${track.title}》：已有其他平台可播，不再等脚本")
+                attempts += Attempt(source, "脚本取流较慢，已先用其他平台")
+                continue
+            }
+            when (val probe = deferred.await()) {
                 is Probe.Skipped -> attempts += Attempt(source, probe.reason)
                 is Probe.Ready -> ready += probe
             }
@@ -390,5 +410,8 @@ class SourceResolver(
         const val URL_TTL_MS = 3 * 60_000L
         const val NEGATIVE_TTL_MS = 10 * 60_000L
         const val CUSTOM_NEGATIVE_TTL_MS = 60_000L
+
+        /** 「按音质」时原生已有可播地址，洛雪脚本从起跑算最多再等这么久；正常脚本几秒就回。 */
+        const val CUSTOM_QUALITY_WAIT_MS = 5_000L
     }
 }
