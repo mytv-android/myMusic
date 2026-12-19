@@ -204,6 +204,7 @@ import com.github.mytv.music.superlyric.SuperLyricLoader
 import com.github.mytv.music.superlyric.SuperLyricSink
 import com.github.mytv.music.superlyric.SuperLyricTrackInput
 import com.github.mytv.music.playback.ActualAudioFormat
+import com.github.mytv.music.playback.BackgroundFocus
 import com.github.mytv.music.playback.AppleWidevineDrmCallback
 import com.github.mytv.music.playback.SpotifyWidevineDrmCallback
 import com.github.mytv.music.playback.AudioFormatStatus
@@ -628,10 +629,16 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private var autoPlayLastOnDisk = false
     private var autoPlayLaunchJob: Job? = null
 
+    /** 这次全新启动是从桌面图标进来的（不是通知栏、小组件、打开文件）：进程还活着时也照「启动时自动播放」接着放。 */
+    private var launchedFromLauncher = false
+
     /** 用户在退出弹窗里选了后台播放；许可覆盖尚未完成的恢复，下次回前台失效。 */
     private var allowBackgroundUntilForeground = false
     private var tvInBackground = false
     private var tvHasForegrounded = false
+
+    /** 电视后台播放时放开音频焦点（[BackgroundFocus.relax]）的那一刻；刚放开那一下被抢焦点暂停的要补播。 */
+    private var tvFocusRelaxedAt = 0L
 
     /**
      * 播放是被系统打断的（离开应用时自动暂停、屏保期间别的声音抢了焦点），回到前台要接着放；
@@ -7871,6 +7878,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             }
             interruptedBySystem = reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS ||
                 reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY
+            if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS) resumeAfterLeaveFocusRace()
         }
 
         override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
@@ -8765,13 +8773,33 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     /** 全新启动、设置允许、队列已恢复：接着上次听的地方开播。恢复晚于界面启动时由这里补上。 */
     private fun maybeAutoPlayOnLaunch() {
-        if (!autoPlayOnLaunch || dormant == null || !autoPlayLastOnDisk || autoPlayLaunchJob?.isActive == true) return
+        if (!autoPlayOnLaunch || !autoPlayLastOnDisk || autoPlayLaunchJob?.isActive == true) return
         val target = dormant
+        if (target == null) {
+            continueLiveQueueOnLaunch()
+            return
+        }
         autoPlayLaunchJob = viewModelScope.launch {
             runLaunchResumeAttempts(
                 shouldContinue = { autoPlayOnLaunch && dormant === target },
                 resume = { launchResume(fromLaunch = true).await() },
             )
+            autoPlayOnLaunch = false
+        }
+    }
+
+    /**
+     * 进程还活着（上次退出时只是暂停，服务没停）：没有从磁盘接上的队列，上次那份还装在播放器里。
+     * 从桌面图标重新打开也是「启动」，照设置接着放。以前这种情况直接跳过——进程被系统回收过就能自动放、
+     * 没回收就不放，所以「启动时自动播放」时灵时不灵（issue #134）。
+     */
+    private fun continueLiveQueueOnLaunch() {
+        if (!launchedFromLauncher || base.value.queue.isEmpty() || restoreJob?.isActive == true) return
+        autoPlayLaunchJob = viewModelScope.launch {
+            val player = awaitController()
+            if (autoPlayOnLaunch && dormant == null && player != null && player.mediaItemCount > 0 && !player.playWhenReady) {
+                if (!holdLaunchForTvBackground()) player.play()
+            }
             autoPlayOnLaunch = false
         }
     }
@@ -9050,10 +9078,11 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     // ---------- 桌面小组件 ----------
 
     /** MainActivity 每次创建时调；[fresh] 是全新启动（不是旋转重建），收起上次留下的播放页和海报墙。 */
-    fun onUiLaunched(fresh: Boolean) {
+    fun onUiLaunched(fresh: Boolean, fromLauncher: Boolean = false) {
         if (fresh) {
             base.update { it.copy(playerOpen = false, posterOpen = false) }
             autoPlayOnLaunch = true
+            launchedFromLauncher = fromLauncher
             // 进程可能先被服务或媒体键拉起，restoreDormant 的早退路径不会读到这个设置。
             viewModelScope.launch {
                 autoPlayLastOnDisk = app.settings.state.first().autoPlayLast
@@ -10428,6 +10457,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         if (isTvLayout()) tvHasForegrounded = true
         tvInBackground = false
         allowBackgroundUntilForeground = false
+        // 回到应用：照「独占播放」设置重新占音频焦点
+        tvFocusRelaxedAt = 0L
+        BackgroundFocus.restore()
         app.sync.syncIfStaleOnForeground()
         if (_settingsReady.value) viewModelScope.launch { syncSavedFloatingLyrics() }
         if (_settingsReady.value) PlaybackIslandService.sync(app, settingsState.value.playbackIslandMode)
@@ -10469,7 +10501,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         if (!isTvLayout()) return
         tvInBackground = true
         // 后台播放打开，或用户刚刚在退出弹窗里选择了后台播放：谁都不拦，音乐接着放。
-        if (settingsState.value.tvBackgroundPlay || allowBackgroundUntilForeground) return
+        if (tvBackgroundAllowed()) {
+            relaxFocusForBackground()
+            return
+        }
         if (resumeOnReturn && autoPlayOnLaunch && dormant != null) interruptedBySystem = true
         val player = controller?.takeIf { it.playWhenReady } ?: return
         interruptedBySystem = resumeOnReturn
@@ -10477,9 +10512,44 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         player.pause()
     }
 
+    /**
+     * 人正要离开应用（MainActivity 的 onUserLeaveHint / onStop）。允许后台播放时马上放开音频焦点，
+     * 赶在桌面小窗视频之类申请焦点之前——等 [onAppBackgrounded] 那 600ms 的屏保判断就晚了，
+     * 焦点一丢 ExoPlayer 自己就暂停了（issue #135：开了后台播放，按主页键还是停）。
+     */
+    fun onUserLeaving() {
+        if (!isTvLayout() || !tvBackgroundAllowed()) return
+        relaxFocusForBackground()
+    }
+
+    private fun tvBackgroundAllowed(): Boolean =
+        settingsState.value.tvBackgroundPlay || allowBackgroundUntilForeground
+
+    private fun relaxFocusForBackground() {
+        if (!BackgroundFocus.relaxed.value) tvFocusRelaxedAt = SystemClock.elapsedRealtime()
+        BackgroundFocus.relax()
+    }
+
+    /**
+     * 放开焦点和别人抢焦点几乎同时发生时，焦点丢失可能先到一步，播放器已经自己暂停了：
+     * 刚离开应用的这几秒里因为丢焦点停下的，等放开焦点生效后接着放。
+     */
+    private fun resumeAfterLeaveFocusRace() {
+        val since = SystemClock.elapsedRealtime() - tvFocusRelaxedAt
+        if (tvFocusRelaxedAt == 0L || since > LEAVE_FOCUS_RACE_MS || !BackgroundFocus.relaxed.value) return
+        viewModelScope.launch {
+            delay(LEAVE_FOCUS_SETTLE_MS)
+            if (!BackgroundFocus.relaxed.value) return@launch
+            val player = controller?.takeIf { it.mediaItemCount > 0 && !it.playWhenReady } ?: return@launch
+            interruptedBySystem = false
+            player.play()
+        }
+    }
+
     /** 本次退出保留下次回前台前的后台许可，也覆盖还在解析的启动续播。 */
     fun keepPlayingOnExit() {
         allowBackgroundUntilForeground = true
+        if (isTvLayout()) relaxFocusForBackground()
     }
 
     /** 强制退出：取消待恢复任务、暂停并释放控制器，再停掉服务与通知。 */
@@ -10493,6 +10563,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         allowBackgroundUntilForeground = false
         interruptedBySystem = false
         autoPauseInFlight = false
+        tvFocusRelaxedAt = 0L
+        BackgroundFocus.restore()
         controller?.pause()
         releasePlayer()
         val context = getApplication<Application>()
@@ -10736,6 +10808,12 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         /** 继续播放最多往后试几首、总共等多久：系统要求前台服务 10 秒内起来。 */
         const val RESUME_TRIES = 3
         const val RESUME_TIMEOUT_MS = 6_000L
+
+        /** 放开音频焦点后这么久之内因丢焦点停下的，算抢焦点赛跑输了，补播。 */
+        const val LEAVE_FOCUS_RACE_MS = 5_000L
+
+        /** 补播前等放开焦点在服务里生效（设置流在主线程下一轮才收到）。 */
+        const val LEAVE_FOCUS_SETTLE_MS = 300L
 
         /** 组件的广播接收器最多等播放开始这么久。 */
         const val WIDGET_START_TIMEOUT_MS = 8_000L

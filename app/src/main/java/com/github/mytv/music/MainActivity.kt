@@ -68,8 +68,9 @@ class MainActivity : ComponentActivity() {
         splashScreen.setKeepOnScreenCondition { !model.settingsReady.value }
         // 启动主题换成 Theme.MyMusic 后窗口底色回到系统默认，先垫成启动屏同色；设置就绪后按真实主题刷新（见 setContent）
         window.setBackgroundDrawable(ColorDrawable(getColor(R.color.splash_surface)))
-        // ViewModel 是进程级的，activity 退出后它还在：全新启动时收起上次留下的播放页
-        model.onUiLaunched(fresh = savedInstanceState == null)
+        // ViewModel 是进程级的，activity 退出后它还在：全新启动时收起上次留下的播放页。
+        // 从桌面图标进来（ACTION_MAIN）才算「启动」：通知栏、小组件、打开文件不按启动时自动播放处理进程还活着的那份队列
+        model.onUiLaunched(fresh = savedInstanceState == null, fromLauncher = intent?.action == Intent.ACTION_MAIN)
         if (savedInstanceState == null) {
             openWidgetTarget(intent)
             openExternalFile(intent)
@@ -201,11 +202,14 @@ class MainActivity : ComponentActivity() {
      */
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
+        // 开着后台播放：先把音频焦点放开，免得桌面小窗视频一抢焦点播放器就自己停了
+        if (!isChangingConfigurations) model.onUserLeaving()
         pauseOnLeave(resumeOnReturn = true)
     }
 
     override fun onStop() {
         super.onStop()
+        if (!isChangingConfigurations) model.onUserLeaving()
         // 电视根页面连按两次返回是 finish()：activity 直接结束，不算「用户离开」，onUserLeaveHint 不会来。
         // 双击返回的退出弹窗已在 ViewModel 记录本次选择；未选择后台播放时沿用原暂停退出。
         if (isFinishing) pauseOnLeave(resumeOnReturn = false)

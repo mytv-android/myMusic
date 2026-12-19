@@ -1,11 +1,11 @@
 package com.github.mytv.music.ui
 
 import android.app.Activity
-import android.os.SystemClock
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -146,8 +146,6 @@ import com.github.mytv.music.widget.SearchRequest
 import com.github.mytv.music.widget.WidgetTarget
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
-
-private const val EXIT_BACK_WINDOW_MS = 2_000L
 
 /** 顶层入口。设置不再占一格：手机在“我的”右上角，平板和电视在导航栏底部。 */
 enum class TopTab(val route: String, val label: String, val icon: ImageVector, val selectedIcon: ImageVector) {
@@ -867,7 +865,9 @@ internal fun tvPlayerBackToOrigin(
     origin != null && origin.kind == "collection" && origin.key.isNotBlank()
 
 /**
- * 电视顶层入口的返回键：第一次提示，2 秒内再按退出。
+ * 电视顶层入口的返回键：按一下就弹退出框，「再按一次返回键退出」的提示写在框里，和选项同时出现；
+ * 框里再按返回就是直接退出（照设置里的后台播放：开着接着放，关着暂停），也可以选后台播放 / 强制退出 / 取消。
+ * 不管后台播放开没开，有歌时都给这几个选项；没歌时只有退出和取消。
  * 放在各入口路由里，页面自己的返回处理（编辑、菜单、播放页）比它晚注册，仍然优先。
  */
 @Composable
@@ -876,9 +876,7 @@ fun TvExitBackHandler(model: MusicViewModel) {
     val context = LocalContext.current
     val activity = context as? Activity
     val snackbar = LocalAppSnackbar.current
-    val scope = rememberCoroutineScope()
     val state by model.state.collectAsState()
-    var lastBackAt by remember { mutableStateOf(0L) }
     var exitOpen by remember { mutableStateOf(false) }
     val confirmFocus = remember { FocusRequester() }
     LaunchedEffect(exitOpen) {
@@ -888,44 +886,43 @@ fun TvExitBackHandler(model: MusicViewModel) {
     PredictiveBackHandler { events ->
         try {
             events.collect { }
-            val now = SystemClock.elapsedRealtime()
-            if (now - lastBackAt in 1L..EXIT_BACK_WINDOW_MS) {
-                lastBackAt = 0L
-                if (state.current == null) activity?.finish() else {
-                    snackbar.currentSnackbarData?.dismiss()
-                    exitOpen = true
-                }
-            } else {
-                lastBackAt = now
-                scope.launch {
-                    snackbar.currentSnackbarData?.dismiss()
-                    snackbar.showSnackbar("再按一次返回键退出应用")
-                }
-            }
+            snackbar.currentSnackbarData?.dismiss()
+            exitOpen = true
         } catch (_: CancellationException) {
         }
     }
     if (exitOpen) {
+        val hasSong = state.current != null
+        fun leave(action: () -> Unit = {}) {
+            action()
+            exitOpen = false
+            activity?.finish()
+        }
         AppAlertDialog(
-            onDismissRequest = { exitOpen = false },
+            // 框里的返回键 = 第二下返回：直接退出。点框外不算（电视上也点不到）
+            onDismissRequest = { leave() },
+            properties = DialogProperties(dismissOnClickOutside = false),
             title = { Text("退出应用") },
-            text = { Text("后台播放会保留当前音乐；强制退出会停止播放并关闭播放服务。") },
+            text = {
+                Text(
+                    when {
+                        !hasSong -> "再按一次返回键退出。"
+                        state.tvBackgroundPlay -> "再按一次返回键退出，音乐在后台接着放。强制退出会停止播放并关闭播放服务。"
+                        else -> "再按一次返回键退出并暂停播放。选后台播放可以让音乐接着放。"
+                    },
+                )
+            },
             confirmButton = {
                 TextButton(
-                    onClick = {
-                        model.keepPlayingOnExit()
-                        exitOpen = false
-                        activity?.finish()
-                    },
+                    onClick = { leave { if (hasSong) model.keepPlayingOnExit() } },
                     modifier = Modifier.focusRequester(confirmFocus),
-                ) { Text("后台播放") }
+                ) { Text(if (hasSong) "后台播放" else "退出") }
             },
             dismissButton = {
-                TextButton(onClick = {
-                    model.forceExit()
-                    exitOpen = false
-                    activity?.finish()
-                }) { Text("强制退出") }
+                Row {
+                    TextButton(onClick = { exitOpen = false }) { Text("取消") }
+                    if (hasSong) TextButton(onClick = { leave { model.forceExit() } }) { Text("强制退出") }
+                }
             },
         )
     }

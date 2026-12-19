@@ -15,8 +15,8 @@ import com.github.mytv.music.AppLog
 import com.github.mytv.music.MyMusicApp
 import com.github.mytv.music.data.CrossfadeMode
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.cos
@@ -169,13 +169,13 @@ internal class CrossfadeController(
         primary = player
         observe(player)
         settingsJob = app.appScope.launch {
-            app.settings.state
-                .map {
-                    SettingsSnapshot(
-                        it.crossfadeEnabled, it.crossfadeSeconds, it.crossfadeMode.toMode(),
-                        it.exclusivePlayback, it.playbackSpeed,
-                    )
-                }
+            // 电视后台播放期间暂时不占焦点（BackgroundFocus），换页后的新主播放器也照这个来
+            combine(app.settings.state, BackgroundFocus.relaxed) { it, relaxed ->
+                SettingsSnapshot(
+                    it.crossfadeEnabled, it.crossfadeSeconds, it.crossfadeMode.toMode(),
+                    it.exclusivePlayback && !relaxed, it.playbackSpeed,
+                )
+            }
                 .distinctUntilChanged()
                 .collect { snapshot ->
                     val changed = snapshot.mode != mode

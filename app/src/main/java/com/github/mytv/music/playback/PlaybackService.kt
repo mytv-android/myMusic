@@ -289,8 +289,10 @@ class PlaybackService : MediaSessionService() {
     private fun observeExclusivePlayback(app: MyMusicApp?) {
         if (app == null) return
         audioFocusJob = app.appScope.launch {
-            app.settings.state
-                .map { it.exclusivePlayback }
+            // 电视后台播放期间暂时不占焦点，见 BackgroundFocus
+            combine(app.settings.state.map { it.exclusivePlayback }, BackgroundFocus.relaxed) { exclusive, relaxed ->
+                exclusive && !relaxed
+            }
                 .distinctUntilChanged()
                 .collect { exclusive -> player?.setAudioAttributes(MEDIA_ATTRIBUTES, exclusive) }
         }
