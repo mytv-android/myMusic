@@ -489,8 +489,9 @@ fun MyMusicApp(model: MusicViewModel) {
                 message = message,
                 actionLabel = "在平台打开",
                 withDismissAction = true,
-                // 电视播放页锁住了焦点，遥控器够不到这条提示，不能让它一直挡在控制条上
-                duration = if (window.isTv && state.playerOpen) SnackbarDuration.Long else SnackbarDuration.Indefinite,
+                // 电视上遥控器焦点到不了 Snackbar（播放页、榜单页、歌单页都一样），点不到 ×，
+                // 一直显示就永远关不掉（#140）；电视一律限时自动消失，手机平板能点再留着等用户选
+                duration = if (window.isTv) SnackbarDuration.Long else SnackbarDuration.Indefinite,
             )
             if (result == SnackbarResult.ActionPerformed) actions.openDeepLink()
             actions.clearNotice()
