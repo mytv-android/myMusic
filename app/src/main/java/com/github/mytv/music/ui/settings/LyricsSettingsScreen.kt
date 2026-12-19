@@ -9,9 +9,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Switch
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
@@ -890,7 +887,7 @@ internal fun LyricsSettingsScreen(
 
 /**
  * 控制条按钮的一行：名次、名称、显示开关（整行点）和行尾的上移 / 下移。和音乐源排序同一个做法，
- * 遥控器左右键在整行和两个箭头之间走，不用「拿起 / 放下」。
+ * 遥控器右键从整行走到箭头、左键回整行，不用「拿起 / 放下」。
  */
 @Composable
 private fun TvDockOrderRow(
@@ -918,6 +915,7 @@ private fun TvDockOrderRow(
         scrollOnNextIndex = true
         onMove(delta)
     }
+    val focus = remember { OrderRowFocus() }
     Row(
         Modifier
             .fillMaxWidth()
@@ -926,6 +924,7 @@ private fun TvDockOrderRow(
             .then(if (tv) Modifier.tvFocusRing(shape, scale = 1.02f) else Modifier)
             .clip(shape)
             .background(scheme.surfaceContainerLow)
+            .orderRowFocus(focus, index)
             .clickable(onClickLabel = if (visible) "隐藏${action.label}" else "显示${action.label}", onClick = onToggle)
             .semantics {
                 role = Role.Switch
@@ -951,12 +950,7 @@ private fun TvDockOrderRow(
         )
         // Switch 只作显示：开关由整行点，和别的设置行一致
         Switch(checked = visible, onCheckedChange = null)
-        IconButton(onClick = { move(-1) }, enabled = index > 0, modifier = Modifier.tvFocusRing(CircleShape)) {
-            Icon(Icons.Filled.KeyboardArrowUp, "上移${action.label}")
-        }
-        IconButton(onClick = { move(1) }, enabled = index < count - 1, modifier = Modifier.tvFocusRing(CircleShape)) {
-            Icon(Icons.Filled.KeyboardArrowDown, "下移${action.label}")
-        }
+        OrderMoveButtons(action.label, index, count, tv, focus, ::move)
     }
 }
 

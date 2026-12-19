@@ -70,6 +70,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -88,6 +89,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -102,6 +104,7 @@ import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -1264,6 +1267,7 @@ private fun SourceRow(
         scrollOnNextIndex = true
         onMove(delta)
     }
+    val focus = remember { OrderRowFocus() }
     Row(
         modifier
             .fillMaxWidth()
@@ -1272,6 +1276,7 @@ private fun SourceRow(
             .then(if (tv) Modifier.tvFocusRing(shape, scale = 1.02f) else Modifier)
             .clip(shape)
             .background(scheme.surfaceContainerLow)
+            .orderRowFocus(focus, index)
             // 整行可点就是开关（读屏角色和 Switch 都由整行给出）
             .clickable(onClickLabel = "关闭$name", onClick = onToggle)
             .semantics {
@@ -1308,12 +1313,64 @@ private fun SourceRow(
         }
         // Switch 只作显示：开关由整行点，和别的设置行一致
         Switch(checked = true, onCheckedChange = null)
-        IconButton(onClick = { move(-1) }, enabled = index > 0, modifier = Modifier.tvFocusRing(CircleShape)) {
-            Icon(Icons.Filled.KeyboardArrowUp, "上移$name")
-        }
-        IconButton(onClick = { move(1) }, enabled = index < count - 1, modifier = Modifier.tvFocusRing(CircleShape)) {
-            Icon(Icons.Filled.KeyboardArrowDown, "下移$name")
-        }
+        OrderMoveButtons(name, index, count, tv, focus, ::move)
+    }
+}
+
+/**
+ * 排序行（整行可点）里行尾两个箭头的焦点：箭头在整行这个焦点目标里面，遥控器按方向找焦点只在同级之间找，
+ * 不会从整行走进它自己的子节点，所以由整行把右键指给箭头、上移箭头把左键指回整行。
+ */
+@Stable
+internal class OrderRowFocus {
+    val row = FocusRequester()
+    val up = FocusRequester()
+    val down = FocusRequester()
+}
+
+/** 放在整行的 clickable 前面。排第一时上移不可用，右键直接到下移。 */
+internal fun Modifier.orderRowFocus(focus: OrderRowFocus, index: Int): Modifier =
+    focusRequester(focus.row).focusProperties { right = if (index > 0) focus.up else focus.down }
+
+/**
+ * 行尾的上移 / 下移。电视上到头了按钮不禁用、只变灰（同跟拍校准）：禁用会把手上的焦点弄丢，
+ * 挪到第一位后焦点就不知道去哪了。
+ */
+@Composable
+internal fun OrderMoveButtons(
+    label: String,
+    index: Int,
+    count: Int,
+    tv: Boolean,
+    focus: OrderRowFocus,
+    onMove: (Int) -> Unit,
+) {
+    OrderMoveButton(
+        Icons.Filled.KeyboardArrowUp, "上移$label", active = index > 0, tv = tv,
+        modifier = Modifier.focusRequester(focus.up).focusProperties { left = focus.row },
+    ) { onMove(-1) }
+    OrderMoveButton(
+        Icons.Filled.KeyboardArrowDown, "下移$label", active = index < count - 1, tv = tv,
+        modifier = Modifier.focusRequester(focus.down),
+    ) { onMove(1) }
+}
+
+@Composable
+private fun OrderMoveButton(
+    icon: ImageVector,
+    description: String,
+    active: Boolean,
+    tv: Boolean,
+    modifier: Modifier,
+    onClick: () -> Unit,
+) {
+    IconButton(
+        onClick = { if (active) onClick() },
+        enabled = active || tv,
+        modifier = modifier.tvFocusRing(CircleShape),
+    ) {
+        val color = LocalContentColor.current
+        Icon(icon, description, tint = if (active) color else color.copy(alpha = 0.38f))
     }
 }
 
