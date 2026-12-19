@@ -30,6 +30,7 @@ import java.nio.charset.Charset
 import java.util.Base64
 import java.util.Locale
 import java.util.zip.InflaterInputStream
+import kotlin.math.abs
 import kotlin.math.roundToLong
 import kotlin.random.Random
 
@@ -1755,6 +1756,7 @@ class KuwoProvider : BaseNativeProvider(KUWO_INFO) {
 
     internal fun convertKuwoNewLyric(raw: String): String {
         val lines = raw.split(Regex("[\\r\\n]+")).filter { it.isNotEmpty() }
+        val scale = kuwoWordScale(lines)
         val out = mutableListOf<String>()
         var index = 0
         while (index < lines.size) {
@@ -1765,7 +1767,8 @@ class KuwoProvider : BaseNativeProvider(KUWO_INFO) {
             }
             val match = KUWO_NEW_LYRIC_LINE.find(line)
             if (match == null) {
-                if (KUWO_NEW_LYRIC_TAG.matches(line)) out += line
+                // [kuwo:] 只是逐字时间的解码参数，用完就丢，不进歌词
+                if (KUWO_NEW_LYRIC_TAG.matches(line) && KUWO_WORD_SCALE_TAG.find(line) == null) out += line
                 index++
                 continue
             }
@@ -1782,7 +1785,7 @@ class KuwoProvider : BaseNativeProvider(KUWO_INFO) {
             }
 
             val timestamp = "[${match.groupValues[1]}:${match.groupValues[2]}.${match.groupValues[3]}]"
-            out += timestamp + kuwoVerbatimPayload(payload, kuwoLineStartMs(match))
+            out += timestamp + kuwoVerbatimPayload(payload, kuwoLineStartMs(match), scale)
 
             var roma = ""
             var translation = ""
@@ -1812,20 +1815,54 @@ class KuwoProvider : BaseNativeProvider(KUWO_INFO) {
         return minutes * 60_000 + seconds * 1_000 + millis
     }
 
-    /** 酷我逐字载荷 `<词起,词时>词` 转 `<mm:ss.SSS>` 增强 LRC；没有词标签时退回纯文本。 */
-    private fun kuwoVerbatimPayload(payload: String, lineStartMs: Long): String {
+    /**
+     * 逐字时间的解码参数，来自歌词头 `[kuwo:026]`：按八进制读，十位是词起点的除数、个位是词长的除数；
+     * 没有这个头时两个都是 1。算法照 lx-music-desktop 的 kw lrcTools（parseLine / getWordInfo）。
+     */
+    internal data class KuwoWordScale(val start: Long, val length: Long) {
+        val valid: Boolean get() = start > 0 && length > 0
+    }
+
+    private fun kuwoWordScale(lines: List<String>): KuwoWordScale {
+        for (line in lines) {
+            val match = KUWO_WORD_SCALE_TAG.find(line) ?: continue
+            // 跟 parseInt(content, 8) 一样只认开头的八进制数字；一个都没有就是坏头
+            val digits = match.groupValues[1].substringBefore("][").trim().takeWhile { it in '0'..'7' }
+            val value = digits.toLongOrNull(8) ?: return KuwoWordScale(0, 0)
+            return KuwoWordScale(value / 10, value % 10)
+        }
+        return KuwoWordScale(1, 1)
+    }
+
+    /**
+     * 酷我逐字载荷 `<a,b>词` 转 `<mm:ss.SSS>词</mm:ss.SSS>` 增强 LRC。a、b 不是起点和时长，要按 [scale] 解：
+     * 起点 = |a+b| / (2·十位)、词长 = |a−b| / (2·个位)，都是相对行首的毫秒；后一个词比前一个词的结束早时，
+     * 前一个词截到后一个词开始。直接当「起点, 时长」读，`[kuwo:026]` 的歌逐字填充会慢一倍。
+     * 没有词标签、或解码参数无效时退回纯文本（整行亮）。
+     */
+    private fun kuwoVerbatimPayload(payload: String, lineStartMs: Long, scale: KuwoWordScale): String {
         val matches = KUWO_NEW_LYRIC_WORD.findAll(payload).toList()
-        if (matches.isEmpty()) return kuwoNewLyricPayloadText(payload)
+        if (matches.isEmpty() || !scale.valid) return kuwoNewLyricPayloadText(payload)
+        val starts = LongArray(matches.size)
+        val ends = LongArray(matches.size)
+        for ((i, match) in matches.withIndex()) {
+            val a = match.groupValues[1].toLongOrNull() ?: 0L
+            val b = match.groupValues[2].toLongOrNull() ?: 0L
+            val start = abs(a + b) / (scale.start * 2)
+            starts[i] = start
+            ends[i] = abs(a - b) / (scale.length * 2) + start
+            if (i > 0 && start < ends[i - 1]) {
+                ends[i - 1] = start
+                if (starts[i - 1] > start) starts[i - 1] = start
+            }
+        }
         val builder = StringBuilder()
-        for (match in matches) {
-            val wordStart = match.groupValues[1].toLongOrNull() ?: 0L
-            val duration = match.groupValues[2].toLongOrNull() ?: 0L
+        for ((i, match) in matches.withIndex()) {
             val wordText = match.groupValues[3]
             if (wordText.isEmpty()) continue
-            // 时间轴有绝对毫秒和相对行首两种写法：早于行首的按相对处理
-            val start = if (wordStart >= lineStartMs) wordStart else lineStartMs + wordStart
+            val start = lineStartMs + starts[i]
             builder.append('<').append(formatKuwoWordTime(start)).append('>').append(wordText)
-            if (duration > 0) builder.append("</").append(formatKuwoWordTime(start + duration)).append('>')
+            if (ends[i] > starts[i]) builder.append("</").append(formatKuwoWordTime(lineStartMs + ends[i])).append('>')
         }
         return if (builder.isEmpty()) kuwoNewLyricPayloadText(payload) else builder.toString()
     }
@@ -2151,7 +2188,8 @@ class KuwoProvider : BaseNativeProvider(KUWO_INFO) {
 
         val KUWO_NEW_LYRIC_LINE = Regex("^\\[(\\d{2}):(\\d{2})\\.(\\d{3})\\](.*)\$")
         val KUWO_NEW_LYRIC_TAG = Regex("^\\[[A-Za-z]+:[^\\]]*\\]\$")
-        val KUWO_NEW_LYRIC_WORD = Regex("<(-?\\d+),(-?\\d+)>([^<]*)")
+        val KUWO_NEW_LYRIC_WORD = Regex("<(-?\\d+),(-?\\d+)(?:,-?\\d+)?>([^<]*)")
+        val KUWO_WORD_SCALE_TAG = Regex("\\[kuwo:\\s*([^\\]]*)\\]")
 
         val TITLE_RE = Regex("""(?is)<title>(.*?)</title>""")
         val ALBUM_SONG_NAME_RE = Regex("""(?is)<p class="song_name"[^>]*>(.*?)</p>""")
