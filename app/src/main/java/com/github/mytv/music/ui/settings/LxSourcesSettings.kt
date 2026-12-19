@@ -493,35 +493,47 @@ private fun LxImportSheet(
             )
             Spacer(Modifier.height(16.dp))
             if (mode == "online") {
-                OutlinedTextField(
-                    value = url,
-                    onValueChange = { url = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("脚本地址") },
-                    placeholder = { Text("https://…/latest.js") },
-                    singleLine = true,
-                    enabled = !busy,
-                    trailingIcon = {
-                        Row {
+                val pasteButton: @Composable () -> Unit = {
+                    IconButton(
+                        onClick = { clipboard.getText()?.text?.let { url = it } },
+                        enabled = !busy,
+                        modifier = Modifier.tvFocusRing(CircleShape),
+                    ) {
+                        Icon(Icons.Filled.ContentPaste, "粘贴脚本地址")
+                    }
+                }
+                val field: @Composable (Modifier) -> Unit = { fieldModifier ->
+                    OutlinedTextField(
+                        value = url,
+                        onValueChange = { url = it },
+                        modifier = fieldModifier,
+                        label = { Text("脚本地址") },
+                        placeholder = { Text("https://…/latest.js") },
+                        singleLine = true,
+                        enabled = !busy,
+                        trailingIcon = if (tv) null else pasteButton,
+                    )
+                }
+                if (tv) {
+                    // 电视上按钮不能放进输入框的 trailingIcon：它们落在输入框自己的焦点范围里，
+                    // 遥控器往右找不到（#139）。挪到框外并排，手机输入排第一个——电视没有软键盘，靠它输入
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        field(Modifier.weight(1f))
+                        // OutlinedTextField 顶上留了 8dp 给浮起来的标签，按钮跟着下移才和框对齐
+                        Row(Modifier.padding(start = 8.dp, top = 8.dp)) {
                             IconButton(
-                                onClick = { clipboard.getText()?.text?.let { url = it } },
+                                onClick = { remoteInput = true },
                                 enabled = !busy,
                                 modifier = Modifier.tvFocusRing(CircleShape),
                             ) {
-                                Icon(Icons.Filled.ContentPaste, "粘贴脚本地址")
+                                Icon(Icons.Filled.PhoneAndroid, "用手机输入脚本地址")
                             }
-                            if (tv) {
-                                IconButton(
-                                    onClick = { remoteInput = true },
-                                    enabled = !busy,
-                                    modifier = Modifier.tvFocusRing(CircleShape),
-                                ) {
-                                    Icon(Icons.Filled.PhoneAndroid, "用手机输入脚本地址")
-                                }
-                            }
+                            pasteButton()
                         }
-                    },
-                )
+                    }
+                } else {
+                    field(Modifier.fillMaxWidth())
+                }
                 TextButton(
                     onClick = onOpenCatalog,
                     enabled = !busy,
