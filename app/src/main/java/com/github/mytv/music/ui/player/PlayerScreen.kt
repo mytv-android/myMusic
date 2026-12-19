@@ -437,7 +437,7 @@ fun PlayerScreen(
         PlayerSpeedEntry(state.playbackSpeed) { actions.setPlaybackSpeed(it) }
     }
     val digitShortcuts = window.isTv && state.tvPlayerDigitShortcuts
-    // 控制条右侧按钮（从月亮开始从左到右）是数字键 1、2… 的同一份顺序，隐藏的按钮不占号
+    // 控制条按钮（设置里排的顺序，从左到右）是数字键 1、2… 的同一份顺序，隐藏的按钮不占号
     val tvDockItems = if (window.isTv) {
         val vocal by com.github.mytv.music.playback.karaoke.Karaoke.state.collectAsState()
         // 收起播放页，打开第一位歌手的歌手页（专辑在歌手页里点得到）
@@ -507,6 +507,8 @@ fun PlayerScreen(
                 action = TvDockAction.Animation,
             ))
         }.filter { state.tvDock.isVisible(it.action) }
+            // 设置里排的顺序：控制条从左到右、数字快捷键编号都按它
+            .sortedBy { state.tvDock.rank(it.action) }
     } else {
         emptyList()
     }
@@ -628,6 +630,7 @@ fun PlayerScreen(
                     nowPlaying = state.tvNowPlaying,
                     seekHint = seekHint,
                     dockItems = tvDockItems,
+                    dockTransport = state.tvDock.transport,
                     playlistSheetOpen = playlistSong != null,
                     overlayOpen = overlayOpen,
                     animationSheetOpen = animationOpen,

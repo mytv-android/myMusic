@@ -214,7 +214,7 @@ internal fun tvTransportOf(key: Key, repeatCount: Int): TvTransport? = when (key
 }
 
 /**
- * 电视播放页控制条右侧按钮的数字键编号（从 0 开始的下标）：从左到右依次是 1–9、0（第 10 个）、
+ * 电视播放页控制条按钮的数字键编号（从 0 开始的下标）：从左到右依次是 1–9、0（第 10 个）、
  * 数字键区的 * 和 #（第 11、12 个）。控制条按实际显示出来的按钮顺序排，所以隐藏的按钮不占号。
  */
 internal fun tvDockShortcutIndex(key: Key): Int? = when (key) {
