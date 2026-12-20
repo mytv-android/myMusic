@@ -52,6 +52,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ClipEntry
@@ -80,6 +82,7 @@ import com.github.mytv.music.ui.components.ListRow
 import com.github.mytv.music.ui.components.LocalAppSnackbar
 import com.github.mytv.music.ui.components.LocalAppWindow
 import com.github.mytv.music.ui.components.SegmentedGroup
+import com.github.mytv.music.ui.components.requestFocusWithRetry
 import com.github.mytv.music.ui.components.tvFocusRing
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
@@ -486,6 +489,13 @@ private fun UpdateCard(update: UpdateUiState, actions: MusicActions, progress: (
     val downloading = update.phase == UpdatePhase.Downloading || update.phase == UpdatePhase.Verifying
     val ready = update.phase == UpdatePhase.Ready || update.phase == UpdatePhase.WaitingInstaller
     val primaryColors = ButtonDefaults.buttonColors(containerColor = scheme.tertiary, contentColor = scheme.onTertiary)
+    val tv = LocalAppWindow.current.isTv
+    val installFocus = remember { FocusRequester() }
+    // 下载一开始按钮就从卡片里消失，焦点跟着丢了；下载完成后要把焦点放到「重新打开安装器」上，
+    // 否则遥控器没有起点，方向键怎么按都落不到按钮上。需要授权时由底部权限卡片接手焦点。
+    LaunchedEffect(tv, update.phase, update.permissionRequired) {
+        if (tv && ready && !update.permissionRequired) installFocus.requestFocusWithRetry()
+    }
     val zone = ZoneId.systemDefault()
     val releaseSummary = remember(info.size, info.publishedAt, zone) {
         "${formatSize(info.size)} · ${formatReleaseDate(info.publishedAt, zone)}"
@@ -544,25 +554,33 @@ private fun UpdateCard(update: UpdateUiState, actions: MusicActions, progress: (
                         Text(label, color = content)
                     }
                 }
-                val mainButton: @Composable (String, () -> Unit) -> Unit = { label, onClick ->
-                    Button(onClick = onClick, colors = primaryColors, modifier = Modifier.heightIn(min = 48.dp).tvFocusRing(CircleShape)) {
+                val mainButton: @Composable (String, () -> Unit, Modifier) -> Unit = { label, onClick, modifier ->
+                    Button(
+                        onClick = onClick,
+                        colors = primaryColors,
+                        modifier = modifier.heightIn(min = 48.dp).tvFocusRing(CircleShape),
+                    ) {
                         Text(label)
                     }
                 }
                 when {
                     ready -> {
                         if (update.permissionRequired) textButton("允许安装", actions::openInstallPermission)
-                        mainButton("重新打开安装器", actions::installUpdate)
+                        mainButton(
+                            "重新打开安装器",
+                            actions::installUpdate,
+                            if (tv && !update.permissionRequired) Modifier.focusRequester(installFocus) else Modifier,
+                        )
                     }
                     update.phase == UpdatePhase.Error -> {
                         textButton("浏览器打开", actions::openReleasePage)
                         if (update.file != null) {
-                            mainButton("重试安装", actions::installUpdate)
+                            mainButton("重试安装", actions::installUpdate, Modifier)
                         } else {
-                            mainButton("重试下载", actions::downloadUpdate)
+                            mainButton("重试下载", actions::downloadUpdate, Modifier)
                         }
                     }
-                    else -> mainButton("立即下载", actions::downloadUpdate)
+                    else -> mainButton("立即下载", actions::downloadUpdate, Modifier)
                 }
             }
         }
