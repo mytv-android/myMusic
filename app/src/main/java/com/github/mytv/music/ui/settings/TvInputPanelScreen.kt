@@ -77,6 +77,8 @@ import com.github.mytv.music.ui.karaoke.RequestLocalNetworkOnce
 import com.github.mytv.music.ui.library.InitialMergeDialog
 import com.github.mytv.music.ui.library.LocalNetworkHint
 import com.github.mytv.music.ui.library.currentSyncSetupTheme
+import com.github.mytv.music.ui.theme.LocalAppearance
+import com.github.mytv.music.ui.theme.unscaledDp
 import com.github.mytv.music.widget.WidgetTarget
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -295,29 +297,39 @@ private class PanelLease(val token: String, val expiresAt: Long)
 /** 重开时剩不到这么久就干脆换新码，免得手机刚扫上就过期。 */
 private const val LEASE_MIN_LEFT_MILLIS = 10 * 60 * 1000L
 
-/** 搜索页右上角的小卡：标题、二维码、ip:端口。不抢焦点，遥控器照常在键盘和结果之间走。 */
+/**
+ * 搜索页右上角的小卡：标题、二维码、ip:端口。不抢焦点，遥控器照常在键盘和结果之间走。
+ * 二维码和卡片宽度按未缩放的 dp 算，界面比例调大调小都不会把码缩小；码的底色用页面背景色，
+ * 码点用 onSurface 亮色（电视固定深色主题），整张码像贴在页面上的深色块，不再是一块白板。
+ */
 @Composable
 internal fun TvPhonePanelCard(session: TvInputPanelUi, modifier: Modifier = Modifier) {
+    val scale = LocalAppearance.current.interfaceScale
+    val qrSize = unscaledDp(TvPhoneQrSize, scale)
+    val pad = unscaledDp(14.dp, scale)
+    val scheme = MaterialTheme.colorScheme
     Surface(
         modifier = modifier,
-        shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(unscaledDp(24.dp, scale)),
+        color = scheme.surfaceContainerHigh,
     ) {
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 14.dp),
+            Modifier.fillMaxWidth().padding(horizontal = pad, vertical = pad),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text("手机点歌", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            Box(Modifier.padding(top = 10.dp).size(TvPhoneQrSize), contentAlignment = Alignment.Center) {
+            Box(Modifier.padding(top = unscaledDp(10.dp, scale)).size(qrSize), contentAlignment = Alignment.Center) {
                 when (session) {
                     is TvInputPanelUi.Ready -> Surface(
-                        shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
-                        color = Color.White,
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(unscaledDp(14.dp, scale)),
+                        color = scheme.surface,
                     ) {
                         QrCodeImage(
                             text = session.url,
-                            modifier = Modifier.size(TvPhoneQrSize).padding(8.dp),
+                            modifier = Modifier.size(qrSize).padding(unscaledDp(8.dp, scale)),
                             description = "扫描后用手机点歌、调整播放顺序和设置",
+                            background = scheme.surface,
+                            foreground = scheme.onSurface,
                         )
                     }
                     is TvInputPanelUi.Error -> Text(
@@ -331,7 +343,7 @@ internal fun TvPhonePanelCard(session: TvInputPanelUi, modifier: Modifier = Modi
             }
             Text(
                 (session as? TvInputPanelUi.Ready)?.url?.substringBefore("/s/")?.removePrefix("http://").orEmpty(),
-                Modifier.padding(top = 8.dp),
+                Modifier.padding(top = unscaledDp(8.dp, scale)),
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -340,7 +352,8 @@ internal fun TvPhonePanelCard(session: TvInputPanelUi, modifier: Modifier = Modi
     }
 }
 
-private val TvPhoneQrSize = 148.dp
+/** 二维码的标称边长（不受界面缩放影响，见 [TvPhonePanelCard]）。 */
+private val TvPhoneQrSize = 200.dp
 
 /** 搜索页的二维码一直挂在屏幕上：会话给长一点，到期悄悄换新的（同 K 歌点歌台）。 */
 internal const val TV_SEARCH_PANEL_SESSION_MILLIS = 6 * 60 * 60 * 1000L

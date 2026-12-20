@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -76,7 +75,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.mytv.music.data.Song
-import com.github.mytv.music.data.cloud.CloudProvider
 import com.github.mytv.music.data.local.LocalUploadRules
 import com.github.mytv.music.aggregate.Availability
 import com.github.mytv.music.data.local.LocalCopyKind
@@ -122,14 +120,11 @@ import java.util.Locale
 internal enum class LocalFilter(val label: String) { All("全部"), Unmatched("没匹配"), NotUploaded("没上传"), Folders("文件夹") }
 
 /**
- * 本地音乐页，「本机 / 云端」两个视图用连接按钮组切换（设计稿第 ②③ 张）。
+ * 本地音乐页（设计稿第 ② 张）：只列本机的歌，云端入口移到「我的 › 云端音乐」单独一页。
  *
  * 本机视图结构照「下载」页：顶上一张占用卡片（分段条：已上传 / 已匹配 / 没匹配），再往下是播放全部、
  * “上传…”、筛选、正在上传的那一段和歌曲列表。第一次进来没有权限也没有文件夹时是空状态，
  * 主按钮“允许读取音乐”，拒绝后换成“改为选择文件夹”（系统文件夹选择器，不要权限）。
- *
- * 云端视图：网易云盘卡片（容量、这台手机上没有文件的几首），WebDAV 和 QQ 云盘各一行，下面是
- * “网易云盘里，本机没有的”。
  */
 @Composable
 fun LocalMusicScreen(
@@ -138,9 +133,6 @@ fun LocalMusicScreen(
     actions: MusicActions,
     onBack: () -> Unit,
     onOpenSettings: () -> Unit,
-    onOpenAccounts: () -> Unit = {},
-    onConnectWebDav: () -> Unit = {},
-    onOpenCloudList: (CloudProvider) -> Unit = {},
 ) {
     val library = rememberLocalLibrary() ?: return
     val uploads = rememberLocalUploads() ?: return
@@ -157,7 +149,6 @@ fun LocalMusicScreen(
     var folderPicker by remember { mutableStateOf(false) }
     val access = rememberLocalAccess(library, prefs, onPickInApp = { folderPicker = true })
 
-    var view by rememberSaveable { mutableStateOf(LocalView.Device) }
     var filter by rememberSaveable { mutableStateOf(LocalFilter.All) }
     var searching by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -198,52 +189,11 @@ fun LocalMusicScreen(
     }
     val empty = index.items.isEmpty()
     val sourcesReady = library.canScan(prefs)
-    TvDefaultFocus(firstFocus, empty to view)
+    TvDefaultFocus(firstFocus, empty)
     // 只在 Wi-Fi 下上传时，“等 Wi-Fi”那句要知道现在是不是移动网络；进度一变重查一次就够
     val metered = remember(uploadState.running, uploadState.pendingCount) { LocalUploadNetwork.metered(context) }
 
-    // 云端视图
-    val netease = rememberCloudList(CloudProvider.NeteaseCloud, view == LocalView.Cloud && CloudProvider.NeteaseCloud in index.clouds)
-    val links = remember(index) { CloudLinks(index) }
-    val entryActions = rememberCloudEntryActions(library, actions)
-    val nickname = rememberNeteaseNickname()
-    val webDav = rememberWebDavInfo()
-
-    val toggle: LazyListScope.() -> Unit = {
-        item(key = "view", contentType = "toggle") {
-            LocalViewToggle(
-                view,
-                { view = it },
-                Modifier.padding(bottom = 8.dp).then(if (view == LocalView.Cloud) Modifier.focusRequester(firstFocus) else Modifier),
-            )
-        }
-    }
-    val cloudHeader: LazyListScope.() -> Unit = {
-        toggle()
-        localCloudHeader(
-            index = index,
-            netease = netease,
-            neteaseName = nickname,
-            webDavLabel = webDav?.hostLabel,
-            onOpenAccounts = onOpenAccounts,
-            onConnectWebDav = onConnectWebDav,
-            onOpenList = onOpenCloudList,
-        )
-    }
-    val cloudList: LazyListScope.() -> Unit = {
-        localCloudNeteaseList(
-            index = index,
-            netease = netease,
-            links = links,
-            playing = state.current?.key,
-            onPlay = { entry, localId -> entryActions?.play(entry, localId, index) },
-            onDelete = { entry, localId -> entryActions?.confirm = Triple(entry, localId, netease) },
-            onLoadMore = { (context.applicationContext as? com.github.mytv.music.MyMusicApp)?.let { scope.launch { netease.load(it, reset = false) } } },
-        )
-    }
-
     val header: LazyListScope.() -> Unit = {
-        toggle()
         item(key = "card", contentType = "card") {
             LocalStorageCard(index, scan, matching, onCleanMissing = { library.launch { removeMissing() } })
         }
@@ -282,7 +232,7 @@ fun LocalMusicScreen(
                     ) {
                         PlayAllSplitButton(
                             onPlayAll = { playable.firstOrNull()?.let { actions.play(it, playable) } },
-                            modifier = if (view == LocalView.Device) Modifier.focusRequester(firstFocus) else Modifier,
+                            modifier = Modifier.focusRequester(firstFocus),
                             onShuffle = {
                                 val list = playable.shuffled()
                                 list.firstOrNull()?.let { actions.play(it, list) }
@@ -436,26 +386,10 @@ fun LocalMusicScreen(
             }
         },
     ) { padding ->
-        // 本机视图没有歌时（没权限、没扫到）也能切到云端：空状态上面留着切换按钮
-        val emptyWithToggle: @Composable (@Composable () -> Unit) -> Unit = { content ->
-            Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = window.gutter)) {
-                LocalViewToggle(view, { view = it }, Modifier.padding(top = 8.dp, bottom = 8.dp))
-                Box(Modifier.weight(1f)) { CenteredEmpty(PaddingValues(0.dp), firstFocus) { content() } }
-            }
-        }
         when {
-            view == LocalView.Cloud && window.twoPane -> TwoColumns(padding, if (window.isTv) 360.dp else 380.dp, cloudHeader, cloudList)
-            view == LocalView.Cloud -> LazyColumn(
-                Modifier.fillMaxSize(),
-                contentPadding = padding.withGutter(window.gutter),
-                verticalArrangement = Arrangement.spacedBy(SegmentGap),
-            ) {
-                cloudHeader()
-                cloudList()
-            }
-            empty && !sourcesReady -> emptyWithToggle { LocalAccessEmpty(access) }
+            empty && !sourcesReady -> CenteredEmpty(padding, firstFocus) { LocalAccessEmpty(access) }
             empty && !index.loaded -> Box(Modifier.padding(padding))
-            empty && !scan.running && scan.error.isEmpty() && prefs.lastScanAt > 0 -> emptyWithToggle {
+            empty && !scan.running && scan.error.isEmpty() && prefs.lastScanAt > 0 -> CenteredEmpty(padding, firstFocus) {
                 EmptyState(
                     icon = Icons.Filled.AudioFile,
                     title = "没有找到音乐",
@@ -530,7 +464,6 @@ fun LocalMusicScreen(
             LocalRematchSheet(item = item, library = library, onDismiss = { rematchFor = null })
         }
     }
-    entryActions?.let { CloudDeleteConfirm(it, index) }
     excludeFor?.let { target ->
         AppAlertDialog(
             onDismissRequest = { excludeFor = null },

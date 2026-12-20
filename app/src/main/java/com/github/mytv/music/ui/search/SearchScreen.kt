@@ -202,6 +202,8 @@ import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.linkProviderId
 import com.github.mytv.music.ui.providerMark
 import com.github.mytv.music.ui.providerName
+import com.github.mytv.music.ui.theme.LocalAppearance
+import com.github.mytv.music.ui.theme.unscaledDp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.coroutines.cancellation.CancellationException
@@ -2324,11 +2326,11 @@ private fun TvSearchHome(ctx: SearchCtx, sidePanel: (@Composable (Modifier) -> U
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        sidePanel?.invoke(Modifier.width(TvSidePanelWidth))
+        sidePanel?.invoke(Modifier.width(unscaledDp(TvSidePanelWidth, LocalAppearance.current.interfaceScale)))
     }
 }
 
-private val TvSidePanelWidth = 196.dp
+private val TvSidePanelWidth = 232.dp
 
 @Composable
 private fun TvKeyboard(

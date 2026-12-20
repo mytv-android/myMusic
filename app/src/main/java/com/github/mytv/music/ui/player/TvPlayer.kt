@@ -181,7 +181,7 @@ internal fun TvPlayer(
 
     // 位置和大小走慢速空间弹簧，淡入淡出走默认效果弹簧；减少动画时位置直接到位，只保留淡入淡出
     val progress = animateFloatAsState(if (ambient) 1f else 0f, if (reduceMotion) snap() else motion.slowSpatialSpec(), label = "tvStage")
-    val fade = animateFloatAsState(if (ambient) 1f else 0f, motion.defaultEffectsSpec(), label = "tvFade")
+    val fade = animateFloatAsState(if (ambient) 1f else 0f, if (reduceMotion) snap() else motion.defaultEffectsSpec(), label = "tvFade")
     val chromeAlpha = remember(fade) { { 1f - fade.value } }
     // 选了经典以外的歌词动画：环境模式整屏给舞台，歌词栏跟控制条一起淡出，完全进入后歌词栏不再组合。
     // 封面和歌名：模式要封面一栏（经典、Rush、AMLL）时飞到那一栏，否则一起淡出，左上换成「正在播放」胶囊；
@@ -200,9 +200,9 @@ internal fun TvPlayer(
     val waveScale = remember(pulse) { { pulseWaveScale(pulse) } }
     val waveBpm = remember(pulse) { { pulseWaveBpm(pulse) } }
     // 面板盖住右边时时钟跟着左移，不被面板挡住；经典模式环境里歌名还在上面，左移会压到歌名，留在面板下面
-    val clockEnd = animateDpAsState(if (custom) stage.coverEnd else 0.dp, motion.defaultSpatialSpec(), label = "tvClockEnd")
+    val clockEnd = animateDpAsState(if (custom) stage.coverEnd else 0.dp, if (reduceMotion) snap() else motion.defaultSpatialSpec(), label = "tvClockEnd")
     // 动画面板盖住右边时封面一栏连同文字区一起往左收（和舞台让开面板同一条弹簧），不然歌词被挤成一列
-    val panelEnd = animateDpAsState(stage.coverEnd, motion.defaultSpatialSpec(), label = "tvPanelEnd")
+    val panelEnd = animateDpAsState(stage.coverEnd, if (reduceMotion) snap() else motion.defaultSpatialSpec(), label = "tvPanelEnd")
     val policy = remember(progress, ambient, ambientClock, stageInsets, bottomChrome, clockEnd, progressStyle, column, nowPlayingShown, panelEnd) {
         TvStagePolicy(progress, ambient, ambientClock, stageInsets, bottomChrome, clockEnd, progressStyle, column, nowPlayingShown, panelEnd)
     }

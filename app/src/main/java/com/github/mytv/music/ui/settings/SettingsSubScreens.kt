@@ -316,7 +316,7 @@ fun AppearanceSettingsScreen(
                 onCheckedChange = { actions.setReduceMotion(it) },
                 index = if (tv) 0 else 1,
                 count = if (tv) 1 else 2,
-                summary = "关闭形变、波浪和页面转场",
+                summary = "关闭形变、波浪和页面转场；低内存设备自动开启",
                 icon = Icons.Filled.Animation,
             )
         }

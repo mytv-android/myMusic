@@ -904,7 +904,9 @@ private const val APPLY_FADE_MS = 400
 @Composable
 internal fun rememberIdleAlpha(idle: IdleState, spec: AnimationSpec<Float> = spring()): State<Float> {
     val alpha = remember { Animatable(1f) }
-    val currentSpec by rememberUpdatedState(spec)
+    // 减少动画（含低内存设备）时控件显隐直接到位，不再起弹簧
+    val reduceMotion = LocalAppearance.current.reduceMotion || rememberSystemAnimationsOff()
+    val currentSpec by rememberUpdatedState(if (reduceMotion) snap() else spec)
     LaunchedEffect(idle, alpha) {
         snapshotFlow { idle.idle }.collectLatest { alpha.animateTo(if (it) 0f else 1f, currentSpec) }
     }

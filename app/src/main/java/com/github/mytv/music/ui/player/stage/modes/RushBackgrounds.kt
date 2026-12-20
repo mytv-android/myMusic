@@ -43,6 +43,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import com.github.mytv.music.ui.theme.LocalAppearance
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -174,6 +175,11 @@ private sealed interface RushArt {
 private fun RushResonate(modifier: Modifier) {
     val base = MaterialTheme.colorScheme.surface
     val highlight = MaterialTheme.colorScheme.primary
+    // 减少动画（含低内存设备）时不跑微光：只铺底色，不建无限动画
+    if (LocalAppearance.current.reduceMotion) {
+        Spacer(modifier.drawBehind { drawRect(base) })
+        return
+    }
     val progress by rememberInfiniteTransition(label = "rushResonate").animateFloat(
         initialValue = 0f,
         targetValue = 1f,

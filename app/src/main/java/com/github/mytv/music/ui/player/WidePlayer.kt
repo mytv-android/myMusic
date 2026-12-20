@@ -164,7 +164,7 @@ internal fun WidePlayer(
     val focusTransition = updateTransition(lyricsMode, label = "wideFocus")
     // 位置和大小走慢速空间弹簧，两套界面的显隐走效果弹簧；两个进度只在图层 / 摆放阶段读
     val move = focusTransition.animateFloat({ if (reduceMotion) snap() else motion.slowSpatialSpec() }, label = "focusMove") { if (it) 1f else 0f }
-    val fade = focusTransition.animateFloat({ motion.defaultEffectsSpec() }, label = "focusFade") { if (it) 1f else 0f }
+    val fade = focusTransition.animateFloat({ if (reduceMotion) snap() else motion.defaultEffectsSpec() }, label = "focusFade") { if (it) 1f else 0f }
     // 过渡结束前两套界面都在组合里；稳定后只留一套，后台不跑另一套的波浪进度
     val showDefault = !focusTransition.targetState || !focusTransition.currentState
     val showFocus = focusTransition.targetState || focusTransition.currentState
@@ -202,7 +202,7 @@ internal fun WidePlayer(
             ?.takeIf { focusColumnFits(it, constraints.maxWidth, constraints.maxHeight, density.density, estimate, panelPx) }
         val discSlot = book && coverMode?.drawsCover == true
         // 动画面板盖住右边时封面一栏、经典歌词连同文字区一起往左收（和舞台让开面板同一条弹簧）
-        val panelEnd = animateDpAsState(stage.coverEnd, motion.defaultSpatialSpec(), label = "widePanelEnd")
+        val panelEnd = animateDpAsState(stage.coverEnd, if (reduceMotion) snap() else motion.defaultSpatialSpec(), label = "widePanelEnd")
         val policy = remember(move, focusTarget, estimate, split, stageInsets, column, discSlot, panelEnd) {
             WideStagePolicy(move, focusTarget, estimate, split, stageInsets, column, discSlot, panelEnd)
         }

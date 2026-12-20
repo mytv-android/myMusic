@@ -142,6 +142,7 @@ import com.github.mytv.music.ui.settings.LocalTvPhonePanel
 import com.github.mytv.music.ui.settings.TvPhonePanelHost
 import com.github.mytv.music.ui.settings.TvPhonePanelRoot
 import com.github.mytv.music.ui.settings.settingsRoutes
+import com.github.mytv.music.ui.theme.LocalAppearance
 import com.github.mytv.music.ui.theme.LocalHazeState
 import com.github.mytv.music.ui.theme.PlayerTheme
 import com.github.mytv.music.ui.tv.TvNavRail
@@ -224,6 +225,8 @@ fun MyMusicApp(model: MusicViewModel) {
     val snackbar = remember { SnackbarHostState() }
     val nav = rememberNavController()
     val window = rememberAppWindow(state.appearance.layout)
+    // 生效的减少动画（含低内存设备强制开启），页面转场跟着它走
+    val reduceMotion = LocalAppearance.current.reduceMotion
     // 电视：焦点在内容区里。返回时被 pop 掉的页面连同焦点一起销毁，靠它判断要不要把焦点收回来
     val contentFocus = remember { FocusRequester() }
     var contentFocused by remember { mutableStateOf(false) }
@@ -629,10 +632,10 @@ fun MyMusicApp(model: MusicViewModel) {
                                 startDestination = startupTab.route,
                                 // 手指一滚列表，开着的那一行收起
                                 modifier = Modifier.fillMaxSize().nestedScroll(swipeEnv.coordinator.scrollConnection).hazeSource(hazeState),
-                                enterTransition = { if (state.reduceMotion) EnterTransition.None else fadeIn(enterSpec) },
-                                exitTransition = { if (state.reduceMotion) ExitTransition.None else fadeOut(exitSpec) },
-                                popEnterTransition = { if (state.reduceMotion) EnterTransition.None else fadeIn(enterSpec) },
-                                popExitTransition = { if (state.reduceMotion) ExitTransition.None else fadeOut(exitSpec) },
+                                enterTransition = { if (reduceMotion) EnterTransition.None else fadeIn(enterSpec) },
+                                exitTransition = { if (reduceMotion) ExitTransition.None else fadeOut(exitSpec) },
+                                popEnterTransition = { if (reduceMotion) EnterTransition.None else fadeIn(enterSpec) },
+                                popExitTransition = { if (reduceMotion) ExitTransition.None else fadeOut(exitSpec) },
                             ) {
                                 discoverRoutes(app)
                                 com.github.mytv.music.ui.artist.artistRoutes(this, app)
@@ -709,8 +712,8 @@ fun MyMusicApp(model: MusicViewModel) {
             AnimatedVisibility(
                 visible = playerVisible,
                 // 手机上封面走共享元素，页面本身只淡入淡出；平板和电视没有迷你播放器，仍从下方滑入
-                enter = if (state.reduceMotion || window.isPhone) fadeIn() else slideInVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) { it / 3 } + fadeIn(),
-                exit = if (state.reduceMotion || window.isPhone) fadeOut() else slideOutVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { it / 3 } + fadeOut(),
+                enter = if (reduceMotion || window.isPhone) fadeIn() else slideInVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) { it / 3 } + fadeIn(),
+                exit = if (reduceMotion || window.isPhone) fadeOut() else slideOutVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { it / 3 } + fadeOut(),
             ) {
                 DisposableEffect(Unit) {
                     playerComposed.value = true

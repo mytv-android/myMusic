@@ -24,6 +24,8 @@ import com.github.mytv.music.playback.RhythmAnalyzer
 import com.github.mytv.music.ui.MusicActions
 import com.github.mytv.music.ui.ParsedLyrics
 import com.github.mytv.music.ui.player.RhythmFeed
+import com.github.mytv.music.ui.player.rememberSystemAnimationsOff
+import com.github.mytv.music.ui.theme.LocalAppearance
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlin.random.Random
@@ -147,6 +149,8 @@ internal fun rememberLyricDirector(
     val key = song.key
     val currentActions by rememberUpdatedState(actions)
     val currentPrefs by rememberUpdatedState(prefs)
+    // 减少动画（含低内存设备）时不测速度、不开律动分析：按速度选模式退回默认模式，不再每帧喂分析器
+    val reduceMotion = LocalAppearance.current.reduceMotion || rememberSystemAnimationsOff()
 
     // 换歌：没来得及用的“立即应用”作废
     LaunchedEffect(key) {
@@ -164,7 +168,7 @@ internal fun rememberLyricDirector(
     var randomSongStart by remember(key) { mutableStateOf(prefs.auto == LyricAutoSwitch.Random) }
     // 预设删掉、加回来时重新判断（记住的、抽到的可能是它）
     val presetIds = prefs.presets.map { it.id }
-    LaunchedEffect(key, prefs.auto, prefs.tempoRules, prefs.randomPool, presetIds, pinned, director.applyToken) {
+    LaunchedEffect(key, prefs.auto, prefs.tempoRules, prefs.randomPool, presetIds, pinned, director.applyToken, reduceMotion) {
         measuring = false
         val memory = currentActions.lyricMemory(key)
         director.memory = memory
@@ -201,7 +205,7 @@ internal fun rememberLyricDirector(
                     auto = tempoDecision(prefs.tempoRules, remembered)
                     return@LaunchedEffect
                 }
-                if (analyzer == null) {
+                if (reduceMotion || analyzer == null) {
                     auto = SongDecision.NoAnalyzer
                     return@LaunchedEffect
                 }

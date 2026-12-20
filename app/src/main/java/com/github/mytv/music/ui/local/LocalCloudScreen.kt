@@ -37,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -222,9 +223,11 @@ internal fun LazyListScope.localCloudHeader(
     onOpenAccounts: () -> Unit,
     onConnectWebDav: () -> Unit,
     onOpenList: (CloudProvider) -> Unit,
+    firstFocus: FocusRequester? = null,
 ) {
+    val neteaseReady = CloudProvider.NeteaseCloud in index.clouds
     item(key = "cloud:netease", contentType = "card") {
-        NeteaseCloudCard(index, netease, neteaseName, onOpenAccounts)
+        NeteaseCloudCard(index, netease, neteaseName, onOpenAccounts, focus = firstFocus?.takeIf { !neteaseReady })
     }
     item(key = "cloud:others", contentType = "rows") {
         Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(SegmentGap)) {
@@ -236,6 +239,7 @@ internal fun LazyListScope.localCloudHeader(
                 count = 2,
                 onClick = if (webDavReady) ({ onOpenList(CloudProvider.WebDav) }) else onConnectWebDav,
                 icon = Icons.Filled.Cloud,
+                modifier = if (firstFocus != null && neteaseReady) Modifier.focusRequester(firstFocus) else Modifier,
                 summary = when {
                     !webDavReady -> "还没有配置 · 点这里连接"
                     else -> listOfNotNull(
@@ -305,7 +309,7 @@ internal fun LazyListScope.localCloudNeteaseList(
 }
 
 @Composable
-private fun NeteaseCloudCard(index: LocalIndex, netease: CloudListState, nickname: String, onOpenAccounts: () -> Unit) {
+private fun NeteaseCloudCard(index: LocalIndex, netease: CloudListState, nickname: String, onOpenAccounts: () -> Unit, focus: FocusRequester? = null) {
     val scheme = MaterialTheme.colorScheme
     val ready = CloudProvider.NeteaseCloud in index.clouds
     Surface(shape = RoundedCornerShape(28.dp), color = scheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
@@ -328,7 +332,11 @@ private fun NeteaseCloudCard(index: LocalIndex, netease: CloudListState, nicknam
                     style = MaterialTheme.typography.bodyMedium,
                     color = scheme.onSurfaceVariant,
                 )
-                Button(onClick = onOpenAccounts, modifier = Modifier.padding(top = 10.dp).tvFocusRing(RoundedCornerShape(24.dp))) {
+                Button(
+                    onClick = onOpenAccounts,
+                    modifier = Modifier.padding(top = 10.dp).tvFocusRing(RoundedCornerShape(24.dp))
+                        .then(if (focus != null) Modifier.focusRequester(focus) else Modifier),
+                ) {
                     Text("去平台账号登录")
                 }
                 return@Column
@@ -630,21 +638,6 @@ fun LocalCloudListScreen(
         }
     }
     CloudDeleteConfirm(entryActions, index)
-}
-
-/** 本地音乐页里的“本机 / 云端”两个视图。 */
-internal enum class LocalView(val label: String) { Device("本机"), Cloud("云端") }
-
-/** 页顶的连接按钮组，两个视图共用。 */
-@Composable
-internal fun LocalViewToggle(view: LocalView, onSelect: (LocalView) -> Unit, modifier: Modifier = Modifier) {
-    com.github.mytv.music.ui.components.ConnectedToggleGroup(
-        options = LocalView.entries,
-        selected = view,
-        onSelect = onSelect,
-        label = { it.label },
-        modifier = modifier.fillMaxWidth(),
-    )
 }
 
 /** 网易云盘卡片里那个昵称：平台账号资料的缓存里有就写。 */

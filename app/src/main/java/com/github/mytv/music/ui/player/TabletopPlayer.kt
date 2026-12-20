@@ -35,6 +35,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.State
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.ui.unit.Dp
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -82,6 +83,7 @@ import com.github.mytv.music.ui.player.stage.coverColumnFits
 import com.github.mytv.music.ui.player.stage.coverColumnMetaWidth
 import com.github.mytv.music.ui.player.stage.rememberLyricsFallback
 import com.github.mytv.music.ui.player.stage.ToolbarAnimationButton
+import com.github.mytv.music.ui.theme.LocalAppearance
 import java.util.Calendar
 import kotlin.math.roundToInt
 
@@ -257,7 +259,9 @@ private fun TabletopStage(
     onSkip: (Int) -> Unit,
     onFavoriteBurst: () -> Unit,
 ) {
-    Crossfade(shown, Modifier.fillMaxSize(), MaterialTheme.motionScheme.defaultEffectsSpec(), label = "tabletopTop") { what ->
+    val reduceMotion = LocalAppearance.current.reduceMotion || rememberSystemAnimationsOff()
+    val topFade = if (reduceMotion) snap<Float>() else MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+    Crossfade(shown, Modifier.fillMaxSize(), topFade, label = "tabletopTop") { what ->
         when (what) {
             // 立在桌上隔着一段距离看：大折叠用平板专注歌词的字号，小折叠用平板歌词栏的字号；太宽时一行不超过 760dp
             // 选了别的歌词动画时上半屏换成舞台，文字区左右和歌词列表一样留 24dp、最宽 760dp；
@@ -266,7 +270,7 @@ private fun TabletopStage(
                 val insets = remember { StageInsets() }
                 // 大折叠（宽 ≥ 600dp）上，经典、Rush、AMLL 在上半屏左边放封面一栏，歌词排在右边；因为歌词退回经典时照经典摆
                 val fallback = stage.rememberLyricsFallback(lyricsLoading, song.key)
-                val panelEnd = animateDpAsState(stage.coverEnd, MaterialTheme.motionScheme.defaultSpatialSpec(), label = "tabletopClassicEnd")
+                val panelEnd = animateDpAsState(stage.coverEnd, if (reduceMotion) snap() else MaterialTheme.motionScheme.defaultSpatialSpec(), label = "tabletopClassicEnd")
                 // 动画面板开着、栏右边的歌词不够宽时收起这一栏（按 dp 算：上半屏左右各留 24dp，右边再让开面板）
                 val column = (if (!wide) null else if (stage.custom && !fallback) stage.mode.coverColumn else CoverColumnStyle.Centered)
                     ?.takeIf { coverColumnFits(it, tabletopSafe(widthDp.toFloat(), stage.coverEnd.value), tabletopSafe(widthDp.toFloat(), stage.coverEnd.value), 1f, tv = false, short = true) }
@@ -375,7 +379,8 @@ private fun TabletopColumn(
     onFavoriteBurst: () -> Unit,
     stage: @Composable (Modifier) -> Unit,
 ) {
-    val panelEnd = animateDpAsState(coverEnd, MaterialTheme.motionScheme.defaultSpatialSpec(), label = "tabletopPanelEnd")
+    val reduceMotion = LocalAppearance.current.reduceMotion || rememberSystemAnimationsOff()
+    val panelEnd = animateDpAsState(coverEnd, if (reduceMotion) snap() else MaterialTheme.motionScheme.defaultSpatialSpec(), label = "tabletopPanelEnd")
     Layout(
         contents = listOf<@Composable () -> Unit>(
             { stage(Modifier.fillMaxSize()) },

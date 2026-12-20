@@ -4,6 +4,7 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -125,13 +126,14 @@ internal fun LyricStage(
     val lyricsSong = remember(lyrics) { song.key }
     val stale = lyricsSong != song.key && lyrics.raw.isNotBlank()
     val density = LocalDensity.current
+    val reduceMotion = LocalAppearance.current.reduceMotion || rememberSystemAnimationsOff()
     // 排法写的安全区再让开面板：面板盖住的右边那一截不排字；有标签时文字区顶上让出标签那一条
     // （专注歌词的标题行紧贴在文字区上面，标签放不进中间的空隙）。判断太矮退回经典仍按排法的安全区，开面板不会换成经典
-    val spatial = MaterialTheme.motionScheme.defaultSpatialSpec<Dp>()
+    val spatial = if (reduceMotion) snap<Dp>() else MaterialTheme.motionScheme.defaultSpatialSpec<Dp>()
     val coverEndPx = animateDpAsState(coverEnd, spatial, label = "stageCoverEnd")
     val tagReserve = animateDpAsState(if (tag != null) StageTagReserve else 0.dp, spatial, label = "stageTagReserve")
     val adjusted = remember { StageInsets() }
-    val fade = modeFade ?: MaterialTheme.motionScheme.defaultEffectsSpec()
+    val fade = if (reduceMotion) snap<Float>() else modeFade ?: MaterialTheme.motionScheme.defaultEffectsSpec()
     BoxWithConstraints(
         modifier.layout { measurable, constraints ->
             adjusted.set(insets.top + tagReserve.value.toPx(), insets.bottom, insets.start, max(insets.end, coverEndPx.value.toPx()))

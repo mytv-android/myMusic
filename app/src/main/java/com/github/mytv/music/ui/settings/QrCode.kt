@@ -19,10 +19,16 @@ import kotlin.math.floor
 
 /**
  * 把登录链接画成二维码。多数平台只返回链接、不给二维码图片，而电视上只能扫码登录，所以在本机生成。
- * 二维码必须是浅底深码，扫码器才认，所以这里不跟随主题配色。
+ * 默认浅底深码；调用方可以换成页面底色配亮色码点（深色页面上的二维码卡片）。
  */
 @Composable
-internal fun QrCodeImage(text: String, modifier: Modifier = Modifier, description: String = "登录二维码") {
+internal fun QrCodeImage(
+    text: String,
+    modifier: Modifier = Modifier,
+    description: String = "登录二维码",
+    background: Color = Color.White,
+    foreground: Color = Color.Black,
+) {
     val matrix = key(text) {
         val result by produceState<Array<BooleanArray>?>(null, text) {
             value = withContext(Dispatchers.Default) { QrEncoder.encode(text) }
@@ -53,8 +59,8 @@ internal fun QrCodeImage(text: String, modifier: Modifier = Modifier, descriptio
                     null
                 }
                 onDrawBehind {
-                    drawRect(Color.White)
-                    path?.let { drawPath(it, Color.Black) }
+                    drawRect(background)
+                    path?.let { drawPath(it, foreground) }
                 }
             },
     )

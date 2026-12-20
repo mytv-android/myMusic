@@ -166,6 +166,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import com.github.mytv.music.ui.local.LocalMusicEntryRow
+import com.github.mytv.music.ui.local.rememberCloudEntryShort
+import com.github.mytv.music.ui.local.rememberCloudEntrySummary
 import com.github.mytv.music.ui.local.rememberLocalEntrySummary
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -185,6 +187,7 @@ class LibraryNav(
     val openWelfare: () -> Unit,
     val openKugouWelfare: () -> Unit = {},
     val openLocalMusic: () -> Unit = {},
+    val openCloudMusic: () -> Unit = {},
     val openKaraokeTakes: () -> Unit = {},
     val openStats: () -> Unit = {},
 )
@@ -344,6 +347,7 @@ private fun PhoneLibrary(
                         { actions.playSavedSongs(list) }
                     },
                     onHistory = nav.openHistory,
+                    onCloudMusic = nav.openCloudMusic,
                     onDownloads = nav.openDownloads,
                     tileHeight = if (window.isPhone) 100.dp else 112.dp,
                 )
@@ -713,6 +717,7 @@ private fun TabletLibrary(
                                 onFavorites = nav.openFavorites,
                                 onPlayFavorites = onPlayFavorites,
                                 onHistory = nav.openHistory,
+                                onCloudMusic = nav.openCloudMusic,
                                 onDownloads = nav.openDownloads,
                             )
                         } else {
@@ -721,6 +726,7 @@ private fun TabletLibrary(
                                 onFavorites = nav.openFavorites,
                                 onPlayFavorites = onPlayFavorites,
                                 onHistory = nav.openHistory,
+                                onCloudMusic = nav.openCloudMusic,
                                 onDownloads = nav.openDownloads,
                                 tileHeight = 84.dp,
                                 compact = true,
@@ -840,6 +846,15 @@ private fun TvLibrary(
                     ) {
                         Text("最近播放", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                         Text(stats.historyLabel, style = MaterialTheme.typography.bodyMedium)
+                    }
+                    TvTile(
+                        modifier = Modifier.width(170.dp),
+                        container = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        content = MaterialTheme.colorScheme.onSurface,
+                        onClick = nav.openCloudMusic,
+                    ) {
+                        Text("云端音乐", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        Text(rememberCloudEntrySummary(), style = MaterialTheme.typography.bodyMedium, maxLines = 2)
                     }
                     TvTile(
                         modifier = Modifier.width(170.dp),
@@ -1177,60 +1192,19 @@ private fun LibraryBento(
     onFavorites: () -> Unit,
     onPlayFavorites: (() -> Unit)?,
     onHistory: () -> Unit,
+    onCloudMusic: () -> Unit,
     onDownloads: () -> Unit,
     tileHeight: Dp,
     compact: Boolean = false,
 ) {
-    // 喜欢占左侧两行，最近和下载叠在右侧；高度用 heightIn，字号放大时磁贴跟着长高
-    Row(
-        Modifier.fillMaxWidth().height(IntrinsicSize.Min),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        val shape = RoundedCornerShape(28.dp)
-        Surface(
-            onClick = onFavorites,
-            modifier = Modifier
-                .weight(1.2f)
-                .fillMaxHeight()
-                .heightIn(min = tileHeight * 2 + 8.dp)
-                .tvFocusRing(shape),
-            shape = shape,
-            color = MaterialTheme.colorScheme.primaryContainer,
-            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+    // 顶行并排最近播放和云端音乐；下面一行喜欢占左边，下载在右边。
+    // 高度用 heightIn，字号放大时磁贴跟着长高
+    val shape = RoundedCornerShape(28.dp)
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Box {
-                Column(
-                    Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    HeartBadge(if (compact) 44.dp else 56.dp)
-                    // 大数字和“首喜欢的歌”分开读会变成“0，首喜欢的歌”
-                    Column(
-                        Modifier
-                            .padding(end = if (onPlayFavorites != null) 44.dp else 0.dp)
-                            .clearAndSetSemantics { contentDescription = "喜欢的歌，${stats.favorites} 首" },
-                    ) {
-                        Text(
-                            stats.favorites.toString(),
-                            style = if (compact) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.displaySmall,
-                            fontWeight = FontWeight.ExtraBold,
-                        )
-                        Text("首喜欢的歌", style = MaterialTheme.typography.bodyMedium)
-                    }
-                }
-                if (onPlayFavorites != null) {
-                    FilledIconButton(
-                        onClick = onPlayFavorites,
-                        modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp).tvFocusRing(CircleShape),
-                        colors = IconButtonDefaults.filledIconButtonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                        ),
-                    ) { Icon(Icons.Filled.PlayArrow, "播放喜欢的歌") }
-                }
-            }
-        }
-        Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SmallTile(
                 title = if (compact) "最近" else "最近播放",
                 detail = stats.historyLabel,
@@ -1240,12 +1214,68 @@ private fun LibraryBento(
                 modifier = Modifier.weight(1f).heightIn(min = tileHeight),
             )
             SmallTile(
+                title = if (compact) "云端" else "云端音乐",
+                detail = rememberCloudEntrySummary(),
+                container = MaterialTheme.colorScheme.surfaceContainerHigh,
+                content = MaterialTheme.colorScheme.onSurface,
+                onClick = onCloudMusic,
+                modifier = Modifier.weight(1f).heightIn(min = tileHeight),
+            )
+        }
+        Row(
+            Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Surface(
+                onClick = onFavorites,
+                modifier = Modifier
+                    .weight(1.2f)
+                    .fillMaxHeight()
+                    .heightIn(min = tileHeight)
+                    .tvFocusRing(shape),
+                shape = shape,
+                color = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            ) {
+                Box {
+                    Column(
+                        Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        HeartBadge(if (compact) 44.dp else 56.dp)
+                        // 大数字和“首喜欢的歌”分开读会变成“0，首喜欢的歌”
+                        Column(
+                            Modifier
+                                .padding(end = if (onPlayFavorites != null) 44.dp else 0.dp)
+                                .clearAndSetSemantics { contentDescription = "喜欢的歌，${stats.favorites} 首" },
+                        ) {
+                            Text(
+                                stats.favorites.toString(),
+                                style = if (compact) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.displaySmall,
+                                fontWeight = FontWeight.ExtraBold,
+                            )
+                            Text("首喜欢的歌", style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                    if (onPlayFavorites != null) {
+                        FilledIconButton(
+                            onClick = onPlayFavorites,
+                            modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp).tvFocusRing(CircleShape),
+                            colors = IconButtonDefaults.filledIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                            ),
+                        ) { Icon(Icons.Filled.PlayArrow, "播放喜欢的歌") }
+                    }
+                }
+            }
+            SmallTile(
                 title = "下载",
                 detail = stats.downloadLabel,
                 container = MaterialTheme.colorScheme.secondaryContainer,
                 content = MaterialTheme.colorScheme.onSecondaryContainer,
                 onClick = onDownloads,
-                modifier = Modifier.weight(1f).heightIn(min = tileHeight),
+                modifier = Modifier.weight(1f).fillMaxHeight().heightIn(min = tileHeight),
             )
         }
     }
@@ -1269,12 +1299,12 @@ private fun SmallTile(title: String, detail: String, container: Color, content: 
     }
 }
 
-/** 列表比这窄时，顶上的三张卡片改成一行三张小卡（[LibraryBentoRow]）。平板平常的列表内容宽 340dp，不会触发。 */
+/** 列表比这窄时，顶上的卡片改成一行小卡（[LibraryBentoRow]）。平板平常的列表内容宽 340dp，不会触发。 */
 internal val LibraryBentoRowWidth = 300.dp
 
 /**
- * 窄列表（书本姿态下收到折痕为止的左页）的一行三张小卡：喜欢、最近、下载。
- * 小卡放不下长文案，最近和下载只写首数，占用空间留给下载页。
+ * 窄列表（书本姿态下收到折痕为止的左页）的一行四张小卡：喜欢、最近、云端、下载。
+ * 小卡放不下长文案，最近、云端和下载只写数量。
  */
 @Composable
 private fun LibraryBentoRow(
@@ -1282,6 +1312,7 @@ private fun LibraryBentoRow(
     onFavorites: () -> Unit,
     onPlayFavorites: (() -> Unit)?,
     onHistory: () -> Unit,
+    onCloudMusic: () -> Unit,
     onDownloads: () -> Unit,
 ) {
     val shape = RoundedCornerShape(24.dp)
@@ -1331,6 +1362,14 @@ private fun LibraryBentoRow(
             container = MaterialTheme.colorScheme.tertiaryContainer,
             content = MaterialTheme.colorScheme.onTertiaryContainer,
             onClick = onHistory,
+            shape = shape,
+        )
+        MiniTile(
+            title = "云端",
+            detail = rememberCloudEntryShort(),
+            container = MaterialTheme.colorScheme.surfaceContainerHigh,
+            content = MaterialTheme.colorScheme.onSurface,
+            onClick = onCloudMusic,
             shape = shape,
         )
         MiniTile(

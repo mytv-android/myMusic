@@ -4,8 +4,10 @@ import com.github.mytv.music.ui.LyricLine
 import com.github.mytv.music.ui.ParsedLyrics
 import com.github.mytv.music.ui.components.SettlingOffsetState
 import com.github.mytv.music.ui.components.spokenPositionBucket
+import com.github.mytv.music.ui.components.waveTravelActive
 import com.github.mytv.music.ui.player.ambientSpinEnabled
 import com.github.mytv.music.ui.player.displayLines
+import com.github.mytv.music.ui.player.karaokeFrameLoopEnabled
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.runCurrent
@@ -32,6 +34,23 @@ class PlayerPerformanceHelpersTest {
         assertFalse(ambientSpinEnabled(playing = false, reduceMotion = false))
         assertFalse(ambientSpinEnabled(playing = true, reduceMotion = true))
         assertFalse(ambientSpinEnabled(playing = false, reduceMotion = true))
+    }
+
+    @Test
+    fun karaokeFrameLoopOnlyRunsWhilePlayingWithMotion() {
+        assertTrue(karaokeFrameLoopEnabled(playing = true, reduceMotion = false))
+        assertFalse(karaokeFrameLoopEnabled(playing = false, reduceMotion = false))
+        assertFalse(karaokeFrameLoopEnabled(playing = true, reduceMotion = true))
+        assertFalse(karaokeFrameLoopEnabled(playing = false, reduceMotion = true))
+    }
+
+    @Test
+    fun waveTravelOnlyMovesForVisibleWave() {
+        assertTrue(waveTravelActive(waveTravel = true, playing = true, dragging = false, reduceMotion = false))
+        assertFalse(waveTravelActive(waveTravel = false, playing = true, dragging = false, reduceMotion = false))
+        assertFalse(waveTravelActive(waveTravel = true, playing = false, dragging = false, reduceMotion = false))
+        assertFalse(waveTravelActive(waveTravel = true, playing = true, dragging = true, reduceMotion = false))
+        assertFalse(waveTravelActive(waveTravel = true, playing = true, dragging = false, reduceMotion = true))
     }
 
     @Test

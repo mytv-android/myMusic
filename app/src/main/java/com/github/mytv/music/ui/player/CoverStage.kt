@@ -8,6 +8,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
@@ -175,7 +176,7 @@ fun CoverStage(
     val currentSkip by rememberUpdatedState(onSkip)
     val currentDoubleTap by rememberUpdatedState(onDoubleTap)
     val gestures = !collapsed && (onSkip != null || onDoubleTap != null)
-    val haloAlpha = animateFloatAsState(if (collapsed || !halo) 0f else 1f, motion.defaultEffectsSpec(), label = "halo")
+    val haloAlpha = animateFloatAsState(if (collapsed || !halo) 0f else 1f, if (reduceMotion) snap() else motion.defaultEffectsSpec(), label = "halo")
 
     Box(
         modifier

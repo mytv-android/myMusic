@@ -19,6 +19,7 @@ import com.github.mytv.music.ui.karaoke.KaraokeTakesScreen
 import com.github.mytv.music.ui.karaoke.TakeEditor
 import com.github.mytv.music.ui.TvExitBackHandler
 import com.github.mytv.music.ui.components.LocalAppSnackbar
+import com.github.mytv.music.ui.local.CLOUD_MUSIC_ROUTE
 import com.github.mytv.music.ui.local.LOCAL_MUSIC_ROUTE
 import com.github.mytv.music.ui.local.localMusicRoutes
 import kotlinx.coroutines.launch
@@ -54,6 +55,7 @@ fun NavGraphBuilder.libraryRoutes(app: AppNav) {
                 openWelfare = { app.navigate("welfare") },
                 openKugouWelfare = { app.navigate("kugouWelfare") },
                 openLocalMusic = { app.navigate(LOCAL_MUSIC_ROUTE) },
+                openCloudMusic = { app.navigate(CLOUD_MUSIC_ROUTE) },
                 openKaraokeTakes = { app.navigate("karaokeTakes") },
                 openStats = { app.navigate("stats") },
             )

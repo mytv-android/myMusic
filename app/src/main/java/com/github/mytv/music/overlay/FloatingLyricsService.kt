@@ -30,6 +30,7 @@ import com.github.mytv.music.data.FloatingLyricsStyle
 import com.github.mytv.music.ui.player.LyricFontRuntime
 import com.github.mytv.music.ui.player.LyricFonts
 import com.github.mytv.music.ui.player.styledLyricTypeface
+import com.github.mytv.music.ui.theme.isLowRamDevice
 import com.github.mytv.music.ui.theme.isTelevision
 import com.github.mytv.music.widget.PlaybackSnapshot
 import com.github.mytv.music.widget.WidgetHub
@@ -137,8 +138,10 @@ class FloatingLyricsService : Service() {
                 applyLyricFont()
             }
         }
+        // 低内存设备和主题一样强制减少动画：逐字行动画直接停在整行亮起
+        val lowRam = this@FloatingLyricsService.isLowRamDevice()
         scope.launch {
-            app.settings.state.map { it.floatingLyricsStyle to it.reduceMotion }.distinctUntilChanged().collect { (prefs, reduced) ->
+            app.settings.state.map { it.floatingLyricsStyle to (it.reduceMotion || lowRam) }.distinctUntilChanged().collect { (prefs, reduced) ->
                 style = prefs
                 reduceMotion = reduced
                 val restorePosition = !styleReady

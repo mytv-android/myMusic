@@ -1,10 +1,10 @@
 package com.github.mytv.music.ui.player.stage
 
-import android.app.ActivityManager
 import android.content.Context
 import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
+import com.github.mytv.music.ui.theme.isLowRamDevice
 import com.github.mytv.music.ui.theme.isTelevision
 
 /**
@@ -25,7 +25,7 @@ object StageDevice {
 
     fun resolve(context: Context) {
         if (resolved) return
-        val lowRam = (context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.isLowRamDevice == true
+        val lowRam = context.isLowRamDevice()
         liveBlur = Build.VERSION.SDK_INT >= 31 && !context.isTelevision() && !lowRam
         resolved = true
     }

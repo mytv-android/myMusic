@@ -10,7 +10,10 @@ import com.github.mytv.music.ui.AppNav
 /** 「我的 › 本地音乐」的路由。设置在 settings/local，页右上角的 ⚙ 直接进那里。 */
 const val LOCAL_MUSIC_ROUTE = "localMusic"
 
-/** 云端视图里 WebDAV / QQ 云盘那一行点进来的列表。 */
+/** 「我的 › 云端音乐」：从「我的」页紧挨着“最近播放”的磁贴进来，不再挂在本地音乐页里。 */
+const val CLOUD_MUSIC_ROUTE = "cloudMusic"
+
+/** 云端音乐页里 WebDAV / QQ 云盘那一行点进来的列表。 */
 const val LOCAL_CLOUD_ROUTE = "localMusic/cloud/{provider}"
 
 fun localCloudRoute(providerId: String) = "localMusic/cloud/$providerId"
@@ -32,6 +35,14 @@ fun NavGraphBuilder.localMusicRoutes(app: AppNav) {
             actions = app.actions,
             onBack = app::back,
             onOpenSettings = { app.openSettings("settings/local") },
+        )
+    }
+    composable(CLOUD_MUSIC_ROUTE) {
+        val state by app.model.state.collectAsState()
+        CloudMusicScreen(
+            actions = app.actions,
+            playingKey = state.current?.key,
+            onBack = app::back,
             onOpenAccounts = { app.openSettings("settings/accounts") },
             onConnectWebDav = { app.navigate(localWebDavRoute(app)) { launchSingleTop = true } },
             onOpenCloudList = { provider -> app.navigate(localCloudRoute(provider.id)) { launchSingleTop = true } },

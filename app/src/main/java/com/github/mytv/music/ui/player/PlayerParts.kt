@@ -10,6 +10,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -337,6 +338,12 @@ internal fun Modifier.wakeOnInput(
  */
 internal fun ambientSpinEnabled(playing: Boolean, reduceMotion: Boolean): Boolean = playing && !reduceMotion
 
+/**
+ * 逐字卡拉OK行要不要每帧外推时间：播放中且未减少动画（[reduceMotion] 已含低内存设备）。
+ * 关掉后只在进度校准（约 100ms）时更新一次，不再按屏幕刷新率整列重绘。
+ */
+internal fun karaokeFrameLoopEnabled(playing: Boolean, reduceMotion: Boolean): Boolean = playing && !reduceMotion
+
 /** 双击收藏时的心形爆发，裁成 12 瓣饼干形；减少动画时不播放。 */
 @Composable
 fun HeartBurst(trigger: Int, modifier: Modifier = Modifier) {
@@ -481,7 +488,7 @@ internal fun anchorScrollStep(scrolled: Float, remaining: Float, progress: Float
  * [loading] 为 true 且没有可显示的同步歌词时显示加载态：既不会把尚未解析误报成“没有歌词”，
  * 也不会把未同步原文里的时间戳当成歌词；已有上一份同步歌词时继续保留到新结果就绪。
  * 换歌（[songKey] 变了）按 M3 共享轴过渡：旧词 fastEffects 淡出，新词从下方 [LyricSwitchRise] 用 defaultSpatial 升上来、
- * slowEffects 淡入；回到上一首时从上方落下（[SongTrail]）；减少动画时只淡入淡出。每份歌词各用自己的列表状态，
+ * slowEffects 淡入；回到上一首时从上方落下（[SongTrail]）；减少动画（含低内存设备）时直接换词，不跑过渡。每份歌词各用自己的列表状态，
  * 淡出的那份停在换歌前那一刻的当前句和进度上。换歌后头一两帧解析器还拿着上一首的歌词（[lyricsOwner]）：
  * 这时仍按上一首显示、停住不动，不拿新歌的进度去对旧词。「正在加载」晚 [LoadingRevealDelayMs] 毫秒才露出来，
  * 新词很快到时直接从旧词过渡到新词，不闪一下加载字样。
@@ -498,8 +505,9 @@ fun LyricsList(
     sizing: LyricsSizing,
     songKey: String = "",
 ) {
+    val reduceMotion = LocalAppearance.current.reduceMotion || rememberSystemAnimationsOff()
     // 换预设时字号、行距、锚点一起过渡；这三个值只在布局阶段读取，过渡期间不重组。换歌时新旧两份共用
-    val spatial = MaterialTheme.motionScheme.slowSpatialSpec<Float>()
+    val spatial = if (reduceMotion) snap<Float>() else MaterialTheme.motionScheme.slowSpatialSpec<Float>()
     val base = animateFloatAsState(sizing.baseSp, spatial, label = "lyricBase")
     val grow = animateFloatAsState(sizing.grow, spatial, label = "lyricGrow")
     val gap = animateFloatAsState(sizing.gapDp, spatial, label = "lyricGap")
@@ -520,11 +528,10 @@ fun LyricsList(
         LyricsShown(lyricsContentKey(if (stale) owner else songKey, lyrics, loading), lyrics, loading, backward, stale)
     }
     val motion = MaterialTheme.motionScheme
-    val reduceMotion = LocalAppearance.current.reduceMotion || rememberSystemAnimationsOff()
     val rise = with(LocalDensity.current) { LyricSwitchRise.roundToPx() }
-    val enterMove = motion.defaultSpatialSpec<IntOffset>()
-    val enterFade = motion.slowEffectsSpec<Float>()
-    val exitFade = motion.fastEffectsSpec<Float>()
+    val enterMove = if (reduceMotion) snap<IntOffset>() else motion.defaultSpatialSpec<IntOffset>()
+    val enterFade = if (reduceMotion) snap<Float>() else motion.slowEffectsSpec<Float>()
+    val exitFade = if (reduceMotion) snap<Float>() else motion.fastEffectsSpec<Float>()
     AnimatedContent(
         targetState = shown,
         modifier = modifier,
@@ -781,10 +788,11 @@ private fun LyricsAutoScroll(
     anchor: State<Float>,
 ) {
     val activeIndex = active.value
-    val spec = MaterialTheme.motionScheme.slowSpatialSpec<Float>()
+    val reduceMotion = LocalAppearance.current.reduceMotion || rememberSystemAnimationsOff()
+    val spec = if (reduceMotion) null else MaterialTheme.motionScheme.slowSpatialSpec<Float>()
     // 换了一份歌词后第一次直接定位，不从上一首的滚动位置滑过来
     val placed = remember(lyrics) { mutableStateOf(false) }
-    LaunchedEffect(activeIndex, manualAt, sizing, lyrics) {
+    LaunchedEffect(activeIndex, manualAt, sizing, lyrics, reduceMotion) {
         if (activeIndex < 0) return@LaunchedEffect
         val since = System.currentTimeMillis() - manualAt
         if (since < 3_000) delay(3_000 - since)
@@ -844,13 +852,15 @@ private fun LyricRow(
     val edge = remember(index, edgeOf) { derivedStateOf(structuralEqualityPolicy()) { edgeOf(index) } }
     val current = distance == 0
     val motion = MaterialTheme.motionScheme
+    // 减少动画（含低内存设备）时透明度、缩放直接到位，不逐行起弹簧；也关掉 RenderEffect 模糊
+    val reduceMotion = LocalAppearance.current.reduceMotion || rememberSystemAnimationsOff()
     // 透明度、模糊、缩放都只在布局和 graphicsLayer 里读取，动画逐帧不重组
-    val emphasis = animateFloatAsState(distance.toFloat(), motion.defaultEffectsSpec(), label = "lyricEmphasis")
+    val emphasis = animateFloatAsState(distance.toFloat(), if (reduceMotion) snap() else motion.defaultEffectsSpec(), label = "lyricEmphasis")
     // 放大进度：0 常规行，1 当前行；放大倍数本身在列表层过渡，换预设时不用每行各起一个动画。
     // 一行字的缩放是小范围变换，按 M3E 用 fastSpatial：当前句先长到位、轻轻回弹一下，整列（slowSpatial）再落定
-    val lift = animateFloatAsState(if (current) 1f else 0f, motion.fastSpatialSpec(), label = "lyricLift")
-    // 用户在外观里明确关掉模糊时也只降透明度
-    val blurSupported = Build.VERSION.SDK_INT >= 31 && LocalAppearance.current.blur != BlurMode.Off
+    val lift = animateFloatAsState(if (current) 1f else 0f, if (reduceMotion) snap() else motion.fastSpatialSpec(), label = "lyricLift")
+    // 用户在外观里明确关掉模糊、或减少动画时只降透明度
+    val blurSupported = Build.VERSION.SDK_INT >= 31 && LocalAppearance.current.blur != BlurMode.Off && !reduceMotion
     val origin = if (LocalLayoutDirection.current == LayoutDirection.Rtl) TransformOrigin(1f, 0.5f) else TransformOrigin(0f, 0.5f)
     val layerScale = { lyricLayerScale(lyricVisualSp(base.value, grow.value, lift.value), layoutSp) }
     val translationStyle = remember(style, layoutSp) {
@@ -951,7 +961,8 @@ private fun LyricRow(
  * 播放中用帧时钟在两次校准之间线性外推；时间只在 draw 阶段读取，逐帧变化不触发列表重组。
  * 电视上和背景、封面旋转共用 30 帧节拍（[TvFrameGate]），十英尺外看不出填色少了一半帧；
  * [capFrames] 为 true 时（海报墙的大卡）手机、平板上也限 30 帧。
- * [playing] 为 false 时停在当前进度，不跑帧循环。
+ * [playing] 为 false、或减少动画（含低内存设备，[LocalAppearance] 已把低内存置为减少动画）时停在当前进度，
+ * 不跑逐帧外推——进度本来就每 100ms 校准一次，逐字填色照常按 100ms 步进，低内存设备省掉每秒 60 次的整列重绘。
  * [weight] 是两层的字重；[fadeUnsung] 为 true 时（经典歌词列）没唱到的那层从原亮度用 defaultEffects 降到 [KaraokeUnsungAlpha]，
  * 和整行透明度同一个弹簧，换句时这半句不会先闪暗（见 [karaokeUnsungBrightness]）；透明度只在绘制时读。
  */
@@ -965,9 +976,10 @@ internal fun KaraokeLine(
     weight: FontWeight = FontWeight.Black,
     fadeUnsung: Boolean = false,
 ) {
+    val reduceMotion = LocalAppearance.current.reduceMotion || rememberSystemAnimationsOff()
     val now = remember { mutableLongStateOf(0L) }
-    LaunchedEffect(position.value, playing, capFrames) {
-        if (!playing) {
+    LaunchedEffect(position.value, playing, capFrames, reduceMotion) {
+        if (!karaokeFrameLoopEnabled(playing, reduceMotion)) {
             now.longValue = position.value
             return@LaunchedEffect
         }
@@ -985,7 +997,9 @@ internal fun KaraokeLine(
     val unsungLevel = remember { Animatable(if (fadeUnsung) 1f else KaraokeUnsungAlpha, KaraokeFadeThreshold) }
     if (fadeUnsung) {
         val fade = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
-        LaunchedEffect(Unit) { unsungLevel.animateTo(KaraokeUnsungAlpha, fade) }
+        LaunchedEffect(reduceMotion) {
+            if (reduceMotion) unsungLevel.snapTo(KaraokeUnsungAlpha) else unsungLevel.animateTo(KaraokeUnsungAlpha, fade)
+        }
     }
     val unsungStyle = remember(style, weight) { style.copy(fontWeight = weight) }
     val unsungColor = remember(sung, unsungLevel) { ColorProducer { sung.copy(alpha = sung.alpha * unsungLevel.value) } }

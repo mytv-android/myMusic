@@ -149,6 +149,29 @@ internal fun LocalMusicEntryRow(onOpen: () -> Unit, index: Int, count: Int, modi
     )
 }
 
+/** 「我的」云端音乐磁贴上的说明：已连接了几个云盘。 */
+internal fun cloudEntrySummary(index: LocalIndex): String {
+    val count = index.clouds.size
+    return if (count == 0) "未连接" else "已连接 $count 个云盘"
+}
+
+@Composable
+internal fun rememberCloudEntrySummary(): String {
+    val library = rememberLocalLibrary() ?: return ""
+    val index by library.index.collectAsStateWithLifecycle()
+    return cloudEntrySummary(index)
+}
+
+/// 窄卡片里放不下长文案，只写数量。
+internal fun cloudEntryShort(index: LocalIndex): String = index.clouds.size.let { if (it == 0) "未连接" else "$it 个" }
+
+@Composable
+internal fun rememberCloudEntryShort(): String {
+    val library = rememberLocalLibrary() ?: return ""
+    val index by library.index.collectAsStateWithLifecycle()
+    return cloudEntryShort(index)
+}
+
 /** 电视磁贴上那一行字。 */
 @Composable
 internal fun rememberLocalEntrySummary(): String {
