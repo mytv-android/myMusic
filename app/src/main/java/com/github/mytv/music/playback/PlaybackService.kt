@@ -204,10 +204,10 @@ class PlaybackService : MediaSessionService() {
                                 // 清单里两把 key 各保各的段：默认 key 保开头 30s 左右，轮换 key
                                 // 保正片。过界时两把 key 要同时在，所以开多会话。
                                 .setMultiSession(true)
-                                // L1 设备的明文只交给安全解码器，详见 provider 的注释
+                                // 安全解码器、L1 拿不到证书退 L3，详见 WidevineMediaDrm
                                 .setUuidAndExoMediaDrmProvider(
                                     C.WIDEVINE_UUID,
-                                    AppleWidevineDrmCallback.SECURE_IF_AVAILABLE_PROVIDER,
+                                    WidevineMediaDrm.PROVIDER,
                                 )
                                 .build(
                                     AppleWidevineDrmCallback(

@@ -6,7 +6,6 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.drm.ExoMediaDrm
-import androidx.media3.exoplayer.drm.FrameworkMediaDrm
 import androidx.media3.exoplayer.drm.HttpMediaDrmCallback
 import androidx.media3.exoplayer.drm.MediaDrmCallback
 import androidx.media3.exoplayer.drm.MediaDrmCallbackException
@@ -92,8 +91,10 @@ class SpotifyWidevineDrmCallback(
     }
 
     /** 新系统的 Widevine 走远程 provisioning，交给 Media3 的 Http 实现（Google 的证书端点）。 */
-    override fun executeProvisionRequest(uuid: UUID, request: ExoMediaDrm.ProvisionRequest): MediaDrmCallback.Response =
-        provisionDelegate.executeProvisionRequest(uuid, request)
+    override fun executeProvisionRequest(uuid: UUID, request: ExoMediaDrm.ProvisionRequest): MediaDrmCallback.Response {
+        WidevineMediaDrm.checkProvisionRequest(request)
+        return provisionDelegate.executeProvisionRequest(uuid, request)
+    }
 
     private val provisionDelegate by lazy {
         HttpMediaDrmCallback(LICENSE_URL, DefaultHttpDataSource.Factory())
@@ -120,18 +121,16 @@ class SpotifyWidevineDrmCallback(
             uri.removePrefix("$LICENSE_SCHEME://track/").substringBefore('?')
 
         /**
-         * Spotify 的 CDM 会话：设备上有安全解码器就用（L1 设备的明文只交给安全解码器），
-         * 并把网页播放器的 service certificate 设进去，让授权请求走隐私模式。
+         * Spotify 的 CDM 会话：安全解码器 / L1 退 L3 见 [WidevineMediaDrm]；
+         * 每个底层 CDM 实例都设上网页播放器的 service certificate，让授权请求走隐私模式。
          */
-        val MEDIA_DRM_PROVIDER: ExoMediaDrm.Provider = object : ExoMediaDrm.Provider {
-            override fun acquireExoMediaDrm(uuid: UUID): ExoMediaDrm {
-                val delegate = FrameworkMediaDrm.newInstance(uuid)
+        val MEDIA_DRM_PROVIDER: ExoMediaDrm.Provider = ExoMediaDrm.Provider { uuid ->
+            WidevineMediaDrm(uuid, configure = { drm ->
                 SpotifyDrmSession.serviceCertificate?.let { certificate ->
-                    runCatching { delegate.setPropertyByteArray("serviceCertificate", certificate) }
+                    runCatching { drm.setPropertyByteArray("serviceCertificate", certificate) }
                         .onFailure { AppLog.w(TAG, "serviceCertificate 设置失败: ${it.message}") }
                 }
-                return SecurePreferringMediaDrm(delegate)
-            }
+            })
         }
     }
 }

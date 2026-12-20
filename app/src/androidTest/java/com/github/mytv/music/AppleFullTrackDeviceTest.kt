@@ -24,6 +24,7 @@ import com.github.mytv.music.data.Song
 import com.github.mytv.music.data.native.AppleProvider
 import com.github.mytv.music.data.native.AppleTokenCache
 import com.github.mytv.music.playback.AppleWidevineDrmCallback
+import com.github.mytv.music.playback.WidevineMediaDrm
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -169,7 +170,7 @@ class AppleFullTrackDeviceTest {
                     .setMultiSession(true)
                     .setUuidAndExoMediaDrmProvider(
                         C.WIDEVINE_UUID,
-                        AppleWidevineDrmCallback.SECURE_IF_AVAILABLE_PROVIDER,
+                        WidevineMediaDrm.PROVIDER,
                     )
                     .build(
                         AppleWidevineDrmCallback(
