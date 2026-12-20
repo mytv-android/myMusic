@@ -37,6 +37,9 @@ internal class VocalMixAudioProcessor(private val source: Int) : BaseAudioProces
     private var rate = 0
     private var floatPcm = false
 
+    // 当前生效的格式；configure 只登记，flush 时才换（见 onConfigure）
+    private var applied = AudioProcessor.AudioFormat.NOT_SET
+
     // 短时傅里叶变换
     private var n = 0
     private var hop = 0
@@ -114,14 +117,28 @@ internal class VocalMixAudioProcessor(private val source: Int) : BaseAudioProces
         onNewStream()
     }
 
+    /**
+     * 只校验、不动正在用的状态：新格式要等下一次 flush 才生效（[BaseAudioProcessor] 的约定）。
+     * 换格式时 DefaultAudioSink 先 configure、再按旧格式把上一首排空、最后才 flush，
+     * 这里提前换掉帧长和缓冲区的话，排空那段就拿旧下标去读写新数组。
+     */
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         val encoding = inputAudioFormat.encoding
         if (encoding != C.ENCODING_PCM_16BIT && encoding != C.ENCODING_PCM_FLOAT) {
             throw UnhandledAudioFormatException(inputAudioFormat)
         }
-        channels = inputAudioFormat.channelCount
-        rate = inputAudioFormat.sampleRate
-        floatPcm = encoding == C.ENCODING_PCM_FLOAT
+        return inputAudioFormat
+    }
+
+    /**
+     * 换上 flush 之后生效的格式。帧长跟采样率走（≤48kHz 2048、更高 4096），
+     * 所有按帧长取模的下标都得一起归零：96kHz 停在 3952 的写位置拿到 2048 长的新数组上就越界（#144）。
+     */
+    private fun applyFormat(format: AudioProcessor.AudioFormat) {
+        applied = format
+        channels = format.channelCount
+        rate = format.sampleRate
+        floatPcm = format.encoding == C.ENCODING_PCM_FLOAT
         n = CenterExtractor.frameSize(rate)
         hop = n / 2
         extractor = CenterExtractor(n, rate)
@@ -130,10 +147,13 @@ internal class VocalMixAudioProcessor(private val source: Int) : BaseAudioProces
         ola = FloatArray(n)
         historyL = FloatArray(n)
         historyR = FloatArray(n)
+        pos = 0
+        historyPos = 0
         fadeStep = 1f / (FADE_SECONDS * rate)
         stemStep = 1f / (STEM_FADE_SECONDS * rate)
         removalCoefficient = (1.0 - exp(-1.0 / (REMOVAL_SMOOTH_SECONDS * rate))).toFloat()
-        return inputAudioFormat
+        // 声道数可能变了：单声道判定按新格式重来
+        resetMonoDetection()
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
@@ -181,12 +201,16 @@ internal class VocalMixAudioProcessor(private val source: Int) : BaseAudioProces
     }
 
     override fun onFlush() {
+        val format = inputAudioFormat
+        if (format != AudioProcessor.AudioFormat.NOT_SET && format != applied) applyFormat(format)
         drained = false
         padded = 0
         anchorPtsUs = C.TIME_UNSET
         seenPtsUs = C.TIME_UNSET
         historyL.fill(0f)
         historyR.fill(0f)
+        historyPos = 0
+        pos = 0
         if (armed) {
             resetPipeline(fromHistory = false)
             // 跳转后从静音缓缓起来
@@ -207,6 +231,12 @@ internal class VocalMixAudioProcessor(private val source: Int) : BaseAudioProces
         totalIn = 0
         accMix = 0f
         removal = 0f
+        pos = 0
+        historyPos = 0
+        historyL.fill(0f)
+        historyR.fill(0f)
+        // reset 之后下一次 configure + flush 一定重新套格式，哪怕和之前一样
+        applied = AudioProcessor.AudioFormat.NOT_SET
         onNewStream()
     }
 
@@ -214,15 +244,19 @@ internal class VocalMixAudioProcessor(private val source: Int) : BaseAudioProces
         // 上一首的伴奏不能淡进这一首
         playing = null
         accMix = 0f
+        resetMonoDetection()
+        // 无缝接歌时渲染器先于界面换到下一首：等服务报上新歌再认人声轨，免得把上一首的人声减到这首上
+        stemHold = !Karaoke.slotChangedWithin(source, STEM_HOLD_GRACE_MS)
+        holdGeneration = Karaoke.slotGeneration(source)
+    }
+
+    private fun resetMonoDetection() {
         midEnergy = 0.0
         sideEnergy = 0.0
         analyzedFrames = 0
         liveOk = channels == 2
         liveDecided = channels != 2
         if (channels == 1) Karaoke.reportLive(source, false)
-        // 无缝接歌时渲染器先于界面换到下一首：等服务报上新歌再认人声轨，免得把上一首的人声减到这首上
-        stemHold = !Karaoke.slotChangedWithin(source, STEM_HOLD_GRACE_MS)
-        holdGeneration = Karaoke.slotGeneration(source)
     }
 
     private fun syncAnchor() {

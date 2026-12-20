@@ -219,6 +219,75 @@ class VocalMixAudioProcessorTest {
         for (k in out.first.indices step 97) assertEquals(out.first[k], tapped[k * 2], 1e-6f)
     }
 
+    @Test
+    fun `going from 96kHz back to 48kHz keeps passing audio through`() {
+        // #144：96kHz 的帧长是 4096，历史写位置停在 3952；换回 48kHz（帧长 2048）后第一帧就越界
+        Karaoke.setEnabled(false)
+        val processor = processorAt(96_000)
+        val (hiL, hiR) = tone(3952, 96_000)
+        feed(processor, hiL, hiR, 0, hiL.size)
+        processor.configure(AudioProcessor.AudioFormat(48_000, 2, C.ENCODING_PCM_FLOAT))
+        processor.flush()
+        val (left, right) = tone(5000, 48_000)
+        val out = feed(processor, left, right, 0, left.size)
+        assertEquals(left.size, out.first.size)
+        for (i in left.indices step 37) {
+            assertEquals(left[i], out.first[i], 1e-6f)
+            assertEquals(right[i], out.second[i], 1e-6f)
+        }
+    }
+
+    @Test
+    fun `going from 96kHz back to 48kHz with karaoke on keeps processing`() {
+        prepare(percent = 0)
+        val processor = processorAt(96_000)
+        // 停在分析帧中间：上一种格式的跳步写位置比新格式的跳步还大
+        val (hiL, hiR) = tone(96_000 + 1500, 96_000)
+        feed(processor, hiL, hiR, 0, hiL.size)
+        processor.configure(AudioProcessor.AudioFormat(48_000, 2, C.ENCODING_PCM_FLOAT))
+        processor.flush()
+        val (left, right) = tone(48_000, 48_000)
+        val out = feed(processor, left, right, 0, left.size)
+        // 开伴唱多一个跳步（1024 帧）的延迟，其余全部送出来
+        assertTrue("输出 ${out.first.size} 帧", out.first.size >= left.size - 1024)
+    }
+
+    @Test
+    fun `draining the old song after a new format is configured uses the old format`() {
+        // DefaultAudioSink 换格式：先 configure 新格式，再按旧格式排空上一首，最后才 flush
+        prepare(percent = 0)
+        val processor = processorAt(96_000)
+        val (hiL, hiR) = tone(96_000 + 3000, 96_000)
+        feed(processor, hiL, hiR, 0, hiL.size)
+        processor.configure(AudioProcessor.AudioFormat(48_000, 1, C.ENCODING_PCM_16BIT))
+        processor.queueEndOfStream()
+        val tail = processor.getOutput()
+        // 尾巴还是旧格式：立体声 float，每帧 8 字节，补出来的不超过一个旧分析帧
+        assertEquals(0, tail.remaining() % 8)
+        assertTrue("尾巴 ${tail.remaining() / 8} 帧", tail.remaining() / 8 in 1..4096)
+        processor.flush()
+        val mono = ShortArray(4800) { (sin(2 * PI * 440.0 * it / 48_000) * 8000).toInt().toShort() }
+        val buffer = ByteBuffer.allocateDirect(mono.size * 2).order(ByteOrder.LITTLE_ENDIAN)
+        mono.forEach { buffer.putShort(it) }
+        buffer.flip()
+        processor.queueInput(buffer)
+        val out = processor.getOutput()
+        assertEquals(0, out.remaining() % 2)
+    }
+
+    private fun processorAt(sampleRate: Int): VocalMixAudioProcessor {
+        val processor = VocalMixAudioProcessor(0)
+        processor.configure(AudioProcessor.AudioFormat(sampleRate, 2, C.ENCODING_PCM_FLOAT))
+        processor.flush()
+        processor.onOutputStreamOffset(0)
+        processor.onSinkInput(0)
+        return processor
+    }
+
+    private fun tone(frames: Int, sampleRate: Int): Pair<FloatArray, FloatArray> =
+        FloatArray(frames) { (0.3 * sin(2 * PI * 440.0 * it / sampleRate)).toFloat() } to
+            FloatArray(frames) { (0.2 * sin(2 * PI * 660.0 * it / sampleRate)).toFloat() }
+
     private fun assertWithin(error: Float, limit: Float) = assertTrue("最大误差 $error（上限 $limit）", error <= limit)
 
     private class Case(val left: FloatArray, val right: FloatArray, val accL: FloatArray, val accR: FloatArray)
