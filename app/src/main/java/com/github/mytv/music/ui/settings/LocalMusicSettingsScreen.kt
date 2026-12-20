@@ -265,7 +265,7 @@ internal fun LocalMusicSettingsScreen(
                 onCheckedChange = { value -> library.launch { updatePrefs { it.copy(preferLrc = value) } } },
                 index = 2,
                 count = 3,
-                summary = "歌曲旁边有同名歌词文件时用它",
+                summary = "歌曲旁边有同名歌词文件时用它；文件自带带时间轴的歌词时以内嵌为准",
                 icon = Icons.Filled.Lyrics,
             )
         }

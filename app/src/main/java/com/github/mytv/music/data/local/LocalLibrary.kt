@@ -1051,13 +1051,16 @@ class LocalLibrary(
     }.getOrDefault(false)
 
     /**
-     * 歌词：「同名 .lrc 优先」开着且找得到就用 .lrc；否则用匹配到的平台的歌词；平台也没有时再退回 .lrc。
-     * 这台设备上没扫到过的歌（放的是云端副本或平台版本）用同步来的匹配取平台歌词；
-     * 还没有时，网易云盘里的副本用云盘自己匹配到的那首的歌词。WebDAV 没有歌词，只能靠匹配。
+     * 歌词：带时间轴的内嵌歌词优先；其次「同名 .lrc 优先」开着且找得到就用 .lrc，否则用匹配到的平台的歌词；
+     * 平台也没有时再退回 .lrc，最后是纯文本内嵌歌词。这台设备上没扫到过的歌（放的是云端副本或平台版本）
+     * 用同步来的匹配取平台歌词；还没有时，网易云盘里的副本用云盘自己匹配到的那首的歌词。WebDAV 没有歌词，只能靠匹配。
      */
     suspend fun lyrics(song: Song, cookies: Map<String, String>): String = withContext(Dispatchers.IO) {
         val row = dao.get(song.id)
         val preferLrc = prefs.value.preferLrc
+        val embedded = row?.let(::readEmbedded)
+        // 内嵌歌词出自文件本身，时间轴和音频一致，优先于外部 .lrc 和平台歌词
+        if (embedded != null && LocalLrc.looksLikeLrc(embedded)) return@withContext embedded
         if (row != null && preferLrc) readSidecar(row)?.let { return@withContext it }
         val match = row?.let(::decodeMatch)
             ?: refDao.ref(song.id)?.takeUnless { row?.matchMethod == LocalMatchMethod.REJECTED || it.rejected }?.let(::decodeRefMatch)
@@ -1072,7 +1075,17 @@ class LocalLibrary(
             if (text.isNotBlank()) return@withContext text
         }
         if (row != null && !preferLrc) readSidecar(row)?.let { return@withContext it }
-        cloudLyrics(song.id)
+        cloudLyrics(song.id).ifBlank { embedded.orEmpty() }
+    }
+
+    /** 读文件标签里内嵌的歌词（ID3v2 的 USLT/SYLT、FLAC/Ogg 的 Vorbis Comment、MP4 的 ©lyr）；读不到为空。 */
+    fun readEmbedded(row: LocalTrackEntity): String? {
+        val stream = runCatching {
+            if (row.uri.isNotBlank()) context.contentResolver.openInputStream(Uri.parse(row.uri))
+            else if (row.dataPath.isNotBlank()) File(row.dataPath).inputStream()
+            else null
+        }.getOrNull() ?: return null
+        return runCatching { stream.use { LocalEmbedded.read(it, row.sampleRate) } }.getOrNull()
     }
 
     /** 网易云盘里的副本：云盘会把上传的文件匹配到曲库里的一首，歌词按那首取。取不到就算了。 */
