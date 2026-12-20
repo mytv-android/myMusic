@@ -16,6 +16,62 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
+/**
+ * 把一个响应里的 Set-Cookie 收成「名 → 值」。删除（空值、Max-Age ≤ 0、Expires 已过）记成空串，
+ * 但**不会盖掉同一个响应里已经种下的真值**：同名 cookie 常常是一个域种、另一个域删，
+ * 比如 QQ 扫码登录的 check_sig 先种 `p_skey=…; Domain=graph.qq.com`、再发
+ * `p_skey=; Domain=qq.com; Expires=1970`，按顺序覆盖的话 p_skey 就没了（#143）。
+ */
+internal fun parseSetCookies(headers: List<String>, nowMs: Long = System.currentTimeMillis()): Map<String, String> {
+    val cookies = LinkedHashMap<String, String>()
+    for (header in headers) {
+        val parts = header.split(';')
+        val pair = parts.first().trim()
+        val index = pair.indexOf('=')
+        if (index <= 0) continue
+        val name = pair.substring(0, index).trim()
+        val value = pair.substring(index + 1).trim()
+        if (value.isEmpty() || isCookieRemoval(parts.drop(1), nowMs)) {
+            if (cookies[name].isNullOrEmpty()) cookies[name] = ""
+        } else {
+            cookies[name] = value
+        }
+    }
+    return cookies
+}
+
+private val YEAR_PATTERN = Regex("\\b(\\d{4})\\b")
+
+private fun isCookieRemoval(attributes: List<String>, nowMs: Long): Boolean {
+    for (attribute in attributes) {
+        val name = attribute.substringBefore('=').trim()
+        val value = attribute.substringAfter('=', "").trim()
+        when {
+            name.equals("Max-Age", ignoreCase = true) -> {
+                val seconds = value.toLongOrNull() ?: continue
+                if (seconds <= 0) return true
+            }
+            name.equals("Expires", ignoreCase = true) -> {
+                val expiresMs = parseCookieDate(value)
+                if (expiresMs != null && expiresMs <= nowMs) return true
+            }
+        }
+    }
+    return false
+}
+
+/** `Thu, 01 Jan 1970 00:00:00 GMT` 和 Netscape 的 `Thu, 01-Jan-1970 00:00:00 GMT` 都认；解不开时只看年份。 */
+private fun parseCookieDate(value: String): Long? {
+    val normalized = value.replace('-', ' ').replace(Regex("\\s+"), " ").trim()
+    return runCatching {
+        java.time.ZonedDateTime.parse(normalized, java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME)
+            .toInstant()
+            .toEpochMilli()
+    }.getOrNull() ?: YEAR_PATTERN.find(value)?.groupValues?.get(1)?.toIntOrNull()?.let { year ->
+        java.time.LocalDate.of(year, 1, 1).atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
+    }
+}
+
 data class NativeResponse(
     val body: String,
     val cookies: Map<String, String>,
@@ -231,15 +287,7 @@ object NativeHttp {
                             }
                             return
                         }
-                        val cookies = buildMap {
-                            it.headers.values("Set-Cookie").forEach { header ->
-                                val pair = header.substringBefore(';').trim()
-                                val index = pair.indexOf('=')
-                                if (index > 0) {
-                                    put(pair.substring(0, index).trim(), pair.substring(index + 1).trim())
-                                }
-                            }
-                        }
+                        val cookies = parseSetCookies(it.headers.values("Set-Cookie"))
                         if (continuation.isActive) {
                             continuation.resume(
                                 NativeResponse(

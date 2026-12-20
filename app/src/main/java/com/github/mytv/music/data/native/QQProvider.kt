@@ -1877,13 +1877,10 @@ class QQProvider : BaseNativeProvider(QQ_INFO) {
         if (!QQLoginPage.hasLoginCookie()) {
             return QRCheckResult("waiting", "等待扫码", "")
         }
-        val cookieHeader = QQLoginPage.harvestCookies(QQ_LOGIN_COOKIE_URLS)
-        if (cookieHeader.isBlank()) return QRCheckResult("failed", "qq login cookie missing", "")
-        val cookies = LinkedHashMap<String, String>()
-        cookieHeader.split(";").forEach { part ->
-            val index = part.indexOf('=')
-            if (index > 0) cookies[part.substring(0, index).trim()] = part.substring(index + 1).trim()
-        }
+        val headers = QQ_LOGIN_COOKIE_URLS.map { QQLoginPage.cookieHeader(it) }
+        // graph.qq.com 排第一、同名取先出现的非空值：别的域的空值 / 旧值不能盖掉 authorize 要用的 p_skey
+        val cookies = mergeCookieHeaders(headers)
+        if (cookies.isEmpty()) return QRCheckResult("failed", "qq login cookie missing", "")
         return authorizeQQMusicLogin(cookies, "登录成功")
     }
 
@@ -3561,10 +3558,13 @@ class QQProvider : BaseNativeProvider(QQ_INFO) {
         const val QQ_MODE_WEB = "qqweb"
         const val QQ_MODE_NATIVE = "qq"
 
-        /** 登录态落在这些域下，授权前把它们都收进来。 */
+        /**
+         * 登录态落在这些域下，授权前把它们都收进来。顺序就是优先级：authorize 打的是 graph.qq.com，
+         * 它下面的 p_skey / uin 才是这次登录要用的。
+         */
         val QQ_LOGIN_COOKIE_URLS = listOf(
-            "https://xui.ptlogin2.qq.com/",
             "https://graph.qq.com/",
+            "https://xui.ptlogin2.qq.com/",
             "https://y.qq.com/",
             "https://u.y.qq.com/",
         )

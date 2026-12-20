@@ -27,6 +27,42 @@ import java.lang.ref.WeakReference
 internal fun isUsableQrDataUrl(value: String): Boolean =
     value.startsWith("data:image/") && value.length > 200
 
+/** `a=1; b=2` 形式的 Cookie 头里按**完整名字**取值；空值当没有（`p_skey=` 不算登录态）。 */
+internal fun cookieHeaderValue(header: String, name: String): String =
+    header.split(';').firstNotNullOfOrNull { part ->
+        val index = part.indexOf('=')
+        if (index > 0 && part.substring(0, index).trim() == name) {
+            part.substring(index + 1).trim().takeIf { it.isNotEmpty() }
+        } else {
+            null
+        }
+    }.orEmpty()
+
+/**
+ * 几个地址下读到的 Cookie 头合成一份：同名取**先出现的非空值**，所以最该用的地址排前面。
+ * 不同域下的同名 cookie 不是一回事（graph.qq.com 的 p_skey 才能给 authorize 算 g_tk），
+ * 后面地址的空值或别的域的值都不能把它盖掉。
+ */
+internal fun mergeCookieHeaders(headers: List<String>): LinkedHashMap<String, String> {
+    val cookies = LinkedHashMap<String, String>()
+    for (header in headers) {
+        for (part in header.split(';')) {
+            val index = part.indexOf('=')
+            if (index <= 0) continue
+            val name = part.substring(0, index).trim()
+            val value = part.substring(index + 1).trim()
+            if (name.isNotEmpty() && value.isNotEmpty() && cookies[name].isNullOrEmpty()) cookies[name] = value
+        }
+    }
+    return cookies
+}
+
+/** host 自己和它往上的各级父域（到二级域为止）：清 cookie 时每一级的 Domain 都要清一遍。 */
+internal fun cookieDomainsOf(host: String): List<String> {
+    val labels = host.trim('.').split('.').filter { it.isNotEmpty() }
+    return (0..labels.size - 2).map { labels.drop(it).joinToString(".") }
+}
+
 /**
  * QQ 扫码登录的隐藏 WebView：把官方登录页跑起来，让浏览器自己去轮询 ptqrlogin。
  *
@@ -142,12 +178,8 @@ internal object QQLoginPage {
 
     suspend fun cookieHeader(url: String): String = withPage { it.cookieHeader(url) }.orEmpty()
 
-    /** 登录态是否已经落到 cookie 里（扫码成功后 ptlogin 会种下 p_skey）。 */
+    /** 登录态是否已经落到 cookie 里：扫码成功后 check_sig 在 graph.qq.com 下种的 p_skey 才算。 */
     suspend fun hasLoginCookie(): Boolean = withPage { it.hasLoginCookie() } ?: false
-
-    /** 把一组地址下可见的 cookie 收成一条头，交给原生那步做授权换 key。 */
-    suspend fun harvestCookies(urls: List<String>): String =
-        withPage { it.harvestCookies(urls) }.orEmpty()
 
     fun close() {
         val current = page ?: return
@@ -162,9 +194,12 @@ internal object QQLoginPage {
             runCatching {
                 val manager = CookieManager.getInstance()
                 for (url in LOGIN_COOKIE_URLS) {
+                    // check_sig 种的是 `Domain=graph.qq.com`，只清 host-only 和 .qq.com 清不掉它，
+                    // 下次扫码一开页面就会读到上个账号的 p_skey：每一级父域都清一遍
+                    val domains = cookieDomainsOf(url.substringAfter("://").substringBefore('/'))
                     for (name in LOGIN_COOKIE_NAMES) {
-                        manager.setCookie(url, "$name=; Max-Age=0; Path=/; Domain=.qq.com")
                         manager.setCookie(url, "$name=; Max-Age=0; Path=/")
+                        for (domain in domains) manager.setCookie(url, "$name=; Max-Age=0; Path=/; Domain=$domain")
                     }
                 }
                 manager.flush()
@@ -251,13 +286,12 @@ internal object QQLoginPage {
         fun cookieHeader(url: String): String =
             runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull().orEmpty()
 
+        /**
+         * 只认 graph.qq.com 下非空的 p_skey：后面 authorize 打的就是 graph.qq.com，g_tk 也得拿它算。
+         * 以前按子串找 `p_skey=`，空值、别的域的值都会被当成登录成功，收上来却没有可用的 p_skey（#143）。
+         */
         fun hasLoginCookie(): Boolean =
-            cookieHeader("https://xui.ptlogin2.qq.com/").contains("p_skey=") ||
-                cookieHeader("https://graph.qq.com/").contains("p_skey=")
-
-        fun harvestCookies(urls: List<String>): String =
-            urls.mapNotNull { cookieHeader(it).takeIf { header -> header.isNotBlank() } }
-                .joinToString("; ")
+            cookieHeaderValue(cookieHeader("https://graph.qq.com/"), "p_skey").isNotEmpty()
 
         fun destroy() {
             if (destroyed) return
