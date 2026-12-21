@@ -112,6 +112,7 @@ import com.github.mytv.music.ui.components.SelectionBar
 import com.github.mytv.music.ui.components.SelectionPredictiveBack
 import com.github.mytv.music.ui.components.SelectionState
 import com.github.mytv.music.ui.components.selectionBackPreview
+import com.github.mytv.music.ui.components.sharedCollectionCover
 import com.github.mytv.music.ui.components.SkeletonRows
 import com.github.mytv.music.ui.components.SongRow
 import com.github.mytv.music.ui.components.rememberRowSwipe
@@ -840,7 +841,7 @@ private fun CollectionCover(collection: CollectionUiState, large: Boolean) {
         // 相似歌曲按临时歌单展示，封面和歌单同一观感
         CollectionKind.Similar -> (if (large) DpSize(240.dp, 240.dp) else DpSize(128.dp, 128.dp)) to (RoundedCornerShape(28.dp) as Shape)
     }
-    CoverBox(collection.cover, collection.title, Modifier.size(size), shape, size.width.value * 0.36f)
+    CoverBox(collection.cover, collection.title, Modifier.size(size).sharedCollectionCover(collection.key, shape), shape, size.width.value * 0.36f)
 }
 
 @Composable

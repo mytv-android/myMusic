@@ -79,6 +79,7 @@ import com.github.mytv.music.data.ListeningMode
 import com.github.mytv.music.data.Playlist
 import com.github.mytv.music.data.PlaylistCategory
 import com.github.mytv.music.data.ProviderInfo
+import com.github.mytv.music.ui.CollectionKind
 import com.github.mytv.music.ui.CoverBox
 import com.github.mytv.music.ui.EmptyState
 import com.github.mytv.music.ui.ErrorBlock
@@ -87,6 +88,7 @@ import com.github.mytv.music.ui.MusicChip
 import com.github.mytv.music.ui.MusicUiState
 import com.github.mytv.music.ui.PlaylistMode
 import com.github.mytv.music.ui.PlaylistsUiState
+import com.github.mytv.music.ui.artist.collectionKey
 import com.github.mytv.music.ui.charts.DiscoverCard
 import com.github.mytv.music.ui.charts.DiscoverErrorState
 import com.github.mytv.music.ui.charts.GridRow
@@ -100,6 +102,7 @@ import com.github.mytv.music.ui.components.ListRow
 import com.github.mytv.music.ui.components.LocalAppWindow
 import com.github.mytv.music.ui.components.PageScaffold
 import com.github.mytv.music.ui.components.SectionLabel
+import com.github.mytv.music.ui.components.sharedCollectionCover
 import com.github.mytv.music.ui.components.Skeleton
 import com.github.mytv.music.ui.components.tvCardFocus
 import com.github.mytv.music.ui.components.tvFocusRing
@@ -1055,6 +1058,7 @@ private fun PlaylistCard(playlist: Playlist, actions: MusicActions, modifier: Mo
         onClick = { actions.openPlaylist(playlist) },
         modifier = modifier,
         badge = formatPlayCount(playlist.playCount),
+        coverKey = collectionKey(CollectionKind.Playlist, playlist.source, playlist.id),
         onFocused = onFocused,
     )
 }
@@ -1080,7 +1084,7 @@ private fun FeaturePlaylist(
             .clip(shape)
             .clickable(onClick = onClick),
     ) {
-        CoverBox(playlist.cover, playlist.name, Modifier.fillMaxSize(), RectangleShape, 64f)
+        CoverBox(playlist.cover, playlist.name, Modifier.fillMaxSize().sharedCollectionCover(collectionKey(CollectionKind.Playlist, playlist.source, playlist.id), shape), RectangleShape, 64f)
         Box(Modifier.matchParentSize().background(Brush.verticalGradient(0.3f to caption.copy(alpha = 0f), 1f to caption.copy(alpha = 0.94f))))
         Column(Modifier.align(Alignment.BottomStart).padding(16.dp)) {
             Text(
