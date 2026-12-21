@@ -6,6 +6,13 @@ import android.os.Build
 
 /** 应用内更新安装的系统策略与状态文案。 */
 object UpdateInstallPolicy {
+    /**
+     * Android 12 以下 PackageInstaller 会话必然要求用户确认，而部分电视 ROM 的安装包管理器
+     * 不处理系统给出的确认 Intent（如 CONFIRM_INSTALL）；先交给 ROM 自带安装器更稳妥。
+     */
+    fun preferSystemInstallerBeforeSession(sdkInt: Int): Boolean =
+        sdkInt < Build.VERSION_CODES.S
+
     fun canInstallPackages(context: Context): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
             context.packageManager.canRequestPackageInstalls()

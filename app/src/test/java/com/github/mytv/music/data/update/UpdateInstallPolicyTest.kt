@@ -30,6 +30,12 @@ class UpdateInstallPolicyTest {
     }
 
     @Test
+    fun legacySdkPrefersSystemInstallerBeforeSession() {
+        assertTrue(UpdateInstallPolicy.preferSystemInstallerBeforeSession(30))
+        assertFalse(UpdateInstallPolicy.preferSystemInstallerBeforeSession(31))
+    }
+
+    @Test
     fun sessionFailuresFallBackToSystemInstallerButFileFailuresDoNot() {
         assertTrue(UpdateInstallPolicy.worthSystemInstallerFallback(PackageInstaller.STATUS_FAILURE_ABORTED))
         assertTrue(UpdateInstallPolicy.worthSystemInstallerFallback(PackageInstaller.STATUS_FAILURE_BLOCKED))

@@ -35,7 +35,12 @@ class InstallStatusReceiver : BroadcastReceiver() {
                 val launched = ForegroundActivity.get() != null && runCatching {
                     context.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 }.isSuccess
-                if (!launched) showConfirmationNotification(context, confirm)
+                if (!launched) {
+                    val handled = app?.update?.fallbackToSystemInstaller() == true
+                    if (!handled) {
+                        showFailureNotification(context, "系统安装确认界面无法打开，请打开 myMusic 重试更新")
+                    }
+                }
             }
             PackageInstaller.STATUS_SUCCESS -> app?.update?.onInstallStatus(status, message)
             else -> {

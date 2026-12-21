@@ -512,6 +512,24 @@ class UpdateRepository(
             }
             return InstallResult.Failed
         }
+        if (UpdateInstallPolicy.preferSystemInstallerBeforeSession(Build.VERSION.SDK_INT) &&
+            ForegroundActivity.get() != null &&
+            runCatching { handOffToSystemInstaller(file) }.getOrDefault(false)
+        ) {
+            InstallStatusReceiver.cancelNotification(context)
+            withContext(Dispatchers.IO) { deleteExportedCopy(file) }
+            _state.update {
+                it.copy(
+                    phase = UpdatePhase.WaitingInstaller,
+                    phaseLabel = "等待系统安装",
+                    progress = 1f,
+                    permissionRequired = false,
+                    error = "",
+                    message = "已交给系统安装器，请按提示继续",
+                )
+            }
+            return InstallResult.Launched
+        }
         return try {
             withContext(Dispatchers.IO) {
                 deleteExportedCopy(file)
@@ -639,18 +657,20 @@ class UpdateRepository(
     }
 
     /**
-     * PackageInstaller 会话没装成时改用 ROM 自带的系统安装器。
+     * PackageInstaller 会话没装成、或系统确认界面无法拉起时改用 ROM 自带的系统安装器。
      * 先进入等待安装阶段并清掉旧通知，再依次尝试 content:// 与 file://；两种 URI 都失败时
      * 保留私有目录里的待安装 APK，只提示用户稍后重试。
+     *
+     * @return 是否已接手本次安装（含排队到前台再拉起或已展示失败提示）。
      */
-    fun fallbackToSystemInstaller() {
+    fun fallbackToSystemInstaller(): Boolean {
         if (installFallbackTried) {
             installFallbackPending = false
-            return
+            return false
         }
         val file = _state.value.file ?: run {
             installFallbackPending = false
-            return
+            return false
         }
         installFallbackPending = false
         InstallStatusReceiver.cancelNotification(context)
@@ -665,7 +685,7 @@ class UpdateRepository(
         }
         if (ForegroundActivity.get() == null) {
             installFallbackPending = true
-            return
+            return true
         }
         installFallbackTried = true
         deleteExportedCopy(file)
@@ -679,7 +699,7 @@ class UpdateRepository(
                     message = "系统安装没有完成，已改用系统安装器打开更新包，请按提示继续",
                 )
             }
-            return
+            return true
         }
         _state.update {
             it.copy(
@@ -691,6 +711,7 @@ class UpdateRepository(
             )
         }
         Toast.makeText(context, SYSTEM_INSTALLER_UNAVAILABLE, Toast.LENGTH_LONG).show()
+        return true
     }
 
     /** 安装会话失败时应用不在前台（系统安装器盖在前面）；回到应用后补一次兜底安装。返回是否接手了这次失败。 */
