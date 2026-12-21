@@ -27,6 +27,8 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.paneTitle
@@ -48,6 +50,8 @@ fun PageScaffold(
     modifier: Modifier = Modifier,
     subtitle: String = "",
     onBack: (() -> Unit)? = null,
+    /** 电视空状态页没有可聚焦内容时的兜底焦点：落在顶栏返回键上。 */
+    backFocus: FocusRequester? = null,
     large: Boolean = true,
     actions: @Composable RowScope.() -> Unit = {},
     floatingActionButton: @Composable () -> Unit = {},
@@ -58,7 +62,7 @@ fun PageScaffold(
     val overlay = LocalOverlayPadding.current
     if (window.isTv) {
         Column(modifier.fillMaxSize().semantics { paneTitle = title }) {
-            TvPageHeader(title, subtitle, onBack, actions)
+            TvPageHeader(title, subtitle, onBack, actions, backFocus)
             belowHeader()
             Box(Modifier.weight(1f)) {
                 content(PaddingValues(bottom = 48.dp))
@@ -138,7 +142,7 @@ fun PageScaffold(
 }
 
 @Composable
-private fun TvPageHeader(title: String, subtitle: String, onBack: (() -> Unit)?, actions: @Composable RowScope.() -> Unit) {
+private fun TvPageHeader(title: String, subtitle: String, onBack: (() -> Unit)?, actions: @Composable RowScope.() -> Unit, backFocus: FocusRequester? = null) {
     val window = LocalAppWindow.current
     Row(
         Modifier
@@ -149,7 +153,10 @@ private fun TvPageHeader(title: String, subtitle: String, onBack: (() -> Unit)?,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (onBack != null) {
-            IconButton(onClick = onBack, modifier = Modifier.tvFocusRing(CircleShape)) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier.then(if (backFocus != null) Modifier.focusRequester(backFocus) else Modifier).tvFocusRing(CircleShape),
+            ) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回")
             }
         }

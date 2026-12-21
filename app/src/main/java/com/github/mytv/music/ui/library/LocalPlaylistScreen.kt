@@ -141,6 +141,7 @@ import com.github.mytv.music.ui.local.rememberLocalDisplay
 import com.github.mytv.music.ui.local.rememberLocalUnplayableHost
 import com.github.mytv.music.ui.components.distinctKeys
 import com.github.mytv.music.ui.components.segmentShape
+import com.github.mytv.music.ui.components.tvFieldFocusExit
 import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.formatDuration
 import com.github.mytv.music.ui.poster.CollectionPosterOps
@@ -494,7 +495,7 @@ fun LocalPlaylistScreen(
                 val name = nameDraft.trim()
                 if (playlist != null && name.isNotBlank() && name != playlist.name) actions.renamePlaylist(playlistId, name)
             }),
-            modifier = Modifier.fillMaxWidth().tvFocusRing(RoundedCornerShape(4.dp)),
+            modifier = Modifier.fillMaxWidth().tvFieldFocusExit().tvFocusRing(RoundedCornerShape(4.dp)),
         )
     }
     val deleteButton: @Composable () -> Unit = {
@@ -1303,7 +1304,7 @@ internal fun AddTracksSheet(
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                modifier = Modifier.fillMaxWidth().focusRequester(field),
+                modifier = Modifier.fillMaxWidth().focusRequester(field).tvFieldFocusExit(),
                 singleLine = true,
                 placeholder = { Text("歌曲名或歌手") },
                 leadingIcon = { Icon(Icons.Filled.Search, null) },

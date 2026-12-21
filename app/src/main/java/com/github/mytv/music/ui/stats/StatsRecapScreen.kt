@@ -60,7 +60,6 @@ import com.github.mytv.music.data.stats.StatsPeriod
 import com.github.mytv.music.data.stats.formatListenCount
 import com.github.mytv.music.data.stats.formatListenDuration
 import com.github.mytv.music.ui.AppNav
-import com.github.mytv.music.ui.TvExitBackHandler
 import com.github.mytv.music.ui.components.LocalAppSnackbar
 import com.github.mytv.music.ui.components.LocalAppWindow
 import com.github.mytv.music.ui.components.tvFocusRing
@@ -93,7 +92,6 @@ fun StatsRecapScreen(app: AppNav, period: StatsPeriod) {
     var sharing by remember { mutableStateOf(false) }
 
     LaunchedEffect(period) { app.model.loadListeningStats(period) }
-    TvExitBackHandler(app.model)
 
     val data = ui.data?.takeIf { it.period == period }
     val gradient = Brush.verticalGradient(listOf(RecapTop, RecapMid, RecapBottom))

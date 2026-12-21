@@ -165,7 +165,6 @@ fun NavGraphBuilder.libraryRoutes(app: AppNav) {
         )
     }
     composable("welfare") {
-        TvExitBackHandler(app.model)
         val soda by app.model.sodaWelfare.collectAsState()
         val listen by app.model.listenTaskState.collectAsState()
         val snackbar = LocalAppSnackbar.current
@@ -185,7 +184,6 @@ fun NavGraphBuilder.libraryRoutes(app: AppNav) {
         )
     }
     composable("kugouWelfare") {
-        TvExitBackHandler(app.model)
         val kugou by app.model.kugouWelfare.collectAsState()
         val state by app.model.state.collectAsState()
         val snackbar = LocalAppSnackbar.current

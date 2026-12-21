@@ -77,6 +77,7 @@ import com.github.mytv.music.ui.components.LocalAppWindow
 import com.github.mytv.music.ui.components.SectionLabel
 import com.github.mytv.music.ui.components.SegmentedGroup
 import com.github.mytv.music.ui.components.SwitchRow
+import com.github.mytv.music.ui.components.tvFieldFocusExit
 import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.library.hasRealActivity
 
@@ -506,7 +507,7 @@ private fun LxImportSheet(
                     OutlinedTextField(
                         value = url,
                         onValueChange = { url = it },
-                        modifier = fieldModifier,
+                        modifier = fieldModifier.tvFieldFocusExit(),
                         label = { Text("脚本地址") },
                         placeholder = { Text("https://…/latest.js") },
                         singleLine = true,

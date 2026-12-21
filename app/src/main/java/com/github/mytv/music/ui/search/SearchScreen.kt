@@ -198,7 +198,9 @@ import com.github.mytv.music.ui.components.SongRow
 import com.github.mytv.music.ui.components.rememberRowSwipe
 import com.github.mytv.music.ui.components.segmentShape
 import com.github.mytv.music.ui.components.tvCardFocus
+import com.github.mytv.music.ui.components.tvFieldFocusExit
 import com.github.mytv.music.ui.components.tvFocusRing
+import com.github.mytv.music.ui.components.requestFocusWithRetry
 import com.github.mytv.music.ui.linkProviderId
 import com.github.mytv.music.ui.providerMark
 import com.github.mytv.music.ui.providerName
@@ -640,6 +642,7 @@ private fun SearchField(
                 .weight(1f)
                 .padding(vertical = 14.dp)
                 .focusRequester(focusRequester)
+                .tvFieldFocusExit()
                 .onFocusChanged {
                     focused = it.isFocused
                     if (it.isFocused) onFocused()
@@ -1055,7 +1058,7 @@ private fun LazyListScope.myPlaylistItems(ctx: SearchCtx, rowWidth: Dp, firstFoc
         return
     }
     if (hits.isEmpty()) {
-        item("empty", contentType = "empty") { MyPlaylistEmptyState(ctx) }
+        item("empty", contentType = "empty") { MyPlaylistEmptyState(ctx, firstFocus) }
         return
     }
     itemsIndexed(
@@ -1110,7 +1113,7 @@ private fun MyPlaylistSummary(ctx: SearchCtx, modifier: Modifier = Modifier) {
 
 /** 空 / 读失败。和全网搜索的空状态区分开：给的操作是「换回全网搜索」。 */
 @Composable
-private fun MyPlaylistEmptyState(ctx: SearchCtx) {
+private fun MyPlaylistEmptyState(ctx: SearchCtx, focus: FocusRequester? = null) {
     val error = ctx.error.value
     if (error.isNotBlank()) {
         StateBlock(
@@ -1120,7 +1123,7 @@ private fun MyPlaylistEmptyState(ctx: SearchCtx) {
             error = true,
             primary = "重试" to { ctx.actions.submitSearch(ctx.submittedQuery.value) },
             secondary = null,
-            focus = null,
+            focus = focus,
         )
         return
     }
@@ -1131,7 +1134,7 @@ private fun MyPlaylistEmptyState(ctx: SearchCtx) {
         error = false,
         primary = "换回全网搜索" to { ctx.actions.setSearchKind(SearchKind.Song) },
         secondary = null,
-        focus = null,
+        focus = focus,
     )
 }
 
@@ -1181,17 +1184,23 @@ private fun TvMyPlaylistResults(ctx: SearchCtx, onEdit: (Boolean) -> Unit, rowWi
     val submittedQuery = ctx.submittedQuery.value
     val target = remember { FocusRequester() }
     var focusedQuery by rememberSaveable { mutableStateOf("") }
-    val ready = hits.isNotEmpty() || !ctx.loading.value
+    var contentFocused by remember { mutableStateOf(false) }
+    val ready = !ctx.loading.value
     LaunchedEffect(submittedQuery, ready) {
         // 重新搜索会先清空结果，焦点跟着没了，加载完要重新给
         if (!ready) focusedQuery = ""
         if (ready && focusedQuery != submittedQuery) {
-            withFrameNanos { }
-            runCatching { target.requestFocus() }
+            target.requestFocusWithRetry()
             focusedQuery = submittedQuery
         }
     }
-    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(32.dp)) {
+    LaunchedEffect(submittedQuery, ready, hits) {
+        // 多平台结果逐步合并时行会被替换，已经落在结果区的焦点也会跟着丢；结束后补回来
+        if (ready && !ctx.selection.active && focusedQuery == submittedQuery && !contentFocused) {
+            target.requestFocusWithRetry()
+        }
+    }
+    Row(Modifier.fillMaxSize().onFocusChanged { contentFocused = it.hasFocus }, horizontalArrangement = Arrangement.spacedBy(32.dp)) {
         Column(
             Modifier
                 .width(TvLeft)
@@ -2277,8 +2286,7 @@ private fun TvSearchHome(ctx: SearchCtx, sidePanel: (@Composable (Modifier) -> U
     val firstKey = remember { FocusRequester() }
     val fieldFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) {
-        withFrameNanos { }
-        runCatching { firstKey.requestFocus() }
+        firstKey.requestFocusWithRetry()
     }
     val query = ctx.query.value
     Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(32.dp)) {
@@ -2430,18 +2438,25 @@ private fun TvSongResults(ctx: SearchCtx, onEdit: (Boolean) -> Unit, rowWidth: D
     val bestFocus = remember { FocusRequester() }
     var altExpanded by rememberSaveable { mutableStateOf(false) }
     var focusedQuery by rememberSaveable { mutableStateOf("") }
-    val ready = groups.isNotEmpty() || !ctx.loading.value
+    var contentFocused by remember { mutableStateOf(false) }
+    val loading = ctx.loading.value
+    val ready = !loading
     LaunchedEffect(submittedQuery, ready) {
         // 重试 / 重新搜索时结果整块换成骨架，原来的焦点跟着没了，加载完要重新给
         if (!ready) focusedQuery = ""
         if (ready && focusedQuery != submittedQuery) {
-            withFrameNanos { }
-            runCatching { target.requestFocus() }
+            target.requestFocusWithRetry()
             focusedQuery = submittedQuery
         }
     }
+    LaunchedEffect(submittedQuery, ready, groups) {
+        // 多平台结果逐步合并时首行会被替换，已经落在结果区的焦点也会跟着丢；结束后补回来
+        if (ready && !ctx.selection.active && focusedQuery == submittedQuery && !contentFocused) {
+            target.requestFocusWithRetry()
+        }
+    }
     val showSkeleton = rememberDelayed(groups.isEmpty() && ctx.loading.value)
-    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(32.dp)) {
+    Row(Modifier.fillMaxSize().onFocusChanged { contentFocused = it.hasFocus }, horizontalArrangement = Arrangement.spacedBy(32.dp)) {
         Column(
             Modifier
                 .width(TvLeft)
@@ -2502,18 +2517,30 @@ private fun TvCollectionResults(ctx: SearchCtx, onEdit: (Boolean) -> Unit) {
     val submittedQuery = ctx.submittedQuery.value
     val kind = ctx.kind.value
     val loading = ctx.loading.value
-    val ready = items.isNotEmpty() || !loading
+    val ready = !loading
+    var contentFocused by remember { mutableStateOf(false) }
     LaunchedEffect(submittedQuery, kind, ready) {
         val key = "$kind:$submittedQuery"
         // 重新搜索会先清空结果，焦点跟着没了，加载完要重新给
         if (!ready) focusedQuery = ""
         if (ready && focusedQuery != key) {
-            withFrameNanos { }
-            runCatching { target.requestFocus() }
+            target.requestFocusWithRetry()
             focusedQuery = key
         }
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 48.dp)) {
+    LaunchedEffect(submittedQuery, kind, ready, items) {
+        // 多平台结果逐步合并时卡片会被替换，已经落在结果区的焦点也会跟着丢；结束后补回来
+        if (ready && !ctx.selection.active && focusedQuery == "$kind:$submittedQuery" && !contentFocused) {
+            target.requestFocusWithRetry()
+        }
+    }
+    Column(
+        Modifier
+            .fillMaxSize()
+            .onFocusChanged { contentFocused = it.hasFocus }
+            .verticalScroll(rememberScrollState())
+            .padding(bottom = 48.dp),
+    ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
             TvQueryBar(submittedQuery, onClick = { onEdit(true) }, modifier = Modifier.weight(1f))
             KindToggle(ctx, Modifier.width(360.dp))

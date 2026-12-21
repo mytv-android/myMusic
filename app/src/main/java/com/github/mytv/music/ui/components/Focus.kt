@@ -7,6 +7,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusEventModifierNode
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.FocusState
@@ -18,9 +19,15 @@ import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.invalidateDraw
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -28,14 +35,38 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * 等布局真正挂上焦点目标后再请求；电视窗口、懒加载列表和 Dialog 首次组合都可能比 effect 晚一帧。
- * 最多重试 [timeoutMs]，避免条件内容始终没挂载时留下永久帧循环。
+ * 按帧数给重试预算而不是短墙钟：启动或首帧卡顿时单帧可能卡 1–2 秒，墙钟超时会被一帧吃光，
+ * 弹窗内容刚挂上时循环已经退出，焦点就落空了。[timeoutMs] 只做兜底，避免内容始终没挂载时留下永久帧循环。
  */
-internal suspend fun FocusRequester.requestFocusWithRetry(timeoutMs: Long = 2_000L) {
+internal suspend fun FocusRequester.requestFocusWithRetry(timeoutMs: Long = 10_000L, maxFrames: Int = 180) {
     withFrameNanos { }
+    var frames = 0
     withTimeoutOrNull(timeoutMs) {
-        while (true) {
+        while (frames < maxFrames) {
             if (runCatching { requestFocus() }.getOrDefault(false)) return@withTimeoutOrNull
+            frames++
             withFrameNanos { }
+        }
+    }
+}
+
+/**
+ * 电视遥控器：单行输入框把方向键当光标移动吃掉（上 → 行首、下 → 行尾），焦点进了输入框
+ * 就再也挪不到相邻字段和按钮。上下键改成换焦点，左右键仍留给光标；非电视原样返回。
+ */
+@Composable
+fun Modifier.tvFieldFocusExit(): Modifier {
+    if (!LocalAppWindow.current.isTv) return this
+    val focus = LocalFocusManager.current
+    return onPreviewKeyEvent { event ->
+        when (event.key) {
+            Key.DirectionUp, Key.DirectionDown -> {
+                if (event.type == KeyEventType.KeyDown) {
+                    focus.moveFocus(if (event.key == Key.DirectionUp) FocusDirection.Up else FocusDirection.Down)
+                }
+                true
+            }
+            else -> false
         }
     }
 }

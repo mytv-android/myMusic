@@ -408,6 +408,7 @@ fun HistoryScreen(
     val undo = rememberUndo()
     val settled = rememberSettled()
     val firstRow = remember { FocusRequester() }
+    val headerBackFocus = remember { FocusRequester() }
     var actionItem by remember { mutableStateOf<Pair<SavedSong, Song>?>(null) }
     // 解码、日期分组和 today 计算都在既有后台流程里完成；列表重组不再重新分组
     val prepared by produceState(initialValue = HistoryPrepared.Empty, history) {
@@ -415,7 +416,8 @@ fun HistoryScreen(
     }
     val groups = prepared.groups
     val queue = prepared.queue
-    TvDefaultFocus(firstRow, history.isEmpty())
+    val historyEmpty = history.isEmpty()
+    TvDefaultFocus(if (historyEmpty) headerBackFocus else firstRow, historyEmpty)
     // 电视：删掉一条后焦点落到下一行，撤销后落回恢复的那条（first 是要等它从列表里消失的那条，为空就不用等；
     // second 是要落的那行）。面板关上时焦点先回到被删的那行，等列表刷新、那行没了再交过去，不然焦点跟着那行一起丢；
     // 按了“撤销”，提示条连同它的按钮一起消失，焦点会掉到导航栏上，等那条写回列表再拉回来
@@ -550,6 +552,7 @@ fun HistoryScreen(
             title = "最近播放",
             subtitle = if (window.isTv) "只保存在本机" else "",
             onBack = onBack,
+            backFocus = if (historyEmpty) headerBackFocus else null,
             actions = {
                 if (history.isNotEmpty() && !selection.active) {
                     TextButton(
@@ -672,6 +675,7 @@ fun DownloadsScreen(
     val context = LocalContext.current
     val settled = rememberSettled()
     val firstRow = remember { FocusRequester() }
+    val headerBackFocus = remember { FocusRequester() }
     var deleting by remember { mutableStateOf<DownloadRecord?>(null) }
     // 后台一次发布完整快照，避免新文件统计和旧解码列表交叉组合。
     // 已完成路径不变时复用文件探测；每次下载记录变化仍刷新剩余空间。
@@ -697,7 +701,8 @@ fun DownloadsScreen(
     val failed = prepared.sections.failed
     val freeBytes = prepared.freeBytes
     val doneBytes = prepared.sections.doneBytes
-    TvDefaultFocus(firstRow, done.isEmpty() && failed.isEmpty())
+    val downloadsEmpty = downloads.isEmpty()
+    TvDefaultFocus(if (downloadsEmpty) headerBackFocus else firstRow, downloadsEmpty)
 
     val selection = remember { SelectionState() }
     SelectionPredictiveBack(selection)
@@ -881,6 +886,7 @@ fun DownloadsScreen(
         title = "下载",
         subtitle = if (window.isTv) "失败项点按重试，菜单键删除" else "",
         onBack = onBack,
+        backFocus = if (downloadsEmpty) headerBackFocus else null,
         actions = {
             if (!selection.active && done.isNotEmpty()) {
                 if (exportable.isNotEmpty()) {

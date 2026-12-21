@@ -52,6 +52,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -86,6 +88,7 @@ import com.github.mytv.music.ui.components.LocalAppWindow
 import com.github.mytv.music.ui.components.PageScaffold
 import com.github.mytv.music.ui.components.SectionLabel
 import com.github.mytv.music.ui.components.tvFocusRing
+import com.github.mytv.music.ui.library.TvDefaultFocus
 import com.github.mytv.music.ui.providerName
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -341,6 +344,8 @@ private fun TvStats(
     onBack: () -> Unit,
 ) {
     val window = LocalAppWindow.current
+    val periodFocus = remember { FocusRequester() }
+    TvDefaultFocus(periodFocus)
     PageScaffold(
         title = "听歌统计",
         subtitle = "只统计这台设备 · 不联网",
@@ -359,7 +364,7 @@ private fun TvStats(
                     .verticalScroll(rememberScrollState())
                     .padding(start = window.gutter, bottom = padding.calculateBottomPadding() + 24.dp),
             ) {
-                StatsPeriodChips(ui.period, onPeriod, Modifier.padding(top = 8.dp), large = true)
+                StatsPeriodChips(ui.period, onPeriod, Modifier.padding(top = 8.dp), large = true, focus = periodFocus)
                 if (ui.loading) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 4.dp))
                 if (data == null || !data.hasData) {
                     EmptyState(Icons.Filled.Insights, emptyTitle(ui), "播放几首歌后，这里会出现今天、本周和今年的统计。", focusAction = false)
@@ -408,6 +413,7 @@ internal fun StatsPeriodChips(
     modifier: Modifier = Modifier,
     large: Boolean = false,
     options: List<StatsPeriod> = listOf(StatsPeriod.Today, StatsPeriod.Week, StatsPeriod.Month, StatsPeriod.Year),
+    focus: FocusRequester? = null,
 ) {
     FlowRow(
         modifier.fillMaxWidth(),
@@ -422,6 +428,7 @@ internal fun StatsPeriodChips(
                 leadingIcon = if (on) ({ Icon(Icons.Filled.Check, null, Modifier.size(FilterChipDefaults.IconSize)) }) else null,
                 modifier = Modifier
                     .heightIn(min = if (large) 52.dp else 48.dp)
+                    .then(if (on && focus != null) Modifier.focusRequester(focus) else Modifier)
                     .tvFocusRing(RoundedCornerShape(8.dp))
                     .semantics { role = Role.RadioButton },
             )

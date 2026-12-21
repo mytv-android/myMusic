@@ -103,6 +103,7 @@ import com.github.mytv.music.ui.components.PlatformBadge
 import com.github.mytv.music.ui.components.SongRow
 import com.github.mytv.music.ui.components.rememberRowSwipe
 import com.github.mytv.music.ui.components.selectionBackPreview
+import com.github.mytv.music.ui.components.tvFieldFocusExit
 import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.formatBytes
 import com.github.mytv.music.ui.formatDuration
@@ -276,7 +277,7 @@ fun LocalMusicScreen(
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).focusRequester(field),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).focusRequester(field).tvFieldFocusExit(),
                     singleLine = true,
                     label = { Text("搜索本地音乐") },
                     leadingIcon = { Icon(Icons.Filled.Search, null) },

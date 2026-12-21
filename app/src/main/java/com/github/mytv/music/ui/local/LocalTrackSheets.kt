@@ -96,6 +96,7 @@ import com.github.mytv.music.ui.components.ProviderIcon
 import com.github.mytv.music.ui.components.SectionLabel
 import com.github.mytv.music.ui.components.SegmentGap
 import com.github.mytv.music.ui.components.segmentShape
+import com.github.mytv.music.ui.components.tvFieldFocusExit
 import com.github.mytv.music.ui.components.tvFocusRing
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -338,7 +339,7 @@ internal fun LocalRematchSheet(target: LocalMatchTarget, library: LocalLibrary, 
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                modifier = Modifier.fillMaxWidth().focusRequester(searchFocus),
+                modifier = Modifier.fillMaxWidth().focusRequester(searchFocus).tvFieldFocusExit(),
                 singleLine = true,
                 label = { Text("搜索") },
                 leadingIcon = { Icon(Icons.Filled.Search, null) },

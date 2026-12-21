@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.automirrored.filled.CallMerge
 import com.github.mytv.music.ui.components.PlaylistGroupTabs
 import com.github.mytv.music.ui.components.SectionLabel
+import com.github.mytv.music.ui.components.tvFieldFocusExit
 import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.library.CountTag
 import com.github.mytv.music.ui.library.libraryPlaylistGroups
@@ -754,7 +755,7 @@ fun InputDialog(
                 { value = it },
                 label = { Text(label) },
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().tvFieldFocusExit(),
             )
         },
         confirmButton = {
@@ -1196,7 +1197,7 @@ fun PlaylistPickerSheet(
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    Modifier.fillMaxWidth().focusRequester(focusField).tvFocusRing(RoundedCornerShape(4.dp)),
+                    Modifier.fillMaxWidth().focusRequester(focusField).tvFieldFocusExit().tvFocusRing(RoundedCornerShape(4.dp)),
                     singleLine = true,
                     placeholder = { Text("歌单名称") },
                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(

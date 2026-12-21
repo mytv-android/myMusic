@@ -61,6 +61,7 @@ import com.github.mytv.music.ui.components.PlatformBadges
 import com.github.mytv.music.ui.components.SectionLabel
 import com.github.mytv.music.ui.components.SongRow
 import com.github.mytv.music.ui.components.SegmentGap
+import com.github.mytv.music.ui.components.tvFieldFocusExit
 import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.formatDuration
 import kotlinx.coroutines.delay
@@ -190,7 +191,7 @@ fun InstrumentalPicker(song: Song, onDismiss: () -> Unit) {
                     OutlinedTextField(
                         value = autoDialogQuery,
                         onValueChange = { autoDialogQuery = it },
-                        modifier = Modifier.fillMaxWidth().tvFocusRing(RoundedCornerShape(4.dp)),
+                        modifier = Modifier.fillMaxWidth().tvFieldFocusExit().tvFocusRing(RoundedCornerShape(4.dp)),
                         singleLine = true,
                         placeholder = { Text(KaraokeSources.defaultQuery(song), maxLines = 1) },
                         leadingIcon = { Icon(Icons.Filled.Search, null) },

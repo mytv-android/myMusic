@@ -64,6 +64,7 @@ import com.github.mytv.music.ui.components.ListRow
 import com.github.mytv.music.ui.components.LocalAppSnackbar
 import com.github.mytv.music.ui.components.LocalAppWindow
 import com.github.mytv.music.ui.components.SectionLabel
+import com.github.mytv.music.ui.components.tvFieldFocusExit
 import com.github.mytv.music.ui.components.tvFocusRing
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -285,7 +286,7 @@ private fun SubsonicServerForm(
                             placeholder = { Text("家里的 Navidrome") },
                             leadingIcon = { Icon(Icons.Filled.Dns, null) },
                             singleLine = true,
-                            modifier = Modifier.fillMaxWidth().focusRequester(firstFocus),
+                            modifier = Modifier.fillMaxWidth().focusRequester(firstFocus).tvFieldFocusExit(),
                         )
                         OutlinedTextField(
                             value = url,
@@ -294,14 +295,14 @@ private fun SubsonicServerForm(
                             placeholder = { Text("https://music.example.com") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                             singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().tvFieldFocusExit(),
                         )
                         OutlinedTextField(
                             value = username,
                             onValueChange = { username = it; connected = ""; error = "" },
                             label = { Text("用户名") },
                             singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().tvFieldFocusExit(),
                         )
                         OutlinedTextField(
                             value = password,
@@ -319,7 +320,7 @@ private fun SubsonicServerForm(
                                 }
                             },
                             singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().tvFieldFocusExit(),
                         )
                         if (error.isNotBlank()) ErrorBlock(error)
                         if (connected.isNotBlank()) {

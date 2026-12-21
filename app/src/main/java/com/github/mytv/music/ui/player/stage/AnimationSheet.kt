@@ -148,6 +148,7 @@ import com.github.mytv.music.ui.components.SegmentedGroup
 import com.github.mytv.music.ui.components.SheetDismissGuard
 import com.github.mytv.music.ui.components.SwitchRow
 import com.github.mytv.music.ui.components.segmentShape
+import com.github.mytv.music.ui.components.tvFieldFocusExit
 import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.library.TvDefaultFocus
 import com.github.mytv.music.ui.player.ToolbarIconButton
@@ -747,7 +748,7 @@ private fun PresetNameDialog(request: PresetNaming, onDismiss: () -> Unit, onCon
                     singleLine = true,
                     label = { Text("名字") },
                     supportingText = { Text("${name.length}/$PRESET_NAME_MAX") },
-                    modifier = Modifier.fillMaxWidth().focusRequester(fieldFocus),
+                    modifier = Modifier.fillMaxWidth().focusRequester(fieldFocus).tvFieldFocusExit(),
                 )
             }
         },

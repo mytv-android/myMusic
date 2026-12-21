@@ -158,6 +158,7 @@ import com.github.mytv.music.ui.components.SegmentGap
 import com.github.mytv.music.ui.components.Skeleton
 import com.github.mytv.music.ui.components.SkeletonRows
 import com.github.mytv.music.ui.components.tvCardFocus
+import com.github.mytv.music.ui.components.tvFieldFocusExit
 import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.formatBytes
 import com.github.mytv.music.ui.relativeTime
@@ -1614,7 +1615,7 @@ private fun LinkImportDialog(isLink: (String) -> Boolean, onImport: (String) -> 
                     supportingText = if (value.isNotBlank() && !valid) ({ Text("没有识别到平台链接") }) else null,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                     keyboardActions = KeyboardActions(onGo = { submit() }),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().tvFieldFocusExit(),
                 )
             }
         },

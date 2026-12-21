@@ -170,6 +170,7 @@ import com.github.mytv.music.ui.components.SkeletonRows
 import com.github.mytv.music.ui.components.SwitchRow
 import com.github.mytv.music.ui.components.requestFocusWithRetry
 import com.github.mytv.music.ui.components.segmentShape
+import com.github.mytv.music.ui.components.tvFieldFocusExit
 import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.formatBytes
 import com.github.mytv.music.ui.providerName
@@ -2075,14 +2076,14 @@ private fun PasswordLoginDialog(
                 OutlinedTextField(
                     value = username,
                     onValueChange = { username = it },
-                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp).tvFieldFocusExit(),
                     label = { Text("用户名") },
                     singleLine = true,
                 )
                 OutlinedTextField(
                     value = password,
                     onValueChange = { password = it },
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp).tvFieldFocusExit(),
                     label = { Text("密码") },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
@@ -2204,7 +2205,7 @@ private fun SodaSignerDialog(
                         OutlinedTextField(
                             value = url,
                             onValueChange = { url = it },
-                            modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                            modifier = Modifier.fillMaxWidth().padding(top = 10.dp).tvFieldFocusExit(),
                             label = { Text("签名服务地址") },
                             placeholder = { Text("http://192.168.1.10:8899/sign") },
                             singleLine = true,
@@ -2212,7 +2213,7 @@ private fun SodaSignerDialog(
                         OutlinedTextField(
                             value = token,
                             onValueChange = { token = it },
-                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp).tvFieldFocusExit(),
                             label = { Text("Token（可选）") },
                             visualTransformation = PasswordVisualTransformation(),
                             singleLine = true,

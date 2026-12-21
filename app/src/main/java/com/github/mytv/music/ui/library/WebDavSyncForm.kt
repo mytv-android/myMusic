@@ -67,6 +67,7 @@ import com.github.mytv.music.ui.InfoNote
 import com.github.mytv.music.ui.MusicActions
 import com.github.mytv.music.ui.MusicChip
 import com.github.mytv.music.ui.components.SwitchRow
+import com.github.mytv.music.ui.components.tvFieldFocusExit
 import com.github.mytv.music.ui.components.tvFocusRing
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -236,7 +237,7 @@ internal fun WebDavForm(
     OutlinedTextField(
         value = form.url,
         onValueChange = { form.url = it.trim() },
-        modifier = Modifier.fillMaxWidth().padding(top = 8.dp).focusRequester(firstFocus).tvFocusRing(RoundedCornerShape(4.dp)),
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp).focusRequester(firstFocus).tvFieldFocusExit().tvFocusRing(RoundedCornerShape(4.dp)),
         singleLine = true,
         label = { Text("服务器地址") },
         leadingIcon = { Icon(Icons.Filled.Link, null) },
@@ -253,7 +254,7 @@ internal fun WebDavForm(
     OutlinedTextField(
         value = form.username,
         onValueChange = { form.username = it },
-        modifier = Modifier.fillMaxWidth().padding(top = 4.dp).tvFocusRing(RoundedCornerShape(4.dp)),
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp).tvFieldFocusExit().tvFocusRing(RoundedCornerShape(4.dp)),
         singleLine = true,
         label = { Text("用户名") },
         leadingIcon = { Icon(Icons.Filled.Person, null) },
@@ -262,7 +263,7 @@ internal fun WebDavForm(
     OutlinedTextField(
         value = form.password,
         onValueChange = { form.password = it },
-        modifier = Modifier.fillMaxWidth().padding(top = 8.dp).tvFocusRing(RoundedCornerShape(4.dp)),
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp).tvFieldFocusExit().tvFocusRing(RoundedCornerShape(4.dp)),
         singleLine = true,
         label = { Text(form.preset.passwordLabel) },
         placeholder = if (reusePassword) ({ Text("已保存，留空沿用") }) else null,
@@ -285,7 +286,7 @@ internal fun WebDavForm(
     OutlinedTextField(
         value = form.directory,
         onValueChange = { form.directory = it },
-        modifier = Modifier.fillMaxWidth().padding(top = 4.dp).tvFocusRing(RoundedCornerShape(4.dp)),
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp).tvFieldFocusExit().tvFocusRing(RoundedCornerShape(4.dp)),
         singleLine = true,
         label = { Text("目录") },
         placeholder = { Text(WebDavPaths.DEFAULT_DIRECTORY) },

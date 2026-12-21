@@ -3,7 +3,9 @@ package com.github.mytv.music.ui
 import android.app.Activity
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.focus.focusProperties
@@ -123,6 +125,7 @@ import com.github.mytv.music.ui.components.SelectionActionDock
 import com.github.mytv.music.ui.components.requestFocusWithRetry
 import com.github.mytv.music.ui.components.SelectionChrome
 import com.github.mytv.music.ui.components.rememberAppWindow
+import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.library.libraryRoutes
 import com.github.mytv.music.ui.stats.statsRoutes
 import com.github.mytv.music.ui.player.LocalPlayerBottomChrome
@@ -607,8 +610,11 @@ fun MyMusicApp(model: MusicViewModel) {
                                     .focusRequester(contentFocus)
                                     .onFocusChanged { contentFocused = it.hasFocus }
                                     .focusProperties {
-                                        // 按左键进抽屉再按右键回来时，回到刚才聚焦的那一项
-                                        onEnter = { contentFocus.restoreFocusedChild() }
+                                        // 按左键进抽屉再按右键回来时，回到刚才聚焦的那一项；
+                                        // 页面主动 requestFocus 时别被旧焦点顶掉
+                                        onEnter = {
+                                            if (requestedFocusDirection != FocusDirection.Enter) contentFocus.restoreFocusedChild()
+                                        }
                                         onExit = { contentFocus.saveFocusedChild() }
                                     }
                                     .focusGroup()
@@ -927,13 +933,17 @@ fun TvExitBackHandler(model: MusicViewModel) {
             confirmButton = {
                 TextButton(
                     onClick = { leave { if (hasSong) model.keepPlayingOnExit() } },
-                    modifier = Modifier.focusRequester(confirmFocus),
+                    modifier = Modifier.focusRequester(confirmFocus).tvFocusRing(CircleShape),
                 ) { Text(if (hasSong) "后台播放" else "退出") }
             },
             dismissButton = {
                 Row {
-                    TextButton(onClick = { exitOpen = false }) { Text("取消") }
-                    if (hasSong) TextButton(onClick = { leave { model.forceExit() } }) { Text("强制退出") }
+                    TextButton(onClick = { exitOpen = false }, modifier = Modifier.tvFocusRing(CircleShape)) { Text("取消") }
+                    if (hasSong) {
+                        TextButton(onClick = { leave { model.forceExit() } }, modifier = Modifier.tvFocusRing(CircleShape)) {
+                            Text("强制退出")
+                        }
+                    }
                 }
             },
         )
