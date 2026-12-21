@@ -295,6 +295,7 @@ private fun PhoneTopBar(
         Row(
             Modifier.fillMaxWidth().height(TopBarHeight).padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             IconButton(onClick = onClose) { Icon(Icons.Filled.KeyboardArrowDown, "收起播放页", tint = MaterialTheme.colorScheme.onSurface) }
             // 顶部始终是音源；定时只在工具栏里显示剩余时间

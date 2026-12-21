@@ -230,6 +230,7 @@ private fun TabletopTopBar(
     Row(
         Modifier.fillMaxWidth().height(TabletopBarHeight).padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         IconButton(onClick = onClose) { Icon(Icons.Filled.KeyboardArrowDown, "收起播放页", tint = MaterialTheme.colorScheme.onSurface) }
         Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
