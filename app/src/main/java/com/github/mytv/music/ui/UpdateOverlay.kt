@@ -44,7 +44,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -141,7 +143,11 @@ private fun UpdateReminderPill(info: UpdateInfo, actions: MusicActions, modifier
             .clickable(onClick = actions::reopenUpdatePrompt)
             .tvFocusRing(CircleShape)
             .padding(start = 8.dp, end = 12.dp, top = 8.dp, bottom = 8.dp)
-            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+            // 内部按钮已移除，整条是唯一按钮；读屏仍需报出「按钮」类型
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                liveRegion = LiveRegionMode.Polite
+            },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -169,7 +175,8 @@ private fun UpdateReminderPill(info: UpdateInfo, actions: MusicActions, modifier
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        TextButton(onClick = actions::reopenUpdatePrompt, modifier = Modifier.tvFocusRing(CircleShape)) { Text("更新") }
+        // 整条已经可点，这里只是标签：再放一个焦点目标，遥控器要多按一次才能走
+        Text("更新", style = MaterialTheme.typography.labelLarge, color = scheme.primary)
     }
 }
 
