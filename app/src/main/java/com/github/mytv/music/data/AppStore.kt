@@ -447,6 +447,7 @@ class SettingsStore(private val context: Context) {
     private val cookiesKey = stringPreferencesKey("cookies")
     private val cookieUpdatedAtKey = stringPreferencesKey("cookie_updated_at")
     private val favoriteSyncKey = stringPreferencesKey("favorite_sync")
+    private val favoriteSyncEnabledKey = booleanPreferencesKey("favorite_sync_enabled")
     private val sodaSignerUrlKey = stringPreferencesKey("soda_signer_url")
     private val sodaSignerTokenKey = stringPreferencesKey("soda_signer_token")
     private val sodaSignerEnabledKey = booleanPreferencesKey("soda_signer_enabled")
@@ -598,6 +599,7 @@ class SettingsStore(private val context: Context) {
             cookies = runCatching { json.decodeFromString<Map<String, String>>(values[cookiesKey] ?: "{}") }
                 .getOrDefault(emptyMap()),
             favoriteSync = favoriteSyncPreferences(values[favoriteSyncKey]),
+            favoriteSyncEnabled = values[favoriteSyncEnabledKey] ?: true,
             sodaSignerUrl = values[sodaSignerUrlKey] ?: "",
             sodaSignerToken = values[sodaSignerTokenKey] ?: "",
             sodaSignerEnabled = values[sodaSignerEnabledKey] ?: true,
@@ -1242,6 +1244,11 @@ class SettingsStore(private val context: Context) {
         return saved
     }
 
+    /** 收藏联动总开关：关闭后收藏只写本机，不再增删平台歌单里的歌曲。 */
+    suspend fun favoriteSyncEnabled(enabled: Boolean) = context.dataStore.edit {
+        it[favoriteSyncEnabledKey] = enabled
+    }
+
     suspend fun cookie(provider: String, cookie: String) = context.dataStore.edit {
         val current = runCatching {
             json.decodeFromString<Map<String, String>>(it[cookiesKey] ?: "{}")
@@ -1439,6 +1446,8 @@ data class AppSettings(
     val layoutMode: String = "Auto",
     val cookies: Map<String, String> = emptyMap(),
     val favoriteSync: Map<String, FavoriteSyncPreference> = emptyMap(),
+    /** 收藏时是否联动平台：关闭后只收藏到 App，各音源的收藏目标保留但不执行。 */
+    val favoriteSyncEnabled: Boolean = true,
     /**
      * 汽水签名器（sodam / libmssdk 的 /sign 协议）。地址和 Token 留空表示用内置的
      * SodaM 公共签名服务；[sodaSignerEnabled] 关掉后只用公开试听流。

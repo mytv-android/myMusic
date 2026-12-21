@@ -273,6 +273,7 @@ class MusicActions(private val model: MusicViewModel) {
         playlist: Playlist?,
         cookie: String,
     ) = model.saveFavoriteSync(providerId, mode, playlist, cookie)
+    internal suspend fun setFavoriteSyncEnabled(enabled: Boolean) = model.setFavoriteSyncEnabled(enabled)
     fun download(song: Song) = model.download(song)
     fun saveCover(song: Song) = model.saveCover(song)
     /** 多选批量：把选中歌曲的封面都存进相册。 */
