@@ -260,7 +260,8 @@ internal fun SettingsTwoPane(
 
     // 书本姿态、双竖：设置列表收到折痕为止，分区内容在折痕另一侧；双横：列表在上屏、内容在下屏
     FoldRow(
-        startWidth = if (tv) 320.dp else 380.dp,
+        // 电视窗口也可能窄于双栏舒适宽度（640dp 里强开电视布局）：固定 320dp 只给右栏留 176dp，预览卡的字被挤成一列
+        startWidth = if (tv) 320.dp.coerceAtMost((window.widthDp * 0.4f).dp) else 380.dp,
         modifier = Modifier.fillMaxSize().then(if (tv) Modifier else Modifier.statusBarsPadding()),
         start = {
             Column(
