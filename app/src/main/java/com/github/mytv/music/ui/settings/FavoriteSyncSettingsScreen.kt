@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -35,6 +37,7 @@ import com.github.mytv.music.ui.components.AppLoading
 import com.github.mytv.music.ui.components.ListRow
 import com.github.mytv.music.ui.components.LocalSheetClose
 import com.github.mytv.music.ui.components.SegmentGap
+import com.github.mytv.music.ui.components.SwitchRow
 import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.library.TvDefaultFocus
 import kotlinx.coroutines.CancellationException
@@ -49,9 +52,21 @@ internal fun FavoriteSyncSettingsScreen(
 ) {
     val providers = state.sources { (it.userPlaylists && it.playlistWrite) || actions.supportsNativeFavorite(it.id) }
     var editingId by rememberSaveable { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
     SettingsPage(SettingsSection.FavoriteSync, embedded, onBack) {
         item(key = "intro") {
-            SettingsNote("收藏和取消收藏时，也会增删对应平台歌单里的歌曲。")
+            SettingsNote("收藏联动开启时，收藏和取消收藏会按下方各平台设置增删平台歌单；关闭后只收藏到 App。")
+        }
+        item(key = "enabled") {
+            SwitchRow(
+                title = "收藏联动",
+                checked = state.favoriteSyncEnabled,
+                onCheckedChange = { enabled -> scope.launch { actions.setFavoriteSyncEnabled(enabled) } },
+                index = 0,
+                count = 1,
+                summary = if (state.favoriteSyncEnabled) "收藏时同步到下方平台设置" else "只收藏到 App，不修改平台",
+                icon = Icons.Filled.Sync,
+            )
         }
         itemsIndexed(providers, key = { _, provider -> provider.id }) { index, provider ->
             val preference = state.favoriteSync[provider.id] ?: FavoriteSyncPreference()

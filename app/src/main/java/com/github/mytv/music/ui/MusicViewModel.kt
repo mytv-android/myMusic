@@ -481,6 +481,7 @@ data class MusicUiState(
      */
     val loginExpiredProviders: Set<String> = emptySet(),
     val favoriteSync: Map<String, FavoriteSyncPreference> = emptyMap(),
+    val favoriteSyncEnabled: Boolean = true,
     val sourcePickerTrack: CanonicalTrack? = null,
     val sourcePickerQueue: List<CanonicalTrack> = emptyList(),
     val sourcePickerBusy: String = "",
@@ -994,6 +995,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             searchHistory = settings.searchHistory,
             accountProfiles = profiles,
             favoriteSync = settings.favoriteSync,
+            favoriteSyncEnabled = settings.favoriteSyncEnabled,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), MusicUiState())
 
@@ -4600,6 +4602,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    internal suspend fun setFavoriteSyncEnabled(enabled: Boolean) {
+        app.settings.favoriteSyncEnabled(enabled)
+    }
+
     fun addSongsToLibrary(name: String, songs: List<Song>) {
         if (songs.isEmpty()) return
         viewModelScope.launch {
@@ -5002,12 +5008,16 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         if (add) uploadPrompt("已加入收藏", listOf(song))?.let { _events.tryEmit(it) }
 
         val target = previous?.let { runCatching { it.song(json) }.getOrNull() } ?: song
-        val write = FavoriteSyncWrite.forSong(
-            target,
-            NativeProviders.get(target.source),
-            settings.cookies[target.source].orEmpty(),
-            settings.favoriteSync[target.source] ?: FavoriteSyncPreference(),
-        )
+        val write = if (settings.favoriteSyncEnabled) {
+            FavoriteSyncWrite.forSong(
+                target,
+                NativeProviders.get(target.source),
+                settings.cookies[target.source].orEmpty(),
+                settings.favoriteSync[target.source] ?: FavoriteSyncPreference(),
+            )
+        } else {
+            null
+        }
         val platformJob = enqueueFavoriteWrite(write, target, add, reportFailure)
         FavoriteChange(previous?.let { FavoriteUndo(it, now, write) }, platformJob)
     }
