@@ -175,7 +175,7 @@ private sealed interface RushArt {
 private fun RushResonate(modifier: Modifier) {
     val base = MaterialTheme.colorScheme.surface
     val highlight = MaterialTheme.colorScheme.primary
-    // 减少动画（含低内存设备）时不跑微光：只铺底色，不建无限动画
+    // 减少动画时不跑微光：只铺底色，不建无限动画
     if (LocalAppearance.current.reduceMotion) {
         Spacer(modifier.drawBehind { drawRect(base) })
         return

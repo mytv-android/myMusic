@@ -228,7 +228,7 @@ fun MyMusicApp(model: MusicViewModel) {
     val snackbar = remember { SnackbarHostState() }
     val nav = rememberNavController()
     val window = rememberAppWindow(state.appearance.layout)
-    // 生效的减少动画（含低内存设备强制开启），页面转场跟着它走
+    // 减少动画设置同时控制页面转场
     val reduceMotion = LocalAppearance.current.reduceMotion
     // 电视：焦点在内容区里。返回时被 pop 掉的页面连同焦点一起销毁，靠它判断要不要把焦点收回来
     val contentFocus = remember { FocusRequester() }

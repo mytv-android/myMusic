@@ -149,7 +149,7 @@ internal fun rememberLyricDirector(
     val key = song.key
     val currentActions by rememberUpdatedState(actions)
     val currentPrefs by rememberUpdatedState(prefs)
-    // 减少动画（含低内存设备）时不测速度、不开律动分析：按速度选模式退回默认模式，不再每帧喂分析器
+    // 减少动画时不测速度、不开律动分析：按速度选模式退回默认模式，不再每帧喂分析器
     val reduceMotion = LocalAppearance.current.reduceMotion || rememberSystemAnimationsOff()
 
     // 换歌：没来得及用的“立即应用”作废

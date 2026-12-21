@@ -104,39 +104,29 @@ internal fun appDensity(source: Density, interfaceScale: Int, fontScale: FontSca
     return Density(source.density * scale, source.fontScale * fontScale.scale)
 }
 
-/**
- * 低内存设备一律按“减少动画”走：逐帧歌词、波浪进度条、模糊、律动分析这类最耗 GPU / CPU 的效果全都关掉。
- * 设置里的开关仍显示用户自己存的选择；低内存设备上关掉开关也还是减少动画（外观快照里的 [Appearance.reduceMotion] 已被置为 true）。
- * 从 [LocalAppearance] 读到的就是这份生效值，各页面不用再各自判断低内存。
- */
-internal fun Appearance.effectiveFor(lowRam: Boolean): Appearance =
-    if (lowRam && !reduceMotion) copy(reduceMotion = true) else this
-
 @Composable
 fun MyMusicTheme(appearance: Appearance, coverSeed: Color?, content: @Composable () -> Unit) {
     val context = LocalContext.current
     val density = LocalDensity.current
-    val lowRam = remember(context) { context.isLowRamDevice() }
-    val effective = remember(appearance, lowRam) { appearance.effectiveFor(lowRam) }
-    val scaledDensity = remember(density, effective.interfaceScale, effective.fontScale) {
-        appDensity(density, effective.interfaceScale, effective.fontScale)
+    val scaledDensity = remember(density, appearance.interfaceScale, appearance.fontScale) {
+        appDensity(density, appearance.interfaceScale, appearance.fontScale)
     }
     val physicalTv = remember(context) { context.isTelevision() }
-    val tv = physicalTv || effective.layout == LayoutMode.Tv
-    val dark = effective.effectiveDark(isSystemInDarkTheme(), physicalTv)
+    val tv = physicalTv || appearance.layout == LayoutMode.Tv
+    val dark = appearance.effectiveDark(isSystemInDarkTheme(), physicalTv)
     val wallpaperSeed = remember(context) { context.wallpaperSeed() }
-    val seed = remember(effective, coverSeed, wallpaperSeed) { effective.effectiveSeed(coverSeed, wallpaperSeed) }
-    val scheme = remember(seed, dark, effective) { appColorScheme(seed, dark, effective) }
+    val seed = remember(appearance, coverSeed, wallpaperSeed) { appearance.effectiveSeed(coverSeed, wallpaperSeed) }
+    val scheme = remember(seed, dark, appearance) { appColorScheme(seed, dark, appearance) }
     CompositionLocalProvider(
-        LocalAppearance provides effective,
+        LocalAppearance provides appearance,
         LocalDensity provides scaledDensity,
         LocalSeedColor provides seed,
-        LocalBlurPolicy provides rememberBlurPolicy(effective.blur, tv),
+        LocalBlurPolicy provides rememberBlurPolicy(appearance.blur, tv),
     ) {
-        ProvideAppHaptics(effective.hapticStrength) {
+        ProvideAppHaptics(appearance.hapticStrength) {
             MaterialExpressiveTheme(
-                colorScheme = animated(scheme, effective.reduceMotion),
-                motionScheme = if (effective.reduceMotion) MotionScheme.standard() else MotionScheme.expressive(),
+                colorScheme = animated(scheme, appearance.reduceMotion),
+                motionScheme = if (appearance.reduceMotion) MotionScheme.standard() else MotionScheme.expressive(),
                 typography = AppTypography,
             ) { OnSurfaceContent(content) }
         }

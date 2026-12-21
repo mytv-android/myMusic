@@ -339,7 +339,7 @@ internal fun Modifier.wakeOnInput(
 internal fun ambientSpinEnabled(playing: Boolean, reduceMotion: Boolean): Boolean = playing && !reduceMotion
 
 /**
- * 逐字卡拉OK行要不要每帧外推时间：播放中且未减少动画（[reduceMotion] 已含低内存设备）。
+ * 逐字卡拉OK行要不要每帧外推时间：播放中且未减少动画。
  * 关掉后只在进度校准（约 100ms）时更新一次，不再按屏幕刷新率整列重绘。
  */
 internal fun karaokeFrameLoopEnabled(playing: Boolean, reduceMotion: Boolean): Boolean = playing && !reduceMotion
@@ -488,7 +488,7 @@ internal fun anchorScrollStep(scrolled: Float, remaining: Float, progress: Float
  * [loading] 为 true 且没有可显示的同步歌词时显示加载态：既不会把尚未解析误报成“没有歌词”，
  * 也不会把未同步原文里的时间戳当成歌词；已有上一份同步歌词时继续保留到新结果就绪。
  * 换歌（[songKey] 变了）按 M3 共享轴过渡：旧词 fastEffects 淡出，新词从下方 [LyricSwitchRise] 用 defaultSpatial 升上来、
- * slowEffects 淡入；回到上一首时从上方落下（[SongTrail]）；减少动画（含低内存设备）时直接换词，不跑过渡。每份歌词各用自己的列表状态，
+ * slowEffects 淡入；回到上一首时从上方落下（[SongTrail]）；减少动画时直接换词，不跑过渡。每份歌词各用自己的列表状态，
  * 淡出的那份停在换歌前那一刻的当前句和进度上。换歌后头一两帧解析器还拿着上一首的歌词（[lyricsOwner]）：
  * 这时仍按上一首显示、停住不动，不拿新歌的进度去对旧词。「正在加载」晚 [LoadingRevealDelayMs] 毫秒才露出来，
  * 新词很快到时直接从旧词过渡到新词，不闪一下加载字样。
@@ -852,7 +852,7 @@ private fun LyricRow(
     val edge = remember(index, edgeOf) { derivedStateOf(structuralEqualityPolicy()) { edgeOf(index) } }
     val current = distance == 0
     val motion = MaterialTheme.motionScheme
-    // 减少动画（含低内存设备）时透明度、缩放直接到位，不逐行起弹簧；也关掉 RenderEffect 模糊
+    // 减少动画时透明度、缩放直接到位，不逐行起弹簧；也关掉 RenderEffect 模糊
     val reduceMotion = LocalAppearance.current.reduceMotion || rememberSystemAnimationsOff()
     // 透明度、模糊、缩放都只在布局和 graphicsLayer 里读取，动画逐帧不重组
     val emphasis = animateFloatAsState(distance.toFloat(), if (reduceMotion) snap() else motion.defaultEffectsSpec(), label = "lyricEmphasis")
@@ -961,8 +961,8 @@ private fun LyricRow(
  * 播放中用帧时钟在两次校准之间线性外推；时间只在 draw 阶段读取，逐帧变化不触发列表重组。
  * 电视上和背景、封面旋转共用 30 帧节拍（[TvFrameGate]），十英尺外看不出填色少了一半帧；
  * [capFrames] 为 true 时（海报墙的大卡）手机、平板上也限 30 帧。
- * [playing] 为 false、或减少动画（含低内存设备，[LocalAppearance] 已把低内存置为减少动画）时停在当前进度，
- * 不跑逐帧外推——进度本来就每 100ms 校准一次，逐字填色照常按 100ms 步进，低内存设备省掉每秒 60 次的整列重绘。
+ * [playing] 为 false、或减少动画时停在当前进度，
+ * 不跑逐帧外推——进度本来就每 100ms 校准一次，逐字填色照常按 100ms 步进。
  * [weight] 是两层的字重；[fadeUnsung] 为 true 时（经典歌词列）没唱到的那层从原亮度用 defaultEffects 降到 [KaraokeUnsungAlpha]，
  * 和整行透明度同一个弹簧，换句时这半句不会先闪暗（见 [karaokeUnsungBrightness]）；透明度只在绘制时读。
  */

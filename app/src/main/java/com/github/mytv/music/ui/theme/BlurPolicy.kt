@@ -61,6 +61,6 @@ fun Context.isTelevision(): Boolean =
     (resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION ||
         packageManager.hasSystemFeature("android.software.leanback")
 
-/** 系统标记的低内存设备（ActivityManager.isLowRamDevice），模糊和动画减负共用这一条判断。 */
+/** 系统标记的低内存设备（ActivityManager.isLowRamDevice），用于自动关闭高成本模糊。 */
 internal fun Context.isLowRamDevice(): Boolean =
     (getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.isLowRamDevice == true

@@ -7,9 +7,7 @@ import com.github.mytv.music.data.AppSettings
 import com.github.mytv.music.data.INTERFACE_SCALE_DEFAULT
 import com.github.mytv.music.ui.toAppearance
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class InterfaceScaleTest {
@@ -70,21 +68,5 @@ class InterfaceScaleTest {
         }
         assertEquals(200.dp, unscaledDp(200.dp, 100))
         assertEquals(100.dp, unscaledDp(150.dp, 150))
-    }
-
-    @Test
-    fun `low ram devices always reduce motion`() {
-        val plain = Appearance()
-        assertFalse(plain.effectiveFor(lowRam = false).reduceMotion)
-        val forced = plain.effectiveFor(lowRam = true)
-        assertTrue(forced.reduceMotion)
-        assertEquals(plain.copy(reduceMotion = true), forced)
-
-        val other = Appearance(theme = "dark", interfaceScale = 80, reduceMotion = false)
-        assertEquals(other.copy(reduceMotion = true), other.effectiveFor(lowRam = true))
-        assertEquals(other, other.effectiveFor(lowRam = false))
-
-        val already = Appearance(reduceMotion = true, interfaceScale = 150)
-        assertEquals(already, already.effectiveFor(lowRam = true))
     }
 }
