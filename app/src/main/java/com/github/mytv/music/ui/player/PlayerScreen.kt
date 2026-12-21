@@ -19,6 +19,7 @@ import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -125,6 +126,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.github.mytv.music.data.LyricsBackgroundMode
 import com.github.mytv.music.data.RhythmIntensity
 import com.github.mytv.music.data.SavedSong
@@ -1324,6 +1326,7 @@ internal fun SourcePill(
                 contentAlignment = Alignment.Center,
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    // 小屏空间不够时先缩字号，缩短码率文字的占宽，保留下拉箭头和完整的格式名
                     Text(
                         qualityText,
                         Modifier.widthIn(max = 110.dp),
@@ -1332,6 +1335,7 @@ internal fun SourcePill(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        autoSize = TextAutoSize.StepBased(minFontSize = 12.sp, maxFontSize = 14.sp, stepSize = 1.sp),
                     )
                     Icon(Icons.Filled.KeyboardArrowDown, null, Modifier.size(16.dp))
                 }
