@@ -336,4 +336,47 @@ class HarnessWireTest {
         assertTrue(content is JsonPrimitive)
         assertEquals("hello", content.jsonPrimitive.content)
     }
+
+    @Test
+    fun `reasoning level maps to protocol specific request fields`() {
+        val messages = listOf(HarnessOutboundMessage("user", "hi"))
+        fun body(protocol: HarnessProtocol, reasoning: HarnessReasoning) = HarnessWire.buildBody(
+            HarnessRequest(
+                config = chatCfg.copy(protocol = protocol, reasoning = reasoning),
+                system = "",
+                messages = messages,
+                tools = emptyList(),
+                stream = true,
+            )
+        )
+        assertEquals("high", body(HarnessProtocol.OPENAI_CHAT, HarnessReasoning.HIGH)["reasoning_effort"]!!.jsonPrimitive.content)
+        assertEquals("none", body(HarnessProtocol.OPENAI_CHAT, HarnessReasoning.OFF)["reasoning_effort"]!!.jsonPrimitive.content)
+        assertNull(body(HarnessProtocol.OPENAI_CHAT, HarnessReasoning.DEFAULT)["reasoning_effort"])
+        assertEquals("low", body(HarnessProtocol.OPENAI_RESPONSES, HarnessReasoning.LOW)["reasoning"]!!.jsonObject["effort"]!!.jsonPrimitive.content)
+        assertEquals("high", body(HarnessProtocol.AZURE_OPENAI, HarnessReasoning.HIGH)["reasoning_effort"]!!.jsonPrimitive.content)
+
+        val anthropic = body(HarnessProtocol.ANTHROPIC_MESSAGES, HarnessReasoning.MEDIUM)
+        assertEquals("adaptive", anthropic["thinking"]!!.jsonObject["type"]!!.jsonPrimitive.content)
+        assertEquals("medium", anthropic["output_config"]!!.jsonObject["effort"]!!.jsonPrimitive.content)
+        assertEquals("disabled", body(HarnessProtocol.ANTHROPIC_MESSAGES, HarnessReasoning.OFF)["thinking"]!!.jsonObject["type"]!!.jsonPrimitive.content)
+        assertNull(body(HarnessProtocol.ANTHROPIC_MESSAGES, HarnessReasoning.DEFAULT)["thinking"])
+
+        fun geminiBudget(reasoning: HarnessReasoning) =
+            body(HarnessProtocol.GEMINI, reasoning)["generationConfig"]!!.jsonObject["thinkingConfig"]!!.jsonObject["thinkingBudget"]!!.jsonPrimitive.content.toInt()
+        assertEquals(0, geminiBudget(HarnessReasoning.OFF))
+        assertEquals(1024, geminiBudget(HarnessReasoning.LOW))
+        assertEquals(8192, geminiBudget(HarnessReasoning.MEDIUM))
+        assertEquals(24576, geminiBudget(HarnessReasoning.HIGH))
+        assertNull(body(HarnessProtocol.GEMINI, HarnessReasoning.DEFAULT)["generationConfig"])
+
+        assertEquals("low", body(HarnessProtocol.OLLAMA, HarnessReasoning.LOW)["think"]!!.jsonPrimitive.content)
+        assertFalse(body(HarnessProtocol.OLLAMA, HarnessReasoning.OFF)["think"]!!.jsonPrimitive.boolean)
+        assertNull(body(HarnessProtocol.OLLAMA, HarnessReasoning.DEFAULT)["think"])
+    }
+
+    @Test
+    fun `harness user agent follows myHarness version app name format`() {
+        assertEquals("myHarness/1.2(myMusic)", harnessUserAgent("1.2", "myMusic"))
+        assertEquals("myHarness/unknown(myMusic)", harnessUserAgent("", "myMusic"))
+    }
 }

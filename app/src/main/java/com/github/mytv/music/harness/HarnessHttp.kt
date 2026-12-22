@@ -18,7 +18,7 @@ import java.util.concurrent.TimeUnit
  * myHarness 的模型 HTTP 客户端。默认只走 HTTPS（配置里显式允许的私网 HTTP 除外），不跳过证书校验；
  * 不自动重试 POST，避免断流后无用户动作地重放请求。
  */
-class HarnessHttpClient {
+class HarnessHttpClient(private val userAgent: String = "myHarness/unknown(myMusic)") {
     private val client = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(120, TimeUnit.SECONDS)
@@ -54,6 +54,7 @@ class HarnessHttpClient {
             .url(url)
             .post(bodyJson.toRequestBody(mediaType))
             .header("Content-Type", "application/json")
+            .header("User-Agent", userAgent)
             .header("Accept", if (stream) {
                 if (config.protocol == HarnessProtocol.OLLAMA) "application/x-ndjson" else "text/event-stream"
             } else "application/json")

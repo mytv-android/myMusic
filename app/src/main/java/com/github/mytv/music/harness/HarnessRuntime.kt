@@ -91,7 +91,7 @@ class HarnessRuntime(app: MyMusicApp, vm: MusicViewModel, actions: MusicActions)
     override val host: HarnessHost
     override val registry = HarnessRegistry()
     val store: HarnessStore
-    private val http = HarnessHttpClient()
+    private val http = HarnessHttpClient(harnessUserAgent(app))
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val json = HarnessWire.json
 
@@ -482,6 +482,7 @@ class HarnessRuntime(app: MyMusicApp, vm: MusicViewModel, actions: MusicActions)
         request: HarnessRequest,
         apiKey: String,
         onStreamingText: (String) -> Unit,
+        onStreamDelta: () -> Unit = {},
     ): ModelTurnResult {
         val text = StringBuilder()
         val calls = LinkedHashMap<String, HarnessToolCall>()
@@ -494,9 +495,13 @@ class HarnessRuntime(app: MyMusicApp, vm: MusicViewModel, actions: MusicActions)
                 is HarnessStreamEvent.TextDelta -> {
                     text.append(event.text)
                     onStreamingText(text.toString())
+                    onStreamDelta()
                 }
+                is HarnessStreamEvent.ToolCallStarted -> onStreamDelta()
+                is HarnessStreamEvent.ToolArgumentDelta -> onStreamDelta()
                 is HarnessStreamEvent.ToolCallReady -> {
                     calls[event.call.id.ifBlank { event.call.name }] = event.call
+                    onStreamDelta()
                 }
                 is HarnessStreamEvent.Usage -> {
                     if (event.inputTokens != null) inputTokens = event.inputTokens
@@ -702,16 +707,17 @@ class HarnessRuntime(app: MyMusicApp, vm: MusicViewModel, actions: MusicActions)
                         trace += HarnessTraceStep("自动路由", "选择中", "running")
                     }
                     _state.update { it.copy(streamingText = "", trace = trace.toList()) }
-                    val result = callModel(config, request, apiKey) { partial ->
+                    val result = callModel(config, request, apiKey, onStreamingText = { partial ->
                         _state.update { it.copy(streamingText = partial) }
-                    }
+                    })
                     if (result.failed != null) {
                         errorMessage = friendlyError(result.failed)
                         trace += HarnessTraceStep("连接失败", errorMessage, "error")
                         finish(result.text)
-                        return@withTimeoutOrNull
+                        return@withTimeoutOrNull false
                     }
-                    // 自动路由阶段：只有 agent.select 可以执行，其余工具一律不执行
+                    // 自动路由阶段：agent.select 决定是否移交；未移交时总控可继续用路由阶段开放的工具（导航等）
+                    var activeResult = result
                     if (routingPhase) {
                         val select = result.toolCalls.firstOrNull { it.name == "agent.select" }
                         val chosen = select?.let { call ->
@@ -735,7 +741,7 @@ class HarnessRuntime(app: MyMusicApp, vm: MusicViewModel, actions: MusicActions)
                                 trace = listOf(HarnessTraceStep("自动路由", "模型已选：${chosen.label}", "done")),
                             )
                             currentSession = appendToolResult(currentSession, HarnessToolResult(
-                                select.id, "agent.select", true, okPayload, "route", "模型已选：${chosen.label}",
+                                select.id, "agent.select", true, okPayload, "agent", "模型已选：${chosen.label}",
                                 kotlinx.serialization.json.buildJsonObject { put("agent_id", chosen.agentId); put("label", chosen.label) }.toString(),
                             ))
                             persist(currentSession)
@@ -744,45 +750,49 @@ class HarnessRuntime(app: MyMusicApp, vm: MusicViewModel, actions: MusicActions)
                             routingPhase = false
                             continue
                         }
-                        // 路由未产生移交：直接按普通问答结束；同响应的其他工具不执行
-                        if (result.text.isNotBlank() || result.toolCalls.isNotEmpty()) {
-                            trace.clear()
-                            trace += HarnessTraceStep("自动路由", if (result.toolCalls.any { it.name != "agent.select" }) "已忽略非路由工具" else "总控直接回答", "done")
+                        trace.clear()
+                        routingPhase = false
+                        val executable = if (result.toolUse) result.toolCalls.filter { it.name != "agent.select" } else emptyList()
+                        if (executable.isEmpty()) {
+                            trace += HarnessTraceStep("自动路由", if (select != null) "未识别的 Agent，已忽略" else "总控直接回答", "done")
                             if (result.text.isNotBlank()) {
                                 currentSession = appendAssistant(
                                     currentSession, result.text, HarnessAgent.HARNESS,
                                     trace = trace.toList(),
                                 )
                                 persist(currentSession)
-                            } else {
-                                errorMessage = "路由阶段请求了未在路由阶段开放的工具，已忽略且未执行；请换个说法再试"
+                            } else if (select != null) {
+                                errorMessage = "模型选择了不可用的 Agent，请换个说法再试"
                             }
+                            return@withTimeoutOrNull false
                         }
-                        return@withTimeoutOrNull
+                        trace += HarnessTraceStep("自动路由", "总控处理", "done")
+                        activeResult = result.copy(toolCalls = executable)
+                        _state.update { it.copy(trace = trace.toList()) }
                     }
 
-                    // 专业 Agent（或手选总控）阶段
-                    if (!result.toolUse || result.toolCalls.isEmpty()) {
-                        if (result.text.isNotBlank()) {
-                            currentSession = appendAssistant(currentSession, result.text, currentAgent, trace = trace.toList())
+                    // 专业 Agent（或手选 / 未移交的总控）阶段
+                    if (!activeResult.toolUse || activeResult.toolCalls.isEmpty()) {
+                        if (activeResult.text.isNotBlank()) {
+                            currentSession = appendAssistant(currentSession, activeResult.text, currentAgent, trace = trace.toList())
                             persist(currentSession)
-                        } else if (result.toolCalls.isNotEmpty()) {
+                        } else if (activeResult.toolCalls.isNotEmpty()) {
                             errorMessage = "模型没有完成工具调用确认，本轮未执行任何工具"
                         }
-                        return@withTimeoutOrNull
+                        return@withTimeoutOrNull false
                     }
 
                     val toolNames = tools.map { it.name }.toSet()
                     val callTrace = mutableListOf<HarnessTraceStep>()
-                    result.toolCalls.forEach { call ->
+                    activeResult.toolCalls.forEach { call ->
                         callTrace += traceForCall(call, "running", "进行中")
                     }
                     _state.update { it.copy(trace = trace.toList() + callTrace, streamingText = "") }
 
                     // 先记录模型返回的 assistant 消息（完整 tool_calls 以维持协议配对）
-                    currentSession = appendAssistant(currentSession, result.text, currentAgent, toolCalls = result.toolCalls)
+                    currentSession = appendAssistant(currentSession, activeResult.text, currentAgent, toolCalls = activeResult.toolCalls)
                     val results = mutableListOf<HarnessToolResult>()
-                    result.toolCalls.forEachIndexed { idx, call ->
+                    activeResult.toolCalls.forEachIndexed { idx, call ->
                         val res: HarnessToolResult = when {
                             call.name !in toolNames -> failResult(call, "NOT_SUPPORTED", "当前 Agent 不能调用 ${call.name}")
                             toolCallCount >= MAX_TOOL_CALLS -> failResult(call, "BUDGET_EXCEEDED", "已达到本轮最多 $MAX_TOOL_CALLS 次工具调用")
@@ -805,14 +815,17 @@ class HarnessRuntime(app: MyMusicApp, vm: MusicViewModel, actions: MusicActions)
                     persist(currentSession)
                     if (System.currentTimeMillis() - startedAt > TURN_TIMEOUT_MS) {
                         errorMessage = "本轮已超过 90 秒上限，已停止"
-                        return@withTimeoutOrNull
+                        return@withTimeoutOrNull false
                     }
                 }
                 errorMessage = "已达到本轮最多 $MAX_MODEL_REQUESTS 次模型请求"
+                false
             }
             if (timedOut == null) {
                 errorMessage = "本轮已超过 90 秒上限，已停止"
                 finish(state.value.streamingText)
+            } else {
+                finish()
             }
         } catch (e: CancellationException) {
             // 用户点了停止：保留已经显示过的部分文本，标记为不完整
@@ -1212,7 +1225,7 @@ class HarnessRuntime(app: MyMusicApp, vm: MusicViewModel, actions: MusicActions)
                     stream = finalConfig.stream,
                 )
                 var streamed = false
-                val result = callModel(finalConfig, pingRequest, key) { streamed = true }
+                val result = callModel(finalConfig, pingRequest, key, onStreamingText = {}) { streamed = true }
                 if (result.failed != null) {
                     val code = result.failed.code
                     addStep("身份与模型回复", result.failed.message, "error")
@@ -1282,7 +1295,7 @@ class HarnessRuntime(app: MyMusicApp, vm: MusicViewModel, actions: MusicActions)
             tools = emptyList(),
             stream = config.stream,
         )
-        val result = callModel(config, request, key) {}
+        val result = callModel(config, request, key, onStreamingText = {})
         return result.failed == null && (result.text.isNotBlank() || result.toolUse)
     }
 
@@ -1325,6 +1338,17 @@ class HarnessRuntime(app: MyMusicApp, vm: MusicViewModel, actions: MusicActions)
         const val MAX_MODEL_REQUESTS = 10
         const val TURN_TIMEOUT_MS = 90_000L
     }
+}
+
+fun harnessUserAgent(version: String, appName: String): String =
+    "myHarness/${version.ifBlank { "unknown" }}($appName)"
+
+fun harnessUserAgent(context: android.content.Context): String {
+    val version = runCatching {
+        context.packageManager.getPackageInfo(context.packageName, 0).versionName
+    }.getOrNull().orEmpty().ifBlank { "unknown" }
+    val appName = runCatching { context.getString(com.github.mytv.music.R.string.app_name) }.getOrDefault("myMusic")
+    return harnessUserAgent(version, appName)
 }
 
 fun harnessBrowseLabel(route: String): String = when {

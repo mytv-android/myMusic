@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.Visibility
@@ -56,6 +57,7 @@ import com.github.mytv.music.harness.HarnessAccess
 import com.github.mytv.music.harness.HarnessConfig
 import com.github.mytv.music.harness.HarnessPermissions
 import com.github.mytv.music.harness.HarnessProtocol
+import com.github.mytv.music.harness.HarnessReasoning
 import com.github.mytv.music.ui.MusicChip
 import com.github.mytv.music.ui.components.AdaptiveSheet
 import com.github.mytv.music.ui.components.AppAlertDialog
@@ -158,6 +160,7 @@ fun HarnessModelEditScreen(configId: String?, onBack: () -> Unit) {
     val hasSavedKey = remember(configId) { existing?.let { runtime.apiKeyFor(it.id).isNotBlank() } == true }
     var keyVisible by remember { mutableStateOf(false) }
     var protocolSheet by remember { mutableStateOf(false) }
+    var reasoningSheet by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     val live = state.configs.firstOrNull { it.id == draft.id }
     val testing = state.testing
@@ -169,7 +172,8 @@ fun HarnessModelEditScreen(configId: String?, onBack: () -> Unit) {
         live.protocol != draft.protocol ||
         live.deployment != draft.deployment.trim() ||
         live.apiVersion != draft.apiVersion.trim() ||
-        live.azureResponses != draft.azureResponses
+        live.azureResponses != draft.azureResponses ||
+        live.reasoning != draft.reasoning
     val verifiedNow = live?.verified == true && !editedAfterTest
     val keyOk = !draft.protocol.needsKey || hasSavedKey || apiKey.isNotBlank()
     val canSave = draft.baseUrl.isNotBlank() && (draft.model.isNotBlank() || (draft.protocol == HarnessProtocol.AZURE_OPENAI && draft.deployment.isNotBlank())) && keyOk
@@ -259,6 +263,18 @@ fun HarnessModelEditScreen(configId: String?, onBack: () -> Unit) {
                         )
                     }
                 }
+            }
+            item(key = "reasoning") {
+                ListRow(
+                    title = "推理级别",
+                    index = 0,
+                    count = 1,
+                    onClick = { reasoningSheet = true },
+                    icon = Icons.Filled.Psychology,
+                    iconTone = IconTone.Secondary,
+                    summary = draft.reasoning.summary,
+                    value = draft.reasoning.label,
+                )
             }
             item(key = "switches") {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -447,6 +463,31 @@ fun HarnessModelEditScreen(configId: String?, onBack: () -> Unit) {
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+        }
+    }
+
+    if (reasoningSheet) {
+        AdaptiveSheet(onDismiss = { reasoningSheet = false }, title = "推理级别", subtitle = "按协议映射到 reasoning_effort / thinking / thinkingConfig，是否生效由端点决定") {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                HarnessReasoning.entries.forEachIndexed { index, level ->
+                    val selected = level == draft.reasoning
+                    ListRow(
+                        title = level.label,
+                        index = index,
+                        count = HarnessReasoning.entries.size,
+                        onClick = {
+                            draft = draft.copy(reasoning = level)
+                            reasoningSheet = false
+                        },
+                        icon = Icons.Filled.Psychology,
+                        iconTone = if (selected) IconTone.Primary else IconTone.Secondary,
+                        summary = level.summary,
+                        selected = selected,
+                        value = if (selected) "当前" else "",
+                        showChevron = false,
+                    )
+                }
             }
         }
     }

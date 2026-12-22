@@ -303,6 +303,10 @@ private fun HarnessConversation(
     val listState = rememberLazyListState()
     val messages = state.session.messages
     LaunchedEffect(messages.size, state.busy) {
+        if (messages.isEmpty() && !state.busy) {
+            runCatching { listState.scrollToItem(0) }
+            return@LaunchedEffect
+        }
         val count = listState.layoutInfo.totalItemsCount
         if (count > 0) runCatching { listState.animateScrollToItem(count - 1) }
     }
@@ -440,6 +444,11 @@ private fun HarnessPromptChips(state: HarnessUiState, onPick: (String, String) -
     }
 }
 
+private fun displayAnswer(raw: String): String = raw
+    .replace(Regex("\\*\\*([^*\\n]+)\\*\\*"), "$1")
+    .replace(Regex("`([^`\\n]+)`"), "$1")
+    .replace(Regex("(?m)^#{1,6}\\s*"), "")
+
 @Composable
 private fun HarnessMessageBlock(message: HarnessChatMessage, state: HarnessUiState, runtime: HarnessRuntime) {
     when (message.role) {
@@ -489,7 +498,7 @@ private fun HarnessMessageBlock(message: HarnessChatMessage, state: HarnessUiSta
                         modifier = Modifier.widthIn(max = 560.dp),
                     ) {
                         Text(
-                            message.text,
+                            displayAnswer(message.text),
                             Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                             style = MaterialTheme.typography.bodyLarge,
                         )
@@ -517,7 +526,7 @@ private fun HarnessRunningBlock(state: HarnessUiState) {
                 modifier = Modifier.widthIn(max = 560.dp),
             ) {
                 Text(
-                    state.streamingText,
+                    displayAnswer(state.streamingText),
                     Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurface,
@@ -604,8 +613,9 @@ private fun HarnessToolResultBlock(result: HarnessToolResult, state: HarnessUiSt
         }
         "route" -> {
             val routeId = payloadObject(result.uiPayload)?.get("route_id")?.jsonPrimitive?.contentOrNull.orEmpty()
-            HarnessCompactCard("正在打开页面", routeId.ifBlank { result.uiTitle })
+            if (routeId.isNotBlank()) HarnessCompactCard("正在打开页面", routeId) else Unit
         }
+        "agent" -> Unit
         "playback" -> {
             val payload = payloadObject(result.uiPayload)
             val title = payload?.get("title")?.jsonPrimitive?.contentOrNull.orEmpty()

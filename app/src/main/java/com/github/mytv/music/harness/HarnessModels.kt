@@ -37,12 +37,23 @@ data class HarnessConfig(
     val supportsTools: Boolean = true,
     val supportsImage: Boolean = false,
     val supportsAudio: Boolean = false,
+    val reasoning: HarnessReasoning = HarnessReasoning.DEFAULT,
     val maxTokens: Int = 2048,
     val verified: Boolean = false,
     val verifiedAt: Long = 0L,
 ) {
     val title: String get() = name.ifBlank { model.ifBlank { protocol.shortLabel } }
     val connected: Boolean get() = verified && model.isNotBlank() && baseUrl.isNotBlank()
+}
+
+/** 推理 / 思考级别；按协议映射到各自的请求字段，由端点决定是否支持。 */
+@Serializable
+enum class HarnessReasoning(val label: String, val wire: String, val summary: String) {
+    DEFAULT("默认", "", "不发送推理参数，由模型端点决定"),
+    OFF("关闭", "none", "请求关闭思考 / 推理；不支持的端点可能忽略或报错"),
+    LOW("低", "low", "较少思考，通常响应更快"),
+    MEDIUM("中", "medium", "平衡速度与回答质量"),
+    HIGH("高", "high", "更多思考，通常更慢但更充分"),
 }
 
 @Serializable

@@ -153,6 +153,8 @@ object HarnessWire {
         if (!azure) put("model", request.config.model.trim())
         put("stream", request.stream)
         if (request.config.maxTokens > 0) put("max_tokens", request.config.maxTokens)
+        val effort = request.config.reasoning.wire
+        if (effort.isNotBlank()) put("reasoning_effort", effort)
         put("messages", buildJsonArray {
             if (request.system.isNotBlank()) {
                 add(buildJsonObject { put("role", "system"); put("content", request.system) })
@@ -233,6 +235,8 @@ object HarnessWire {
     private fun responsesBody(request: HarnessRequest, azure: Boolean): JsonObject = buildJsonObject {
         if (!azure) put("model", request.config.model.trim()) else put("model", request.config.model.trim().ifBlank { request.config.deployment.trim() })
         put("stream", request.stream)
+        val effort = request.config.reasoning.wire
+        if (effort.isNotBlank()) put("reasoning", buildJsonObject { put("effort", effort) })
         if (request.system.isNotBlank()) put("instructions", request.system)
         if (request.config.maxTokens > 0) put("max_output_tokens", request.config.maxTokens)
         put("input", buildJsonArray {
@@ -306,6 +310,14 @@ object HarnessWire {
         put("max_tokens", request.config.maxTokens.coerceAtLeast(256))
         if (request.system.isNotBlank()) put("system", request.system)
         put("stream", request.stream)
+        when (request.config.reasoning) {
+            HarnessReasoning.DEFAULT -> Unit
+            HarnessReasoning.OFF -> put("thinking", buildJsonObject { put("type", "disabled") })
+            else -> {
+                put("thinking", buildJsonObject { put("type", "adaptive") })
+                put("output_config", buildJsonObject { put("effort", request.config.reasoning.wire) })
+            }
+        }
         put("messages", buildJsonArray {
             // Anthropic 要求 user / assistant 严格交替；连续同角色合并。
             data class Turn(val role: String, val blocks: MutableList<JsonElement>)
@@ -457,11 +469,31 @@ object HarnessWire {
                 })
             })
         }
+        when (request.config.reasoning) {
+            HarnessReasoning.DEFAULT -> Unit
+            else -> {
+                val budget = when (request.config.reasoning) {
+                    HarnessReasoning.OFF -> 0
+                    HarnessReasoning.LOW -> 1024
+                    HarnessReasoning.MEDIUM -> 8192
+                    HarnessReasoning.HIGH -> 24576
+                    HarnessReasoning.DEFAULT -> 0
+                }
+                put("generationConfig", buildJsonObject {
+                    put("thinkingConfig", buildJsonObject { put("thinkingBudget", budget) })
+                })
+            }
+        }
     }
 
     private fun ollamaBody(request: HarnessRequest): JsonObject = buildJsonObject {
         put("model", request.config.model.trim())
         put("stream", request.stream)
+        when (request.config.reasoning) {
+            HarnessReasoning.DEFAULT -> Unit
+            HarnessReasoning.OFF -> put("think", false)
+            else -> put("think", request.config.reasoning.wire)
+        }
         put("messages", buildJsonArray {
             if (request.system.isNotBlank()) add(buildJsonObject { put("role", "system"); put("content", request.system) })
             request.messages.forEach { msg ->
