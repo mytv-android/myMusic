@@ -55,6 +55,14 @@ object LyricsParser {    private val lineTimeRegex = Regex("""\[(\d{1,3}):(\d{1,
         raw.lineSequence().forEach { sourceLine ->
             val timestamps = lineTimeRegex.findAll(sourceLine).toList()
             if (timestamps.isEmpty()) return@forEach
+            val inlineWords = parseInlineWords(sourceLine, timestamps, offset)
+            if (inlineWords != null) {
+                val display = inlineWords.joinToString("") { it.text }.trim()
+                if (display.isNotBlank()) {
+                    lines += LyricLine(parseTime(timestamps.first(), offset), display, inlineWords)
+                }
+                return@forEach
+            }
             val content = lineTimeRegex.replace(sourceLine, "").trim()
             if (content.isBlank()) return@forEach
             val words = parseWords(content, offset)
@@ -109,6 +117,34 @@ object LyricsParser {    private val lineTimeRegex = Regex("""\[(\d{1,3}):(\d{1,
         if (wordStart >= 0L) {
             val text = content.substring(textStart)
             if (text.isNotEmpty()) words += LyricWord(wordStart, wordStart + 5_000, text)
+        }
+        return words
+    }
+
+    /**
+     * 行内逐字时间标签：`[00:24.670]徘[00:24.980]徊…[00:25.320]`，时间在字前，末尾的空标签是最后一个字的结束。
+     * 第一个标签须在行首，且后面至少有一个标签前已有正文，才和 `[00:01.00][00:05.00]副歌` 这种重复行区分开。
+     */
+    private fun parseInlineWords(sourceLine: String, timestamps: List<MatchResult>, offset: Long): List<LyricWord>? {
+        if (timestamps.size < 2) return null
+        if (sourceLine.substring(0, timestamps.first().range.first).isNotBlank()) return null
+        var interleaved = false
+        for (i in 1 until timestamps.size) {
+            if (sourceLine.substring(timestamps[i - 1].range.last + 1, timestamps[i].range.first).isNotBlank()) {
+                interleaved = true
+                break
+            }
+        }
+        if (!interleaved) return null
+        val starts = timestamps.map { parseTime(it, offset) }
+        val words = mutableListOf<LyricWord>()
+        for (i in timestamps.indices) {
+            val textEnd = if (i + 1 < timestamps.size) timestamps[i + 1].range.first else sourceLine.length
+            val text = sourceLine.substring(timestamps[i].range.last + 1, textEnd)
+            if (text.isBlank()) continue
+            val start = starts[i]
+            val end = if (i + 1 < timestamps.size) starts[i + 1] else start + 5_000
+            words += LyricWord(start, end.coerceAtLeast(start + 1), text)
         }
         return words
     }

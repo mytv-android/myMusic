@@ -26,6 +26,19 @@ class LocalEmbeddedTest {
     }
 
     @Test
+    fun readsUsltWithInlinePerWordTimestamps() {
+        val inline = "[00:24.670]徘[00:24.980]徊[00:25.320]过[00:25.700]\n[00:25.750]多[00:26.030]少[00:26.500]"
+        val frame = usltFrame(encoding = 3, text = inline.toByteArray(Charsets.UTF_8))
+        val tag = id3Tag(version = 3, frames = listOf(frame))
+        val text = LocalEmbedded.read(ByteArrayInputStream(tag))
+        assertEquals(inline, text)
+        val parsed = LyricsParser.parse(text!!)
+        assertEquals(listOf(24_670L, 25_750L), parsed.lines.map { it.timeMs })
+        assertEquals(listOf("徘", "徊", "过"), parsed.lines.first().words.map { it.text })
+        assertEquals(25_700L, parsed.lines.first().words.last().endMs)
+    }
+
+    @Test
     fun decodesUtf16AndLegacyGbkUslt() {
         val utf16 = byteArrayOf(0xFF.toByte(), 0xFE.toByte()) + enhancedLrc.toByteArray(Charsets.UTF_16LE)
         val utf16Tag = id3Tag(version = 4, frames = listOf(usltFrame(encoding = 1, text = utf16, version = 4)))
