@@ -86,8 +86,10 @@ private val FloatingMargin = 16.dp
  * 浮层总高度（不含系统导航栏），列表底部要让出这么多。
  * 有歌在播时是迷你播放器 + 短导航栏；没歌在播时只有浮动导航条，它离底边还有 16dp。
  */
-fun phoneOverlayHeight(hasMini: Boolean): Dp =
-    if (hasMini) NavBarHeight + MiniHeight + MiniGap * 2 else NavBarHeight + FloatingMargin
+fun phoneOverlayHeight(hasMini: Boolean, dockedNavOnly: Boolean = false): Dp =
+    if (hasMini) NavBarHeight + MiniHeight + MiniGap * 2
+    else if (dockedNavOnly) NavBarHeight
+    else NavBarHeight + FloatingMargin
 
 /**
  * 手机底部：多选时 MiniPlayer 的槽位换成悬浮多选菜单，原项目贴底导航继续保留；
@@ -102,17 +104,20 @@ fun PhoneBottomBar(
     onSelect: (String) -> Unit,
     onOpenQueue: () -> Unit,
     modifier: Modifier = Modifier,
+    showMiniPlayer: Boolean = true,
 ) {
     val blur = LocalBlurPolicy.current.enabled
     val container = MaterialTheme.colorScheme.surfaceContainer
     val selection = LocalSelectionChrome.current?.current?.takeIf { it.showDock }
     Column(modifier.fillMaxWidth()) {
-        AnimatedContent(targetState = selection != null, label = "miniOrSelection") { selecting ->
-            val content = selection
-            if (selecting && content != null) {
-                SelectionActionDock(content, Modifier.padding(horizontal = 12.dp, vertical = MiniGap))
-            } else if (state.current != null) {
-                MiniPlayer(state, position, actions, onOpenQueue, Modifier.padding(horizontal = 12.dp, vertical = MiniGap))
+        if (showMiniPlayer || selection != null) {
+            AnimatedContent(targetState = selection != null, label = "miniOrSelection") { selecting ->
+                val content = selection
+                if (selecting && content != null) {
+                    SelectionActionDock(content, Modifier.padding(horizontal = 12.dp, vertical = MiniGap))
+                } else if (state.current != null && showMiniPlayer) {
+                    MiniPlayer(state, position, actions, onOpenQueue, Modifier.padding(horizontal = 12.dp, vertical = MiniGap))
+                }
             }
         }
         if (state.current != null || selection != null) {

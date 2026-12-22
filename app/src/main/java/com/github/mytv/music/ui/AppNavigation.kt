@@ -539,12 +539,17 @@ fun MyMusicApp(model: MusicViewModel) {
 
     val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val selectionDock = selectionChrome.current?.takeIf { it.showDock }
+    // myHarness 的对话与设置页都是沉浸式界面：隐藏迷你播放器 / 底部播放条，把空间留给内容与输入区
+    val hideMiniPlayer = route == "harness" || route?.startsWith("harness/") == true
     val overlayBottom = when {
         // 多选菜单与 MiniPlayer 同槽位；无播放进入时也按「Dock + 贴底导航」让位。
-        window.isPhone -> phoneOverlayHeight(hasMini = selectionDock != null || state.current != null) + navInset
+        window.isPhone -> phoneOverlayHeight(
+            hasMini = selectionDock != null || (state.current != null && !hideMiniPlayer),
+            dockedNavOnly = hideMiniPlayer && selectionDock == null && state.current != null,
+        ) + navInset
         // 横屏和没有固定侧栏的宽页使用悬浮 Dock，原底部播放条此时不再占一排。
         selectionDock != null && !window.isTv -> BottomPlayerBarHeight + navInset
-        window.showBottomPlayerBar && state.current != null -> 0.dp
+        window.showBottomPlayerBar && state.current != null && !hideMiniPlayer -> 0.dp
         else -> navInset
     }
     val playerVisible = state.playerOpen && state.current != null
@@ -571,7 +576,7 @@ fun MyMusicApp(model: MusicViewModel) {
         playerVisible ->
             (if (window.isTv) 0.dp else navInset) + with(LocalDensity.current) { playerChrome.bottomPx.toDp() }
         posterVisible -> navInset + if (window.isTv) 0.dp else PosterWallBottomChrome
-        window.showBottomPlayerBar && state.current != null && selectionDock == null -> BottomPlayerBarHeight + navInset
+        window.showBottomPlayerBar && state.current != null && selectionDock == null && !hideMiniPlayer -> BottomPlayerBarHeight + navInset
         else -> overlayBottom
     }
     // 播放页还在组合里（含退场动画）：墙等它完全退场再拿遥控器焦点（播放页的焦点组退场途中不放焦点出去）
@@ -712,12 +717,13 @@ fun MyMusicApp(model: MusicViewModel) {
                                         actions = actions,
                                         onSelect = ::openTab,
                                         onOpenQueue = { queueOpen = true },
+                                        showMiniPlayer = !hideMiniPlayer,
                                     )
                                 }
                             }
                         }
                     }
-                    if (window.showBottomPlayerBar && state.current != null && selectionDock == null) {
+                    if (window.showBottomPlayerBar && state.current != null && selectionDock == null && !hideMiniPlayer) {
                         ShellChromeTheme(pageChrome) {
                             BottomPlayerBar(state, position, actions, onOpenQueue = { queueOpen = true }, visible = !covered)
                         }
@@ -804,7 +810,7 @@ fun MyMusicApp(model: MusicViewModel) {
                         playerVisible -> navInset
                         // 让开海报墙右下角的定位和设置按钮
                         posterVisible -> navInset + if (window.isTv) 0.dp else PosterWallBottomChrome
-                        window.showBottomPlayerBar && state.current != null && selectionDock == null -> BottomPlayerBarHeight + navInset
+                        window.showBottomPlayerBar && state.current != null && selectionDock == null && !hideMiniPlayer -> BottomPlayerBarHeight + navInset
                         else -> overlayBottom
                     },
                 ),

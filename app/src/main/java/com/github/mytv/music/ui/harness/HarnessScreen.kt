@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.os.Handler
 import android.os.Looper
+import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -17,11 +18,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -82,6 +85,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -175,11 +179,27 @@ fun HarnessScreen(app: AppNav, onOpenModels: () -> Unit, onOpenPermissions: () -
     val state by runtime.state.collectAsState()
     val window = LocalAppWindow.current
     val gutter = window.gutter
-    val activity = remember { host.findActivity() }
     val context = LocalContext.current
+    val activity = remember(context) { context.findActivity() }
     val scope = rememberCoroutineScope()
     var sessionsOpen by remember { mutableStateOf(false) }
     var voiceOpen by remember { mutableStateOf(false) }
+
+    // edge-to-edge 下默认的 adjustPan 会把整个窗口（包括标题）顶进状态栏；
+    // 在 myHarness 页改用 adjustResize，再把 IME 高度只加到底部输入区
+    DisposableEffect(activity, window.isTv) {
+        val w = activity?.window
+        val previous = w?.attributes?.softInputMode
+        if (!window.isTv && w != null) {
+            w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        }
+        onDispose {
+            if (!window.isTv && w != null && previous != null) w.setSoftInputMode(previous)
+        }
+    }
+    val density = LocalDensity.current
+    val imeBottom = with(density) { WindowInsets.ime.getBottom(this).toDp() }
+    val keyboardOpen = imeBottom > 0.dp
 
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
@@ -228,6 +248,16 @@ fun HarnessScreen(app: AppNav, onOpenModels: () -> Unit, onOpenPermissions: () -
         },
     ) { padding ->
         val overlayBottom = LocalOverlayPadding.current.calculateBottomPadding()
+        val twoPaneComposerBottom = if (keyboardOpen) {
+            (imeBottom + 8.dp).coerceAtLeast(8.dp)
+        } else {
+            (overlayBottom - 12.dp).coerceAtLeast(8.dp)
+        }
+        val singleComposerBottom = if (keyboardOpen) {
+            (imeBottom + 8.dp).coerceAtLeast(8.dp)
+        } else {
+            (padding.calculateBottomPadding() - 16.dp).coerceAtLeast(8.dp)
+        }
         if (window.twoPane) {
             FoldRow(
                 startWidth = 420.dp,
@@ -238,7 +268,8 @@ fun HarnessScreen(app: AppNav, onOpenModels: () -> Unit, onOpenPermissions: () -
                         state = state,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(start = gutter, end = gutter, top = 8.dp, bottom = 8.dp),
-                        composerBottom = (overlayBottom - 12.dp).coerceAtLeast(8.dp),
+                        composerBottom = twoPaneComposerBottom,
+                        imeOpen = keyboardOpen,
                         onOpenModels = onOpenModels,
                         onPickImage = onPickImage,
                         onScreenshot = onScreenshot,
@@ -256,7 +287,8 @@ fun HarnessScreen(app: AppNav, onOpenModels: () -> Unit, onOpenPermissions: () -
                 state = state,
                 modifier = Modifier.fillMaxSize().padding(top = padding.calculateTopPadding()),
                 contentPadding = PaddingValues(start = gutter, end = gutter, top = 8.dp, bottom = 8.dp),
-                composerBottom = (padding.calculateBottomPadding() - 16.dp).coerceAtLeast(8.dp),
+                composerBottom = singleComposerBottom,
+                imeOpen = keyboardOpen,
                 onOpenModels = onOpenModels,
                 onPickImage = onPickImage,
                 onScreenshot = onScreenshot,
@@ -292,6 +324,7 @@ private fun HarnessConversation(
     modifier: Modifier,
     contentPadding: PaddingValues,
     composerBottom: Dp,
+    imeOpen: Boolean,
     onOpenModels: () -> Unit,
     onPickImage: () -> Unit,
     onScreenshot: () -> Unit,
@@ -302,11 +335,12 @@ private fun HarnessConversation(
     val gutter = window.gutter
     val listState = rememberLazyListState()
     val messages = state.session.messages
-    LaunchedEffect(messages.size, state.busy) {
+    LaunchedEffect(messages.size, state.busy, imeOpen) {
         if (messages.isEmpty() && !state.busy) {
             runCatching { listState.scrollToItem(0) }
             return@LaunchedEffect
         }
+        if (imeOpen && messages.isEmpty()) return@LaunchedEffect
         val count = listState.layoutInfo.totalItemsCount
         if (count > 0) runCatching { listState.animateScrollToItem(count - 1) }
     }
