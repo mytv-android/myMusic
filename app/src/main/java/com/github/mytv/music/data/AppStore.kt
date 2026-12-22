@@ -429,9 +429,12 @@ internal fun mergeCookieHeader(current: String, updates: Map<String, String>): S
 const val INTERFACE_SCALE_DEFAULT = 100
 val INTERFACE_SCALE_RANGE = 50..200
 
-/** 导航栏隐藏入口键：逗号分隔的 TopTab.route，空串表示一个都没隐藏。 */
+/** 「我的」里放着设置入口，哪个布局都不能隐藏；旧版本存进去的也按没隐藏处理。 */
+internal val PINNED_TAB_ROUTES = setOf("library")
+
+/** 导航栏隐藏入口键：逗号分隔的 TopTab.route，空串表示一个都没隐藏；固定入口不算隐藏。 */
 internal fun parseHiddenTabs(raw: String?): Set<String> =
-    raw?.split(',')?.map(String::trim)?.filter(String::isNotEmpty)?.toSet().orEmpty()
+    raw?.split(',')?.map(String::trim)?.filter { it.isNotEmpty() && it !in PINNED_TAB_ROUTES }?.toSet().orEmpty()
 
 class SettingsStore(private val context: Context) {
     private val providerKey = stringPreferencesKey("provider")
@@ -722,7 +725,11 @@ class SettingsStore(private val context: Context) {
     suspend fun playlistsSource(value: String) = context.dataStore.edit { it[playlistsSourceKey] = value }
     suspend fun startupTab(value: String) = context.dataStore.edit { it[startupTabKey] = value }
     suspend fun hiddenTabs(value: Set<String>) = context.dataStore.edit {
-        it[hiddenTabsKey] = value.map(String::trim).filter(String::isNotEmpty).distinct().sorted().joinToString(",")
+        it[hiddenTabsKey] = value.map(String::trim)
+            .filter { tab -> tab.isNotEmpty() && tab !in PINNED_TAB_ROUTES }
+            .distinct()
+            .sorted()
+            .joinToString(",")
     }
     /** 同键同方式后写覆盖先写的；不能绑定的键直接忽略。 */
     suspend fun remoteShortcut(keyCode: Int, longPress: Boolean, action: RemoteShortcutAction) =

@@ -18,9 +18,9 @@ enum class StartupPage(val id: String, val label: String, val tab: TopTab? = nul
     }
 }
 
-/** 导航栏里实际显示的入口：去掉设置里隐藏的；旧数据里全部隐藏时回退到全部。 */
+/** 导航栏里实际显示的入口：去掉设置里隐藏的；「我的」是设置入口，永远显示。 */
 fun visibleTopTabs(hiddenTabs: Set<String>): List<TopTab> =
-    TopTab.entries.filter { it.route !in hiddenTabs }.ifEmpty { TopTab.entries }
+    TopTab.entries.filter { it == TopTab.Library || it.route !in hiddenTabs }
 
 /** 冷启动的底层入口：设置里选中的入口被隐藏或认不出来时，落到第一个可见入口。 */
 fun startupTabFor(startup: String?, hiddenTabs: Set<String>): TopTab {

@@ -89,7 +89,7 @@ class RemoteShortcutsTest {
         val context = RuntimeEnvironment.getApplication()
         val store = SettingsStore(context)
 
-        store.hiddenTabs(setOf("search", "charts", " charts "))
+        store.hiddenTabs(setOf("search", "charts", " charts ", "library"))
         store.remoteShortcut(KeyEvent.KEYCODE_MENU, false, RemoteShortcutAction.PlayPause)
         store.remoteShortcut(KeyEvent.KEYCODE_MENU, false, RemoteShortcutAction.PosterWall)
         store.remoteShortcut(KeyEvent.KEYCODE_MENU, true, RemoteShortcutAction.Exit)
@@ -97,7 +97,9 @@ class RemoteShortcutsTest {
         store.removeRemoteShortcut(KeyEvent.KEYCODE_MENU, true)
 
         val restored = SettingsStore(context).state.first()
+        // 「我的」是设置入口，存了也不算隐藏
         assertEquals(setOf("charts", "search"), restored.hiddenTabs)
+        assertEquals(setOf("charts"), parseHiddenTabs("library, charts"))
         assertEquals(
             listOf(
                 RemoteShortcut(KeyEvent.KEYCODE_MENU, false, RemoteShortcutAction.PosterWall),

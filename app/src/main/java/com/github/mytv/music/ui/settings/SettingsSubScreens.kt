@@ -234,19 +234,21 @@ fun AppearanceSettingsScreen(
             val hidden = state.hiddenTabs
             SegmentedGroup {
                 TopTab.entries.forEachIndexed { index, tab ->
+                    val pinned = tab == TopTab.Library
                     SwitchRow(
                         title = tab.label,
-                        checked = tab.route !in hidden,
+                        checked = pinned || tab.route !in hidden,
                         onCheckedChange = { visible -> actions.setTabHidden(tab.route, !visible) },
                         index = index,
                         count = TopTab.entries.size,
                         icon = tab.icon,
+                        enabled = !pinned,
                     )
                 }
             }
         }
         item(key = "navNote", contentType = "note") {
-            SettingsNote("隐藏入口只影响底部导航栏、侧边栏和电视导航抽屉，至少保留一个入口。启动页选中的入口被隐藏时，启动改用第一个可见入口。")
+            SettingsNote("隐藏入口只影响底部导航栏、侧边栏和电视导航抽屉；「我的」里有设置入口，固定显示不能隐藏。启动页选中的入口被隐藏时，启动改用第一个可见入口。")
         }
         item(key = "interfaceScaleHead", contentType = "sectionHeader") { SectionLabel("显示比例") }
         item(key = "interfaceScale", contentType = "interfaceScale") {

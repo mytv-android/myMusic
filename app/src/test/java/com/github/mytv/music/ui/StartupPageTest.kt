@@ -1,5 +1,6 @@
 package com.github.mytv.music.ui
 
+import com.github.mytv.music.data.PINNED_TAB_ROUTES
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -29,10 +30,13 @@ class StartupPageTest {
     }
 
     @Test
-    fun visibleTabsDropHiddenOnesButNeverGoEmpty() {
+    fun visibleTabsDropHiddenOnesButKeepLibrary() {
         assertEquals(TopTab.entries, visibleTopTabs(emptySet()))
         assertEquals(listOf(TopTab.Library), visibleTopTabs(setOf("charts", "playlists", "search")))
-        assertEquals(TopTab.entries, visibleTopTabs(TopTab.entries.map { it.route }.toSet()))
+        // 「我的」是设置入口，旧设置里隐藏了也照样显示
+        assertEquals(TopTab.entries, visibleTopTabs(setOf("library")))
+        assertEquals(listOf(TopTab.Library), visibleTopTabs(TopTab.entries.map { it.route }.toSet()))
+        assertTrue(TopTab.Library.route in PINNED_TAB_ROUTES)
     }
 
     @Test

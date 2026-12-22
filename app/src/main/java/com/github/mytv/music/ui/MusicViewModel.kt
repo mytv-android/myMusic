@@ -9665,17 +9665,18 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setStartupTab(route: String) = viewModelScope.launch { app.settings.startupTab(route) }
 
-    /** 导航栏里显示 / 隐藏一个顶层入口；四个全隐藏没有入口可去，直接拒绝。 */
+    /** 导航栏里显示 / 隐藏一个顶层入口；「我的」里有设置入口，不允许隐藏。 */
     fun setTabHidden(route: String, hidden: Boolean) {
         val known = TopTab.entries.map { it.route }
         if (route !in known) return
+        if (hidden && route == TopTab.Library.route) {
+            message("「我的」里有设置入口，不能隐藏")
+            return
+        }
         viewModelScope.launch {
-            val current = settingsState.value.hiddenTabs.filterTo(linkedSetOf()) { it in known }
+            val current = settingsState.value.hiddenTabs
+                .filterTo(linkedSetOf()) { it in known && it != TopTab.Library.route }
             val next = if (hidden) current + route else current - route
-            if (known.all { it in next }) {
-                message("至少保留一个入口")
-                return@launch
-            }
             app.settings.hiddenTabs(next)
         }
     }

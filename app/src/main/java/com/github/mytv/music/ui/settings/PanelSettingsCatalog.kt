@@ -219,7 +219,7 @@ private fun CatalogBuilder.appearance(state: PanelSettingsState) {
         read = { s -> StartupPage.byId(s.ui.startupTab) ?: StartupPage.Charts },
     ) { actions.setStartupTab(it.id) }
     group = "导航入口"
-    TopTab.entries.forEach { tab ->
+    TopTab.entries.filter { it != TopTab.Library }.forEach { tab ->
         switch("appearance.tab.${tab.route}", tab.label, read = { tab.route !in it.ui.hiddenTabs }) { visible ->
             actions.setTabHidden(tab.route, !visible)
         }
