@@ -18,6 +18,8 @@ enum class TvDockAction(val id: String, val label: String) {
     LyricOffset("lyric_offset", "歌词延迟"),
     Artist("artist", "歌手"),
     Animation("animation", "歌词动画"),
+    Harness("harness", "myHarness"),
+    // 新动作接在末尾，已有动作的默认顺序和数字快捷键编号不变
     ;
 
     companion object {

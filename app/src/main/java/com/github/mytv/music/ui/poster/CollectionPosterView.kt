@@ -32,6 +32,7 @@ import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
@@ -167,6 +168,7 @@ internal fun CollectionPosterView(
     sourceName: (Song) -> String,
     extra: PosterExtraAction? = null,
     sourceSettings: (() -> Unit)? = null,
+    harness: (() -> Unit)? = null,
     message: (@Composable () -> Unit)? = null,
     resetKey: Any? = null,
     holdAwake: Boolean = false,
@@ -251,6 +253,7 @@ internal fun CollectionPosterView(
             extra = extra,
             playingHere = playingHere,
             sourceSettings = sourceSettings,
+            harness = harness,
             onPlayAll = ops.playAll,
             onShuffle = ops.shuffle,
             onLocate = wall::locate,
@@ -409,6 +412,7 @@ internal fun CollectionPosterView(
                     subtitle,
                     onBack = if (chrome.showBack) ops.back else null,
                     onSourceSettings = sourceSettings,
+                    onHarness = harness,
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         // 书本 / 双竖：胶囊收在左页里，长标题省略，不压折痕
@@ -584,6 +588,7 @@ private fun TitlePill(
     onBack: (() -> Unit)?,
     modifier: Modifier = Modifier,
     onSourceSettings: (() -> Unit)? = null,
+    onHarness: (() -> Unit)? = null,
 ) {
     Surface(
         modifier = modifier.heightIn(min = PILL_HEIGHT.dp),
@@ -592,7 +597,7 @@ private fun TitlePill(
         shadowElevation = 3.dp,
     ) {
         Row(
-            Modifier.padding(start = if (onBack != null) 4.dp else 20.dp, end = if (onSourceSettings != null) 4.dp else 18.dp),
+            Modifier.padding(start = if (onBack != null) 4.dp else 20.dp, end = if (onSourceSettings != null || onHarness != null) 4.dp else 18.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (onBack != null) {
@@ -624,6 +629,12 @@ private fun TitlePill(
                     )
                 }
             }
+            if (onHarness != null) {
+                Spacer(Modifier.width(8.dp))
+                IconButton(onClick = onHarness, modifier = Modifier.size(40.dp)) {
+                    Icon(Icons.Filled.AutoAwesome, "问问 myHarness")
+                }
+            }
             if (onSourceSettings != null) {
                 Spacer(Modifier.width(8.dp))
                 // 底部工具栏的调节钮是“海报墙设置”，这里用换源的图标区分
@@ -647,6 +658,7 @@ internal fun collectionWallMenu(
     extra: PosterExtraAction?,
     playingHere: Boolean,
     sourceSettings: (() -> Unit)?,
+    harness: (() -> Unit)? = null,
     onPlayAll: () -> Unit,
     onShuffle: () -> Unit,
     onLocate: () -> Unit,
@@ -660,6 +672,7 @@ internal fun collectionWallMenu(
         extra?.let { WallMenuItem(it.icon, it.description, it.onClick, summary = if (it.on) it.stateDescription.orEmpty() else "") },
         if (playingHere) WallMenuItem(Icons.Filled.MyLocation, "回到正在播放", onLocate) else null,
         sourceSettings?.let { WallMenuItem(Icons.Filled.SwapHoriz, "换源设置", it) },
+        harness?.let { WallMenuItem(Icons.Filled.AutoAwesome, "问问 myHarness", it) },
         WallMenuItem(Icons.AutoMirrored.Filled.ViewList, "切回列表视图", onList),
         WallMenuItem(Icons.Filled.Tune, "海报墙设置", onSettings),
     ),

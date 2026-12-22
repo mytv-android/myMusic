@@ -55,6 +55,7 @@ import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FileOpen
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.LibraryMusic
@@ -191,6 +192,7 @@ class LibraryNav(
     val openCloudMusic: () -> Unit = {},
     val openKaraokeTakes: () -> Unit = {},
     val openStats: () -> Unit = {},
+    val openHarness: () -> Unit = {},
 )
 
 /**
@@ -233,6 +235,7 @@ fun LibraryScreen(
     nav: LibraryNav,
     detailPane: @Composable (playlistId: String, onClosed: () -> Unit) -> Unit,
     statsBrief: StatsBrief = StatsBrief(),
+    harnessConnected: Boolean = false,
 ) {
     val window = LocalAppWindow.current
     val sodaLoggedIn = state.cookies[SodaProvider.SODA_PROVIDER_ID].orEmpty().isNotBlank()
@@ -265,9 +268,9 @@ fun LibraryScreen(
     }
 
     when {
-        window.isTv -> TvLibrary(state, history, libraryPlaylists, covers, sync, stats, listen, soda, kugou, sodaLoggedIn, kugouLoggedIn, actions, nav, menu, statsBrief)
-        window.isTablet && window.twoPane -> TabletLibrary(libraryPlaylists, covers, sync, stats, favorites, listen, soda, kugou, sodaLoggedIn, kugouLoggedIn, actions, nav, menu, detailPane, state.providers, statsBrief)
-        else -> PhoneLibrary(libraryPlaylists, covers, sync, stats, favorites, listen, soda, kugou, sodaLoggedIn, kugouLoggedIn, actions, nav, menu, state.providers, statsBrief)
+        window.isTv -> TvLibrary(state, history, libraryPlaylists, covers, sync, stats, listen, soda, kugou, sodaLoggedIn, kugouLoggedIn, actions, nav, menu, statsBrief, harnessConnected)
+        window.isTablet && window.twoPane -> TabletLibrary(libraryPlaylists, covers, sync, stats, favorites, listen, soda, kugou, sodaLoggedIn, kugouLoggedIn, actions, nav, menu, detailPane, state.providers, statsBrief, harnessConnected)
+        else -> PhoneLibrary(libraryPlaylists, covers, sync, stats, favorites, listen, soda, kugou, sodaLoggedIn, kugouLoggedIn, actions, nav, menu, state.providers, statsBrief, harnessConnected)
     }
 
     if (createOpen) {
@@ -311,6 +314,7 @@ private fun PhoneLibrary(
     menu: NewMenu,
     providers: List<ProviderInfo> = emptyList(),
     statsBrief: StatsBrief = StatsBrief(),
+    harnessConnected: Boolean = false,
 ) {
     val karaokeTakes = TakeStore.takes.collectAsState().value.size
     val window = LocalAppWindow.current
@@ -353,7 +357,7 @@ private fun PhoneLibrary(
                     tileHeight = if (window.isPhone) 100.dp else 112.dp,
                 )
             }
-            libraryEntryItems(soda, kugou, sodaLoggedIn, kugouLoggedIn, listen, sync, nav, karaokeTakes, statsBrief)
+            libraryEntryItems(soda, kugou, sodaLoggedIn, kugouLoggedIn, listen, sync, nav, karaokeTakes, statsBrief, harnessConnected)
             item(key = "plHead", contentType = "section") { PlaylistsHead(playlists, menu, actions) }
             playlistSourcesHeader(playlists, providers)
             playlistItems(playlists, covers, sync, conflictIds, settled, null, onOpen = nav.openPlaylist, onCreate = menu.onCreate, providers = providers)
@@ -525,12 +529,26 @@ private fun LazyListScope.libraryEntryItems(
     nav: LibraryNav,
     karaokeTakes: Int,
     statsBrief: StatsBrief,
+    harnessConnected: Boolean,
 ) {
+    item(key = "harness", contentType = "card") {
+        ListRow(
+            title = "myHarness",
+            index = 0,
+            count = 2,
+            onClick = nav.openHarness,
+            icon = Icons.Filled.AutoAwesome,
+            iconTone = IconTone.Primary,
+            summary = "用你接入的模型排查播放、分析收听、整理设置",
+            value = if (harnessConnected) "已连接" else "接入模型",
+            modifier = Modifier.padding(top = 12.dp),
+        )
+    }
     item(key = "listeningStats", contentType = "card") {
         ListRow(
             title = "听歌统计",
-            index = 0,
-            count = 1,
+            index = 1,
+            count = 2,
             onClick = nav.openStats,
             icon = Icons.Filled.Insights,
             iconTone = IconTone.Primary,
@@ -540,7 +558,6 @@ private fun LazyListScope.libraryEntryItems(
                 "今天还没听 · 本周 ${formatListenDuration(statsBrief.weekMs)}"
             },
             value = if (statsBrief.weekMs > 0) formatListenDuration(statsBrief.weekMs) else "查看",
-            modifier = Modifier.padding(top = 12.dp),
         )
     }
     // 本地音乐是音乐库，单独一行（有 K 歌录音时和它一组）；已登录平台的会员入口另成一组
@@ -667,6 +684,7 @@ private fun TabletLibrary(
     detailPane: @Composable (playlistId: String, onClosed: () -> Unit) -> Unit,
     providers: List<ProviderInfo> = emptyList(),
     statsBrief: StatsBrief = StatsBrief(),
+    harnessConnected: Boolean = false,
 ) {
     val karaokeTakes = TakeStore.takes.collectAsState().value.size
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -735,7 +753,7 @@ private fun TabletLibrary(
                         }
                     }
                 }
-                libraryEntryItems(soda, kugou, sodaLoggedIn, kugouLoggedIn, listen, sync, nav, karaokeTakes, statsBrief)
+                libraryEntryItems(soda, kugou, sodaLoggedIn, kugouLoggedIn, listen, sync, nav, karaokeTakes, statsBrief, harnessConnected)
                 item(key = "plHead", contentType = "section") { PlaylistsHead(playlists, menu, actions) }
                 playlistSourcesHeader(playlists, providers)
                 playlistItems(playlists, covers, sync, conflictIds, settled, selected, onOpen = { selectedId = it }, onCreate = menu.onCreate, providers = providers)
@@ -791,6 +809,7 @@ private fun TvLibrary(
     nav: LibraryNav,
     menu: NewMenu,
     statsBrief: StatsBrief = StatsBrief(),
+    harnessConnected: Boolean = false,
 ) {
     val karaokeTakes = TakeStore.takes.collectAsState().value.size
     val window = LocalAppWindow.current
@@ -887,6 +906,19 @@ private fun TvLibrary(
                     ) {
                         Text("本地音乐", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                         Text(rememberLocalEntrySummary(), style = MaterialTheme.typography.bodyMedium, maxLines = 2)
+                    }
+                    TvTile(
+                        modifier = Modifier.width(190.dp),
+                        container = MaterialTheme.colorScheme.tertiaryContainer,
+                        content = MaterialTheme.colorScheme.onTertiaryContainer,
+                        onClick = nav.openHarness,
+                    ) {
+                        Text("myHarness", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        Text(
+                            if (harnessConnected) "已连接 · 问模型" else "接入模型",
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 2,
+                        )
                     }
                     if (karaokeTakes > 0) {
                         TvTile(

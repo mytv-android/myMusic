@@ -83,6 +83,17 @@ fun NavGraphBuilder.discoverRoutes(app: AppNav) {
                 actions = app.actions,
                 onBack = app::back,
                 onOpenPlaybackSettings = { app.openSettings("settings/playback") },
+                onOpenHarness = {
+                    com.github.mytv.music.harness.HarnessUi.open?.invoke(
+                        com.github.mytv.music.harness.HarnessSceneRequest(
+                            source = "collection",
+                            title = collection.title,
+                            subtitle = collection.sourceName,
+                            kind = collection.kind.name,
+                            songs = collection.songs,
+                        ),
+                    )
+                },
             )
         }
     }

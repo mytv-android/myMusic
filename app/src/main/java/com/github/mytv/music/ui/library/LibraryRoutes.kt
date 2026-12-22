@@ -43,6 +43,8 @@ fun NavGraphBuilder.libraryRoutes(app: AppNav) {
         val soda by app.model.sodaWelfare.collectAsState()
         val kugou by app.model.kugouWelfare.collectAsState()
         val statsBrief by app.model.statsBrief.collectAsState()
+        val harness = com.github.mytv.music.ui.harness.rememberHarnessRuntime()
+        val harnessState by harness.state.collectAsState()
         val nav = remember(app) {
             LibraryNav(
                 openSettings = { app.openSettings("settings") },
@@ -58,6 +60,7 @@ fun NavGraphBuilder.libraryRoutes(app: AppNav) {
                 openCloudMusic = { app.navigate(CLOUD_MUSIC_ROUTE) },
                 openKaraokeTakes = { app.navigate("karaokeTakes") },
                 openStats = { app.navigate("stats") },
+                openHarness = { app.navigate("harness") { launchSingleTop = true } },
             )
         }
         // 「K 歌录音」入口有录音才出现：进「我的」时读一下录音目录
@@ -85,6 +88,7 @@ fun NavGraphBuilder.libraryRoutes(app: AppNav) {
             // ≥840dp 平板：选中的歌单直接显示在右栏，不跳页
             detailPane = { id, onClosed -> LocalPlaylistHost(app, id, embedded = true, onBack = onClosed) },
             statsBrief = statsBrief,
+            harnessConnected = harnessState.connected,
         )
     }
     composable(

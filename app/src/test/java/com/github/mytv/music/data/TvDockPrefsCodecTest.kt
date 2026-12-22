@@ -88,7 +88,7 @@ class TvDockPrefsCodecTest {
     fun `moving past either end is a no-op`() {
         val prefs = TvDockPrefs()
         assertEquals(prefs, prefs.move(TvDockAction.Timer, -1))
-        assertEquals(prefs, prefs.move(TvDockAction.Animation, 1))
+        assertEquals(prefs, prefs.move(TvDockAction.entries.last(), 1))
     }
 
     @Test
@@ -124,7 +124,7 @@ class TvDockPrefsCodecTest {
         assertEquals(
             listOf(
                 "timer", "speed", "favorite", "add_to_playlist", "queue", "poster_wall",
-                "source", "karaoke", "quality", "lyric_offset", "artist", "animation",
+                "source", "karaoke", "quality", "lyric_offset", "artist", "animation", "harness",
             ),
             TvDockAction.entries.map { it.id },
         )

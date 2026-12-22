@@ -126,6 +126,7 @@ import com.github.mytv.music.ui.components.requestFocusWithRetry
 import com.github.mytv.music.ui.components.SelectionChrome
 import com.github.mytv.music.ui.components.rememberAppWindow
 import com.github.mytv.music.ui.components.tvFocusRing
+import com.github.mytv.music.ui.harness.harnessRoutes
 import com.github.mytv.music.ui.library.libraryRoutes
 import com.github.mytv.music.ui.stats.statsRoutes
 import com.github.mytv.music.ui.player.LocalPlayerBottomChrome
@@ -225,6 +226,10 @@ fun MyMusicApp(model: MusicViewModel) {
     }
 
     val actions = remember(model) { MusicActions(model) }
+    // 进程级 myHarness 运行时；入口在“我的”、播放页和歌单 / 专辑页
+    val harness = remember(context) {
+        (context.applicationContext as com.github.mytv.music.MyMusicApp).harness
+    }
     val snackbar = remember { SnackbarHostState() }
     val nav = rememberNavController()
     val window = rememberAppWindow(state.appearance.layout)
@@ -418,6 +423,11 @@ fun MyMusicApp(model: MusicViewModel) {
     val route = backStack?.destination?.route
     LaunchedEffect(route, window.isPhone) {
         if (route == null) return@LaunchedEffect
+        if (harness.store.settings.value.permissions.browseRecordTitles) {
+            harness.store.recordBrowse(harness.browseLabel(route))
+        } else {
+            harness.store.recordBrowse(route)
+        }
         val owner = nav.currentBackStack.value.asReversed().firstNotNullOfOrNull { tabOf(it.destination.route, window.isPhone) }
         if (owner != null) selectedTab = owner
     }
@@ -458,6 +468,26 @@ fun MyMusicApp(model: MusicViewModel) {
     LaunchedEffect(Unit) {
         // 两个互不相关的收集器合并成一个 effect，少一套协程与 effect 节点
         launch { model.syncEvents.collect { event -> snackbar.showSnackbar(event.message) } }
+        launch {
+            harness.navigation.collect { target ->
+                when {
+                    target.startsWith("settings") -> openSettings(target)
+                    target == "library" -> openTab(TopTab.Library.route)
+                    target == "charts" -> openTab(TopTab.Charts.route)
+                    target == "playlists" -> openTab(TopTab.Playlists.route)
+                    target == "search" -> openTab(TopTab.Search.route)
+                    target == "favorites" -> navigateRoute("favorites") { launchSingleTop = true }
+                    target == "history" -> navigateRoute("history") { launchSingleTop = true }
+                    target == "downloads" -> navigateRoute("downloads") { launchSingleTop = true }
+                    target == "stats" -> navigateRoute("stats") { launchSingleTop = true }
+                    target == "syncCenter" -> navigateRoute("syncCenter") { launchSingleTop = true }
+                    target == com.github.mytv.music.ui.local.LOCAL_MUSIC_ROUTE ->
+                        navigateRoute(target) { launchSingleTop = true }
+                    target == com.github.mytv.music.ui.local.CLOUD_MUSIC_ROUTE ->
+                        navigateRoute(target) { launchSingleTop = true }
+                }
+            }
+        }
         model.events.collect { event ->
             when (event) {
                 // 详情页按 key 入栈：专辑页里点“更多专辑”、歌手页点专辑都是压一层，返回回到上一层
@@ -649,6 +679,7 @@ fun MyMusicApp(model: MusicViewModel) {
                                 libraryRoutes(app)
                                 statsRoutes(app)
                                 settingsRoutes(app)
+                                harnessRoutes(app)
                             }
                         }
                         // 横屏与没有固定侧栏的宽页：Dock 只覆盖当前内容区，不跨导航轨和常驻播放窗格。
@@ -795,6 +826,12 @@ fun MyMusicApp(model: MusicViewModel) {
             }
             com.github.mytv.music.ui.karaoke.KaraokeUi.resume = actions::ensurePlaying
             com.github.mytv.music.ui.CoverExportUi.save = actions::saveCover
+            // 播放页、歌单 / 专辑页呼出 myHarness：带上场景上下文，关掉盖在上面的播放页再进对话页
+            com.github.mytv.music.harness.HarnessUi.open = { request ->
+                if (request.source == "player") actions.closePlayer()
+                harness.setSceneContext(request)
+                navigateRoute("harness") { launchSingleTop = true }
+            }
         }
         // 伴唱面板：播放页工具栏、电视控制条、K 歌页共用
         if (com.github.mytv.music.ui.karaoke.KaraokeUi.sheetOpen) {

@@ -136,6 +136,15 @@ class MyMusicApp : Application(), ViewModelStoreOwner, Configuration.Provider {
     }
     val musicViewModel: MusicViewModel by musicViewModelLazy
 
+    /** 应用内 myHarness：运行内核随界面首次使用创建，模型配置、会话与权限都只存本机。 */
+    val harness by lazy {
+        com.github.mytv.music.harness.HarnessRuntime(
+            this,
+            musicViewModel,
+            com.github.mytv.music.ui.MusicActions(musicViewModel),
+        )
+    }
+
     /** ViewModel 已经建过了；播放服务收尾时只在它存在时通知，不为此新建一个。 */
     val hasMusicViewModel: Boolean get() = musicViewModelLazy.isInitialized()
 

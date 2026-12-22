@@ -25,7 +25,7 @@ val userKeystore = project.file(
 val hasReleaseKeystore = userKeystore.exists() || localKeystore.exists()
 
 // 安装包命名：软件名+版本号（与 myDV 一致）
-val appVersionName = "1.1"
+val appVersionName = "1.2"
 
 // Robolectric 默认在测试运行时临时从 Maven Central 下载 android-all-instrumented 沙箱 jar，
 // CI 偶发下载失败会让整批 Robolectric 用例挂在 classMethod 阶段。改为 Gradle 解析并缓存，
