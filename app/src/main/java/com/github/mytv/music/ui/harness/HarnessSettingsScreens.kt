@@ -540,7 +540,7 @@ private val DataScopes = listOf(
     DataScope("recentHistory", "最近播放", "最近听过的歌（只保留最后播放时间，不是完整流水）"),
     DataScope("browseSummary", "浏览记录汇总", "开启浏览记录后，发送按页面汇总的次数"),
     DataScope("rawPlayback", "原始播放事件", "指定区间里的逐条播放事件"),
-    DataScope("diagnosticLogs", "诊断日志", "筛选并脱敏后的近期应用日志，每次读取都会先询问"),
+    DataScope("diagnosticLogs", "诊断日志", "应用内日志与本应用进程 logcat，按级别、tag、关键词和时间筛选并脱敏；读取前按权限询问"),
 )
 
 private fun HarnessPermissions.accessFor(key: String): HarnessAccess = when (key) {

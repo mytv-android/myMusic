@@ -2,6 +2,8 @@ package com.github.mytv.music.harness
 
 import android.os.Build
 import android.util.Base64
+import com.github.mytv.music.AppLog
+import com.github.mytv.music.CrashReportText
 import com.github.mytv.music.MyMusicApp
 import com.github.mytv.music.aggregate.CanonicalTrack
 import com.github.mytv.music.aggregate.TrackSource
@@ -210,6 +212,21 @@ object HarnessToolGateway {
     private fun spec(name: String, description: String, parameters: JsonObject = objSchema()) =
         HarnessToolSpec(name, description, parameters)
 
+    private fun logSchema(logcat: Boolean): JsonObject {
+        val levels = if (logcat) listOf("V", "D", "I", "W", "E", "F") else listOf("D", "I", "W", "E")
+        return objSchema(buildJsonObject {
+            put("limit", int(if (logcat) "最多返回条数，≤200" else "最多返回条数，≤100"))
+            put("level", buildJsonObject {
+                put("type", "string")
+                put("enum", buildJsonArray { levels.forEach { add(JsonPrimitive(it)) } })
+            })
+            put("tag", str("可选 tag，精确匹配，不区分大小写"))
+            put("contains", str("可选关键词，不区分大小写，最多 160 字"))
+            put("within_minutes", int("只返回最近 N 分钟，1..1440"))
+            put("include_header", bool("是否附带设备与应用版本信息，默认 true"))
+        })
+    }
+
     private val toolSelect = spec(
         "agent.select",
         "把本轮问题交给一个专业 Agent。只在你确认需要专业能力时调用；每轮最多一次，之后不能再次选择。",
@@ -259,8 +276,13 @@ object HarnessToolGateway {
     private val toolLyrics = spec("lyrics.snapshot", "读取当前歌曲的歌词来源标记和已有的逐曲 offset；不默认发送整首歌词。")
     private val toolLogs = spec(
         "logs.redacted",
-        "读取筛选并脱敏后的近期应用日志。每次调用需要用户授权。",
-        objSchema(buildJsonObject { put("limit", int("最多返回条数，≤100")) }),
+        "读取应用内日志（AppLog 环形缓冲），可按级别、tag、关键词和时间范围筛选；只含本次进程，凭证会脱敏。",
+        logSchema(logcat = false),
+    )
+    private val toolLogcat = spec(
+        "logs.logcat",
+        "读取本应用进程的 logcat，可按级别、tag、关键词和时间范围筛选；不读取其他应用，凭证会脱敏。",
+        logSchema(logcat = true),
     )
     private val toolRecovery = spec(
         "playback.recovery.propose",
@@ -438,7 +460,7 @@ object HarnessToolGateway {
 
     private val allSpecs: Map<String, HarnessToolSpec> = listOf(
         toolSelect, toolPing, toolRoutes, toolNavigate, toolTransport, toolSnapshot, toolErrors, toolSources,
-        toolAudio, toolLyrics, toolLogs, toolRecovery, toolLyricOffset, toolSearch, toolSimilar, toolLibrarySearch,
+        toolAudio, toolLyrics, toolLogs, toolLogcat, toolRecovery, toolLyricOffset, toolSearch, toolSimilar, toolLibrarySearch,
         toolDetails, toolCharts, toolQueue, toolFavorite, toolPlaylistAdd, toolStats, toolRecent, toolSearchTerms,
         toolBrowse, toolRawEvents, toolCatalog, toolCurrent, toolPropose, toolSleep, toolUndo,
     ).associateBy { it.name }
@@ -451,9 +473,11 @@ object HarnessToolGateway {
         HarnessAgent.HARNESS -> listOfNotNull(
             if (autoRouting) toolSelect else null,
             toolPing, toolRoutes, toolNavigate, toolTransport, toolSnapshot,
+            if (!autoRouting) toolLogs else null,
+            if (!autoRouting) toolLogcat else null,
         )
         HarnessAgent.PLAYBACK_DOCTOR -> listOf(
-            toolSnapshot, toolErrors, toolSources, toolAudio, toolLyrics, toolLogs, toolRecovery, toolLyricOffset,
+            toolSnapshot, toolErrors, toolSources, toolAudio, toolLyrics, toolLogs, toolLogcat, toolRecovery, toolLyricOffset,
         )
         HarnessAgent.MUSIC_SCOUT -> listOf(
             toolSnapshot, toolSearch, toolSimilar, toolLibrarySearch, toolDetails, toolCharts,
@@ -486,6 +510,7 @@ object HarnessToolGateway {
             "audio.snapshot" -> audioSnapshot(call, runtime)
             "lyrics.snapshot" -> lyricsSnapshot(call, args, runtime)
             "logs.redacted" -> redactedLogs(call, args, runtime)
+            "logs.logcat" -> logcatLogs(call, args, runtime)
             "playback.recovery.propose" -> recoveryProposal(call, args, runtime)
             "lyrics.offset.propose" -> lyricOffsetProposal(call, args, runtime)
             "music.search" -> musicSearch(call, args, runtime)
@@ -535,8 +560,8 @@ object HarnessToolGateway {
         }.toString()
     }
 
-    private fun success(call: HarnessToolCall, data: JsonElement, uiTitle: String = "", ui: String = "", uiPayload: String = ""): HarnessToolResult {
-        val content = envelope(call, true, data)
+    private fun success(call: HarnessToolCall, data: JsonElement, uiTitle: String = "", ui: String = "", uiPayload: String = "", truncated: Boolean = false): HarnessToolResult {
+        val content = envelope(call, true, data, truncated = truncated)
         return HarnessToolResult(call.id, call.name, true, content, ui, uiTitle, uiPayload)
     }
 
@@ -780,27 +805,115 @@ object HarnessToolGateway {
         return success(call, data, "歌词对轨", "evidence", uiPayload.toString())
     }
 
-    private suspend fun redactedLogs(call: HarnessToolCall, args: JsonObject, runtime: HarnessToolRuntime): HarnessToolResult {
-        val allowed = accessOk(runtime, "diagnosticLogs", runtime.host.store.settings.value.permissions.diagnosticLogs, "读取筛选后的脱敏诊断日志")
-        if (!allowed) return fail(call, "PERMISSION_REQUIRED", "用户没有允许发送诊断日志")
-        val limit = (args["limit"]?.jsonPrimitive?.intOrNull ?: 40).coerceIn(1, 100)
-        val entries = com.github.mytv.music.AppLog.snapshot().takeLast(limit).map { e ->
-            buildJsonObject {
-                put("time", com.github.mytv.music.AppLog.timeOf(e))
-                put("level", e.level)
-                put("tag", e.tag)
-                put("message", e.message)
+    private fun parseLogFilter(args: JsonObject, maxLimit: Int, allowVerbose: Boolean): HarnessLogFilter? {
+        val limit = (args["limit"]?.jsonPrimitive?.intOrNull ?: 40).coerceIn(1, maxLimit)
+        val level = args["level"]?.jsonPrimitive?.contentOrNull?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }
+        val allowedLevels = if (allowVerbose) setOf("V", "D", "I", "W", "E", "F") else setOf("D", "I", "W", "E")
+        if (level != null && level !in allowedLevels) return null
+        val tag = args["tag"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+        if (tag != null && tag.length > 64) return null
+        val contains = args["contains"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+        if (contains != null && contains.length > 160) return null
+        val withinMinutes = args["within_minutes"]?.jsonPrimitive?.intOrNull
+        if (withinMinutes != null && withinMinutes !in 1..1440) return null
+        val includeHeader = args["include_header"]?.jsonPrimitive?.booleanOrNull ?: true
+        return HarnessLogFilter(limit, level, tag, contains, withinMinutes, includeHeader)
+    }
+
+    private fun logEntriesJson(entries: List<HarnessLogEntry>): Pair<JsonArray, Boolean> {
+        val output = mutableListOf<JsonElement>()
+        var usedChars = 0
+        var truncated = false
+        for (entry in entries) {
+            val message = entry.message.take(1_200)
+            val item = buildJsonObject {
+                put("time", entry.time)
+                put("timestamp_ms", entry.timestampMs)
+                put("level", entry.level)
+                put("tag", entry.tag)
+                put("message", message)
+                if (entry.message.length > message.length) put("message_truncated", true)
+                entry.pid?.let { put("pid", it) }
+                entry.tid?.let { put("tid", it) }
             }
+            val size = item.toString().length
+            if (usedChars + size > LOG_RESULT_BUDGET) {
+                truncated = true
+                break
+            }
+            output += item
+            usedChars += size
         }
+        return JsonArray(output) to truncated
+    }
+
+    private fun logFilterSummary(filter: HarnessLogFilter): String = listOfNotNull(
+        filter.level?.let { "级别 $it" },
+        filter.tag?.let { "tag $it" },
+        filter.contains?.let { "关键词 $it" },
+        filter.withinMinutes?.let { "最近 ${it} 分钟" },
+    ).joinToString(" · ").ifBlank { "不限筛选" }
+
+    private fun logHeader(): String = AppLog.header.let { if (it.isBlank()) "" else CrashReportText.sanitize(it) }
+
+    private suspend fun redactedLogs(call: HarnessToolCall, args: JsonObject, runtime: HarnessToolRuntime): HarnessToolResult {
+        val filter = parseLogFilter(args, maxLimit = 100, allowVerbose = false)
+            ?: return fail(call, "INVALID_ARGUMENT", "日志筛选参数不合法")
+        val allowed = accessOk(runtime, "diagnosticLogs", runtime.host.store.settings.value.permissions.diagnosticLogs, "读取应用内诊断日志")
+        if (!allowed) return fail(call, "PERMISSION_REQUIRED", "用户没有允许发送诊断日志")
+        val allEntries = HarnessLogs.appEntries(filter)
+        val (entries, budgetTruncated) = logEntriesJson(allEntries)
+        val header = logHeader()
         val data = buildJsonObject {
-            put("entries", JsonArray(entries))
+            put("source", "app")
+            put("scope", "current_process")
+            put("entries", entries)
             put("count", entries.size)
-            put("note", "已脱敏；凭证字段不会出现")
+            put("truncated", budgetTruncated)
+            put("note", "应用内日志只保留本次进程最近 800 条；已脱敏")
+            if (filter.includeHeader && header.isNotBlank()) put("header", header)
         }
-        val uiPayload = buildJsonObject { put("title", "诊断日志"); put("rows", buildJsonArray {
-            add(buildJsonObject { put("label", "已读取日志"); put("value", "${entries.size} 条 · 已脱敏"); put("state", "ok") })
-        }) }
-        return success(call, data, "诊断日志", "evidence", uiPayload.toString())
+        val uiPayload = buildJsonObject {
+            put("title", "应用日志")
+            put("rows", buildJsonArray {
+                add(buildJsonObject { put("label", "已读取日志"); put("value", "${entries.size} 条 · 已脱敏"); put("state", "ok") })
+                add(buildJsonObject { put("label", "范围"); put("value", "本次进程"); put("state", "ok") })
+                add(buildJsonObject { put("label", "筛选"); put("value", logFilterSummary(filter)); put("state", "ok") })
+                if (budgetTruncated) add(buildJsonObject { put("label", "结果"); put("value", "已截断"); put("state", "warn") })
+            })
+        }
+        return success(call, data, "应用日志", "evidence", uiPayload.toString(), truncated = budgetTruncated)
+    }
+
+    private suspend fun logcatLogs(call: HarnessToolCall, args: JsonObject, runtime: HarnessToolRuntime): HarnessToolResult {
+        val filter = parseLogFilter(args, maxLimit = 200, allowVerbose = true)
+            ?: return fail(call, "INVALID_ARGUMENT", "logcat 筛选参数不合法")
+        val allowed = accessOk(runtime, "diagnosticLogs", runtime.host.store.settings.value.permissions.diagnosticLogs, "读取本应用进程 logcat")
+        if (!allowed) return fail(call, "PERMISSION_REQUIRED", "用户没有允许发送 logcat")
+        val result = HarnessLogcatReader.read(filter)
+        if (result.error != null) return fail(call, "LOG_CAT_UNAVAILABLE", result.error, "logcat 不可用")
+        val (entries, budgetTruncated) = logEntriesJson(result.entries)
+        val truncated = result.truncated || budgetTruncated
+        val header = logHeader()
+        val data = buildJsonObject {
+            put("source", "logcat")
+            put("scope", "own_process")
+            put("entries", entries)
+            put("count", entries.size)
+            put("truncated", truncated)
+            put("note", "Android 普通应用只能读取自身进程的 logcat；不是系统或其他应用日志")
+            if (filter.includeHeader && header.isNotBlank()) put("header", header)
+        }
+        val uiPayload = buildJsonObject {
+            put("title", "本应用 logcat")
+            put("rows", buildJsonArray {
+                add(buildJsonObject { put("label", "已读取日志"); put("value", "${entries.size} 条 · 已脱敏"); put("state", "ok") })
+                add(buildJsonObject { put("label", "范围"); put("value", "本应用进程"); put("state", "ok") })
+                add(buildJsonObject { put("label", "筛选"); put("value", logFilterSummary(filter)); put("state", "ok") })
+                if (truncated) add(buildJsonObject { put("label", "结果"); put("value", "已截断"); put("state", "warn") })
+            })
+        }
+        return success(call, data, "本应用 logcat", "evidence", uiPayload.toString(), truncated = truncated)
     }
 
     private suspend fun recoveryProposal(call: HarnessToolCall, args: JsonObject, runtime: HarnessToolRuntime): HarnessToolResult {
@@ -1447,6 +1560,7 @@ object HarnessToolGateway {
     // ---------- 估算与过滤辅助 ----------
 
     private const val MAX_RESULT_CHARS = 24 * 1024
+    private const val LOG_RESULT_BUDGET = 16 * 1024
 
     private fun filterSettingsSnapshot(sections: JsonArray, query: String): JsonObject {
         val needle = query.lowercase()

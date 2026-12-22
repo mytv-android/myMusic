@@ -308,6 +308,10 @@ class HarnessWireTest {
         assertFalse(HarnessToolGateway.toolsFor(HarnessAgent.SETTINGS_STEWARD, autoRouting = false).any { it.name == "playback.transport" })
         assertTrue(HarnessToolGateway.allowedFor(HarnessAgent.HARNESS, autoRouting = true, "agent.select"))
         assertFalse(HarnessToolGateway.allowedFor(HarnessAgent.HARNESS, autoRouting = false, "agent.select"))
+        assertTrue(HarnessToolGateway.toolsFor(HarnessAgent.PLAYBACK_DOCTOR).any { it.name == "logs.redacted" })
+        assertTrue(HarnessToolGateway.toolsFor(HarnessAgent.PLAYBACK_DOCTOR).any { it.name == "logs.logcat" })
+        assertTrue(HarnessToolGateway.toolsFor(HarnessAgent.HARNESS, autoRouting = false).any { it.name == "logs.logcat" })
+        assertFalse(HarnessToolGateway.toolsFor(HarnessAgent.HARNESS, autoRouting = true).any { it.name == "logs.logcat" })
     }
 
     @Test
