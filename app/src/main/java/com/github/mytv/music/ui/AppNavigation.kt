@@ -192,10 +192,6 @@ private sealed interface PendingNav {
     data class Detail(val base: String, val key: String) : PendingNav
 }
 
-/** 设置里存的启动页路由 → 顶层入口；空或认不出来就回默认「榜单」。 */
-private fun String?.toTopTab(): TopTab =
-    TopTab.entries.firstOrNull { it.route == this } ?: TopTab.Charts
-
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun MyMusicApp(model: MusicViewModel) {
@@ -246,8 +242,9 @@ fun MyMusicApp(model: MusicViewModel) {
     val hazeState = rememberHazeState()
     val pageChrome = remember { PageChromeScheme() }
     val selectionChrome = remember { SelectionChrome() }
-    // 启动页只在建图时定一次；记住的是用户选的那个，切走的tab由返回栈同步
-    val startupTab = state.startupTab.toTopTab()
+    // 导航栏里可见的入口（设置里可以隐藏）；启动页只在建图时定一次，切走的 tab 由返回栈同步
+    val visibleTabs = remember(state.hiddenTabs) { visibleTopTabs(state.hiddenTabs) }
+    val startupTab = startupTabFor(state.startupTab, state.hiddenTabs)
     var selectedTab by rememberSaveable { mutableStateOf(startupTab.route) }
     var queueOpen by rememberSaveable { mutableStateOf(false) }
     var timerOpen by rememberSaveable { mutableStateOf(false) }
@@ -623,6 +620,7 @@ fun MyMusicApp(model: MusicViewModel) {
                     window.isTv -> TvNavRail(
                         selected = selectedTab,
                         current = state.current,
+                        tabs = visibleTabs,
                         onSelect = ::openTab,
                         onSettings = { openSettings("settings") },
                         onOpenNowPlaying = actions::openNowPlaying,
@@ -630,6 +628,7 @@ fun MyMusicApp(model: MusicViewModel) {
                     window.showRail -> ShellChromeTheme(pageChrome) {
                         TabletNavRail(
                             selected = selectedTab,
+                            tabs = visibleTabs,
                             onSelect = ::openTab,
                             onSettings = { openSettings("settings") },
                         )

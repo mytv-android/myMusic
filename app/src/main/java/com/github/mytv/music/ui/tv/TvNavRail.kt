@@ -71,6 +71,7 @@ private val Expanded = 240.dp
 fun TvNavRail(
     selected: String,
     current: Song?,
+    tabs: List<TopTab>,
     onSelect: (String) -> Unit,
     onSettings: () -> Unit,
     onOpenNowPlaying: () -> Unit,
@@ -80,11 +81,12 @@ fun TvNavRail(
     // 否则上下键切一次页面抽屉就收起，得重新按左键进来；按右键进内容区（方向 Right）或按确定照旧放行
     var locked by remember { mutableStateOf(false) }
     val width = animateDpAsState(if (expanded) Expanded else Collapsed, MaterialTheme.motionScheme.fastSpatialSpec(), label = "tvRail")
-    val order = listOf(TopTab.Search, TopTab.Charts, TopTab.Playlists, TopTab.Library)
+    val order = remember(tabs) { listOf(TopTab.Search, TopTab.Charts, TopTab.Playlists, TopTab.Library).filter { it in tabs } }
     // 从内容区按左键进入抽屉时，焦点落在当前入口上，而不是几何上最近的一项
-    val tabFocus = remember { order.associateWith { FocusRequester() } }
+    val tabFocus = remember(order) { order.associateWith { FocusRequester() } }
     val settingsFocus = remember { FocusRequester() }
-    val selectedFocus = order.find { it.route == selected }?.let { tabFocus[it] } ?: if (selected == "settings") settingsFocus else null
+    val selectedFocus = order.find { it.route == selected }?.let { tabFocus[it] }
+        ?: if (selected == "settings") settingsFocus else order.firstOrNull()?.let { tabFocus[it] }
     Box(Modifier.fillMaxHeight().width(Collapsed).zIndex(2f)) {
         Row(Modifier.fillMaxHeight().wrapContentWidth(Alignment.Start, unbounded = true)) {
             Column(

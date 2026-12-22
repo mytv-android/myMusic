@@ -377,6 +377,10 @@ class MusicActions(private val model: MusicViewModel) {
     fun setCoverShape(value: com.github.mytv.music.data.CoverShapeChoice) = model.setCoverShape(value)
     fun setTvAmbientClock(value: Boolean) = model.setTvAmbientClock(value)
     fun setTvPlayerDigitShortcuts(value: Boolean) = model.setTvPlayerDigitShortcuts(value)
+    fun setRemoteShortcut(keyCode: Int, longPress: Boolean, action: com.github.mytv.music.data.RemoteShortcutAction) =
+        model.setRemoteShortcut(keyCode, longPress, action)
+    fun removeRemoteShortcut(keyCode: Int, longPress: Boolean) = model.removeRemoteShortcut(keyCode, longPress)
+    fun setTabHidden(route: String, hidden: Boolean) = model.setTabHidden(route, hidden)
     fun setTvDockPrefs(transform: (com.github.mytv.music.data.TvDockPrefs) -> com.github.mytv.music.data.TvDockPrefs) =
         model.setTvDockPrefs(transform)
     fun setTabletopTop(value: com.github.mytv.music.data.TabletopTop) = model.setTabletopTop(value)

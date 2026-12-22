@@ -1,0 +1,48 @@
+package com.github.mytv.music.ui
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class StartupPageTest {
+    @Test
+    fun oldStoredTabRoutesMapToTheSameTabs() {
+        TopTab.entries.forEach { tab ->
+            val page = StartupPage.byId(tab.route)
+            assertEquals("旧设置存的入口路由要认出来", tab, page?.tab)
+            assertEquals(tab.route, page?.id)
+        }
+    }
+
+    @Test
+    fun overlayDestinationsHaveNoUnderlyingTab() {
+        assertEquals(StartupPage.Player, StartupPage.byId("player"))
+        assertEquals(StartupPage.PosterWall, StartupPage.byId("poster_wall"))
+        assertTrue(StartupPage.Player.isOverlay)
+        assertTrue(StartupPage.PosterWall.isOverlay)
+        assertNull(StartupPage.Player.tab)
+        assertFalse(StartupPage.Library.isOverlay)
+        assertNull(StartupPage.byId("bogus"))
+        assertNull(StartupPage.byId(null))
+    }
+
+    @Test
+    fun visibleTabsDropHiddenOnesButNeverGoEmpty() {
+        assertEquals(TopTab.entries, visibleTopTabs(emptySet()))
+        assertEquals(listOf(TopTab.Library), visibleTopTabs(setOf("charts", "playlists", "search")))
+        assertEquals(TopTab.entries, visibleTopTabs(TopTab.entries.map { it.route }.toSet()))
+    }
+
+    @Test
+    fun startupTabFallsBackToFirstVisibleEntry() {
+        assertEquals(TopTab.Charts, startupTabFor("", emptySet()))
+        assertEquals(TopTab.Playlists, startupTabFor("playlists", emptySet()))
+        // 榜单被隐藏且没另选（或选中的也被隐藏）：落到第一个可见入口
+        assertEquals(TopTab.Playlists, startupTabFor("", setOf("charts")))
+        assertEquals(TopTab.Library, startupTabFor("search", setOf("charts", "playlists", "search")))
+        // 启动页选的是整页/未知值时底层仍用第一个可见入口
+        assertEquals(TopTab.Library, startupTabFor("poster_wall", setOf("charts", "playlists", "search")))
+    }
+}

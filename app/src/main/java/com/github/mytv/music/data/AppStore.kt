@@ -429,11 +429,19 @@ internal fun mergeCookieHeader(current: String, updates: Map<String, String>): S
 const val INTERFACE_SCALE_DEFAULT = 100
 val INTERFACE_SCALE_RANGE = 50..200
 
+/** 导航栏隐藏入口键：逗号分隔的 TopTab.route，空串表示一个都没隐藏。 */
+internal fun parseHiddenTabs(raw: String?): Set<String> =
+    raw?.split(',')?.map(String::trim)?.filter(String::isNotEmpty)?.toSet().orEmpty()
+
 class SettingsStore(private val context: Context) {
     private val providerKey = stringPreferencesKey("provider")
     private val chartsSourceKey = stringPreferencesKey("charts_source")
     private val playlistsSourceKey = stringPreferencesKey("playlists_source")
     private val startupTabKey = stringPreferencesKey("startup_tab")
+    /** 导航栏里隐藏的顶层入口（TopTab.route），逗号分隔；空表示四个都显示。 */
+    private val hiddenTabsKey = stringPreferencesKey("hidden_tabs")
+    /** 电视遥控器快捷指令，见 [RemoteShortcutCodec]。 */
+    private val remoteShortcutsKey = stringPreferencesKey("remote_shortcuts")
     private val playlistsModeKey = stringPreferencesKey("playlists_mode")
     private val libraryPlaylistSortKey = stringPreferencesKey("library_playlist_sort")
     private val libraryPlaylistReversedKey = booleanPreferencesKey("library_playlist_reversed")
@@ -587,6 +595,8 @@ class SettingsStore(private val context: Context) {
             chartsSource = values[chartsSourceKey] ?: "",
             playlistsSource = values[playlistsSourceKey] ?: "",
             startupTab = values[startupTabKey] ?: "",
+            hiddenTabs = parseHiddenTabs(values[hiddenTabsKey]),
+            remoteShortcuts = RemoteShortcutCodec.parse(values[remoteShortcutsKey]),
             playlistsMode = values[playlistsModeKey] ?: "",
             libraryPlaylistSort = LibraryPlaylistSort.fromName(values[libraryPlaylistSortKey]),
             libraryPlaylistReversed = values[libraryPlaylistReversedKey] ?: false,
@@ -711,6 +721,21 @@ class SettingsStore(private val context: Context) {
     suspend fun chartsSource(value: String) = context.dataStore.edit { it[chartsSourceKey] = value }
     suspend fun playlistsSource(value: String) = context.dataStore.edit { it[playlistsSourceKey] = value }
     suspend fun startupTab(value: String) = context.dataStore.edit { it[startupTabKey] = value }
+    suspend fun hiddenTabs(value: Set<String>) = context.dataStore.edit {
+        it[hiddenTabsKey] = value.map(String::trim).filter(String::isNotEmpty).distinct().sorted().joinToString(",")
+    }
+    /** 同键同方式后写覆盖先写的；不能绑定的键直接忽略。 */
+    suspend fun remoteShortcut(keyCode: Int, longPress: Boolean, action: RemoteShortcutAction) =
+        context.dataStore.edit { values ->
+            val current = RemoteShortcutCodec.parse(values[remoteShortcutsKey])
+            values[remoteShortcutsKey] = RemoteShortcutCodec.format(current + RemoteShortcut(keyCode, longPress, action))
+        }
+    suspend fun removeRemoteShortcut(keyCode: Int, longPress: Boolean) = context.dataStore.edit { values ->
+        val current = RemoteShortcutCodec.parse(values[remoteShortcutsKey])
+        values[remoteShortcutsKey] = RemoteShortcutCodec.format(
+            current.filterNot { it.keyCode == keyCode && it.longPress == longPress },
+        )
+    }
     suspend fun playlistsMode(value: String) = context.dataStore.edit { it[playlistsModeKey] = value }
     suspend fun libraryPlaylistSort(value: LibraryPlaylistSort) =
         context.dataStore.edit { it[libraryPlaylistSortKey] = value.name }
@@ -1427,8 +1452,12 @@ data class AppSettings(
     val provider: String = "netease",
     val chartsSource: String = "",
     val playlistsSource: String = "",
-    /** 冷启动打开的顶层入口（TopTab.route），空表示默认「榜单」。 */
+    /** 冷启动打开的顶层入口（TopTab.route）或整页（player / poster_wall），空表示默认「榜单」。 */
     val startupTab: String = "",
+    /** 导航栏里隐藏的顶层入口（TopTab.route）；空表示四个都显示。 */
+    val hiddenTabs: Set<String> = emptySet(),
+    /** 电视遥控器快捷指令，见 [RemoteShortcutCodec]。 */
+    val remoteShortcuts: List<RemoteShortcut> = emptyList(),
     /** 歌单页上次用的浏览方式（PlaylistMode 名字），空表示默认「推荐」。 */
     val playlistsMode: String = "",
     /** “我的”页自建歌单总览：排序、整体反序和每个歌单最近成功起播的时间。 */

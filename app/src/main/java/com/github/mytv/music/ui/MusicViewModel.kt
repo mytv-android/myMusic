@@ -108,6 +108,8 @@ import com.github.mytv.music.data.LyricsBackgroundMode
 import com.github.mytv.music.data.NotificationLyricsMode
 import com.github.mytv.music.data.PlaybackIslandMode
 import com.github.mytv.music.data.RhythmIntensity
+import com.github.mytv.music.data.RemoteShortcut
+import com.github.mytv.music.data.RemoteShortcutAction
 import com.github.mytv.music.data.TabletopTop
 import com.github.mytv.music.data.TvNowPlaying
 import com.github.mytv.music.data.TvProgressStyle
@@ -349,8 +351,12 @@ data class MusicUiState(
     val providerId: String = "netease",
     val chartsSource: String = "",
     val playlistsSource: String = "",
-    /** 冷启动打开的顶层入口（TopTab.route），空表示还没读到设置。 */
+    /** 冷启动打开的顶层入口（TopTab.route）或整页（player / poster_wall），空表示还没读到设置。 */
     val startupTab: String = "",
+    /** 导航栏里隐藏的顶层入口（TopTab.route）。 */
+    val hiddenTabs: Set<String> = emptySet(),
+    /** 电视遥控器快捷指令。 */
+    val remoteShortcuts: List<RemoteShortcut> = emptyList(),
     /** 歌单页上次用的浏览方式；还没读到设置时是默认的「推荐」。 */
     val playlistsMode: PlaylistMode = PlaylistMode.Recommend,
     /** 听歌模式页上次选的分组，空表示「全部」。 */
@@ -573,6 +579,12 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     // 必须声明在 init 之前：设置已就绪时 startFloatingLyrics 在构造途中就同步走到这里（Main.immediate 不挂起）
     internal val floatingLyricsCommandMutex = Mutex()
     val settingsReady: StateFlow<Boolean> = _settingsReady.asStateFlow()
+
+    /** 电视遥控器快捷指令的最新一份；MainActivity 拦遥控器按键时同步读取。 */
+    val remoteShortcuts: StateFlow<List<RemoteShortcut>> = settingsState
+        .map { it.remoteShortcuts }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     private var controller: MediaController? = null
     /**
      * 音质偏好快照：设置加载完成后填入，之后只由 [setAudioQuality] 更新。
@@ -632,6 +644,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     /** 这次全新启动是从桌面图标进来的（不是通知栏、小组件、打开文件）：进程还活着时也照「启动时自动播放」接着放。 */
     private var launchedFromLauncher = false
+
+    /** 全新启动选的是「播放页 / 海报墙」时的落点：等磁盘上的队列恢复完再盖上；空表示不盖。 */
+    private var launchOverlay: StartupPage? = null
+    private var launchRestoreSettled = false
 
     /** 用户在退出弹窗里选了后台播放；许可覆盖尚未完成的恢复，下次回前台失效。 */
     private var allowBackgroundUntilForeground = false
@@ -927,6 +943,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             chartsSource = settings.chartsSource,
             playlistsSource = settings.playlistsSource,
             startupTab = settings.startupTab,
+            hiddenTabs = settings.hiddenTabs,
+            remoteShortcuts = settings.remoteShortcuts,
             playlistsMode = settings.playlistsMode.toPlaylistMode(),
             listenGroup = settings.listenGroup.ifBlank { "全部" },
             theme = settings.theme,
@@ -8768,6 +8786,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             WidgetHub.authoritative.value = true
             syncModesFromPlayer(player)
             startPersistence()
+            launchRestoreSettled = true
+            resolveLaunchOverlay()
             return
         }
         if (restoreJob?.isActive == true) return
@@ -8850,8 +8870,22 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         } finally {
             WidgetHub.authoritative.value = true
             startPersistence()
+            launchRestoreSettled = true
+            resolveLaunchOverlay()
         }
         maybeAutoPlayOnLaunch()
+    }
+
+    /** 启动恢复结束后按启动页设置盖上播放页 / 海报墙；队列是空的就留在首页。 */
+    private fun resolveLaunchOverlay() {
+        if (!launchRestoreSettled) return
+        val overlay = launchOverlay ?: return
+        launchOverlay = null
+        when (overlay) {
+            StartupPage.Player -> if (base.value.current != null) openPlayer(true)
+            StartupPage.PosterWall -> if (base.value.queue.isNotEmpty()) openPosterWall()
+            else -> Unit
+        }
     }
 
     /** 全新启动、设置允许、队列已恢复：接着上次听的地方开播。恢复晚于界面启动时由这里补上。 */
@@ -9166,9 +9200,15 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             base.update { it.copy(playerOpen = false, posterOpen = false) }
             autoPlayOnLaunch = true
             launchedFromLauncher = fromLauncher
+            launchOverlay = null
+            launchRestoreSettled = false
             // 进程可能先被服务或媒体键拉起，restoreDormant 的早退路径不会读到这个设置。
             viewModelScope.launch {
-                autoPlayLastOnDisk = app.settings.state.first().autoPlayLast
+                val settings = app.settings.state.first()
+                autoPlayLastOnDisk = settings.autoPlayLast
+                // 从桌面图标启动才按「启动页」直接盖上播放页 / 海报墙；通知、小组件和打开文件各走各的落点
+                if (fromLauncher) launchOverlay = StartupPage.byId(settings.startupTab)?.takeIf { it.isOverlay }
+                resolveLaunchOverlay()
                 maybeAutoPlayOnLaunch()
             }
         }
@@ -9624,6 +9664,42 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setStartupTab(route: String) = viewModelScope.launch { app.settings.startupTab(route) }
+
+    /** 导航栏里显示 / 隐藏一个顶层入口；四个全隐藏没有入口可去，直接拒绝。 */
+    fun setTabHidden(route: String, hidden: Boolean) {
+        val known = TopTab.entries.map { it.route }
+        if (route !in known) return
+        viewModelScope.launch {
+            val current = settingsState.value.hiddenTabs.filterTo(linkedSetOf()) { it in known }
+            val next = if (hidden) current + route else current - route
+            if (known.all { it in next }) {
+                message("至少保留一个入口")
+                return@launch
+            }
+            app.settings.hiddenTabs(next)
+        }
+    }
+
+    fun setRemoteShortcut(keyCode: Int, longPress: Boolean, action: RemoteShortcutAction) =
+        viewModelScope.launch { app.settings.remoteShortcut(keyCode, longPress, action) }
+
+    fun removeRemoteShortcut(keyCode: Int, longPress: Boolean) =
+        viewModelScope.launch { app.settings.removeRemoteShortcut(keyCode, longPress) }
+
+    /** 电视布局下才让遥控器快捷指令接管按键。 */
+    fun remoteShortcutKeysEnabled(): Boolean = isTvLayout()
+
+    /** 遥控器快捷指令触发的动作；「退出应用」由 Activity 自己 finish，不经过这里。 */
+    fun runRemoteShortcut(action: RemoteShortcutAction) {
+        when (action) {
+            RemoteShortcutAction.PlayPause -> transport("play")
+            RemoteShortcutAction.OpenPlayer ->
+                if (base.value.current == null) message("队列还是空的，先挑一首歌播放") else openPlayer(true)
+            RemoteShortcutAction.PosterWall ->
+                if (base.value.queue.isEmpty()) message("队列还是空的，先挑一首歌播放") else openPosterWall()
+            RemoteShortcutAction.Exit -> Unit
+        }
+    }
 
     /**
      * 音乐源开关。关掉的平台从启用列表和优先列表里一起消失：聚合搜索、来源条、换源都不再用它，

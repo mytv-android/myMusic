@@ -64,6 +64,7 @@ import com.github.mytv.music.ui.Cover
 import com.github.mytv.music.ui.MusicActions
 import com.github.mytv.music.ui.MusicUiState
 import com.github.mytv.music.ui.TopTab
+import com.github.mytv.music.ui.visibleTopTabs
 import com.github.mytv.music.ui.openLabel
 import com.github.mytv.music.ui.components.LocalSelectionChrome
 import com.github.mytv.music.ui.components.PlayButtonSize
@@ -109,6 +110,7 @@ fun PhoneBottomBar(
     val blur = LocalBlurPolicy.current.enabled
     val container = MaterialTheme.colorScheme.surfaceContainer
     val selection = LocalSelectionChrome.current?.current?.takeIf { it.showDock }
+    val tabs = visibleTopTabs(state.hiddenTabs)
     Column(modifier.fillMaxWidth()) {
         if (showMiniPlayer || selection != null) {
             AnimatedContent(targetState = selection != null, label = "miniOrSelection") { selecting ->
@@ -126,7 +128,7 @@ fun PhoneBottomBar(
                 containerColor = Color.Transparent,
                 windowInsets = WindowInsets.navigationBars,
             ) {
-                TopTab.entries.forEach { tab ->
+                tabs.forEach { tab ->
                     val on = selected == tab.route
                     ShortNavigationBarItem(
                         selected = on,
@@ -150,7 +152,7 @@ fun PhoneBottomBar(
                     .padding(bottom = FloatingMargin),
                 contentAlignment = Alignment.Center,
             ) {
-                FloatingNavBar(selected = selected, onSelect = onSelect, blur = blur, container = container)
+                FloatingNavBar(selected = selected, tabs = tabs, onSelect = onSelect, blur = blur, container = container)
             }
         }
     }
@@ -171,6 +173,7 @@ private val PillPadding = 8.dp
 @Composable
 private fun FloatingNavBar(
     selected: String,
+    tabs: List<TopTab>,
     onSelect: (String) -> Unit,
     blur: Boolean,
     container: Color,
@@ -193,7 +196,7 @@ private fun FloatingNavBar(
             .selectableGroup(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        TopTab.entries.forEach { tab ->
+        tabs.forEach { tab ->
             val on = selected == tab.route
             ShortNavigationBarItem(
                 selected = on,

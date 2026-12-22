@@ -56,6 +56,7 @@ import com.github.mytv.music.ui.AppNav
 import com.github.mytv.music.ui.MusicActions
 import com.github.mytv.music.ui.MusicUiState
 import com.github.mytv.music.ui.TopTab
+import com.github.mytv.music.ui.StartupPage
 import com.github.mytv.music.ui.components.LocalAppWindow
 import com.github.mytv.music.ui.karaoke.Preset
 import com.github.mytv.music.ui.player.label
@@ -214,9 +215,15 @@ private fun CatalogBuilder.appearance(state: PanelSettingsState) {
     ) { actions.setLayoutMode(it) }
     group = "启动页"
     choice(
-        "appearance.startup", "启动页", TopTab.entries, { it.route }, { it.label },
-        read = { s -> TopTab.entries.firstOrNull { it.route == s.ui.startupTab } ?: TopTab.Charts },
-    ) { actions.setStartupTab(it.route) }
+        "appearance.startup", "启动页", StartupPage.entries, { it.id }, { it.label },
+        read = { s -> StartupPage.byId(s.ui.startupTab) ?: StartupPage.Charts },
+    ) { actions.setStartupTab(it.id) }
+    group = "导航入口"
+    TopTab.entries.forEach { tab ->
+        switch("appearance.tab.${tab.route}", tab.label, read = { tab.route !in it.ui.hiddenTabs }) { visible ->
+            actions.setTabHidden(tab.route, !visible)
+        }
+    }
     group = "显示比例"
     slider(
         "appearance.scale", "页面缩放",

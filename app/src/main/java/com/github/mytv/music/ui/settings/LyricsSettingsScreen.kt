@@ -203,6 +203,7 @@ internal fun LyricsSettingsScreen(
     val mode = state.lyricsBackground
     val debuggable = rhythmDebugAvailable()
     var animationOpen by rememberSaveable { mutableStateOf(false) }
+    var addRemoteShortcutOpen by rememberSaveable { mutableStateOf(false) }
     val animationDraft = rememberAnimationDraft(animationOpen, state.lyricStage)
     val context = LocalContext.current
     val television = remember(context) { context.isTelevision() }
@@ -795,6 +796,17 @@ internal fun LyricsSettingsScreen(
                     summary = "按数字键触发控制条上已显示的按钮：从左到右依次是 1–9、0（第 10 个）、* 和 #（第 11、12 个），隐藏项不占号。方向键照旧切歌、快进快退和移动焦点",
                 )
             }
+            item(key = "tvShortcutActionsHead", contentType = "sectionHeader") { SectionLabel("遥控器快捷指令") }
+            item(key = "tvShortcutActions", contentType = "remoteShortcuts") {
+                RemoteShortcutRows(
+                    shortcuts = state.remoteShortcuts,
+                    onAdd = { addRemoteShortcutOpen = true },
+                    onRemove = { shortcut -> actions.removeRemoteShortcut(shortcut.keyCode, shortcut.longPress) },
+                )
+            }
+            item(key = "tvShortcutActionsNote", contentType = "note") {
+                SettingsNote("按遥控器上自定义的按键执行指令，短按和长按各可绑定一条。方向键、确定、返回、音量、主页和电源键留给系统和导航，不能绑定；数字键绑定后会优先执行快捷指令，覆盖播放页的数字键快捷操作。")
+            }
             item(key = "tvTransportHead", contentType = "sectionHeader") { SectionLabel("上一首 / 播放 / 下一首") }
             item(key = "tvTransport", contentType = "toggleGroup") {
                 ConnectedToggleGroup(
@@ -882,6 +894,15 @@ internal fun LyricsSettingsScreen(
                 SettingsNote("在首页按返回键退出时会弹出“后台播放 / 强制退出”，不管这里开没开。少数电视系统会自己清理后台应用，那种情况下音乐还是会停。")
             }
         }
+    }
+    if (addRemoteShortcutOpen) {
+        RemoteShortcutAddDialog(
+            onBind = { keyCode, longPress, action ->
+                actions.setRemoteShortcut(keyCode, longPress, action)
+                addRemoteShortcutOpen = false
+            },
+            onDismiss = { addRemoteShortcutOpen = false },
+        )
     }
 }
 

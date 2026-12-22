@@ -93,15 +93,20 @@ import com.github.mytv.music.ui.theme.LocalBlurPolicy
 import com.github.mytv.music.ui.theme.PlayerTheme
 import com.github.mytv.music.ui.theme.frosted
 
-/** 平板导航栏：四个入口在上，设置在底部。FAB 菜单不和导航栏同屏，新建入口改在页面里用 Split button。 */
+/** 平板导航栏：可见的顶层入口在上，设置在底部。FAB 菜单不和导航栏同屏，新建入口改在页面里用 Split button。 */
 @Composable
-fun TabletNavRail(selected: String, onSelect: (String) -> Unit, onSettings: () -> Unit) {
+fun TabletNavRail(
+    selected: String,
+    tabs: List<TopTab>,
+    onSelect: (String) -> Unit,
+    onSettings: () -> Unit,
+) {
     NavigationRail(
         modifier = Modifier.fillMaxHeight().width(96.dp),
         containerColor = MaterialTheme.colorScheme.surface,
     ) {
         Spacer(Modifier.height(20.dp))
-        TopTab.entries.forEach { tab ->
+        tabs.forEach { tab ->
             val on = selected == tab.route
             NavigationRailItem(
                 selected = on,
