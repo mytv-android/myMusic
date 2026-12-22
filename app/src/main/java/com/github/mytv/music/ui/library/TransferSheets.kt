@@ -474,6 +474,11 @@ private fun ColumnScope.ImportPreviewBody(plan: ImportPlan, applying: Boolean, a
         if (filter.isBlank()) plan.lists
         else plan.lists.filter { it.name.contains(filter.trim(), ignoreCase = true) }
     }
+    val hasSearch = plan.lists.size > IMPORT_LIST_SEARCH_THRESHOLD
+    val firstImportable = shown.indexOfFirst { it.importable > 0 }
+    val searchFocus = remember { FocusRequester() }
+    val selectAllFocus = remember { FocusRequester() }
+    val firstRowFocus = remember { FocusRequester() }
     Column(
         Modifier
             .fillMaxWidth()
@@ -494,12 +499,18 @@ private fun ColumnScope.ImportPreviewBody(plan: ImportPlan, applying: Boolean, a
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.size(12.dp))
-        if (plan.lists.size > IMPORT_LIST_SEARCH_THRESHOLD) {
+        if (hasSearch) {
             CollectionSearchField(
                 query = filter,
                 onQueryChange = { filter = it },
                 placeholder = "搜索歌单名",
-                modifier = Modifier.padding(horizontal = 4.dp),
+                modifier = Modifier
+                    .padding(horizontal = 4.dp)
+                    .focusRequester(searchFocus)
+                    // 整行歌单比右上角的按钮更近，二维搜索会跳过「全选」；电视上明确向下走按钮
+                    .focusProperties {
+                        if (!applying && shown.any { it.importable > 0 }) down = selectAllFocus
+                    },
             )
             Spacer(Modifier.size(8.dp))
         }
@@ -519,7 +530,16 @@ private fun ColumnScope.ImportPreviewBody(plan: ImportPlan, applying: Boolean, a
                         }
                     },
                     enabled = !applying && shown.isNotEmpty(),
-                    modifier = Modifier.tvFocusRing(RoundedCornerShape(20.dp)),
+                    modifier = Modifier
+                        .focusRequester(selectAllFocus)
+                        .focusProperties {
+                            if (hasSearch) {
+                                up = searchFocus
+                                left = searchFocus
+                            }
+                            if (!applying && firstImportable >= 0) down = firstRowFocus
+                        }
+                        .tvFocusRing(RoundedCornerShape(20.dp)),
                 ) { Text(if (allShownSelected) "全不选" else "全选") }
             },
         )
@@ -531,7 +551,6 @@ private fun ColumnScope.ImportPreviewBody(plan: ImportPlan, applying: Boolean, a
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        val firstShown = shown.indexOfFirst { it.importable > 0 }.coerceAtLeast(0)
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             shown.forEachIndexed { index, list ->
                 val choice = choices[list.sourceId] ?: ImportChoice(false, ImportTarget.New)
@@ -542,7 +561,17 @@ private fun ColumnScope.ImportPreviewBody(plan: ImportPlan, applying: Boolean, a
                     index = index,
                     count = shown.size,
                     enabled = !applying,
-                    modifier = if (index == firstShown) Modifier.sheetDefaultFocus(tv) else Modifier,
+                    modifier = if (index == firstImportable) {
+                        Modifier
+                            .focusRequester(firstRowFocus)
+                            .focusProperties {
+                                if (!applying) {
+                                    up = selectAllFocus
+                                    right = selectAllFocus
+                                }
+                            }
+                            .then(if (tv) Modifier.sheetDefaultFocus(tv) else Modifier)
+                    } else Modifier,
                     onToggle = { choices = choices + (list.sourceId to choice.copy(include = !choice.include)) },
                     onTarget = { target ->
                         choices = choices + (list.sourceId to choice.copy(target = target))

@@ -37,6 +37,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -163,6 +166,10 @@ private fun ColumnScope.PlatformImportBody(state: PlatformImportUi, actions: Mus
     val applying = state.applying
     // 第一行能勾的给默认焦点
     val firstEnabled = shown.indexOfFirst { it.id !in state.boundIds }.coerceAtLeast(0)
+    val hasSearch = state.playlists.size > IMPORT_LIST_SEARCH_THRESHOLD
+    val searchFocus = remember { FocusRequester() }
+    val selectAllFocus = remember { FocusRequester() }
+    val firstRowFocus = remember { FocusRequester() }
     Column(
         Modifier
             .fillMaxWidth()
@@ -189,12 +196,18 @@ private fun ColumnScope.PlatformImportBody(state: PlatformImportUi, actions: Mus
             }
         }
         Spacer(Modifier.size(12.dp))
-        if (state.playlists.size > IMPORT_LIST_SEARCH_THRESHOLD) {
+        if (hasSearch) {
             CollectionSearchField(
                 query = filter,
                 onQueryChange = { filter = it },
                 placeholder = "搜索歌单名",
-                modifier = Modifier.padding(horizontal = 4.dp),
+                modifier = Modifier
+                    .padding(horizontal = 4.dp)
+                    .focusRequester(searchFocus)
+                    // 整行歌单比右上角的按钮更近，二维搜索会跳过「全选」；电视上明确向下走按钮
+                    .focusProperties {
+                        if (applying == null && shownSelectable.isNotEmpty()) down = selectAllFocus
+                    },
             )
             Spacer(Modifier.size(8.dp))
         }
@@ -211,7 +224,16 @@ private fun ColumnScope.PlatformImportBody(state: PlatformImportUi, actions: Mus
                         selected = if (allShownSelected) selected - ids else selected + ids
                     },
                     enabled = applying == null && shownSelectable.isNotEmpty(),
-                    modifier = Modifier.tvFocusRing(RoundedCornerShape(20.dp)),
+                    modifier = Modifier
+                        .focusRequester(selectAllFocus)
+                        .focusProperties {
+                            if (hasSearch) {
+                                up = searchFocus
+                                left = searchFocus
+                            }
+                            if (applying == null && shownSelectable.isNotEmpty()) down = firstRowFocus
+                        }
+                        .tvFocusRing(RoundedCornerShape(20.dp)),
                 ) { Text(if (allShownSelected) "全不选" else "全选") }
             },
         )
@@ -237,7 +259,17 @@ private fun ColumnScope.PlatformImportBody(state: PlatformImportUi, actions: Mus
                     index = index,
                     count = shown.size,
                     enabled = applying == null && !bound,
-                    modifier = if (index == firstEnabled && !bound) Modifier.sheetDefaultFocus(tv) else Modifier,
+                    modifier = if (index == firstEnabled && !bound) {
+                        Modifier
+                            .focusRequester(firstRowFocus)
+                            .focusProperties {
+                                if (applying == null && shownSelectable.isNotEmpty()) {
+                                    up = selectAllFocus
+                                    right = selectAllFocus
+                                }
+                            }
+                            .then(if (tv) Modifier.sheetDefaultFocus(tv) else Modifier)
+                    } else Modifier,
                     onToggle = {
                         selected = if (checked) selected - playlist.id else selected + playlist.id
                     },
