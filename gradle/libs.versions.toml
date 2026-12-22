@@ -26,6 +26,7 @@ lyricon = "0.1.70"
 # 5.0 尚未打 tag，JitPack 只有 4.0 稳定产物。
 superlyricapi = "4.0"
 coil = "3.6.3"
+markdownRenderer = "0.46.0"
 okhttp = "5.5.0"
 nanohttpd = "2.3.1"
 quickJs = "2.4.0"
@@ -64,6 +65,7 @@ androidx-compose-foundation = { module = "androidx.compose.foundation:foundation
 androidx-compose-material3 = { module = "androidx.compose.material3:material3", version.ref = "material3Expressive" }
 androidx-compose-window-size = { module = "androidx.compose.material3:material3-window-size-class" }
 androidx-compose-material-icons = { module = "androidx.compose.material:material-icons-extended" }
+markdown-renderer-m3 = { module = "com.mikepenz:multiplatform-markdown-renderer-m3", version.ref = "markdownRenderer" }
 material-kolor = { module = "com.materialkolor:material-kolor-material3", version.ref = "materialKolor" }
 material-kolor-palette = { module = "com.materialkolor:material-kolor-palette", version.ref = "materialKolor" }
 haze = { module = "dev.chrisbanes.haze:haze", version.ref = "haze" }

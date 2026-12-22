@@ -478,11 +478,6 @@ private fun HarnessPromptChips(state: HarnessUiState, onPick: (String, String) -
     }
 }
 
-private fun displayAnswer(raw: String): String = raw
-    .replace(Regex("\\*\\*([^*\\n]+)\\*\\*"), "$1")
-    .replace(Regex("`([^`\\n]+)`"), "$1")
-    .replace(Regex("(?m)^#{1,6}\\s*"), "")
-
 @Composable
 private fun HarnessMessageBlock(message: HarnessChatMessage, state: HarnessUiState, runtime: HarnessRuntime) {
     when (message.role) {
@@ -531,10 +526,9 @@ private fun HarnessMessageBlock(message: HarnessChatMessage, state: HarnessUiSta
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                         modifier = Modifier.widthIn(max = 560.dp),
                     ) {
-                        Text(
-                            displayAnswer(message.text),
+                        HarnessMarkdown(
+                            message.text,
                             Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            style = MaterialTheme.typography.bodyLarge,
                         )
                     }
                 }
@@ -559,11 +553,9 @@ private fun HarnessRunningBlock(state: HarnessUiState) {
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 modifier = Modifier.widthIn(max = 560.dp),
             ) {
-                Text(
-                    displayAnswer(state.streamingText),
+                HarnessMarkdown(
+                    state.streamingText,
                     Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
                 )
             }
         }

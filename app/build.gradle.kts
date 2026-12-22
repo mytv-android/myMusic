@@ -184,6 +184,7 @@ dependencies {
     implementation(libs.androidx.compose.material3) { version { strictly(libs.versions.material3Expressive.get()) } }
     implementation(libs.androidx.compose.window.size)
     implementation(libs.androidx.compose.material.icons)
+    implementation(libs.markdown.renderer.m3)
     implementation(libs.material.kolor)
     implementation(libs.material.kolor.palette)
     implementation(libs.haze)
