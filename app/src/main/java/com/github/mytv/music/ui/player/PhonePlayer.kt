@@ -177,9 +177,9 @@ internal fun PhonePlayer(
             {
                 if (showDefault) {
                     if (short) {
-                        PhoneShortTopBar(song, sleep, deepLink, actions, floatingLyrics, onClose, onOpenSource, onLyricsMode, onOpenQueue, onOpenTimer, onAddToPlaylist, idle, lyricsMode, chromeAlpha)
+                        PhoneShortTopBar(song, sleep, deepLink, actions, floatingLyrics, onClose, onOpenSource, onLyricsMode, onOpenQueue, onOpenTimer, onAddToPlaylist, idle, lyricsMode, chromeAlpha, showHarness = !lyricsMode)
                     } else {
-                        PhoneTopBar(song, sourceProvider, sourceDetail, playbackMode, deepLink, actions, floatingLyrics, onClose, onOpenSource, onLyricsMode, onAddToPlaylist, idle, lyricsMode, chromeAlpha)
+                        PhoneTopBar(song, sourceProvider, sourceDetail, playbackMode, deepLink, actions, floatingLyrics, onClose, onOpenSource, onLyricsMode, onAddToPlaylist, idle, lyricsMode, chromeAlpha, showHarness = !lyricsMode)
                     }
                 }
             },
@@ -290,6 +290,7 @@ private fun PhoneTopBar(
     idle: IdleState,
     blocked: Boolean,
     alpha: () -> Float,
+    showHarness: Boolean,
 ) {
     IdleGuard(idle, blocked, Modifier.graphicsLayer { this.alpha = alpha() }) {
         Row(
@@ -302,7 +303,7 @@ private fun PhoneTopBar(
             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                 SourcePill(song, sourceProvider, sourceDetail, playbackMode, onOpenSource)
             }
-            MoreMenu(song, deepLink, actions, floatingLyrics, LocalFloatingLyricsLocked.current, onOpenSource, onLyricsMode, onAddToPlaylist)
+            MoreMenu(song, deepLink, actions, floatingLyrics, LocalFloatingLyricsLocked.current, onOpenSource, onLyricsMode, onAddToPlaylist, showHarness = showHarness)
         }
     }
 }
@@ -324,6 +325,7 @@ private fun PhoneShortTopBar(
     idle: IdleState,
     blocked: Boolean,
     alpha: () -> Float,
+    showHarness: Boolean,
 ) {
     IdleGuard(idle, blocked, Modifier.graphicsLayer { this.alpha = alpha() }) {
         Row(
@@ -336,7 +338,7 @@ private fun PhoneShortTopBar(
             ToolbarQueueButton(onOpenQueue)
             ToolbarSleepButton(sleep, onOpenTimer)
             com.github.mytv.music.ui.karaoke.ToolbarVocalButton(compact = true)
-            MoreMenu(song, deepLink, actions, floatingLyrics, LocalFloatingLyricsLocked.current, onOpenSource, onLyricsMode, onAddToPlaylist)
+            MoreMenu(song, deepLink, actions, floatingLyrics, LocalFloatingLyricsLocked.current, onOpenSource, onLyricsMode, onAddToPlaylist, showHarness = showHarness)
         }
     }
 }

@@ -623,7 +623,7 @@ fun HarnessPermissionsScreen(onBack: () -> Unit) {
             item(key = "actionHead") {
                 Text("动作与记录", Modifier.padding(start = 4.dp, top = 8.dp).semantics { heading() }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Text(
-                    "修改设置、队列、收藏、歌单、歌词偏移和播放恢复永远先显示提议，经你确认后才执行；关闭下面的开关只会禁用对应动作。",
+                    "助手不能直接播放、暂停或切歌。修改设置、收藏、歌词偏移和播放恢复永远先显示提议，经你确认后才执行；关闭下面的开关只会禁用对应动作。",
                     Modifier.padding(start = 4.dp, end = 4.dp, top = 2.dp),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -632,20 +632,20 @@ fun HarnessPermissionsScreen(onBack: () -> Unit) {
             item(key = "actions") {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     SwitchRow(
-                        title = "播放控制",
-                        checked = perms.playbackControl,
-                        onCheckedChange = { runtime.updatePermissions(perms.copy(playbackControl = it)) },
+                        title = "播放恢复提议",
+                        checked = perms.playbackRecovery,
+                        onCheckedChange = { runtime.updatePermissions(perms.copy(playbackRecovery = it)) },
                         index = 0,
                         count = 4,
-                        summary = "播放 / 暂停 / 下一首 / 随机 / 循环；每次执行后会读回真实状态",
+                        summary = "允许生成原来源重试或切换候选来源的提议；仍需你确认，不会直接切歌",
                     )
                     SwitchRow(
-                        title = "队列预览",
-                        checked = perms.queuePreview,
-                        onCheckedChange = { runtime.updatePermissions(perms.copy(queuePreview = it)) },
+                        title = "临时歌单",
+                        checked = perms.temporaryPlaylists,
+                        onCheckedChange = { runtime.updatePermissions(perms.copy(temporaryPlaylists = it)) },
                         index = 1,
                         count = 4,
-                        summary = "允许生成加入队列的预览提议，确认后才写入队列",
+                        summary = "允许助手筛选候选并生成临时歌单；只有你点播放或保存后才执行",
                     )
                     SwitchRow(
                         title = "记录浏览页面",

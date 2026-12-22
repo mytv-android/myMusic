@@ -162,7 +162,7 @@ internal fun TabletopPlayer(
         val policy = remember(frame, bottomChrome) { TabletopPolicy(frame, bottomChrome) }
         Layout(
             contents = listOf<@Composable () -> Unit>(
-                { TabletopTopBar(song, sourceProvider, sourceDetail, playbackMode, deepLink, actions, floatingLyrics, onClose, onOpenSource, onLyricsMode, onAddToPlaylist) },
+                { TabletopTopBar(song, sourceProvider, sourceDetail, playbackMode, deepLink, actions, floatingLyrics, onClose, onOpenSource, onLyricsMode, onAddToPlaylist, showHarness = !lyricsMode) },
                 {
                     TabletopStage(
                         shown = shown,
@@ -226,6 +226,7 @@ private fun TabletopTopBar(
     onOpenSource: () -> Unit,
     onLyricsMode: (Boolean) -> Unit,
     onAddToPlaylist: () -> Unit,
+    showHarness: Boolean,
 ) {
     Row(
         Modifier.fillMaxWidth().height(TabletopBarHeight).padding(horizontal = 8.dp),
@@ -236,7 +237,7 @@ private fun TabletopTopBar(
         Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
             SourcePill(song, sourceProvider, sourceDetail, playbackMode, onOpenSource)
         }
-        MoreMenu(song, deepLink, actions, floatingLyrics, LocalFloatingLyricsLocked.current, onOpenSource, onLyricsMode, onAddToPlaylist)
+        MoreMenu(song, deepLink, actions, floatingLyrics, LocalFloatingLyricsLocked.current, onOpenSource, onLyricsMode, onAddToPlaylist, showHarness = showHarness)
     }
 }
 

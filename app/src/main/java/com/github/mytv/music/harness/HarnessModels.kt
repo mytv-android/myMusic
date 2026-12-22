@@ -1,5 +1,6 @@
 package com.github.mytv.music.harness
 
+import com.github.mytv.music.data.Song
 import kotlinx.serialization.Serializable
 
 /** 六类主流模型端点的协议形态。按协议适配，不按品牌名猜能力。 */
@@ -80,8 +81,8 @@ data class HarnessPermissions(
     val browseSummary: HarnessAccess = HarnessAccess.DENY,
     val rawPlayback: HarnessAccess = HarnessAccess.ASK,
     val diagnosticLogs: HarnessAccess = HarnessAccess.ASK,
-    val playbackControl: Boolean = true,
-    val queuePreview: Boolean = true,
+    val playbackRecovery: Boolean = true,
+    val temporaryPlaylists: Boolean = true,
     val settingsConfirm: Boolean = true,
     val browseRecordEnabled: Boolean = false,
     val browseRecordTitles: Boolean = false,
@@ -114,13 +115,13 @@ data class HarnessSkill(
 /** 15 个内置 Skill，随 APK 内置，不支持从网络下载可执行脚本。 */
 val HarnessSkills: List<HarnessSkill> = listOf(
     HarnessSkill("app.guide", HarnessAgent.HARNESS, "功能导航", "歌词延迟在哪调？", false),
-    HarnessSkill("playback.control", HarnessAgent.HARNESS, "播放控制", "暂停 / 下一首 / 开随机播放", true),
+    HarnessSkill("playback.guide", HarnessAgent.HARNESS, "播放界面指引", "播放 / 暂停按钮在哪？", false),
     HarnessSkill("playback.diagnose", HarnessAgent.PLAYBACK_DOCTOR, "播放失败诊断", "为什么这首歌播不了？", true),
     HarnessSkill("playback.audio", HarnessAgent.PLAYBACK_DOCTOR, "无声与卡顿排查", "有进度但没声音", true),
     HarnessSkill("lyrics.diagnose", HarnessAgent.PLAYBACK_DOCTOR, "歌词对轨", "歌词总比歌慢半拍", true),
     HarnessSkill("music.describe_search", HarnessAgent.MUSIC_SCOUT, "按描述找歌", "找些雨夜适合听的中文慢歌", true),
     HarnessSkill("music.similar", HarnessAgent.MUSIC_SCOUT, "从当前歌曲扩展", "再来点像这首的", true),
-    HarnessSkill("music.build_queue", HarnessAgent.MUSIC_SCOUT, "生成一组队列", "给我 15 首，先别播放", true),
+    HarnessSkill("music.build_draft", HarnessAgent.MUSIC_SCOUT, "整理临时歌单", "挑 15 首适合雨夜听的，先别播放", true),
     HarnessSkill("music.explore", HarnessAgent.MUSIC_SCOUT, "逛歌手与榜单", "看看这个歌手还有哪些专辑", false),
     HarnessSkill("stats.weekly", HarnessAgent.LISTENING_ANALYST, "周期总结", "总结我这周的音乐口味", false),
     HarnessSkill("history.patterns", HarnessAgent.LISTENING_ANALYST, "历史线索", "我最近总在找什么？", false),
@@ -189,6 +190,25 @@ data class HarnessSessionData(
     val updatedAt: Long = System.currentTimeMillis(),
     val agentMode: String = "auto",
     val messages: List<HarnessChatMessage> = emptyList(),
+    val draftPlaylists: List<HarnessDraftPlaylist> = emptyList(),
+)
+
+/** 助手筛选出的临时歌单：只存在当前会话，用户点播放或保存前不写播放队列、不写音乐库。 */
+@Serializable
+data class HarnessDraftPlaylist(
+    val id: String,
+    val title: String,
+    val note: String = "",
+    val tracks: List<HarnessDraftTrack> = emptyList(),
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis(),
+    val savedPlaylistName: String = "",
+)
+
+@Serializable
+data class HarnessDraftTrack(
+    val trackRef: String = "",
+    val song: Song,
 )
 
 @Serializable
@@ -208,7 +228,7 @@ data class HarnessProposalItem(
 @Serializable
 data class HarnessProposal(
     val id: String,
-    val kind: String, // SETTINGS | QUEUE_PREVIEW | SLEEP_TIMER | PLAYBACK_RECOVERY | LYRICS_OFFSET | FAVORITE | PLAYLIST_ADD | UNDO
+    val kind: String, // SETTINGS | SLEEP_TIMER | PLAYBACK_RECOVERY | LYRICS_OFFSET | FAVORITE | UNDO
     val title: String,
     val summary: String = "",
     val items: List<HarnessProposalItem> = emptyList(),

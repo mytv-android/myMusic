@@ -8,6 +8,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import java.util.UUID
 
 /**
@@ -33,7 +36,7 @@ class HarnessStore(context: Context, private val secretStore: SecretStore) {
     private fun readSettings(): HarnessStoredSettings {
         val raw = main.getString(KEY_SETTINGS, null)
         if (!raw.isNullOrBlank()) {
-            runCatching { json.decodeFromString(HarnessStoredSettings.serializer(), raw) }
+            runCatching { decodeHarnessSettings(raw, json) }
                 .onSuccess { return it }
         }
         return HarnessStoredSettings()
@@ -155,4 +158,23 @@ class HarnessStore(context: Context, private val secretStore: SecretStore) {
         const val MAX_BROWSE_EVENTS = 5000
         const val BROWSE_RETENTION_MS = 90L * 24 * 3600 * 1000
     }
+}
+
+/** 旧版的播放控制 / 队列预览开关迁移到临时歌单流程；新字段存在时以新字段为准。 */
+internal fun decodeHarnessSettings(raw: String, json: Json): HarnessStoredSettings {
+    val settings = json.decodeFromString(HarnessStoredSettings.serializer(), raw)
+    val root = runCatching { json.parseToJsonElement(raw) as? JsonObject }.getOrNull() ?: return settings
+    val permissions = root["permissions"] as? JsonObject ?: return settings
+    val playbackRecovery = (permissions["playbackRecovery"] as? JsonPrimitive)?.booleanOrNull
+        ?: (permissions["playbackControl"] as? JsonPrimitive)?.booleanOrNull
+        ?: settings.permissions.playbackRecovery
+    val temporaryPlaylists = (permissions["temporaryPlaylists"] as? JsonPrimitive)?.booleanOrNull
+        ?: (permissions["queuePreview"] as? JsonPrimitive)?.booleanOrNull
+        ?: settings.permissions.temporaryPlaylists
+    return settings.copy(
+        permissions = settings.permissions.copy(
+            playbackRecovery = playbackRecovery,
+            temporaryPlaylists = temporaryPlaylists,
+        ),
+    )
 }

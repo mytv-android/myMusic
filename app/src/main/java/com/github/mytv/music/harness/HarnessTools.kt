@@ -10,6 +10,7 @@ import com.github.mytv.music.aggregate.TrackSource
 import com.github.mytv.music.aggregate.VersionKind
 import com.github.mytv.music.data.LyricMemoryEntry
 import com.github.mytv.music.data.Song
+import com.github.mytv.music.data.local.forStorage
 import com.github.mytv.music.data.sync.PanelSettingsCatalog
 import com.github.mytv.music.data.sync.PanelSettingsEndpoint
 import com.github.mytv.music.data.sync.PanelSettingKind
@@ -155,6 +156,7 @@ interface HarnessToolRuntime {
     val registry: HarnessRegistry
     suspend fun ensureAccess(key: String, access: HarnessAccess, label: String): Boolean
     suspend fun addProposal(proposal: HarnessProposal)
+    suspend fun addDraftPlaylist(playlist: HarnessDraftPlaylist)
     fun navigate(route: String)
     fun lastReceipt(): HarnessReceipt?
     fun context(): HarnessContext?
@@ -256,11 +258,6 @@ object HarnessToolGateway {
         "打开一个应用功能页面。只能用 app.routes 返回的 route_id。",
         objSchema(buildJsonObject { put("route_id", str("app.routes 返回的 route_id")) }, required = listOf("route_id")),
     )
-    private val toolTransport = spec(
-        "playback.transport",
-        "控制当前播放：play、pause、next、previous、shuffle、repeat。只在用户明确要求时调用，并会读回真实状态。",
-        objSchema(buildJsonObject { put("action", str("play | pause | next | previous | shuffle | repeat")) }, required = listOf("action")),
-    )
     private val toolSnapshot = spec("player.snapshot", "读取当前播放现场：歌曲、状态、进度、来源、队列规模。不返回签名 URL 或 Cookie。")
     private val toolErrors = spec(
         "player.recent_errors",
@@ -354,32 +351,22 @@ object HarnessToolGateway {
             put("chart_ref", str("可选的具体榜单 id"))
         }),
     )
-    private val toolQueue = spec(
-        "queue.preview",
-        "生成一组队列预览，先不修改当前队列。确认后才会按顺序加入队列。",
+    private val toolShortlist = spec(
+        "music.shortlist",
+        "从候选歌曲中筛选并生成临时歌单。只接受本会话工具返回的 track_ref；不修改播放队列、不写音乐库、不自动播放。用户可在卡片中逐首移除，再点播放或保存为歌单。",
         objSchema(
             buildJsonObject {
-                put("track_refs", strList("要加入的歌曲 ref 列表，最多 50 首"))
-                put("insert_mode", str("append（默认）或 next"))
+                put("title", str("临时歌单标题，1 到 60 字"))
+                put("track_refs", strList("筛选后的歌曲 ref 列表，1 到 50 首，保持期望顺序"))
+                put("note", str("可选筛选说明，最多 240 字"))
             },
-            required = listOf("track_refs"),
+            required = listOf("title", "track_refs"),
         ),
     )
     private val toolFavorite = spec(
         "library.favorite.propose",
         "生成收藏 / 取消收藏指定歌曲的提议，确认后调用原有收藏动作。",
         objSchema(buildJsonObject { put("track_ref", str("歌曲引用")) }, required = listOf("track_ref")),
-    )
-    private val toolPlaylistAdd = spec(
-        "library.playlist_add.propose",
-        "生成把歌曲加入本地 / 绑定歌单的提议。只允许添加，不删除、不解绑。",
-        objSchema(
-            buildJsonObject {
-                put("playlist_ref", str("本地歌单 id"))
-                put("track_refs", strList("歌曲引用列表，最多 50 首"))
-            },
-            required = listOf("playlist_ref", "track_refs"),
-        ),
     )
     private val toolStats = spec(
         "stats.summary",
@@ -459,9 +446,9 @@ object HarnessToolGateway {
     )
 
     private val allSpecs: Map<String, HarnessToolSpec> = listOf(
-        toolSelect, toolPing, toolRoutes, toolNavigate, toolTransport, toolSnapshot, toolErrors, toolSources,
+        toolSelect, toolPing, toolRoutes, toolNavigate, toolSnapshot, toolErrors, toolSources,
         toolAudio, toolLyrics, toolLogs, toolLogcat, toolRecovery, toolLyricOffset, toolSearch, toolSimilar, toolLibrarySearch,
-        toolDetails, toolCharts, toolQueue, toolFavorite, toolPlaylistAdd, toolStats, toolRecent, toolSearchTerms,
+        toolDetails, toolCharts, toolShortlist, toolFavorite, toolStats, toolRecent, toolSearchTerms,
         toolBrowse, toolRawEvents, toolCatalog, toolCurrent, toolPropose, toolSleep, toolUndo,
     ).associateBy { it.name }
 
@@ -472,7 +459,7 @@ object HarnessToolGateway {
     fun toolsFor(agent: HarnessAgent, autoRouting: Boolean = false): List<HarnessToolSpec> = when (agent) {
         HarnessAgent.HARNESS -> listOfNotNull(
             if (autoRouting) toolSelect else null,
-            toolPing, toolRoutes, toolNavigate, toolTransport, toolSnapshot,
+            toolPing, toolRoutes, toolNavigate, toolSnapshot,
             if (!autoRouting) toolLogs else null,
             if (!autoRouting) toolLogcat else null,
         )
@@ -481,7 +468,7 @@ object HarnessToolGateway {
         )
         HarnessAgent.MUSIC_SCOUT -> listOf(
             toolSnapshot, toolSearch, toolSimilar, toolLibrarySearch, toolDetails, toolCharts,
-            toolQueue, toolFavorite, toolPlaylistAdd,
+            toolShortlist, toolFavorite,
         )
         HarnessAgent.LISTENING_ANALYST -> listOf(toolStats, toolRecent, toolSearchTerms, toolBrowse, toolRawEvents)
         HarnessAgent.SETTINGS_STEWARD -> listOf(toolCatalog, toolCurrent, toolPropose, toolSleep, toolUndo)
@@ -503,7 +490,6 @@ object HarnessToolGateway {
             "harness.ping" -> success(call, buildJsonObject { put("pong", true) }, "工具通道正常", "ping")
             "app.routes" -> appRoutes(call, args)
             "app.navigate" -> appNavigate(call, args, runtime)
-            "playback.transport" -> playbackTransport(call, args, runtime)
             "player.snapshot" -> playerSnapshot(call, runtime)
             "player.recent_errors" -> recentErrors(call, args, runtime)
             "sources.inspect" -> inspectSources(call, args, runtime)
@@ -518,9 +504,8 @@ object HarnessToolGateway {
             "library.search" -> librarySearch(call, args, runtime)
             "music.details" -> musicDetails(call, args, runtime)
             "charts.browse" -> chartsBrowse(call, args, runtime)
-            "queue.preview" -> queuePreview(call, args, runtime)
+            "music.shortlist" -> musicShortlist(call, args, runtime)
             "library.favorite.propose" -> favoriteProposal(call, args, runtime)
-            "library.playlist_add.propose" -> playlistAddProposal(call, args, runtime)
             "stats.summary" -> statsSummary(call, args, runtime)
             "history.recent" -> historyRecent(call, args, runtime)
             "history.search_terms" -> historySearchTerms(call, args, runtime)
@@ -610,34 +595,6 @@ object HarnessToolGateway {
     }
 
     // ---------- 播放 ----------
-
-    private suspend fun playbackTransport(call: HarnessToolCall, args: JsonObject, runtime: HarnessToolRuntime): HarnessToolResult {
-        val action = args["action"]?.jsonPrimitive?.contentOrNull.orEmpty().trim().lowercase()
-        if (action !in setOf("play", "pause", "resume", "next", "previous", "shuffle", "repeat")) {
-            return fail(call, "INVALID_ARGUMENT", "不支持的播放动作：$action")
-        }
-        if (!runtime.host.store.settings.value.permissions.playbackControl) {
-            return fail(call, "PERMISSION_REQUIRED", "用户关闭了播放控制")
-        }
-        val mapped = when (action) { "resume" -> "play"; else -> action }
-        runtime.host.actions.transport(mapped)
-        kotlinx.coroutines.delay(250)
-        val state = runtime.host.state
-        val data = buildJsonObject {
-            put("action", action)
-            put("playing", state.playing)
-            put("title", state.current?.title.orEmpty())
-            put("artist", state.current?.displayArtist.orEmpty())
-        }
-        return success(call, data, "已${when (action) {
-            "play", "resume" -> "开始播放"
-            "pause" -> "暂停"
-            "next" -> "切到下一首"
-            "previous" -> "切到上一首"
-            "shuffle" -> "切换随机播放"
-            else -> "切换循环方式"
-        }}", "playback", data.toString())
-    }
 
     private suspend fun playerSnapshot(call: HarnessToolCall, runtime: HarnessToolRuntime): HarnessToolResult {
         val allowed = accessOk(runtime, "playbackSnapshot", runtime.host.store.settings.value.permissions.playbackSnapshot, "读取当前播放状态")
@@ -917,7 +874,7 @@ object HarnessToolGateway {
     }
 
     private suspend fun recoveryProposal(call: HarnessToolCall, args: JsonObject, runtime: HarnessToolRuntime): HarnessToolResult {
-        if (!runtime.host.store.settings.value.permissions.playbackControl) return fail(call, "PERMISSION_REQUIRED", "用户关闭了播放控制")
+        if (!runtime.host.store.settings.value.permissions.playbackRecovery) return fail(call, "PERMISSION_REQUIRED", "用户关闭了播放恢复提议")
         val action = args["action"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
         if (action !in setOf("retry", "cut_source")) return fail(call, "INVALID_ARGUMENT", "不支持的恢复动作")
         val sourceRef = args["source_ref"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
@@ -1016,7 +973,7 @@ object HarnessToolGateway {
         val ui = buildJsonObject {
             put("title", "找到的歌曲")
             put("tracks", tracks)
-            put("note", if (list.isEmpty()) "没有找到结果，可以换个描述再试" else "点加号先进入队列预览，不会自动播放")
+            put("note", if (list.isEmpty()) "没有找到结果，可以换个描述再试" else "候选结果仅供助手筛选，不会自动播放")
         }
         return success(call, data, "找到的歌曲", "tracks", ui.toString())
     }
@@ -1043,7 +1000,7 @@ object HarnessToolGateway {
             put("note", "这是基于歌曲与歌手的关键词扩展，不是平台的官方相似推荐")
             put("tracks", tracks)
         }
-        val ui = buildJsonObject { put("title", "相似候选"); put("tracks", tracks); put("note", "按关键词扩展整理，点加号可预览加入队列") }
+        val ui = buildJsonObject { put("title", "相似候选"); put("tracks", tracks); put("note", "按关键词扩展整理，候选结果不会自动播放") }
         return success(call, data, "相似候选", "tracks", ui.toString())
     }
 
@@ -1133,42 +1090,53 @@ object HarnessToolGateway {
         return success(call, data, "可用榜单", "routes", data.toString())
     }
 
-    private suspend fun queuePreview(call: HarnessToolCall, args: JsonObject, runtime: HarnessToolRuntime): HarnessToolResult {
-        if (!runtime.host.store.settings.value.permissions.queuePreview) return fail(call, "PERMISSION_REQUIRED", "用户关闭了队列预览")
+    private suspend fun musicShortlist(call: HarnessToolCall, args: JsonObject, runtime: HarnessToolRuntime): HarnessToolResult {
+        if (!runtime.host.store.settings.value.permissions.temporaryPlaylists) {
+            return fail(call, "PERMISSION_REQUIRED", "用户关闭了临时歌单")
+        }
+        val title = args["title"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+        if (title.isEmpty() || title.length > 60) return fail(call, "INVALID_ARGUMENT", "title 需要 1 到 60 字")
+        val note = args["note"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty().take(240)
         val refs = args["track_refs"]?.let { runCatching { it.jsonArray }.getOrNull() }
             ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty().distinct()
         if (refs.isEmpty()) return fail(call, "INVALID_ARGUMENT", "track_refs 不能为空")
         if (refs.size > 50) return fail(call, "INVALID_ARGUMENT", "一次最多 50 首")
         val unknown = refs.firstOrNull { runtime.registry.track(it) == null }
         if (unknown != null) return fail(call, "INVALID_ARGUMENT", "未知的 track_ref：$unknown")
-        val mode = args["insert_mode"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty().ifBlank { "append" }
-        if (mode !in setOf("append", "next")) return fail(call, "INVALID_ARGUMENT", "不支持的 insert_mode")
-        val items = refs.map { ref ->
-            val t = runtime.registry.track(ref)!!
-            HarnessProposalItem(
-                title = t.title,
-                oldDisplay = t.artistLabel,
-                newDisplay = if (mode == "next") "下一首" else "队尾",
-                trackRef = ref,
-                trackTitle = t.title,
-                trackArtist = t.artistLabel,
-                newRaw = mode,
-            )
+        val tracks = refs.mapNotNull { ref ->
+            val song = runtime.registry.song(ref) ?: return@mapNotNull null
+            HarnessDraftTrack(trackRef = ref, song = song.forStorage())
         }
-        val proposal = HarnessProposal(
-            id = "p_" + UUID.randomUUID().toString().take(10),
-            kind = "QUEUE_PREVIEW",
-            title = "预览加入队列（${items.size} 首）",
-            summary = "确认前不会改动当前队列，也不会自动播放",
-            items = items,
-            stateVersion = runtime.host.state.queueId.toLong(),
+        if (tracks.isEmpty()) return fail(call, "INVALID_ARGUMENT", "没有可整理的歌曲")
+        val playlist = HarnessDraftPlaylist(
+            id = "draft_" + UUID.randomUUID().toString().take(10),
+            title = title,
+            note = note,
+            tracks = tracks,
         )
-        runtime.addProposal(proposal)
-        return success(call, buildJsonObject {
-            put("proposal_id", proposal.id)
-            put("requires_confirmation", true)
-            put("tracks", buildJsonArray { items.forEach { add(buildJsonObject { put("track_ref", it.trackRef); put("title", it.trackTitle); put("artist", it.trackArtist) }) } })
-        }, "队列预览", "proposal", proposal.id)
+        runtime.addDraftPlaylist(playlist)
+        val data = buildJsonObject {
+            put("draft_id", playlist.id)
+            put("title", playlist.title)
+            put("count", tracks.size)
+            put("note", note)
+            put("queue_changed", false)
+            put("library_changed", false)
+            put("playing", false)
+            put("user_actions", buildJsonArray {
+                add(JsonPrimitive("play")); add(JsonPrimitive("save_as_playlist"))
+            })
+            put("tracks", buildJsonArray {
+                tracks.forEach { track ->
+                    add(buildJsonObject {
+                        put("track_ref", track.trackRef)
+                        put("title", track.song.title)
+                        put("artist", track.song.displayArtist)
+                    })
+                }
+            })
+        }
+        return success(call, data, "临时歌单", "draft_playlist", playlist.id)
     }
 
     private suspend fun favoriteProposal(call: HarnessToolCall, args: JsonObject, runtime: HarnessToolRuntime): HarnessToolResult {
@@ -1194,42 +1162,6 @@ object HarnessToolGateway {
         )
         runtime.addProposal(proposal)
         return success(call, buildJsonObject { put("proposal_id", proposal.id); put("requires_confirmation", true) }, "收藏提议", "proposal", proposal.id)
-    }
-
-    private suspend fun playlistAddProposal(call: HarnessToolCall, args: JsonObject, runtime: HarnessToolRuntime): HarnessToolResult {
-        val playlistId = args["playlist_ref"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
-        val refs = args["track_refs"]?.let { runCatching { it.jsonArray }.getOrNull() }
-            ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty().distinct()
-        if (playlistId.isBlank()) return fail(call, "INVALID_ARGUMENT", "需要 playlist_ref")
-        if (refs.isEmpty() || refs.size > 50) return fail(call, "INVALID_ARGUMENT", "track_refs 需要 1 到 50 首")
-        val playlist = runCatching { runtime.host.vm.localPlaylists.value }.getOrDefault(emptyList()).firstOrNull { it.id == playlistId }
-            ?: return fail(call, "INVALID_ARGUMENT", "找不到这个本地歌单")
-        if (playlist.bound) {
-            // 绑定平台歌单只允许在原有平台写入能力范围内添加；保守起见本地要求用户自己确认后由原页面处理
-        }
-        val items = refs.mapNotNull { ref ->
-            val t = runtime.registry.track(ref) ?: return@mapNotNull null
-            HarnessProposalItem(
-                title = t.title,
-                oldDisplay = playlist.name,
-                newDisplay = "加入",
-                trackRef = ref,
-                trackTitle = t.title,
-                trackArtist = t.artistLabel,
-                newRaw = playlist.id,
-            )
-        }
-        if (items.isEmpty()) return fail(call, "INVALID_ARGUMENT", "没有可加入的歌曲")
-        val proposal = HarnessProposal(
-            id = "p_" + UUID.randomUUID().toString().take(10),
-            kind = "PLAYLIST_ADD",
-            title = "加入歌单「${playlist.name}」",
-            summary = "确认后逐首添加并显示回执",
-            items = items,
-            payload = playlist.id,
-        )
-        runtime.addProposal(proposal)
-        return success(call, buildJsonObject { put("proposal_id", proposal.id); put("requires_confirmation", true) }, "加入歌单", "proposal", proposal.id)
     }
 
     // ---------- 听歌分析 ----------

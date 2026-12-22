@@ -299,6 +299,24 @@ class HarnessWireTest {
         assertEquals(15, HarnessSkills.size)
         assertEquals(HarnessAgent.PLAYBACK_DOCTOR, HarnessAgent.byId("PlaybackDoctor"))
         assertNull(HarnessAgent.byId("agent.select"))
+        assertTrue(HarnessSkills.any { it.id == "playback.guide" })
+        assertTrue(HarnessSkills.any { it.id == "music.build_draft" })
+        assertFalse(HarnessSkills.any { it.id == "playback.control" })
+        assertFalse(HarnessSkills.any { it.id == "music.build_queue" })
+    }
+
+    @Test
+    fun `assistant tools never control playback or write queues directly`() {
+        val forbidden = setOf("playback.transport", "queue.preview", "library.playlist_add.propose")
+        HarnessAgent.entries.forEach { agent ->
+            listOf(false, true).forEach { autoRouting ->
+                val names = HarnessToolGateway.toolsFor(agent, autoRouting).map { it.name }.toSet()
+                assertTrue("$agent exposed direct playback tools", names.none { it in forbidden })
+            }
+        }
+        assertTrue(HarnessToolGateway.toolsFor(HarnessAgent.MUSIC_SCOUT).any { it.name == "music.shortlist" })
+        assertFalse(HarnessToolGateway.allowedFor(HarnessAgent.MUSIC_SCOUT, false, "queue.preview"))
+        assertFalse(HarnessToolGateway.allowedFor(HarnessAgent.HARNESS, false, "playback.transport"))
     }
 
     @Test
@@ -322,7 +340,31 @@ class HarnessWireTest {
         assertEquals(HarnessAccess.ASK, p.statsSummary)
         assertEquals(HarnessAccess.ASK, p.diagnosticLogs)
         assertEquals(HarnessAccess.DENY, p.browseSummary)
+        assertTrue(p.playbackRecovery)
+        assertTrue(p.temporaryPlaylists)
         assertFalse(p.browseRecordEnabled)
+    }
+
+    @Test
+    fun `legacy playback permissions migrate without enabling disabled actions`() {
+        val migrated = decodeHarnessSettings(
+            """{"permissions":{"playbackControl":false,"queuePreview":false}}""",
+            HarnessWire.json,
+        )
+
+        assertFalse(migrated.permissions.playbackRecovery)
+        assertFalse(migrated.permissions.temporaryPlaylists)
+    }
+
+    @Test
+    fun `new draft permissions take precedence over legacy fields`() {
+        val migrated = decodeHarnessSettings(
+            """{"permissions":{"playbackControl":false,"queuePreview":false,"playbackRecovery":true,"temporaryPlaylists":true}}""",
+            HarnessWire.json,
+        )
+
+        assertTrue(migrated.permissions.playbackRecovery)
+        assertTrue(migrated.permissions.temporaryPlaylists)
     }
 
     @Test

@@ -45,12 +45,15 @@ import androidx.compose.material.icons.filled.AddComment
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Screenshot
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SmartToy
@@ -63,6 +66,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -76,6 +80,8 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -101,6 +107,7 @@ import com.github.mytv.music.harness.HarnessAttachmentMeta
 import com.github.mytv.music.harness.HarnessAudioRecorder
 import com.github.mytv.music.harness.HarnessChatMessage
 import com.github.mytv.music.harness.HarnessContext
+import com.github.mytv.music.harness.HarnessDraftPlaylist
 import com.github.mytv.music.harness.HarnessMedia
 import com.github.mytv.music.harness.HarnessPermissionRequest
 import com.github.mytv.music.harness.HarnessProposal
@@ -629,6 +636,11 @@ private fun HarnessToolResultBlock(result: HarnessToolResult, state: HarnessUiSt
             val payload = payloadObject(result.uiPayload)
             if (payload != null) HarnessTracksCard(payload, result.uiTitle) else HarnessCompactCard(result.uiTitle, "已读取歌曲")
         }
+        "draft_playlist" -> {
+            val draft = state.session.draftPlaylists.firstOrNull { it.id == result.uiPayload }
+            if (draft != null) HarnessDraftPlaylistCard(draft, state, runtime)
+            else HarnessCompactCard(result.uiTitle.ifBlank { "临时歌单" }, "这个临时歌单已删除")
+        }
         "stats" -> {
             val payload = payloadObject(result.uiPayload)
             if (payload != null) HarnessStatsCard(payload) else HarnessCompactCard(result.uiTitle, "已读取统计")
@@ -735,6 +747,7 @@ private fun HarnessTracksCard(payload: JsonObject, fallbackTitle: String) {
     val title = payload["title"]?.jsonPrimitive?.contentOrNull.orEmpty().ifBlank { fallbackTitle.ifBlank { "歌曲" } }
     val tracks = (payload["tracks"] as? JsonArray).orEmpty()
     val note = payload["note"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        .ifBlank { "候选结果仅供助手筛选，不会自动播放" }
     Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.widthIn(max = 560.dp).readableFocus(RoundedCornerShape(18.dp))) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("$title（${tracks.size}）", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
@@ -763,6 +776,146 @@ private fun HarnessTracksCard(payload: JsonObject, fallbackTitle: String) {
             if (note.isNotBlank()) Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
+}
+
+@Composable
+private fun HarnessDraftPlaylistCard(draft: HarnessDraftPlaylist, state: HarnessUiState, runtime: HarnessRuntime) {
+    val window = LocalAppWindow.current
+    val editable = !state.busy && !state.applying
+    var saveOpen by rememberSaveable(draft.id) { mutableStateOf(false) }
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.widthIn(max = 560.dp).readableFocus(RoundedCornerShape(20.dp)),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "${draft.title}（${draft.tracks.size}）",
+                    Modifier.weight(1f).semantics { heading() },
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+                IconButton(
+                    onClick = { runtime.deleteDraftPlaylist(draft.id) },
+                    enabled = editable,
+                    modifier = Modifier.tvFocusRing(CircleShape),
+                ) { Icon(Icons.Filled.Delete, "删除临时歌单") }
+            }
+            if (draft.note.isNotBlank()) {
+                Text(draft.note, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (draft.savedPlaylistName.isNotBlank()) {
+                Text(
+                    "已保存为歌单「${draft.savedPlaylistName}」",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            if (draft.tracks.isEmpty()) {
+                Text("临时歌单是空的，可以删除后让助手重新生成", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else {
+                LazyColumn(
+                    Modifier.fillMaxWidth().heightIn(max = if (window.isTv) 420.dp else 320.dp),
+                    state = rememberLazyListState(),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    itemsIndexed(draft.tracks, key = { index, item -> "$index:${item.song.key}" }) { index, item ->
+                        val song = item.song
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("${index + 1}", Modifier.width(22.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (song.cover.isNotBlank()) Cover(song.cover, song.title, 36.dp, corner = 10.dp)
+                            else ToneIcon(Icons.Filled.AutoAwesome, IconTone.Secondary, 36.dp)
+                            Column(Modifier.weight(1f)) {
+                                Text(song.title, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    listOf(song.displayArtist, song.source).filter { it.isNotBlank() }.joinToString(" · "),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            IconButton(
+                                onClick = { runtime.removeDraftTrack(draft.id, song.key) },
+                                enabled = editable,
+                                modifier = Modifier.tvFocusRing(CircleShape),
+                            ) { Icon(Icons.Filled.Close, "从临时歌单移除 ${song.title}") }
+                        }
+                    }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Button(
+                    onClick = { runtime.playDraftPlaylist(draft.id) },
+                    enabled = editable && draft.tracks.isNotEmpty(),
+                    modifier = Modifier.heightIn(min = 48.dp).tvFocusRing(RoundedCornerShape(24.dp)),
+                ) {
+                    Icon(Icons.Filled.PlayArrow, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("播放此列表")
+                }
+                OutlinedButton(
+                    onClick = { saveOpen = true },
+                    enabled = editable && draft.tracks.isNotEmpty(),
+                    modifier = Modifier.heightIn(min = 48.dp).tvFocusRing(RoundedCornerShape(24.dp)),
+                ) {
+                    Icon(Icons.Filled.Save, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("保存为歌单")
+                }
+            }
+        }
+    }
+    if (saveOpen) {
+        HarnessSaveDraftDialog(draft, state, runtime, onDismiss = { saveOpen = false })
+    }
+}
+
+@Composable
+private fun HarnessSaveDraftDialog(
+    draft: HarnessDraftPlaylist,
+    state: HarnessUiState,
+    runtime: HarnessRuntime,
+    onDismiss: () -> Unit,
+) {
+    val tv = LocalAppWindow.current.isTv
+    var name by rememberSaveable(draft.id) { mutableStateOf(draft.title) }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(draft.id, tv) {
+        if (tv) focus.requestFocusWithRetry()
+    }
+    fun save() {
+        if (name.isNotBlank() && !state.busyOrApplying) {
+            runtime.saveDraftPlaylist(draft.id, name)
+            onDismiss()
+        }
+    }
+    AppAlertDialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(dismissOnClickOutside = false),
+        title = { Text("保存为歌单") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("将 ${draft.tracks.size} 首保存为本地歌单，之后仍可播放这份临时列表。")
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it.take(60) },
+                    label = { Text("歌单名称") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus).tvFieldFocusExit().tvFocusRing(RoundedCornerShape(20.dp)),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { save() }),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { save() }, enabled = name.isNotBlank() && !state.busyOrApplying, modifier = Modifier.tvFocusRing(CircleShape)) { Text("保存") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.tvFocusRing(CircleShape)) { Text("取消") }
+        },
+    )
 }
 
 @Composable
@@ -934,12 +1087,10 @@ private fun HarnessProposalCard(proposal: HarnessProposal, state: HarnessUiState
                                 when (proposal.kind) {
                                     "UNDO" -> "确认撤销"
                                     "SETTINGS" -> "应用这些改动"
-                                    "QUEUE_PREVIEW" -> "加入队列"
                                     "SLEEP_TIMER" -> "开始计时"
                                     "PLAYBACK_RECOVERY" -> "执行恢复"
                                     "LYRICS_OFFSET" -> "应用偏移"
                                     "FAVORITE" -> "确认收藏"
-                                    "PLAYLIST_ADD" -> "加入歌单"
                                     else -> "确认应用"
                                 },
                             )
@@ -1010,6 +1161,12 @@ private fun HarnessSidePane(runtime: HarnessRuntime, state: HarnessUiState, modi
             if (proposals.isNotEmpty()) {
                 itemsIndexed(proposals, key = { _, p -> "sideP:${p.id}" }) { _, proposal ->
                     HarnessProposalCard(proposal, state, runtime)
+                }
+            }
+            val drafts = state.session.draftPlaylists.takeLast(2)
+            if (drafts.isNotEmpty()) {
+                itemsIndexed(drafts, key = { _, draft -> "sideDraft:${draft.id}" }) { _, draft ->
+                    HarnessDraftPlaylistCard(draft, state, runtime)
                 }
             }
             state.receipt?.let { receipt ->

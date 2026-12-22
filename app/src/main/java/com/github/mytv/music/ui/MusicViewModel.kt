@@ -4153,6 +4153,17 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** myHarness 的临时歌单保存为本地歌单；结果交回调用方显示，不重复弹 Snackbar。 */
+    fun createPlaylistWithSongsQuietly(name: String, songs: List<Song>): Deferred<PlaylistEditResult> = viewModelScope.async {
+        val value = name.trim()
+        if (value.isBlank() || songs.isEmpty()) return@async PlaylistEditResult(changed = false)
+        playlistMutex.withLock {
+            val sink = EditSink()
+            createPlaylistLocked(value, songs, sink)
+            sink.result(true)
+        }
+    }
+
     /** 面板收提示用：成功的那句面板自己按歌单写，这里只留没改成的原因（失败优先）。 */
     private class EditSink : EditReport {
         private var text = ""

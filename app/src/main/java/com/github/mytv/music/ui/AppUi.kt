@@ -308,6 +308,7 @@ class MusicActions(private val model: MusicViewModel) {
     fun addSongToPlaylistQuietly(id: String, song: Song) = model.addSongToPlaylistQuietly(id, song)
     fun removeSongFromPlaylist(id: String, song: Song) = model.removeSongFromPlaylistQuietly(id, song)
     fun createPlaylistWithSong(name: String, song: Song) = model.createPlaylistWithSongQuietly(name, song)
+    fun createPlaylistWithSongs(name: String, songs: List<Song>) = model.createPlaylistWithSongsQuietly(name, songs)
     fun removeEntry(id: String, position: Int) = model.removePlaylistEntry(id, position)
     fun removeEntries(id: String, positions: List<Int>) = model.removePlaylistEntries(id, positions)
     fun moveEntry(id: String, position: Int, delta: Int) = model.movePlaylistEntry(id, position, delta)
