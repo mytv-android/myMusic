@@ -15,7 +15,7 @@ import kotlin.math.roundToInt
 /** 公共元数据兜底：Rush 同源的 LRCLIB 歌词 + 无需私人令牌的 Apple 搜索封面。 */
 object CommunityMetadata {
     internal const val ACCEPT_SCORE = 0.72f
-    private const val USER_AGENT = "myMusic/1.1 (https://github.com/mytv-android/myMusic)"
+    private const val USER_AGENT = "myMusic/1.2 (https://github.com/mytv-android/myMusic)"
 
     suspend fun fetch(song: Song, needLyrics: Boolean, needCover: Boolean): CommunityMetadataResult = coroutineScope {
         val lyrics = if (needLyrics) async { safely { fetchLyrics(song) } } else null
