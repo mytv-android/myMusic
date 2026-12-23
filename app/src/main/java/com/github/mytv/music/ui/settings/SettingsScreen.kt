@@ -59,6 +59,7 @@ import com.github.mytv.music.playback.PlaybackSpeed
 import com.github.mytv.music.playback.PlayerVolumeState
 import com.github.mytv.music.ui.MusicUiState
 import com.github.mytv.music.ui.adaptive.FoldRow
+import com.github.mytv.music.ui.components.backGestureProgress
 import com.github.mytv.music.ui.components.ListRow
 import com.github.mytv.music.ui.components.LocalAppWindow
 import com.github.mytv.music.ui.components.LocalOverlayPadding
@@ -239,7 +240,7 @@ internal fun SettingsTwoPane(
     var backProgress by remember { mutableFloatStateOf(0f) }
     PredictiveBackHandler(enabled = selected.parent != null) { events ->
         try {
-            events.collect { event -> backProgress = event.progress }
+            events.collect { event -> backProgress = backGestureProgress(event.progress) }
             selected.parent?.let { parent ->
                 selected = parent
                 focusList(parent)

@@ -194,7 +194,7 @@ fun AdaptiveSheet(
         val blocked = dismissGuard?.blocked() == true
         PredictiveBackHandler(enabled = !blocked) { events ->
             try {
-                events.collect { event -> backProgress = event.progress }
+                events.collect { event -> backProgress = backGestureProgress(event.progress) }
                 requestDismiss()
             } catch (_: CancellationException) {
             } finally {

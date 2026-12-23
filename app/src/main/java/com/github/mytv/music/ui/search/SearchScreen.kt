@@ -82,6 +82,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import com.github.mytv.music.ui.components.AppDropdownMenu
+import com.github.mytv.music.ui.components.backGestureProgress
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -428,7 +429,7 @@ fun SearchScreen(
     var editingBack by remember { mutableFloatStateOf(0f) }
     PredictiveBackHandler(enabled = editing.value && !ctx.landing) { events ->
         try {
-            events.collect { event -> editingBack = event.progress }
+            events.collect { event -> editingBack = backGestureProgress(event.progress) }
             editing.value = false
             focusManager.clearFocus()
         } catch (_: CancellationException) {

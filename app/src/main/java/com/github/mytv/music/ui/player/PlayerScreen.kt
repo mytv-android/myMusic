@@ -93,6 +93,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import com.github.mytv.music.ui.artist.splitArtistNames
 import com.github.mytv.music.ui.charts.CommentsSheet
 import com.github.mytv.music.ui.components.AppDropdownMenu
+import com.github.mytv.music.ui.components.backGestureProgress
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -249,7 +250,7 @@ fun PlayerScreen(
         // 桌面姿态上半屏本来就放歌词时，歌词视图和平常一个样子，返回键直接收起播放页
         val lyricsView = lyricsMode && !(tabletop && state.tabletopTop == TabletopTop.Lyrics)
         try {
-            events.collect { if (!lyricsView && !hideControls) backProgress = it.progress }
+            events.collect { if (!lyricsView && !hideControls) backProgress = backGestureProgress(it.progress) }
             when {
                 hideControls -> idle.sleep()
                 lyricsView -> lyricsMode = false

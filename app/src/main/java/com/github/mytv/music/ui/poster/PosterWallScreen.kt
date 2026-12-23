@@ -70,6 +70,7 @@ import com.github.mytv.music.ui.WallPageActions
 import com.github.mytv.music.ui.adaptive.foldAnchor
 import com.github.mytv.music.ui.charts.SongAction
 import com.github.mytv.music.ui.charts.SongActionsSheet
+import com.github.mytv.music.ui.components.backGestureProgress
 import com.github.mytv.music.ui.components.LocalAppWindow
 import com.github.mytv.music.ui.components.LocalSharedTransitionScope
 import com.github.mytv.music.ui.components.RequestKeepScreenOn
@@ -150,7 +151,7 @@ internal fun PosterWallScreen(
     var backProgress by remember { mutableFloatStateOf(0f) }
     PredictiveBackHandler(enabled = active) { events ->
         try {
-            events.collect { event -> backProgress = event.progress }
+            events.collect { event -> backProgress = backGestureProgress(event.progress) }
             if (!wall.handleBack()) actions.closePosterWall()
         } catch (_: CancellationException) {
         } finally {

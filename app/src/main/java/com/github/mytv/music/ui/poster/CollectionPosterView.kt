@@ -91,6 +91,7 @@ import com.github.mytv.music.ui.WallMenu
 import com.github.mytv.music.ui.WallMenuItem
 import com.github.mytv.music.ui.WallPageActions
 import com.github.mytv.music.ui.adaptive.foldAnchor
+import com.github.mytv.music.ui.components.backGestureProgress
 import com.github.mytv.music.ui.components.DeviceKind
 import com.github.mytv.music.ui.components.LocalAppWindow
 import com.github.mytv.music.ui.components.LocalOverlayPadding
@@ -214,7 +215,7 @@ internal fun CollectionPosterView(
     var backProgress by remember { mutableFloatStateOf(0f) }
     PredictiveBackHandler(enabled = shown) { events ->
         try {
-            events.collect { event -> backProgress = event.progress }
+            events.collect { event -> backProgress = backGestureProgress(event.progress) }
             if (!wall.handleBack()) ops.back()
         } catch (_: CancellationException) {
         } finally {

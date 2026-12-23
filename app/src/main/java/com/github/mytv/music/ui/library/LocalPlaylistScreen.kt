@@ -50,6 +50,7 @@ import androidx.compose.material.icons.filled.SearchOff
 import androidx.compose.material.icons.filled.SyncProblem
 import androidx.compose.material3.Button
 import com.github.mytv.music.ui.components.AppDropdownMenu
+import com.github.mytv.music.ui.components.backGestureProgress
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
@@ -256,7 +257,7 @@ fun LocalPlaylistScreen(
     var editingBack by remember { mutableFloatStateOf(0f) }
     PredictiveBackHandler(enabled = editing) { events ->
         try {
-            events.collect { event -> editingBack = event.progress }
+            events.collect { event -> editingBack = backGestureProgress(event.progress) }
             finishEdit()
         } catch (_: CancellationException) {
         } finally {

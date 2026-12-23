@@ -241,7 +241,7 @@ fun SelectionPredictiveBack(selection: SelectionState) {
     DisposableEffect(owner, chrome) { onDispose { chrome?.clear(owner) } }
     PredictiveBackHandler(enabled = active) { events ->
         try {
-            events.collect { event -> selection.backProgress = event.progress }
+            events.collect { event -> selection.backProgress = backGestureProgress(event.progress) }
             selection.exit()
         } catch (_: CancellationException) {
         } finally {
