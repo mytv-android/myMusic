@@ -92,6 +92,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import com.github.mytv.music.CrashReport
 import com.github.mytv.music.CrashReporter
@@ -126,6 +128,7 @@ import com.github.mytv.music.ui.components.requestFocusWithRetry
 import com.github.mytv.music.ui.components.SelectionChrome
 import com.github.mytv.music.ui.components.rememberAppWindow
 import com.github.mytv.music.ui.components.tvFocusRing
+import com.github.mytv.music.ui.harness.HarnessPermissionDialog
 import com.github.mytv.music.ui.harness.harnessRoutes
 import com.github.mytv.music.ui.library.libraryRoutes
 import com.github.mytv.music.ui.stats.statsRoutes
@@ -227,6 +230,10 @@ fun MyMusicApp(model: MusicViewModel) {
     val harness = remember(context) {
         (context.applicationContext as com.github.mytv.music.MyMusicApp).harness
     }
+    // 分类授权对话框放在根级：加歌面板从播放页等任意路由打开时也要能弹权限确认
+    val pendingPermission by remember(harness) {
+        harness.state.map { it.pendingPermission }.distinctUntilChanged()
+    }.collectAsState(initial = harness.state.value.pendingPermission)
     val snackbar = remember { SnackbarHostState() }
     val nav = rememberNavController()
     val window = rememberAppWindow(state.appearance.layout)
@@ -254,6 +261,10 @@ fun MyMusicApp(model: MusicViewModel) {
     val swipePrefs = rememberUpdatedState(state.swipe)
     val screenReader = rememberUpdatedState(rememberScreenReaderOn())
     var swipePlaylistSong by remember { mutableStateOf<Song?>(null) }
+    // 推荐卡「手动选择」：根级常驻收集，收到歌曲就打开加歌面板（key 只用进程级 runtime，不重复订阅）
+    LaunchedEffect(harness) {
+        harness.playlistPicker.collect { song -> swipePlaylistSong = song }
+    }
     val swipeEnv = remember(actions) {
         SongSwipeEnv(
             actions = actions,
@@ -821,9 +832,9 @@ fun MyMusicApp(model: MusicViewModel) {
             ) {
                 PlayerTheme { com.github.mytv.music.ui.karaoke.KaraokeScreen(state, position, actions) }
             }
-            // 放在播放页之上：播放页打开时的错误、“在平台打开”等提示也要看得见；同时让开底部播放条
-            SnackbarHost(
-                snackbar,
+            // 放在播放页之上：播放页打开时的错误、“在平台打开”等提示也要看得见；同时让开底部播放条。
+            // 分类进度和 Snackbar 上下叠在同一个底部居中区，同时出现时也不重叠
+            Column(
                 Modifier.align(Alignment.BottomCenter).padding(
                     bottom = 8.dp + when {
                         playerVisible -> navInset
@@ -833,8 +844,11 @@ fun MyMusicApp(model: MusicViewModel) {
                         else -> overlayBottom
                     },
                 ),
-            )
-            AiClassificationProgress(aiClassifying.values)
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                AiClassificationProgress(aiClassifying.values)
+                SnackbarHost(snackbar)
+            }
         }
         }
         }
@@ -844,6 +858,9 @@ fun MyMusicApp(model: MusicViewModel) {
         }
         if (timerOpen) {
             PlayerTheme { SleepTimerSheet(state, sleep, actions, onDismiss = { timerOpen = false }) }
+        }
+        pendingPermission?.let { request ->
+            HarnessPermissionDialog(request, window.isTv, harness)
         }
         SideEffect {
             com.github.mytv.music.ui.karaoke.KaraokeUi.singSong = { song ->

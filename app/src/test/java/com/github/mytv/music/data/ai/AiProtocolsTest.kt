@@ -1,9 +1,11 @@
 package com.github.mytv.music.data.ai
 
 import com.github.mytv.music.harness.HarnessConfig
+import com.github.mytv.music.harness.HarnessOutboundMessage
 import com.github.mytv.music.harness.HarnessProtocol
 import com.github.mytv.music.harness.HarnessRequest
 import com.github.mytv.music.harness.HarnessWire
+import com.github.mytv.music.harness.HarnessWireException
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -39,6 +41,7 @@ class AiProtocolsTest {
                 assertEquals(expectedPath, request.url.encodedPath + (request.url.encodedQuery?.let { "?$it" } ?: ""))
                 val body = request.body!!.utf8()
                 assertTrue(body.contains("仅供分类的样本"))
+                assertTrue(body.contains("\"temperature\":0.2"))
                 assertFalse(body.contains("\"tools\""))
                 assertFalse(body.contains("private-key"))
                 val authHeader = when (protocol) {
@@ -84,20 +87,72 @@ class AiProtocolsTest {
     }
 
     @Test
+    fun mapTemperatureOnlyWhenRequestCarriesIt() {
+        val messages = listOf(HarnessOutboundMessage("user", "hi"))
+        val config = HarnessConfig("test", protocol = HarnessProtocol.OPENAI_CHAT, model = "model")
+        val classification = HarnessRequest(
+            config = config, system = "test", messages = messages, tools = emptyList(), stream = false, temperature = 0.2,
+        )
+        assertTrue(HarnessWire.buildBody(classification).toString().contains("\"temperature\":0.2"))
+        val chat = classification.copy(temperature = null)
+        assertFalse(HarnessWire.buildBody(chat).toString().contains("temperature"))
+    }
+
+    @Test
     fun nativeSearchUsesTheProtocolToolAndExplicitUnsupportedRetriesOnce() = runBlocking {
-        listOf(HarnessProtocol.OPENAI_CHAT, HarnessProtocol.OPENAI_RESPONSES, HarnessProtocol.ANTHROPIC_MESSAGES, HarnessProtocol.GEMINI, HarnessProtocol.AZURE_OPENAI).forEach { protocol ->
+        listOf(
+            HarnessProtocol.OPENAI_RESPONSES,
+            HarnessProtocol.ANTHROPIC_MESSAGES,
+            HarnessProtocol.GEMINI,
+            HarnessProtocol.AZURE_OPENAI,
+        ).forEach { protocol ->
             val request = HarnessRequest(
-                config = HarnessConfig("test", protocol = protocol, model = "model"),
+                config = HarnessConfig(
+                    "test",
+                    protocol = protocol,
+                    model = "model",
+                    azureResponses = protocol == HarnessProtocol.AZURE_OPENAI,
+                ),
                 system = "test", messages = emptyList(), tools = emptyList(), stream = false, nativeWebSearch = true,
             )
             val tools = requireNotNull(HarnessWire.buildBody(request)["tools"]).jsonArray.toString()
             assertTrue(tools.contains(if (protocol == HarnessProtocol.GEMINI) "google_search" else "web_search"))
         }
+        listOf(
+            HarnessConfig("test", protocol = HarnessProtocol.OPENAI_CHAT, model = "model"),
+            HarnessConfig("test", protocol = HarnessProtocol.AZURE_OPENAI, model = "model", azureResponses = false),
+        ).forEach { config ->
+            val request = HarnessRequest(
+                config = config, system = "test", messages = emptyList(), tools = emptyList(), stream = false, nativeWebSearch = true,
+            )
+            val error = runCatching { HarnessWire.buildBody(request) }.exceptionOrNull()
+            assertTrue(error is HarnessWireException)
+            assertEquals("SEARCH_UNSUPPORTED", (error as HarnessWireException).code)
+        }
+        // Chat Completions 协议预检直接降级：只发一次不带工具的普通分类请求。
+        listOf(HarnessProtocol.OPENAI_CHAT, HarnessProtocol.AZURE_OPENAI).forEach { protocol ->
+            MockWebServer().use { server ->
+                server.start()
+                server.enqueue(response(HarnessProtocol.OPENAI_CHAT, suggestion))
+                val clientConfig = config(server, protocol).copy(azureResponses = false)
+                val settings = settings(clientConfig).copy(webSearch = AiWebSearchMode.Native)
+                assertEquals("p1", AiClient().suggest(settings, song, candidates).playlistId)
+                val body = requireNotNull(server.takeRequest(2, TimeUnit.SECONDS)).body!!.utf8()
+                assertFalse(body.contains("web_search"))
+                assertFalse(body.contains("\"tools\""))
+                assertEquals(AiWebSearchMode.Native, settings.webSearch)
+                assertEquals(1, server.requestCount)
+            }
+        }
         MockWebServer().use { server ->
             server.start()
             val config = config(server, HarnessProtocol.OPENAI_RESPONSES)
             val settings = settings(config).copy(webSearch = AiWebSearchMode.Native)
-            server.enqueue(MockResponse.Builder().code(400).body("""{"error":{"message":"web_search unsupported"}}""").build())
+            server.enqueue(
+                MockResponse.Builder().code(400)
+                    .body("""{"error":{"message":"Invalid value: 'web_search'. Supported values are: 'function', 'custom'"}}""")
+                    .build(),
+            )
             server.enqueue(response(HarnessProtocol.OPENAI_RESPONSES, suggestion))
             assertEquals("p1", AiClient().suggest(settings, song, candidates).playlistId)
             val first = requireNotNull(server.takeRequest(2, TimeUnit.SECONDS)).body!!.utf8()
@@ -125,9 +180,9 @@ class AiProtocolsTest {
     fun authAndMalformedNativeSearchResponsesNeverTriggerARetryOrLeakTheResponse() = runBlocking {
         MockWebServer().use { server ->
             server.start()
-            val settings = settings(config(server, HarnessProtocol.OPENAI_CHAT)).copy(webSearch = AiWebSearchMode.Native)
-            server.enqueue(MockResponse.Builder().code(401).body("private-key and private-candidate").build())
-            server.enqueue(response(HarnessProtocol.OPENAI_CHAT, "private-candidate malformed result"))
+            val settings = settings(config(server, HarnessProtocol.OPENAI_RESPONSES)).copy(webSearch = AiWebSearchMode.Native)
+            server.enqueue(MockResponse.Builder().code(401).body("private-key web_search unsupported private-candidate").build())
+            server.enqueue(response(HarnessProtocol.OPENAI_RESPONSES, "private-candidate malformed result"))
             repeat(2) {
                 val error = runCatching { AiClient().suggest(settings, song, candidates) }.exceptionOrNull()
                 assertTrue(error is AiSuggestionException)
@@ -139,6 +194,23 @@ class AiProtocolsTest {
     }
 
     @Test
+    fun otherBadRequestsNeverTriggerNativeSearchRetry() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            val settings = settings(config(server, HarnessProtocol.OPENAI_RESPONSES)).copy(webSearch = AiWebSearchMode.Native)
+            server.enqueue(
+                MockResponse.Builder().code(400)
+                    .body("""{"error":{"message":"unsupported parameter temperature"}}""")
+                    .build(),
+            )
+            server.enqueue(response(HarnessProtocol.OPENAI_RESPONSES, suggestion))
+            val error = runCatching { AiClient().suggest(settings, song, candidates) }.exceptionOrNull()
+            assertTrue(error is AiSuggestionException)
+            assertEquals(1, server.requestCount)
+        }
+    }
+
+    @Test
     fun revocationBlocksSearchAndStopsFollowUpRequests() = runBlocking {
         MockWebServer().use { server ->
             server.start()
@@ -146,7 +218,6 @@ class AiProtocolsTest {
             val client = AiClient(tavilyEndpoint = server.url("/search").toString())
             val external = settings(config).copy(webSearch = AiWebSearchMode.Tavily, tavilyApiKey = "search-key")
             server.enqueue(MockResponse.Builder().body("""{"results":[]}""").build())
-            server.enqueue(MockResponse.Builder().code(400).body("""{"error":{"message":"web_search unsupported"}}""").build())
             server.enqueue(response(HarnessProtocol.OPENAI_CHAT, suggestion))
             suspend fun attempt(settings: AiSettings, allowedCount: Int) {
                 var remaining = allowedCount
@@ -159,8 +230,9 @@ class AiProtocolsTest {
             assertEquals(0, server.requestCount)
             attempt(external, 1)
             assertEquals(1, server.requestCount)
+            // Chat Completions 原生搜索降级前也会再次核对授权，撤回后不发出普通分类请求。
             attempt(external.copy(webSearch = AiWebSearchMode.Native), 1)
-            assertEquals(2, server.requestCount)
+            assertEquals(1, server.requestCount)
         }
     }
 
@@ -192,6 +264,39 @@ class AiProtocolsTest {
                 server.enqueue(MockResponse.Builder().code(307).addHeader("Location", redirected.url("/receive")).build())
                 assertTrue(runCatching { AiClient().suggest(settings, song, candidates) }.exceptionOrNull() is AiSuggestionException)
                 assertEquals(0, redirected.requestCount)
+            }
+        }
+    }
+
+    @Test
+    fun connectionProbeNeverTriggersNativeOrExternalSearch() = runBlocking {
+        MockWebServer().use { server ->
+            MockWebServer().use { search ->
+                server.start()
+                search.start()
+                val client = AiClient(
+                    tavilyEndpoint = search.url("/tavily").toString(),
+                    anySearchEndpoint = search.url("/anysearch").toString(),
+                )
+                val probes = listOf(
+                    settings(config(server, HarnessProtocol.OPENAI_RESPONSES)).copy(webSearch = AiWebSearchMode.Native),
+                    settings(config(server, HarnessProtocol.OPENAI_CHAT)).copy(webSearch = AiWebSearchMode.Tavily, tavilyApiKey = "search-key"),
+                    settings(config(server, HarnessProtocol.OPENAI_CHAT)).copy(webSearch = AiWebSearchMode.AnySearch, anySearchApiKey = "search-key"),
+                )
+                probes.forEachIndexed { index, probe ->
+                    val protocol = if (probe.resolvedConfig!!.protocol == HarnessProtocol.OPENAI_RESPONSES) {
+                        HarnessProtocol.OPENAI_RESPONSES
+                    } else {
+                        HarnessProtocol.OPENAI_CHAT
+                    }
+                    server.enqueue(response(protocol, """{"playlist_id":"test","confidence":1,"reason":"ok"}"""))
+                    assertEquals("test", client.testConnection(probe).playlistId)
+                    val body = requireNotNull(server.takeRequest(2, TimeUnit.SECONDS)).body!!.utf8()
+                    assertFalse(body.contains("web_search"))
+                    assertFalse(body.contains("\"tools\""))
+                    assertEquals(index + 1, server.requestCount)
+                }
+                assertEquals(0, search.requestCount)
             }
         }
     }

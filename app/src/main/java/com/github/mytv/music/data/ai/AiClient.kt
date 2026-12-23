@@ -67,6 +67,7 @@ class AiClient(
                 tools = emptyList(),
                 stream = false,
                 nativeWebSearch = settings.webSearch == AiWebSearchMode.Native,
+                temperature = 0.2,
             )
             return AiPrompt.parse(complete(settings.apiKey, request, canSend), candidates)
         } catch (cancelled: CancellationException) {
@@ -81,7 +82,7 @@ class AiClient(
 
     /** 只发送固定样本，无保存、切换选择或真实歌单读取等副作用。 */
     suspend fun testConnection(settings: AiSettings): AiSuggestion = suggest(
-        settings.copy(enabled = true),
+        settings.copy(enabled = true, webSearch = AiWebSearchMode.Off),
         AiSong("分类连接测试", "测试艺人"),
         listOf(AiCandidate("test", "测试歌单", samples = listOf("测试歌曲"))),
     )
@@ -95,7 +96,6 @@ class AiClient(
                 stream = false,
                 supportsTools = false,
                 maxTokens = 0,
-                temperature = 0.2,
             )
         } else {
             throw AiSuggestionException("分类模型尚未解析，请重新读取设置后重试")

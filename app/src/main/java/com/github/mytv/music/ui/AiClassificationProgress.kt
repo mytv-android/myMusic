@@ -19,10 +19,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 /** 收藏后后台分类期间的提示条：和外壳的 Snackbar 同位置，不盖住播放控制。 */
 @Composable
-internal fun AiClassificationProgress(titles: Collection<String>) {
+internal fun AiClassificationProgress(titles: Collection<String>, modifier: Modifier = Modifier) {
     if (titles.isEmpty()) return
     Surface(
-        Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+        modifier.padding(horizontal = 12.dp, vertical = 4.dp)
             .semantics { liveRegion = LiveRegionMode.Polite },
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.inverseSurface,

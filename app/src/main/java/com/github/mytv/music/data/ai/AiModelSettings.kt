@@ -1,6 +1,7 @@
 package com.github.mytv.music.data.ai
 
 import com.github.mytv.music.harness.HarnessConfig
+import com.github.mytv.music.harness.HarnessEndpointPolicy
 import com.github.mytv.music.harness.HarnessProtocol
 import com.github.mytv.music.harness.HarnessStore
 import com.github.mytv.music.harness.HarnessWire
@@ -10,16 +11,17 @@ import java.util.UUID
 internal fun HarnessStore.migrateClassificationSettings(legacy: AiSettings): AiSettings = synchronized(this) {
     if (legacy.configId.isNotBlank()) return@synchronized legacy.withoutLegacyConnection()
     if (legacy.baseUrl.isBlank() && legacy.model.isBlank() && legacy.apiKey.isBlank()) return@synchronized legacy
+    val baseUrl = legacy.baseUrl.trim().trimEnd('/').removeSuffix("/chat/completions")
     val imported = HarnessConfig(
         id = "classification_" + UUID.randomUUID().toString().take(12),
         name = "原歌单分类模型",
         protocol = HarnessProtocol.OPENAI_CHAT,
-        baseUrl = legacy.baseUrl.trim().trimEnd('/').removeSuffix("/chat/completions"),
+        baseUrl = baseUrl,
         model = legacy.model.trim(),
         stream = false,
+        allowLanHttp = isPrivateHttpEndpoint(baseUrl),
         supportsTools = false,
         maxTokens = 0,
-        temperature = 0.2,
     )
     val key = legacy.apiKey.trim()
     val existing = settings.value.configs.firstOrNull { config ->
@@ -61,7 +63,7 @@ fun HarnessStore.resolveClassificationSettings(settings: AiSettings): AiSettings
         throw AiSuggestionException("分类模型的连接设置无效，请检查地址和模型后重试")
     }
     val key = apiKey(config.id).orEmpty()
-    if (config.protocol.needsKey && key.isBlank()) {
+    if (config.protocol.needsKey && key.isBlank() && !isPrivateEndpoint(config.baseUrl)) {
         throw AiSuggestionException("分类模型缺少 API Key，请重新填写")
     }
     settings.copy(
@@ -70,4 +72,23 @@ fun HarnessStore.resolveClassificationSettings(settings: AiSettings): AiSettings
         apiKey = key,
         resolvedConfig = config,
     )
+}
+
+/** 旧版本地兼容服务常是私网 / 本机明文地址且不填 Key；按 URI 安全解析，失败按公网处理。 */
+private fun parseEndpoint(baseUrl: String): Pair<String, String>? {
+    val uri = runCatching { java.net.URI(baseUrl.trim()) }.getOrNull() ?: return null
+    val scheme = uri.scheme?.lowercase().orEmpty()
+    val host = uri.host?.lowercase().orEmpty()
+    if (scheme.isBlank() || host.isBlank()) return null
+    return scheme to host
+}
+
+private fun isPrivateHttpEndpoint(baseUrl: String): Boolean {
+    val (scheme, host) = parseEndpoint(baseUrl) ?: return false
+    return scheme == "http" && HarnessEndpointPolicy.isPrivateOrLoopback(host)
+}
+
+private fun isPrivateEndpoint(baseUrl: String): Boolean {
+    val (scheme, host) = parseEndpoint(baseUrl) ?: return false
+    return (scheme == "http" || scheme == "https") && HarnessEndpointPolicy.isPrivateOrLoopback(host)
 }

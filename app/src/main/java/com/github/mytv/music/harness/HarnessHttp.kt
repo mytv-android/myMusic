@@ -92,7 +92,12 @@ class HarnessHttpClient(private val userAgent: String = "myHarness/unknown(myMus
                     }.getOrNull().orEmpty().ifBlank { friendlyHttpError(resp.code) }
                     val searchUnsupported = request.nativeWebSearch && resp.code in listOf(400, 422) &&
                         errBody.contains(Regex("tool|web.?search|google_search", RegexOption.IGNORE_CASE)) &&
-                        errBody.contains(Regex("unsupported|not supported|unknown|unrecognized|not available", RegexOption.IGNORE_CASE))
+                        errBody.contains(
+                            Regex(
+                                "unsupported|not supported|unknown|unrecognized|not available|supported values|invalid value|not allowed|not permitted",
+                                RegexOption.IGNORE_CASE,
+                            ),
+                        )
                     val code = if (searchUnsupported) "SEARCH_UNSUPPORTED" else when (resp.code) {
                         401, 403 -> "AUTH_FAILED"
                         404 -> "ENDPOINT_NOT_FOUND"
@@ -159,6 +164,7 @@ class HarnessHttpClient(private val userAgent: String = "myHarness/unknown(myMus
         404 -> "找不到端点（HTTP 404），请检查服务地址、模型名或部署名"
         408 -> "模型服务请求超时（HTTP 408）"
         429 -> "模型服务限流（HTTP 429），请稍后再试"
+        in 300..399 -> "服务地址发生了跳转（HTTP $code），应用不跟随跳转，请直接填写跳转后的最终地址"
         in 500..599 -> "模型服务暂时不可用（HTTP $code）"
         else -> "模型服务返回 HTTP $code"
     }

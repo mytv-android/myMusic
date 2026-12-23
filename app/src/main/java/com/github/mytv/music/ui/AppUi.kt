@@ -276,8 +276,6 @@ class MusicActions(private val model: MusicViewModel) {
     internal suspend fun setFavoriteSyncEnabled(enabled: Boolean) = model.setFavoriteSyncEnabled(enabled)
     internal suspend fun saveAiSettings(settings: com.github.mytv.music.data.ai.AiSettings) =
         model.saveAiSettings(settings)
-    internal suspend fun aiSuggestPlaylist(song: Song, excluded: Set<String>) =
-        model.aiSuggestPlaylist(song, excluded)
     internal fun addRecommendation(target: PlaylistRecommendation) = model.addRecommendation(target)
     fun download(song: Song) = model.download(song)
     fun saveCover(song: Song) = model.saveCover(song)
@@ -1245,9 +1243,9 @@ fun PlaylistPickerSheet(
                         onConfirm = ::enterList,
                     )
                     Spacer(Modifier.height(8.dp))
-                // 本地「AI 推荐」入口插在 tab 与「新建歌单」之间
-                header?.invoke()
                 }
+                // 本地「AI 推荐」入口插在 tab 与「新建歌单」之间；只有一个分组时没有 tab，入口照样显示
+                header?.invoke()
                 // 新建歌单固定在分组 tab 下面：任何分组里都能建，建好归「本地」组
                 com.github.mytv.music.ui.components.ListRow(
                     title = "新建歌单",

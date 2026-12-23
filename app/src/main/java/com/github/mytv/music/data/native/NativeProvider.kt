@@ -130,6 +130,10 @@ interface NativeProvider {
     suspend fun playlistSongs(cookie: String, id: String): List<Song> =
         throw UnsupportedOperationException("${info.name} 暂不支持歌单歌曲")
 
+    /** 只取歌单前 [limit] 首作为候选样本；平台有受限读取接口时应覆盖，避免拉取整张歌单。 */
+    suspend fun playlistSamples(cookie: String, id: String, limit: Int): List<Song> =
+        playlistSongs(cookie, id).take(limit.coerceAtLeast(0))
+
     suspend fun parsePlaylist(cookie: String, link: String): CollectionResult =
         throw UnsupportedOperationException("${info.name} 暂不支持歌单链接解析")
 

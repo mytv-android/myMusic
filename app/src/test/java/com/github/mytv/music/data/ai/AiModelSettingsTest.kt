@@ -11,6 +11,7 @@ import com.github.mytv.music.harness.HarnessConfig
 import com.github.mytv.music.harness.HarnessProtocol
 import com.github.mytv.music.harness.HarnessReasoning
 import com.github.mytv.music.harness.HarnessStore
+import com.github.mytv.music.harness.HarnessWire
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -68,7 +69,6 @@ class AiModelSettingsTest {
             exact.copy(reasoning = HarnessReasoning.HIGH),
             exact.copy(stream = true),
             exact.copy(allowLanHttp = true),
-            exact.copy(temperature = null),
         ) + HarnessProtocol.entries.filter { it != HarnessProtocol.OPENAI_CHAT }.map { exact.copy(protocol = it) }
         changedConnections.forEach { changed ->
             val different = Fixture()
@@ -178,8 +178,15 @@ class AiModelSettingsTest {
         assertEquals(emitted, store.readAiSettings())
         val persisted = context.dataStore.data.first()[settingsKey].orEmpty()
         assertFalse(persisted.contains("model-key"))
-        assertTrue(persisted.contains("tavily-key"))
-        assertTrue(persisted.contains("anysearch-key"))
+        assertFalse(persisted.contains("tavily-key"))
+        assertFalse(persisted.contains("anysearch-key"))
+        assertFalse(persisted.contains("tavilyApiKey"))
+        assertFalse(persisted.contains("anySearchApiKey"))
+        assertTrue(fixture.secrets.values.containsAll(listOf("model-key", "tavily-key", "anysearch-key")))
+        assertEquals("tavily-key", fixture.store.aiSearchKey(HarnessStore.AI_SEARCH_TAVILY))
+        assertEquals("anysearch-key", fixture.store.aiSearchKey(HarnessStore.AI_SEARCH_ANYSEARCH))
+        assertEquals("tavily-key", emitted.tavilyApiKey)
+        assertEquals("anysearch-key", emitted.anySearchApiKey)
         assertEquals("model-key", fixture.store.resolveClassificationSettings(emitted).apiKey)
     }
 
@@ -195,6 +202,8 @@ class AiModelSettingsTest {
         assertEquals(original, context.dataStore.data.first()[settingsKey])
         val safe = store.state.first().ai
         assertEquals("", safe.apiKey)
+        assertEquals("", safe.tavilyApiKey)
+        assertEquals("", safe.anySearchApiKey)
         assertFalse(safe.configured)
         assertTrue(safe.autoClassifyOnFavorite)
         fixture.secretsWritable = true
@@ -209,8 +218,113 @@ class AiModelSettingsTest {
         val migrated = store.readAiSettings()
         store.saveAiSettings(fixture.store.resolveClassificationSettings(migrated))
         assertEquals(migrated, store.readAiSettings())
-        assertFalse(context.dataStore.data.first()[settingsKey].orEmpty().contains("model-key"))
+        val persisted = context.dataStore.data.first()[settingsKey].orEmpty()
+        assertFalse(persisted.contains("model-key"))
+        assertFalse(persisted.contains("tavily-key"))
+        assertFalse(persisted.contains("anysearch-key"))
         assertEquals("model-key", fixture.store.apiKey(migrated.configId))
+        assertTrue(fixture.secrets.values.containsAll(listOf("tavily-key", "anysearch-key")))
+    }
+
+    @Test
+    fun inlineSearchKeysMigrateEvenWithoutLegacyConnection() = runTest {
+        val fixture = Fixture()
+        val original = AiSettings(
+            enabled = true,
+            autoClassifyOnFavorite = true,
+            webSearch = AiWebSearchMode.AnySearch,
+            tavilyApiKey = "tavily-key",
+            anySearchApiKey = "anysearch-key",
+        )
+        context.dataStore.edit { it[settingsKey] = json.encodeToString(original) }
+        val store = SettingsStore(context, fixture.store)
+        val emitted = store.state.first().ai
+        assertEquals("", emitted.configId)
+        assertEquals("tavily-key", emitted.tavilyApiKey)
+        assertEquals("anysearch-key", emitted.anySearchApiKey)
+        assertTrue(emitted.autoClassifyOnFavorite)
+        val persisted = context.dataStore.data.first()[settingsKey].orEmpty()
+        assertFalse(persisted.contains("tavily-key"))
+        assertFalse(persisted.contains("anysearch-key"))
+        assertFalse(persisted.contains("tavilyApiKey"))
+        assertFalse(persisted.contains("anySearchApiKey"))
+        assertEquals("tavily-key", store.readAiSettings().tavilyApiKey)
+        assertEquals("anysearch-key", fixture.store.aiSearchKey(HarnessStore.AI_SEARCH_ANYSEARCH))
+    }
+
+    @Test
+    fun clearingSearchKeysRemovesSecretsAndNeverWritesThemToDataStore() = runTest {
+        val fixture = Fixture()
+        context.dataStore.edit { it[settingsKey] = json.encodeToString(AiSettings()) }
+        val store = SettingsStore(context, fixture.store)
+        store.saveAiSettings(AiSettings(enabled = true, tavilyApiKey = "tavily-key", anySearchApiKey = "anysearch-key"))
+        assertEquals("tavily-key", fixture.secrets["ai_search_tavily"])
+        assertEquals("anysearch-key", fixture.secrets["ai_search_anysearch"])
+        store.saveAiSettings(AiSettings(enabled = true))
+        assertFalse(fixture.secrets.containsKey("ai_search_tavily"))
+        assertFalse(fixture.secrets.containsKey("ai_search_anysearch"))
+        val read = store.readAiSettings()
+        assertEquals("", read.tavilyApiKey)
+        assertEquals("", read.anySearchApiKey)
+        val persisted = context.dataStore.data.first()[settingsKey].orEmpty()
+        assertFalse(persisted.contains("tavily-key"))
+        assertFalse(persisted.contains("anysearch-key"))
+    }
+
+    @Test
+    fun failedSearchKeySaveKeepsOldSettingsAndSecretsAndCanRetry() = runTest {
+        val fixture = Fixture()
+        context.dataStore.edit { it[settingsKey] = json.encodeToString(AiSettings()) }
+        val store = SettingsStore(context, fixture.store)
+        store.saveAiSettings(AiSettings(enabled = true, tavilyApiKey = "tavily-key", anySearchApiKey = "anysearch-key"))
+        val before = context.dataStore.data.first()[settingsKey]
+        fixture.failNextSecretCommit = true
+        val error = runCatching {
+            store.saveAiSettings(AiSettings(enabled = true, tavilyApiKey = "new-tavily", anySearchApiKey = "anysearch-key"))
+        }.exceptionOrNull()
+        assertTrue(error is AiSuggestionException)
+        assertEquals(before, context.dataStore.data.first()[settingsKey])
+        assertEquals("tavily-key", fixture.secrets["ai_search_tavily"])
+        assertEquals("anysearch-key", fixture.secrets["ai_search_anysearch"])
+        assertEquals("tavily-key", store.readAiSettings().tavilyApiKey)
+        store.saveAiSettings(AiSettings(enabled = true, tavilyApiKey = "new-tavily", anySearchApiKey = "anysearch-key"))
+        assertEquals("new-tavily", store.readAiSettings().tavilyApiKey)
+        assertEquals("anysearch-key", store.readAiSettings().anySearchApiKey)
+    }
+
+    @Test
+    fun legacyPrivateHttpWithoutKeyMigratesAndResolves() {
+        val fixture = Fixture()
+        val original = legacy().copy(
+            baseUrl = "http://192.168.1.5:8000/v1/chat/completions",
+            apiKey = "",
+        )
+        val migrated = fixture.store.migrateClassificationSettings(original)
+        val config = fixture.store.settings.value.configs.single()
+        assertEquals("http://192.168.1.5:8000/v1", config.baseUrl)
+        assertTrue(config.allowLanHttp)
+        assertNull(HarnessWire.validateConfig(config))
+        val resolved = fixture.store.resolveClassificationSettings(AiSettings(enabled = true, configId = migrated.configId))
+        assertEquals("", resolved.apiKey)
+        assertEquals(config, resolved.resolvedConfig)
+    }
+
+    @Test
+    fun failedSecretDeleteKeepsConfigAndKeyAndRetryCanDelete() {
+        val fixture = Fixture()
+        val saved = config("saved")
+        fixture.store.saveConfig(saved, "saved-key")
+        fixture.store.setActiveConfig(saved.id)
+        fixture.failNextSecretCommit = true
+        val error = runCatching { fixture.store.deleteConfig(saved.id) }.exceptionOrNull()
+        assertTrue(error is IllegalStateException)
+        assertEquals("saved-key", fixture.store.apiKey(saved.id))
+        assertEquals(saved, fixture.store.settings.value.configs.single())
+        assertEquals(saved.id, fixture.store.settings.value.activeConfigId)
+        fixture.store.deleteConfig(saved.id)
+        assertNull(fixture.store.apiKey(saved.id))
+        assertTrue(fixture.store.settings.value.configs.isEmpty())
+        assertEquals("", fixture.store.settings.value.activeConfigId)
     }
 
     @Test
@@ -251,13 +365,13 @@ class AiModelSettingsTest {
 
     private fun config(id: String) = HarnessConfig(
         id, baseUrl = "https://classify.example/v1", model = "test-model",
-        stream = false, maxTokens = 0, temperature = 0.2,
+        stream = false, maxTokens = 0,
     )
 
     private inner class Fixture {
         private val prefix = UUID.randomUUID().toString()
         val main = FailingPreferences(context.getSharedPreferences("${prefix}_main", Context.MODE_PRIVATE))
-        private val secrets = mutableMapOf<String, String>()
+        val secrets = mutableMapOf<String, String>()
         var failNextSecretCommit = false
         var secretsWritable = true
         val store = HarnessStore(

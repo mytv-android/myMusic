@@ -25,6 +25,24 @@ data class FavoriteSyncPreference(
 internal fun favoriteCredentialFingerprint(cookie: String): String =
     MessageDigest.getInstance("SHA-256").digest(cookie.toByteArray()).toHexString()
 
+/** 关闭收藏联动或只收藏到本机时不自动分类；两者都开着才由 AI 归入云歌单。 */
+internal fun favoriteClassificationAllowed(
+    favoriteSyncEnabled: Boolean,
+    preference: FavoriteSyncPreference,
+): Boolean = favoriteSyncEnabled && preference.mode != FavoriteSyncMode.LocalOnly
+
+/** 收藏联动指定了歌单时，分类要避开这张歌单，避免两条路径并发写同一张歌单。 */
+internal fun favoriteClassificationExcluded(
+    favoriteSyncEnabled: Boolean,
+    preference: FavoriteSyncPreference,
+    cookie: String,
+): Set<String> {
+    if (!favoriteSyncEnabled || preference.mode != FavoriteSyncMode.Playlist) return emptySet()
+    val playlistId = preference.playlistId
+    if (playlistId.isBlank() || !preference.matches(cookie)) return emptySet()
+    return setOf(playlistId)
+}
+
 internal class FavoriteSyncIssue(message: String) : IllegalStateException(message)
 
 internal fun NativeProvider.canChooseFavoritePlaylist(): Boolean = info.userPlaylists && info.playlistWrite

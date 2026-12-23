@@ -1,6 +1,7 @@
 package com.github.mytv.music.data.ai
 
 import com.github.mytv.music.harness.HarnessConfig
+import com.github.mytv.music.harness.HarnessProtocol
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.encodeToString
@@ -95,15 +96,23 @@ class AiSuggestionTest {
                     .body("""{"error":"tools not supported"}""")
                     .build(),
             )
-            server.enqueue(chatResponse("""{"playlist_id":"p1","confidence":0.5,"reason":"ok"}"""))
-            val settings = settings(server.url("/v1").toString())
-                .copy(webSearch = AiWebSearchMode.Native)
+            val suggestion = """{"playlist_id":"p1","confidence":0.5,"reason":"ok"}"""
+            server.enqueue(
+                MockResponse.Builder()
+                    .body(
+                        """{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":${json.encodeToString(suggestion)}}]}]}""",
+                    )
+                    .build(),
+            )
+            val base = settings(server.url("/v1").toString())
+            val config = base.resolvedConfig!!.copy(protocol = HarnessProtocol.OPENAI_RESPONSES)
+            val settings = base.copy(resolvedConfig = config, webSearch = AiWebSearchMode.Native)
             val result = AiClient().suggest(settings, song(), candidates())
             assertEquals("p1", result.playlistId)
 
             val first = requireNotNull(server.takeRequest(2, TimeUnit.SECONDS)).body!!.utf8()
             val second = requireNotNull(server.takeRequest(2, TimeUnit.SECONDS)).body!!.utf8()
-            assertTrue(first.contains("\"tools\""))
+            assertTrue(first.contains("web_search"))
             assertFalse(second.contains("\"tools\""))
         }
     }

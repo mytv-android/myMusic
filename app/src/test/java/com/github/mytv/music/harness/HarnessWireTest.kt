@@ -105,6 +105,15 @@ class HarnessWireTest {
         assertNotNull(HarnessWire.validateConfig(chatCfg.copy(baseUrl = "")))
         assertNotNull(HarnessWire.validateConfig(chatCfg.copy(model = "")))
         assertNull(HarnessWire.validateConfig(chatCfg.copy(model = "", protocol = HarnessProtocol.AZURE_OPENAI, deployment = "dep")))
+        val azureQuery = HarnessWire.validateConfig(
+            chatCfg.copy(
+                protocol = HarnessProtocol.AZURE_OPENAI,
+                baseUrl = "https://res.openai.azure.com?api-version=2024-10-21",
+                model = "",
+                deployment = "dep",
+            ),
+        )
+        assertTrue(azureQuery.orEmpty().contains("API 版本"))
         assertTrue(chatCfg.copy(model = "", protocol = HarnessProtocol.AZURE_OPENAI, deployment = "dep", verified = true).connected)
         assertFalse(chatCfg.copy(model = "", deployment = "dep", verified = true).connected)
     }
@@ -164,6 +173,48 @@ class HarnessWireTest {
         assertEquals("tool", messages[3].jsonObject["role"]?.jsonPrimitive?.content)
         assertEquals("c1", messages[3].jsonObject["tool_call_id"]?.jsonPrimitive?.content)
         assertEquals("function", body["tools"]?.jsonArray!![0].jsonObject["type"]?.jsonPrimitive?.content)
+    }
+
+    @Test
+    fun `request temperature is omitted unless set and mapped per protocol`() {
+        val messages = listOf(HarnessOutboundMessage("user", "hi"))
+        fun build(protocol: HarnessProtocol, temperature: Double?) = HarnessWire.buildBody(
+            HarnessRequest(chatCfg.copy(protocol = protocol), "", messages, emptyList(), false, temperature = temperature),
+        )
+        HarnessProtocol.entries.forEach { protocol ->
+            assertFalse("temperature leaked for $protocol", build(protocol, null).toString().contains("temperature"))
+            val body = build(protocol, 0.2)
+            val value = when (protocol) {
+                HarnessProtocol.GEMINI -> body["generationConfig"]!!.jsonObject["temperature"]!!.jsonPrimitive.content.toDouble()
+                HarnessProtocol.OLLAMA -> body["options"]!!.jsonObject["temperature"]!!.jsonPrimitive.content.toDouble()
+                else -> body["temperature"]!!.jsonPrimitive.content.toDouble()
+            }
+            assertEquals(0.2, value, 0.001)
+        }
+    }
+
+    @Test
+    fun `native web search rejects chat completions and supports responses protocols`() {
+        val messages = listOf(HarnessOutboundMessage("user", "hi"))
+        fun build(config: HarnessConfig) = HarnessWire.buildBody(
+            HarnessRequest(config, "", messages, emptyList(), false, nativeWebSearch = true),
+        )
+        val azure = chatCfg.copy(protocol = HarnessProtocol.AZURE_OPENAI, baseUrl = "https://res.openai.azure.com", model = "", deployment = "dep")
+        listOf(chatCfg, azure).forEach { config ->
+            val error = runCatching { build(config) }.exceptionOrNull()
+            assertTrue(error is HarnessWireException)
+            assertEquals("SEARCH_UNSUPPORTED", (error as HarnessWireException).code)
+        }
+        assertTrue(build(chatCfg.copy(protocol = HarnessProtocol.OPENAI_RESPONSES)).toString().contains("web_search"))
+        assertTrue(build(azure.copy(azureResponses = true)).toString().contains("web_search"))
+        assertTrue(build(chatCfg.copy(protocol = HarnessProtocol.ANTHROPIC_MESSAGES)).toString().contains("web_search_20250305"))
+        assertTrue(build(chatCfg.copy(protocol = HarnessProtocol.GEMINI)).toString().contains("google_search"))
+    }
+
+    @Test
+    fun `legacy persisted temperature field is ignored`() {
+        val decoded = HarnessWire.json.decodeFromString(HarnessConfig.serializer(), """{"id":"c","temperature":0.2}""")
+        assertEquals("c", decoded.id)
     }
 
     // ---------- 流式翻译 ----------

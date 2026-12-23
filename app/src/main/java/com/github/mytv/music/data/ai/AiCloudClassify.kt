@@ -20,6 +20,8 @@ class AiCloudClassifier(
     private val client: AiClient = AiClient(),
     private val maxCandidates: Int = MAX_CANDIDATES,
     private val maxSamples: Int = MAX_SAMPLES,
+    /** 收藏联动会写入的歌单不能同时当分类目标。 */
+    private val excludedPlaylistIds: Set<String> = emptySet(),
 ) {
     private data class Candidate(val playlist: Playlist, val prompt: AiCandidate)
 
@@ -65,17 +67,19 @@ class AiCloudClassifier(
             .filter { it.source == provider.info.id && it.id.isNotBlank() && it.name.isNotBlank() }
             .filterNot { provider.isFixedPlaylist(it) }
             .distinctBy { it.id }
+            .filterNot { it.id in excludedPlaylistIds }
             .take(maxCandidates.coerceAtLeast(0))
             .toList()
         if (playlists.isEmpty()) return emptyList()
 
+        val sampleLimit = maxSamples.coerceAtLeast(0)
         val inputs = playlists.map { playlist ->
             // 样本只用来帮模型判断风格；某张歌单读失败时保留候选，不因此整次分类失败。
             // 取消收藏会取消整个分类任务，CancellationException 必须继续抛，不能被样本兜底吞掉。
             val samples = try {
-                provider.playlistSongs(cookie, playlist.id)
+                provider.playlistSamples(cookie, playlist.id, sampleLimit)
                     .asSequence()
-                    .take(maxSamples.coerceAtLeast(0))
+                    .take(sampleLimit)
                     .map { song -> listOf(song.name, song.artist).filter { it.isNotBlank() }.joinToString(" - ") }
                     .toList()
             } catch (cancelled: CancellationException) {

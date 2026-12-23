@@ -8,6 +8,7 @@ import com.github.mytv.music.data.ai.AiSettings
 import com.github.mytv.music.data.ai.AiSuggestionException
 import com.github.mytv.music.ui.MusicActions
 import com.github.mytv.music.ui.MusicViewModel
+import com.github.mytv.music.ui.PlaylistRecommendation
 import com.github.mytv.music.ui.settings.panelSettingsCatalog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -236,7 +237,35 @@ class HarnessRuntime(app: MyMusicApp, vm: MusicViewModel, actions: MusicActions)
     }
 
     fun pickPlaylist(id: String) {
-        if (idleCard(id)?.manual == true) request?.let { playlistPicker.tryEmit(it.song) }
+        val card = state.value.recommendation?.takeIf { it.id == id }
+        val song = manualPickSong(card, state.value.busy, state.value.applying, request?.song) ?: return
+        // 手动选择歌单后这张推荐卡就结束了，避免选完歌单卡片还悬在对话里
+        request = null
+        _state.update { it.copy(recommendation = null) }
+        playlistPicker.tryEmit(song)
+    }
+
+    /** 加歌面板的「AI 推荐」：先按需弹权限说明并记住授权，再让分类服务挑歌单。 */
+    internal suspend fun suggestPlaylist(song: Song, excluded: Set<String>): PlaylistRecommendation? {
+        val approved = try {
+            approveClassification()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: AiSuggestionException) {
+            throw error
+        } catch (_: Exception) {
+            throw AiSuggestionException("分类服务未返回有效建议，请重试或检查设置")
+        }
+        if (approved == null) throw AiSuggestionException("未授权发送分类数据，可以手动选择歌单")
+        return try {
+            host.vm.aiSuggestPlaylist(song, excluded, approved.settings, approved.valid)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: AiSuggestionException) {
+            throw error
+        } catch (_: Exception) {
+            throw AiSuggestionException("分类服务未返回有效建议，请重试或检查设置")
+        }
     }
 
     fun addRecommendation(id: String) {
@@ -1178,6 +1207,8 @@ class HarnessRuntime(app: MyMusicApp, vm: MusicViewModel, actions: MusicActions)
             _state.update { it.copy(applying = true) }
             try {
                 applyProposalInternal(proposal)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 _state.update { it.copy(notice = "应用失败：${e.message?.take(120) ?: "未知错误"}") }
             } finally {
@@ -1253,7 +1284,7 @@ class HarnessRuntime(app: MyMusicApp, vm: MusicViewModel, actions: MusicActions)
             }
             "FAVORITE" -> {
                 val item = proposal.items.firstOrNull() ?: return
-                val song = registry.song(item.trackRef)
+                val song = registry.song(item.trackRef)?.let(host.vm::favoriteWriteSong)
                 if (song == null) { markProposal(proposal, allSkipped = "歌曲引用已失效"); return }
                 val isFav = host.app.database.dao().savedSong("favorite", song.key) != null
                 val expectFav = item.newRaw == "remove"
@@ -1267,7 +1298,11 @@ class HarnessRuntime(app: MyMusicApp, vm: MusicViewModel, actions: MusicActions)
                 } catch (_: Exception) {
                     null
                 }
-                val changed = host.vm.applyFavoriteProposal(song, add = !expectFav) { settings ->
+                val changed = host.vm.applyFavoriteProposal(
+                    song,
+                    add = !expectFav,
+                    classify = proposalAllowsClassification(automatic, approved != null),
+                ) { settings ->
                     approved != null && approved.settings == settings && approved.valid()
                 }
                 if (!changed) {
@@ -1546,6 +1581,20 @@ class HarnessRuntime(app: MyMusicApp, vm: MusicViewModel, actions: MusicActions)
         const val MAX_DRAFT_PLAYLISTS = 10
     }
 }
+
+/** 推荐卡「手动选择」只对空闲且允许手动选择的卡片生效，返回要打开加歌面板的歌曲。 */
+internal fun manualPickSong(
+    card: HarnessRecommendation?,
+    busy: Boolean,
+    applying: Boolean,
+    song: Song?,
+): Song? {
+    if (card == null || !card.manual || card.busy || busy || applying) return null
+    return song
+}
+
+/** 助手确认收藏后是否启动自动分类：普通收藏照常，自动分类只有用户已授权才启动。 */
+internal fun proposalAllowsClassification(automatic: Boolean, approved: Boolean): Boolean = !automatic || approved
 
 fun harnessUserAgent(version: String, appName: String): String =
     "myHarness/${version.ifBlank { "unknown" }}($appName)"

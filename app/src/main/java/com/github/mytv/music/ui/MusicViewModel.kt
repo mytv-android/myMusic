@@ -86,6 +86,8 @@ import com.github.mytv.music.data.FavoriteSyncIssue
 import com.github.mytv.music.data.FavoriteSyncMode
 import com.github.mytv.music.data.FavoriteSyncPreference
 import com.github.mytv.music.data.FavoriteSyncWrite
+import com.github.mytv.music.data.favoriteClassificationAllowed
+import com.github.mytv.music.data.favoriteClassificationExcluded
 import com.github.mytv.music.data.FavoriteWriteQueue
 import com.github.mytv.music.data.canChooseFavoritePlaylist
 import com.github.mytv.music.data.favoriteCredentialFingerprint
@@ -5172,12 +5174,14 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     internal suspend fun applyFavoriteProposal(
         song: Song,
         add: Boolean,
+        classify: Boolean = true,
         approved: (AiSettings) -> Boolean,
-    ): Boolean = changeFavorite(song, selected = add, approved = approved) != null
+    ): Boolean = changeFavorite(song, selected = add, approved = approved, classify = classify) != null
     private suspend fun changeFavorite(
         song: Song,
         selected: Boolean? = null,
         approved: ((AiSettings) -> Boolean)? = null,
+        classify: Boolean = true,
         reportFailure: (String) -> Unit = { message(it, error = true) },
     ): FavoriteChange? = favoriteMutex.withLock {
         val settings = app.settings.state.first()
@@ -5201,24 +5205,36 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         if (add) uploadPrompt("已加入收藏", listOf(song))?.let { _events.tryEmit(it) }
 
         val target = previous?.let { runCatching { it.song(json) }.getOrNull() } ?: song
-        if (add) {
-            scheduleAiFavoriteClassify(target, settings.ai, settings.cookies[target.source].orEmpty(), approved)
-        } else {
-            // 先停掉还在跑的自动分类，免得移出之后又被异步加回去
-            aiClassifyJobs.remove(target.key)?.cancel()
-            _aiClassifying.update { it - target.key }
-        }
+        val cookie = settings.cookies[target.source].orEmpty()
+        val preference = settings.favoriteSync[target.source] ?: FavoriteSyncPreference()
         val write = if (settings.favoriteSyncEnabled) {
             FavoriteSyncWrite.forSong(
                 target,
                 NativeProviders.get(target.source),
-                settings.cookies[target.source].orEmpty(),
-                settings.favoriteSync[target.source] ?: FavoriteSyncPreference(),
+                cookie,
+                preference,
             )
         } else {
             null
         }
-        val platformJob = enqueueFavoriteWrite(write, target, add, reportFailure)
+        val platformJob: Job? = if (add) {
+            enqueueFavoriteWrite(write, target, true, reportFailure)
+        } else {
+            // 先停掉还在跑的自动分类，免得移出之后又被异步加回去
+            aiClassifyJobs.remove(target.key)?.cancel()
+            _aiClassifying.update { it - target.key }
+            enqueueFavoriteWrite(write, target, false, reportFailure)
+        }
+        if (add && classify && favoriteClassificationAllowed(settings.favoriteSyncEnabled, preference)) {
+            scheduleAiFavoriteClassify(
+                song = target,
+                settings = settings.ai,
+                cookie = cookie,
+                approved = approved,
+                platformJob = platformJob,
+                excludedPlaylistIds = favoriteClassificationExcluded(settings.favoriteSyncEnabled, preference, cookie),
+            )
+        }
         FavoriteChange(previous?.let { FavoriteUndo(it, now, write) }, platformJob)
     }
 
@@ -5233,10 +5249,14 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         settings: AiSettings,
         cookie: String,
         approved: ((AiSettings) -> Boolean)?,
+        platformJob: Job?,
+        excludedPlaylistIds: Set<String> = emptySet(),
     ) {
         aiClassifyJobs.remove(song.key)?.cancel()
         _aiClassifying.update { it - song.key }
         if (!settings.enabled || !settings.autoClassifyOnFavorite) return
+        // 分类模型被删除后设置页承诺暂停分类，不再反复提示失败
+        if (settings.configId.isNotBlank() && app.harnessStore.settings.value.configs.none { it.id == settings.configId }) return
         if (!settings.configured) {
             _events.tryEmit(UiEvent.AiClassificationFailed(song.title))
             return
@@ -5246,6 +5266,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         val job = viewModelScope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
             val startedAt = System.currentTimeMillis()
             try {
+                // 收藏联动可能也在写平台，等它写完再分类，避免并发写同一张歌单
+                platformJob?.join()
                 val resolved = app.classificationSettings()
                 if (approved != null && !approved(resolved)) return@launch
                 val canWrite: suspend () -> Boolean = {
@@ -5254,7 +5276,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                         app.classificationSettings() == resolved &&
                         app.database.dao().savedSong("favorite", song.key) != null
                 }
-                val classifier = AiCloudClassifier(provider, cookie, resolved)
+                val classifier = AiCloudClassifier(
+                    provider, cookie, resolved, excludedPlaylistIds = excludedPlaylistIds,
+                )
                 when (val result = classifier.classify(song, canWrite)) {
                     is AiCloudClassifyResult.Added -> _events.tryEmit(
                         UiEvent.AiClassified(

@@ -29,6 +29,7 @@ import com.github.mytv.music.data.ai.AiSettings
 import com.github.mytv.music.data.ai.AiSuggestionException
 import com.github.mytv.music.data.ai.migrateClassificationSettings
 import com.github.mytv.music.data.ai.withoutLegacyConnection
+import com.github.mytv.music.harness.HarnessStore
 import kotlinx.coroutines.CancellationException
 import com.github.mytv.music.aggregate.AggregationSettings
 import com.github.mytv.music.playback.PlaybackSpeed
@@ -49,6 +50,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import java.util.UUID
 
 internal val Context.dataStore by preferencesDataStore("mymusic")
@@ -443,7 +445,7 @@ internal fun parseHiddenTabs(raw: String?): Set<String> =
 
 class SettingsStore(
     private val context: Context,
-    private val harnessStore: com.github.mytv.music.harness.HarnessStore = com.github.mytv.music.harness.HarnessStore(
+    private val harnessStore: HarnessStore = HarnessStore(
         context, com.github.mytv.music.data.sync.SecretStore(context),
     ),
 ) {
@@ -625,14 +627,26 @@ class SettingsStore(
             favoriteSync = favoriteSyncPreferences(values[favoriteSyncKey]),
             favoriteSyncEnabled = values[favoriteSyncEnabledKey] ?: true,
             ai = try {
-                // 普通设置变更直接用本次快照，只有遗留连接需要进串行迁移事务。
-                val ai = aiSettingsPreferences(values[aiSettingsKey])
-                if (ai.baseUrl.isNotEmpty() || ai.model.isNotEmpty() || ai.apiKey.isNotEmpty()) readAiSettings() else ai
+                // 普通设置变更直接用本次快照，只有遗留连接或内联搜索密钥需要进串行迁移事务。
+                val raw = values[aiSettingsKey]
+                val ai = aiSettingsPreferences(raw)
+                if (ai.baseUrl.isNotEmpty() || ai.model.isNotEmpty() || ai.apiKey.isNotEmpty() ||
+                    aiSettingsHasInlineSearchKeys(raw)
+                ) {
+                    readAiSettings()
+                } else {
+                    harnessStore.aiSearchBackfilled(ai)
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
                 // 迁移失败保留磁盘原件，普通设置仍可读取，分类须通过严格解析入口重试。
-                aiSettingsPreferences(values[aiSettingsKey]).withoutLegacyConnection()
+                runCatching {
+                    harnessStore.aiSearchBackfilled(aiSettingsPreferences(values[aiSettingsKey]).withoutLegacyConnection())
+                }.getOrElse {
+                    aiSettingsPreferences(values[aiSettingsKey]).withoutLegacyConnection()
+                        .copy(tavilyApiKey = "", anySearchApiKey = "")
+                }
             },
             sodaSignerUrl = values[sodaSignerUrlKey] ?: "",
             sodaSignerToken = values[sodaSignerTokenKey] ?: "",
@@ -1284,16 +1298,55 @@ class SettingsStore(
     private fun aiSettingsPreferences(raw: String?): AiSettings =
         runCatching { json.decodeFromString<AiSettings>(raw ?: "") }.getOrDefault(AiSettings())
 
+    private fun aiSearchRoot(raw: String?): JsonObject? =
+        raw?.takeIf { it.isNotBlank() }
+            ?.let { runCatching { json.parseToJsonElement(it) as? JsonObject }.getOrNull() }
+
+    private fun aiSettingsHasInlineSearchKeys(raw: String?): Boolean {
+        val root = aiSearchRoot(raw) ?: return false
+        return "tavilyApiKey" in root || "anySearchApiKey" in root
+    }
+
+    private fun HarnessStore.aiSearchBackfilled(settings: AiSettings): AiSettings = settings.copy(
+        tavilyApiKey = aiSearchKey(HarnessStore.AI_SEARCH_TAVILY),
+        anySearchApiKey = aiSearchKey(HarnessStore.AI_SEARCH_ANYSEARCH),
+    )
+
+    /** 搜索密钥只落脚 SecretStore，JSON 里剥离对应字段，避免随 DataStore 进入备份。 */
+    private fun encodeAiSettings(value: AiSettings): String {
+        val encoded = json.encodeToString(value.copy(tavilyApiKey = "", anySearchApiKey = ""))
+        val root = runCatching { json.parseToJsonElement(encoded) as? JsonObject }.getOrNull() ?: return encoded
+        return JsonObject(root - "tavilyApiKey" - "anySearchApiKey").toString()
+    }
+
     /** DataStore 的同一串行事务覆盖读取迁移和保存，避免启动迁移覆盖刚保存的选择。 */
     suspend fun readAiSettings(): AiSettings {
         try {
-            val values = context.dataStore.edit { prefs ->
-                val raw = prefs[aiSettingsKey] ?: return@edit
-                val old = json.decodeFromString<AiSettings>(raw)
-                val migrated = harnessStore.migrateClassificationSettings(old)
-                if (migrated != old) prefs[aiSettingsKey] = json.encodeToString(migrated)
+            var loaded: AiSettings? = null
+            context.dataStore.edit { prefs ->
+                val raw = prefs[aiSettingsKey]
+                if (raw == null) {
+                    loaded = harnessStore.aiSearchBackfilled(AiSettings())
+                    return@edit
+                }
+                val stored = json.decodeFromString<AiSettings>(raw)
+                val migrated = harnessStore.migrateClassificationSettings(stored)
+                val root = aiSearchRoot(raw)
+                val hasTavily = root != null && "tavilyApiKey" in root
+                val hasAnySearch = root != null && "anySearchApiKey" in root
+                val currentTavily = harnessStore.aiSearchKey(HarnessStore.AI_SEARCH_TAVILY)
+                val currentAnySearch = harnessStore.aiSearchKey(HarnessStore.AI_SEARCH_ANYSEARCH)
+                val tavily = if (hasTavily) stored.tavilyApiKey else currentTavily
+                val anySearch = if (hasAnySearch) stored.anySearchApiKey else currentAnySearch
+                if (hasTavily || hasAnySearch) {
+                    harnessStore.saveAiSearchKeys(tavily, anySearch)
+                }
+                val resolved = migrated.copy(tavilyApiKey = tavily, anySearchApiKey = anySearch)
+                val encoded = encodeAiSettings(resolved)
+                if (encoded != raw) prefs[aiSettingsKey] = encoded
+                loaded = resolved
             }
-            return aiSettingsPreferences(values[aiSettingsKey])
+            return loaded ?: harnessStore.aiSearchBackfilled(AiSettings())
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -1301,12 +1354,34 @@ class SettingsStore(
         }
     }
 
-    suspend fun saveAiSettings(value: AiSettings) = context.dataStore.edit { prefs ->
-        // 先迁移磁盘原件，迁移失败时保存开关等操作也不能覆盖仍含旧密钥的数据。
-        prefs[aiSettingsKey]?.let { raw ->
-            harnessStore.migrateClassificationSettings(json.decodeFromString<AiSettings>(raw))
+    suspend fun saveAiSettings(value: AiSettings) {
+        try {
+            context.dataStore.edit { prefs ->
+                // 先迁移磁盘原件，迁移失败时保存开关等操作也不能覆盖仍含旧密钥的数据。
+                var legacyTavily = ""
+                var legacyAnySearch = ""
+                prefs[aiSettingsKey]?.let { raw ->
+                    val stored = json.decodeFromString<AiSettings>(raw)
+                    harnessStore.migrateClassificationSettings(stored)
+                    if (aiSettingsHasInlineSearchKeys(raw)) {
+                        val root = aiSearchRoot(raw)
+                        if (root != null && "tavilyApiKey" in root) legacyTavily = stored.tavilyApiKey
+                        if (root != null && "anySearchApiKey" in root) legacyAnySearch = stored.anySearchApiKey
+                    }
+                }
+                val migrated = harnessStore.migrateClassificationSettings(value)
+                val tavily = migrated.tavilyApiKey.ifBlank { legacyTavily }
+                val anySearch = migrated.anySearchApiKey.ifBlank { legacyAnySearch }
+                harnessStore.saveAiSearchKeys(tavily, anySearch)
+                prefs[aiSettingsKey] = encodeAiSettings(
+                    migrated.copy(tavilyApiKey = tavily, anySearchApiKey = anySearch),
+                )
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            throw AiSuggestionException("AI 设置保存失败，原设置已保留，请重试")
         }
-        prefs[aiSettingsKey] = json.encodeToString(harnessStore.migrateClassificationSettings(value))
     }
     suspend fun saveFavoriteSync(provider: String, preference: FavoriteSyncPreference): Boolean {
         var saved = false

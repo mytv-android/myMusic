@@ -40,6 +40,7 @@ class HarnessStore internal constructor(
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val sessionsSerializer = ListSerializer(HarnessSessionData.serializer())
     private val browseSerializer = ListSerializer(HarnessBrowseEvent.serializer())
+    private var aiSearchCache: AiSearchKeys? = null
 
     private val _settings = MutableStateFlow(readSettings())
     val settings: StateFlow<HarnessStoredSettings> = _settings.asStateFlow()
@@ -99,14 +100,20 @@ class HarnessStore internal constructor(
 
     @Synchronized
     fun deleteConfig(id: String) {
-        updateSettings { current ->
-            current.copy(
-                configs = current.configs.filterNot { it.id == id },
-                activeConfigId = if (current.activeConfigId == id) "" else current.activeConfigId,
-            )
+        val previousKey = apiKey(id)
+        try {
+            removeSecret(secretName(id))
+            check(persistSecrets() && apiKey(id) == null) { "模型密钥删除失败，原配置已保留，请重试" }
+            updateSettings { current ->
+                current.copy(
+                    configs = current.configs.filterNot { it.id == id },
+                    activeConfigId = if (current.activeConfigId == id) "" else current.activeConfigId,
+                )
+            }
+        } catch (error: Exception) {
+            restoreApiKey(id, previousKey)
+            throw error
         }
-        removeSecret(secretName(id))
-        persistSecrets()
     }
 
     fun setActiveConfig(id: String) {
@@ -142,6 +149,62 @@ class HarnessStore internal constructor(
     }
 
     private fun secretName(id: String) = "harness_key_$id"
+
+    // ---------- AI 搜索密钥（与模型密钥一样只存 SecretStore，不写 DataStore / 备份） ----------
+
+    @Synchronized
+    fun aiSearchKey(kind: String): String = when (kind) {
+        AI_SEARCH_TAVILY -> loadedAiSearchKeys().tavily
+        AI_SEARCH_ANYSEARCH -> loadedAiSearchKeys().anySearch
+        else -> ""
+    }
+
+    @Synchronized
+    fun saveAiSearchKeys(tavily: String, anySearch: String) {
+        val nextTavily = tavily.ifBlank { "" }
+        val nextAnySearch = anySearch.ifBlank { "" }
+        val previous = loadedAiSearchKeys()
+        try {
+            writeSearchSecret(AI_SEARCH_TAVILY, nextTavily)
+            writeSearchSecret(AI_SEARCH_ANYSEARCH, nextAnySearch)
+            check(
+                persistSecrets() &&
+                    readSearchSecret(AI_SEARCH_TAVILY) == nextTavily &&
+                    readSearchSecret(AI_SEARCH_ANYSEARCH) == nextAnySearch,
+            )
+            aiSearchCache = AiSearchKeys(nextTavily, nextAnySearch)
+        } catch (_: Exception) {
+            restoreAiSearchKeys(previous)
+            throw IllegalStateException("搜索密钥保存失败，请重试")
+        }
+    }
+
+    private fun loadedAiSearchKeys(): AiSearchKeys =
+        aiSearchCache ?: AiSearchKeys(
+            readSearchSecret(AI_SEARCH_TAVILY),
+            readSearchSecret(AI_SEARCH_ANYSEARCH),
+        ).also { aiSearchCache = it }
+
+    private fun readSearchSecret(kind: String): String = readSecret(aiSecretName(kind)).orEmpty()
+
+    private fun writeSearchSecret(kind: String, value: String) {
+        if (value.isBlank()) removeSecret(aiSecretName(kind)) else writeSecret(aiSecretName(kind), value)
+    }
+
+    private fun restoreAiSearchKeys(keys: AiSearchKeys) {
+        writeSearchSecret(AI_SEARCH_TAVILY, keys.tavily)
+        writeSearchSecret(AI_SEARCH_ANYSEARCH, keys.anySearch)
+        check(
+            persistSecrets() &&
+                readSearchSecret(AI_SEARCH_TAVILY) == keys.tavily &&
+                readSearchSecret(AI_SEARCH_ANYSEARCH) == keys.anySearch,
+        ) { "搜索密钥恢复失败，请重新填写密钥" }
+        aiSearchCache = keys
+    }
+
+    private fun aiSecretName(kind: String) = "ai_search_$kind"
+
+    private data class AiSearchKeys(val tavily: String, val anySearch: String)
 
     // ---------- 会话 ----------
 
@@ -200,17 +263,19 @@ class HarnessStore internal constructor(
         browsePrefs.edit().remove(KEY_BROWSE_EVENTS).apply()
     }
 
-    private companion object {
-        const val PREFS_MAIN = "mymusic_harness"
-        const val PREFS_SESSIONS = "mymusic_harness_sessions"
-        const val PREFS_BROWSE = "mymusic_harness_browse"
-        const val KEY_SETTINGS = "settings_v1"
-        const val KEY_SESSIONS = "sessions_v1"
-        const val KEY_LAST_SESSION = "last_session"
-        const val KEY_BROWSE_EVENTS = "events_v1"
-        const val MAX_SESSIONS = 10
-        const val MAX_BROWSE_EVENTS = 5000
-        const val BROWSE_RETENTION_MS = 90L * 24 * 3600 * 1000
+    companion object {
+        private const val PREFS_MAIN = "mymusic_harness"
+        private const val PREFS_SESSIONS = "mymusic_harness_sessions"
+        private const val PREFS_BROWSE = "mymusic_harness_browse"
+        private const val KEY_SETTINGS = "settings_v1"
+        private const val KEY_SESSIONS = "sessions_v1"
+        private const val KEY_LAST_SESSION = "last_session"
+        private const val KEY_BROWSE_EVENTS = "events_v1"
+        private const val MAX_SESSIONS = 10
+        private const val MAX_BROWSE_EVENTS = 5000
+        private const val BROWSE_RETENTION_MS = 90L * 24 * 3600 * 1000
+        const val AI_SEARCH_TAVILY = "tavily"
+        const val AI_SEARCH_ANYSEARCH = "anysearch"
     }
 }
 

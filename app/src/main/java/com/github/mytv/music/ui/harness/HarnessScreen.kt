@@ -308,10 +308,6 @@ fun HarnessScreen(app: AppNav, onOpenModels: () -> Unit, onOpenPermissions: () -
         }
     }
 
-    state.pendingPermission?.let { request ->
-        HarnessPermissionDialog(request, window.isTv, runtime)
-    }
-
     if (sessionsOpen) {
         HarnessSessionsSheet(state, runtime, onDismiss = { sessionsOpen = false })
     }
@@ -1344,7 +1340,7 @@ private fun HarnessRecommendationCard(
 // ---------------- 确认与语音面板 ----------------
 
 @Composable
-private fun HarnessPermissionDialog(request: HarnessPermissionRequest, tv: Boolean, runtime: HarnessRuntime) {
+internal fun HarnessPermissionDialog(request: HarnessPermissionRequest, tv: Boolean, runtime: HarnessRuntime) {
     val classification = request.key == "playlist_classify"
     val dismissFocus = remember { FocusRequester() }
     LaunchedEffect(request.id, tv) {

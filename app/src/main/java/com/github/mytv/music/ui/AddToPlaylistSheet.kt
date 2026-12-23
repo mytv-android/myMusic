@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material3.Button
@@ -35,7 +36,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.github.mytv.music.data.ProviderInfo
 import com.github.mytv.music.data.Song
+import com.github.mytv.music.data.ai.AiSettings
+import com.github.mytv.music.harness.HarnessConfig
 import com.github.mytv.music.ui.components.LocalAppWindow
+import com.github.mytv.music.ui.components.tvFocusRing
+import com.github.mytv.music.ui.harness.rememberHarnessRuntime
 import com.github.mytv.music.ui.library.libraryPlaylistGroups
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
@@ -65,6 +70,9 @@ fun AddToPlaylistSheet(
     val tv = LocalAppWindow.current.isTv
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
+    val harness = rememberHarnessRuntime()
+    val harnessState by harness.state.collectAsState()
+    val ai by harness.classification.collectAsState()
     var busy by remember { mutableStateOf(emptySet<String>()) }
     // 绑定歌单是不是收藏来的（只读）：打开时查一次，结果在进程里缓存 10 分钟
     LaunchedEffect(playlists.filter { it.bound }.map { it.id }) {
@@ -197,7 +205,7 @@ fun AddToPlaylistSheet(
         aiResult = null
         scope.launch {
             try {
-                val result = actions.aiSuggestPlaylist(song, shown)
+                val result = harness.suggestPlaylist(song, shown)
                 aiResult = result
                 if (result == null) {
                     aiError = "没有合适的歌单，可以手动选择"
@@ -249,33 +257,38 @@ fun AddToPlaylistSheet(
                             if (suggested.id in inPlaylists) {
                                 Text("已在歌单里", style = MaterialTheme.typography.bodySmall)
                             } else {
-                                Button(enabled = suggested.id !in busy, onClick = {
-                                    run(suggested.id, { actions.addRecommendation(result) }) {
-                                        show("已加到「${suggested.name}」")
-                                        aiResult = null
-                                        shown = emptySet()
-                                    }
-                                }) { Text("加入") }
+                                Button(
+                                    enabled = suggested.id !in busy,
+                                    onClick = {
+                                        run(suggested.id, { actions.addRecommendation(result) }) {
+                                            show("已加到「${suggested.name}」")
+                                            aiResult = null
+                                            shown = emptySet()
+                                        }
+                                    },
+                                    modifier = Modifier.heightIn(min = 48.dp).tvFocusRing(CircleShape),
+                                ) { Text("加入") }
                             }
-                            TextButton(enabled = suggested.id !in busy, onClick = ::runAi) { Text("换一个") }
-                            TextButton(enabled = suggested.id !in busy, onClick = { aiResult = null; aiError = ""; shown = emptySet() }) { Text("忽略") }
+                            TextButton(
+                                enabled = suggested.id !in busy,
+                                onClick = ::runAi,
+                                modifier = Modifier.tvFocusRing(CircleShape),
+                            ) { Text("换一个") }
+                            TextButton(
+                                enabled = suggested.id !in busy,
+                                onClick = { aiResult = null; aiError = ""; shown = emptySet() },
+                                modifier = Modifier.tvFocusRing(CircleShape),
+                            ) { Text("忽略") }
                         }
                     }
                 }
                 else -> FilledTonalButton(
                     onClick = ::runAi,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).tvFocusRing(CircleShape),
                 ) {
                     Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("AI 推荐", style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            "根据歌单风格帮你挑一个",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.75f),
-                        )
-                    }
+                    Text("AI 推荐", style = MaterialTheme.typography.titleSmall)
                 }
             }
             if (aiError.isNotBlank()) {
@@ -312,12 +325,19 @@ fun AddToPlaylistSheet(
             )
         },
         snackbar = snackbar,
-        // AI 推荐入口留在面板顶部；分组 tab 与电视焦点按官方最新实现走
-        header = aiHeader,
+        // 只有开启 AI 且选好可用模型时才显示入口；分组 tab 与电视焦点按官方最新实现走
+        header = if (aiRecommendationAvailable(ai, harnessState.configs)) aiHeader else null,
         // 电视焦点落在当前分组里第一个还没加入、能改的歌单上（tab 上按确认才进列表）
         focusId = focusTarget,
         grouping = grouping,
     )
+}
+
+/** 开启 AI 且分类模型仍可用（或旧式地址与模型完整）时才显示加歌面板的 AI 推荐入口。 */
+internal fun aiRecommendationAvailable(ai: AiSettings, configs: List<HarnessConfig>): Boolean {
+    if (!ai.enabled) return false
+    if (ai.configId.isNotBlank()) return configs.any { it.id == ai.configId }
+    return ai.baseUrl.isNotBlank() && ai.model.isNotBlank()
 }
 
 /** 绑定歌单在面板里的说明（[note]）和改完后提示的后半句（[suffix]）。 */

@@ -73,6 +73,24 @@ class HarnessClassificationTest {
         assertNull(restored.song(ref))
     }
 
+    @Test fun manualPickOnlyFromIdleManualCard() {
+        val card = HarnessRecommendation(id = "r", song = song.name, manual = true)
+        assertEquals(song, manualPickSong(card, busy = false, applying = false, song))
+        assertNull(manualPickSong(card, busy = true, applying = false, song))
+        assertNull(manualPickSong(card, busy = false, applying = true, song))
+        assertNull(manualPickSong(card.copy(busy = true), busy = false, applying = false, song))
+        assertNull(manualPickSong(card.copy(manual = false), busy = false, applying = false, song))
+        assertNull(manualPickSong(null, busy = false, applying = false, song))
+        assertNull(manualPickSong(card, busy = false, applying = false, null))
+    }
+
+    @Test fun autoClassificationRunsOnlyWithApproval() {
+        // 普通收藏照常分类；自动分类只有用户授权后才启动
+        assertTrue(proposalAllowsClassification(automatic = false, approved = false))
+        assertTrue(proposalAllowsClassification(automatic = true, approved = true))
+        assertFalse(proposalAllowsClassification(automatic = true, approved = false))
+    }
+
     @Test fun confirmationPinsSongPlaylistBindingAndAccount() {
         val playlist = PlaylistEntity("p", "name", 1, 2, linkProvider = "fake", linkId = "remote")
         val target = PlaylistRecommendation(song, playlist, "platform", "reason", "first")

@@ -349,6 +349,11 @@ class NetEaseProvider internal constructor(
     override suspend fun playlistSongs(cookie: String, id: String): List<Song> =
         fetchPlaylistDetailLimited(cookie, id, 0).second
 
+    override suspend fun playlistSamples(cookie: String, id: String, limit: Int): List<Song> {
+        if (limit <= 0) return emptyList()
+        return fetchPlaylistDetailLimited(cookie, id, maxSongs = limit.coerceAtLeast(1)).second
+    }
+
     override suspend fun parsePlaylist(cookie: String, link: String): CollectionResult {
         val parsed = parseNeteaseLink(resolveNeteaseLink(link)) ?: throw IllegalArgumentException("invalid netease link")
         if (parsed.first != NeteaseLinkKind.Playlist) throw IllegalArgumentException("invalid netease playlist link")

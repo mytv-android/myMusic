@@ -59,6 +59,8 @@ data class HarnessRequest(
     val tools: List<HarnessToolSpec>,
     val stream: Boolean,
     val nativeWebSearch: Boolean = false,
+    /** 请求级温度；null 时不发送，避免把分类参数带给聊天 / 推理请求。 */
+    val temperature: Double? = null,
 )
 
 /** 协议适配失败或上游错误时抛出的可读错误；[retryable] 表示稍后重试可能成功。 */
@@ -123,17 +125,23 @@ object HarnessWire {
         if (config.model.isBlank() && !(config.protocol == HarnessProtocol.AZURE_OPENAI && config.deployment.isNotBlank())) {
             return "请填写模型名"
         }
-        val uri = runCatching { java.net.URI(config.baseUrl.trim()) }.getOrNull() ?: return "服务地址格式不正确"
-        if (uri.host.isNullOrBlank() || uri.rawUserInfo != null || uri.rawQuery != null || uri.rawFragment != null) {
-            return "服务地址必须是完整地址，且不能包含账号、查询参数或片段"
+        val uri = runCatching { java.net.URI(config.baseUrl.trim()) }.getOrNull()
+            ?: return "服务地址格式不正确，请填写完整地址（例如 https://api.example.com/v1）"
+        if (uri.host.isNullOrBlank()) return "服务地址必须是完整地址（例如 https://api.example.com/v1）"
+        if (uri.rawUserInfo != null || uri.rawQuery != null || uri.rawFragment != null) {
+            return if (config.protocol == HarnessProtocol.AZURE_OPENAI) {
+                "服务地址不能带账号、查询参数或片段；Azure 的 api-version 请填到「API 版本」栏"
+            } else {
+                "服务地址不能带账号、查询参数或片段"
+            }
         }
         val scheme = uri.scheme?.lowercase().orEmpty()
-        if (scheme != "https" && scheme != "http") return "服务地址必须以 https:// 开头"
+        if (scheme != "https" && scheme != "http") return "服务地址必须以 https:// 或 http:// 开头"
         if (scheme == "http") {
             val host = uri.host?.lowercase().orEmpty()
             val isLocal = HarnessEndpointPolicy.isPrivateOrLoopback(host)
             if (!isLocal) return "公网地址必须使用 HTTPS"
-            if (!config.allowLanHttp) return "局域网明文需要在配置里单独开启"
+            if (!config.allowLanHttp) return "局域网 HTTP 请打开「允许局域网 HTTP」"
         }
         return null
     }
@@ -153,7 +161,7 @@ object HarnessWire {
                 chatBody(request, azure = true)
             }
         }.toMutableMap()
-        request.config.temperature?.let { temperature ->
+        request.temperature?.let { temperature ->
             when (request.config.protocol) {
                 HarnessProtocol.GEMINI -> {
                     val generation = (body["generationConfig"] as? JsonObject).orEmpty()
@@ -165,7 +173,9 @@ object HarnessWire {
         }
         if (request.nativeWebSearch) {
             val searchTool = when (request.config.protocol) {
-                HarnessProtocol.OPENAI_CHAT, HarnessProtocol.OPENAI_RESPONSES, HarnessProtocol.AZURE_OPENAI ->
+                HarnessProtocol.OPENAI_CHAT ->
+                    throw HarnessWireException("SEARCH_UNSUPPORTED", "Chat Completions 协议不支持原生网页搜索，请改用 Responses 或外部搜索")
+                HarnessProtocol.OPENAI_RESPONSES ->
                     buildJsonObject { put("type", "web_search") }
                 HarnessProtocol.ANTHROPIC_MESSAGES -> buildJsonObject {
                     put("type", "web_search_20250305")
@@ -174,6 +184,11 @@ object HarnessWire {
                 }
                 HarnessProtocol.GEMINI -> buildJsonObject { put("google_search", buildJsonObject {}) }
                 HarnessProtocol.OLLAMA -> throw HarnessWireException("SEARCH_UNSUPPORTED", "当前协议不提供原生网页搜索")
+                HarnessProtocol.AZURE_OPENAI -> if (request.config.azureResponses) {
+                    buildJsonObject { put("type", "web_search") }
+                } else {
+                    throw HarnessWireException("SEARCH_UNSUPPORTED", "Azure Chat Completions 不支持原生网页搜索，请改用 Azure Responses")
+                }
             }
             body["tools"] = JsonArray((body["tools"] as? JsonArray).orEmpty() + searchTool)
         }
