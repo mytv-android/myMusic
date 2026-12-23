@@ -293,8 +293,8 @@ internal fun decodeStringSet(raw: String?): Set<String> = decodeStringList(raw).
 internal fun decodeStringList(raw: String?): List<String> =
     if (raw.isNullOrBlank()) emptyList() else runCatching { Json.decodeFromString<List<String>>(raw) }.getOrDefault(emptyList())
 
-/** 播放页封面形状：随机（每次切歌换一种，不和上一首重复）或固定成某一种 MaterialShapes。 */
-enum class CoverShapeChoice { Random, Cookie12, Cookie9, Cookie7, Sunny, SoftBurst, Clover8 }
+/** 播放页封面形状：随机（每次切歌换一种，不和上一首重复）、纯封面（不裁花瓣）或固定成某一种 MaterialShapes。 */
+enum class CoverShapeChoice { Random, Plain, Cookie12, Cookie9, Cookie7, Sunny, SoftBurst, Clover8 }
 
 private fun String?.toCoverShapeChoice(): CoverShapeChoice =
     CoverShapeChoice.entries.firstOrNull { it.name == this } ?: CoverShapeChoice.Random

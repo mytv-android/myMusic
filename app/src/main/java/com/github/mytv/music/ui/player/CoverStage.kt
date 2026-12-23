@@ -92,6 +92,7 @@ import kotlin.math.sqrt
  *
  * - 形状：[shapeChoice] 为“随机”时每首歌抽一种（[NowPlayingShape]，切歌时由播放层抽好，关掉再开不换）；固定时始终用那一种。
  *   暂停变成圆角方形看全图（慢速空间弹簧），切歌形变到新形状；固定模式切歌形状不变，只交叉淡入封面图。
+ *   “纯封面”直接保持暂停态的圆角方形、完整显示原图，不裁花瓣也不转。
  * - 旋转：播放时外轮廓 40 秒一圈（没有封面图时转的是首字占位的轮廓），画面本身保持正向；暂停时停下并随形变转回正向。
  *   减少动画时不转、形变直接切换。电视上旋转和背景共用 30 帧节拍（[TvFrameGate]）。
  * - [collapsed]：收成圆形（手机歌词页左上角的小封面），光晕淡出，手势和读屏描述交给调用方。
@@ -147,7 +148,7 @@ fun CoverStage(
         }
         stage.morphTo(target, spec)
     }
-    val spin = !collapsed && !squared && ambientSpinEnabled(playing, reduceMotion)
+    val spin = !collapsed && !squared && songShape != CoverShapeChoice.Plain && ambientSpinEnabled(playing, reduceMotion)
     val tv = LocalAppWindow.current.isTv
     LaunchedEffect(stage, spin, reduceMotion, tv) {
         when {
@@ -737,9 +738,10 @@ internal fun restingAngle(angle: Float): Float = (angle / 90f).roundToInt() * 90
 
 private val fittedShapes = HashMap<CoverShapeChoice, RoundedPolygon>()
 
-/** 某种形状转起来用的多边形，按选项缓存；“随机”不应传进来，兜底用暂停态的圆角方形。 */
+/** 某种形状转起来用的多边形，按选项缓存；“纯封面”直接用暂停态的圆角方形，“随机”不应传进来，兜底也用圆角方形。 */
 internal fun coverPolygon(choice: CoverShapeChoice): RoundedPolygon =
-    fittedShapes.getOrPut(choice) { choice.polygon?.let(::fitForRotation) ?: PausedPolygon }
+    if (choice == CoverShapeChoice.Plain) PausedPolygon
+    else fittedShapes.getOrPut(choice) { choice.polygon?.let(::fitForRotation) ?: PausedPolygon }
 
 // MaterialShapes 自带缓存；这里再固定一次引用，形变状态按引用判断“是不是暂停态 / 圆形”
 private val PausedPolygon: RoundedPolygon by lazy { PausedCoverPolygon }

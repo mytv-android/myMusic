@@ -147,6 +147,15 @@ class CoverStageTest {
         assertTrue("$name: gap at ($x, $y) vs ($u, $v)", abs(x - u) < 1e-3f && abs(y - v) < 1e-3f)
 
     @Test
+    fun plainCoverUsesThePausedRoundedSquareWithoutShrinking() {
+        // 纯封面完整显示原图：直接复用暂停态圆角方形，不按旋转外接圆缩小
+        assertSame(PausedCoverPolygon, coverPolygon(CoverShapeChoice.Plain))
+        val session = CoverShapeSession(Random(1))
+        assertEquals(CoverShapeChoice.Plain, session.resolve(CoverShapeChoice.Plain, "a"))
+        assertEquals(CoverShapeChoice.Plain, session.resolve(CoverShapeChoice.Plain, "b"))
+    }
+
+    @Test
     fun morphPlanFollowsTheCurrentLegOrStartsFromWhereItIsHeading() {
         val a = coverPolygon(CoverShapeChoice.Cookie12)
         val b = coverPolygon(CoverShapeChoice.Sunny)

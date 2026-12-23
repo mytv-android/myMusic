@@ -6,8 +6,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlin.random.Random
 
-/** 随机候选：除“随机”外的 6 种具体形状。 */
-val RandomCoverShapes: List<CoverShapeChoice> = CoverShapeChoice.entries.filter { it != CoverShapeChoice.Random }
+/** 随机候选：除“随机”和“纯封面”外的 6 种具体形状。 */
+val RandomCoverShapes: List<CoverShapeChoice> = CoverShapeChoice.entries.filter {
+    it != CoverShapeChoice.Random && it != CoverShapeChoice.Plain
+}
 
 /** 切歌时抽下一种形状：不和上一首重复；previous 为空或“随机”时 6 种都可能。 */
 fun nextRandomCoverShape(previous: CoverShapeChoice?, random: Random = Random.Default): CoverShapeChoice {

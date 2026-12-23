@@ -19,7 +19,20 @@ class CoverShapesTest {
     fun candidatesAreTheSixConcreteShapes() {
         assertEquals(6, RandomCoverShapes.size)
         assertFalse(CoverShapeChoice.Random in RandomCoverShapes)
+        // 纯封面是固定选项，不参与随机轮换
+        assertFalse(CoverShapeChoice.Plain in RandomCoverShapes)
         assertEquals(CoverShapeChoice.entries.size, CoverShapeChoice.entries.map { it.label }.toSet().size)
+    }
+
+    @Test
+    fun plainCoverKeepsItselfAndIsNotDrawnByRandom() {
+        val random = Random(20261223)
+        var previous: CoverShapeChoice? = null
+        repeat(2_000) {
+            val next = nextRandomCoverShape(previous, random)
+            assertNotEquals(CoverShapeChoice.Plain, next)
+            previous = next
+        }
     }
 
     @Test

@@ -8,6 +8,7 @@ import com.github.mytv.music.data.CoverShapeChoice
 val CoverShapeChoice.label: String
     get() = when (this) {
         CoverShapeChoice.Random -> "随机"
+        CoverShapeChoice.Plain -> "无花瓣"
         CoverShapeChoice.Cookie12 -> "十二瓣"
         CoverShapeChoice.Cookie9 -> "九瓣"
         CoverShapeChoice.Cookie7 -> "七瓣"
@@ -20,6 +21,8 @@ val CoverShapeChoice.label: String
 val CoverShapeChoice.polygon: RoundedPolygon?
     get() = when (this) {
         CoverShapeChoice.Random -> null
+        // 纯封面保留暂停态的圆角方形，完整显示原图、不裁花瓣
+        CoverShapeChoice.Plain -> MaterialShapes.Square
         CoverShapeChoice.Cookie12 -> MaterialShapes.Cookie12Sided
         CoverShapeChoice.Cookie9 -> MaterialShapes.Cookie9Sided
         CoverShapeChoice.Cookie7 -> MaterialShapes.Cookie7Sided

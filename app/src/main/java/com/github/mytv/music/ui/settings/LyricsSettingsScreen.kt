@@ -1128,9 +1128,9 @@ internal fun floatingLyricsFontScaleLabel(value: Float): String {
 private const val RHYTHM_OFFSET_STEP_MS = 10
 
 /**
- * 形状选择器：手机和平板是卡片里的 4 列网格，电视一行 7 个（窄窗口的强制电视布局会自动换行）。
+ * 形状选择器：手机和平板是卡片里的 4 列网格，电视一行 8 个（窄窗口的强制电视布局会自动换行）。
  * 预览直接用当前播放的封面裁成对应形状，没在播放时用 primaryContainer 填色。
- * 电视右栏只有约 496dp，预览缩到 54dp、间距 2dp，7 个正好排进一行（488dp）。
+ * 电视右栏只有约 496dp，预览缩到 46dp、间距 2dp，8 个正好排进一行（494dp）。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -1141,9 +1141,9 @@ private fun CoverShapePicker(
     onSelect: (CoverShapeChoice) -> Unit,
 ) {
     val context = LocalContext.current
-    val previewSize = if (tv) 54.dp else 56.dp
+    val previewSize = if (tv) 46.dp else 56.dp
     val px = with(LocalDensity.current) { previewSize.roundToPx() }
-    // 6 个预览共用一个小尺寸请求，内存缓存里只有一份
+    // 所有预览共用一个小尺寸请求，内存缓存里只有一份
     val request = remember(context, cover, px) {
         cover.takeIf { it.isNotBlank() }?.let { ImageRequest.Builder(context).data(it).size(px).build() }
     }
