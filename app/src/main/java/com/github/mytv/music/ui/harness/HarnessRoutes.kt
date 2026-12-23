@@ -20,6 +20,7 @@ fun NavGraphBuilder.harnessRoutes(app: AppNav) {
             onBack = app::back,
             onEdit = { id -> app.navigate("harness/model/$id") },
             onOpenPermissions = { app.navigate("harness/permissions") },
+            onOpenAi = { app.navigate("settings/ai") },
         )
     }
     composable(

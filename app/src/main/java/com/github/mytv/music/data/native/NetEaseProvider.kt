@@ -380,6 +380,10 @@ class NetEaseProvider internal constructor(
         return creatorId == playlist.extra["user_id"] && playlist.extra["special_type"] == "0"
     }
 
+    // special_type 非 0 是「我喜欢的音乐」等平台固定歌单，不能作为 AI 分类目标
+    override fun isFixedPlaylist(playlist: Playlist): Boolean =
+        playlist.extra["special_type"]?.let { it != "0" } == true
+
     override fun supportsCollect(): Boolean = true
 
     override suspend fun collectTrack(cookie: String, song: Song): String? = setTrackLiked(cookie, song, true)

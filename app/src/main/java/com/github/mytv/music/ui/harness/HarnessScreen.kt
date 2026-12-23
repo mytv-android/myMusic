@@ -108,6 +108,7 @@ import com.github.mytv.music.harness.HarnessAudioRecorder
 import com.github.mytv.music.harness.HarnessChatMessage
 import com.github.mytv.music.harness.HarnessContext
 import com.github.mytv.music.harness.HarnessDraftPlaylist
+import com.github.mytv.music.harness.HarnessRecommendation
 import com.github.mytv.music.harness.HarnessMedia
 import com.github.mytv.music.harness.HarnessPermissionRequest
 import com.github.mytv.music.harness.HarnessProposal
@@ -226,7 +227,8 @@ fun HarnessScreen(app: AppNav, onOpenModels: () -> Unit, onOpenPermissions: () -
     val onOpenVoice: () -> Unit = { voiceOpen = true }
 
     val subtitle = when {
-        !state.connected -> "接入你的模型后即可开始"
+        state.activeConfig == null -> "选择聊天模型后即可开始"
+        !state.connected -> "请先测试聊天模型的连接"
         state.busy || state.applying -> "正在处理…"
         else -> {
             val cfg = state.activeConfig?.title.orEmpty()
@@ -265,7 +267,8 @@ fun HarnessScreen(app: AppNav, onOpenModels: () -> Unit, onOpenPermissions: () -
         } else {
             (padding.calculateBottomPadding() - 16.dp).coerceAtLeast(8.dp)
         }
-        if (window.twoPane) {
+        // 小屏电视启用侧栏后，固定 420dp 的聊天栏会把右侧会话信息挤成单字列。
+        if (window.twoPane && (!window.isTv || window.widthDp >= 840)) {
             FoldRow(
                 startWidth = 420.dp,
                 modifier = Modifier.fillMaxSize().padding(top = padding.calculateTopPadding()),
@@ -342,7 +345,8 @@ private fun HarnessConversation(
     val gutter = window.gutter
     val listState = rememberLazyListState()
     val messages = state.session.messages
-    LaunchedEffect(messages.size, state.busy, imeOpen) {
+    val resultFocus = remember { FocusRequester() }
+    LaunchedEffect(messages.size, state.busy, imeOpen, state.recommendation) {
         if (messages.isEmpty() && !state.busy) {
             runCatching { listState.scrollToItem(0) }
             return@LaunchedEffect
@@ -350,6 +354,10 @@ private fun HarnessConversation(
         if (imeOpen && messages.isEmpty()) return@LaunchedEffect
         val count = listState.layoutInfo.totalItemsCount
         if (count > 0) runCatching { listState.animateScrollToItem(count - 1) }
+        // 换一张或加入后原按钮可能消失，等列表滚到卡片再把遥控焦点交给结果文字。
+        if (window.isTv && !state.busy && !imeOpen && state.recommendation?.busy == false) {
+            resultFocus.requestFocusWithRetry(maxFrames = 8)
+        }
     }
     Column(modifier) {
         LazyColumn(
@@ -378,6 +386,11 @@ private fun HarnessConversation(
                     HarnessRunningBlock(state)
                 }
             }
+            state.recommendation?.let { card ->
+                item(key = "recommend:${card.id}", contentType = "recommendation") {
+                    HarnessRecommendationCard(card, runtime, resultFocus, !state.busy && !state.applying && !card.busy)
+                }
+            }
             if (state.error.isNotBlank() || state.notice.isNotBlank()) {
                 item(key = "notice", contentType = "notice") {
                     HarnessNotice(state.error.ifBlank { state.notice }, state.error.isNotBlank(), runtime::dismissNotice)
@@ -400,15 +413,18 @@ private fun HarnessConversation(
 private fun HarnessConnectCard(state: HarnessUiState, onOpenModels: () -> Unit) {
     Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("先接入你的模型", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSecondaryContainer)
+            Text(if (state.configs.isEmpty()) "先接入你的模型" else "选择聊天模型", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSecondaryContainer)
             Text(
-                if (state.configs.isEmpty()) "myHarness 不内置模型。填入自己的端点地址、模型名和 API Key，通过连接测试后开始对话。"
-                else "当前配置还没有通过连接测试。打开配置页重新测试连接。",
+                when {
+                    state.configs.isEmpty() -> "填写模型连接信息，测试并保存后选为聊天模型。"
+                    state.activeConfig == null -> "可以使用已保存的模型。选择聊天模型不会改变歌单分类设置。"
+                    else -> "当前聊天模型还没有通过连接测试，请打开模型管理重新测试并保存。"
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSecondaryContainer,
             )
             Button(onClick = onOpenModels, modifier = Modifier.heightIn(min = 48.dp).tvFocusRing(RoundedCornerShape(24.dp))) {
-                Text("接入我的模型")
+                Text(if (state.configs.isEmpty()) "接入我的模型" else "模型管理")
             }
         }
     }
@@ -1041,10 +1057,10 @@ private fun HarnessProposalCard(proposal: HarnessProposal, state: HarnessUiState
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        modifier = Modifier.widthIn(max = 560.dp).readableFocus(RoundedCornerShape(20.dp)),
+        modifier = Modifier.widthIn(max = 560.dp),
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(proposal.title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(proposal.title, Modifier.readableFocus().semantics { heading() }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             if (proposal.summary.isNotBlank()) {
                 Text(proposal.summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -1055,6 +1071,9 @@ private fun HarnessProposalCard(proposal: HarnessProposal, state: HarnessUiState
                 !pending -> {
                     val message = when {
                         applied == proposal.items.size && proposal.kind == "UNDO" -> "已撤销 $applied 项设置"
+                        applied == 1 && proposal.kind == "FAVORITE" ->
+                            if (proposal.items.singleOrNull()?.newRaw == "remove") "已取消收藏" else "已收藏"
+                        skipped > 0 && proposal.kind == "FAVORITE" -> "未更改收藏，请重新确认歌曲和收藏状态"
                         applied == proposal.items.size -> "已应用 $applied 项"
                         applied > 0 -> "已应用 $applied 项，跳过 $skipped 项" + if (failed > 0) "，失败 $failed 项" else ""
                         skipped > 0 -> "设置状态已变化，未应用；请重新生成"
@@ -1090,7 +1109,7 @@ private fun HarnessProposalCard(proposal: HarnessProposal, state: HarnessUiState
                                     "SLEEP_TIMER" -> "开始计时"
                                     "PLAYBACK_RECOVERY" -> "执行恢复"
                                     "LYRICS_OFFSET" -> "应用偏移"
-                                    "FAVORITE" -> "确认收藏"
+                                    "FAVORITE" -> if (proposal.items.singleOrNull()?.newRaw == "remove") "确认取消收藏" else "确认收藏"
                                     else -> "确认应用"
                                 },
                             )
@@ -1268,10 +1287,65 @@ private fun HarnessComposer(
     }
 }
 
+@Composable
+private fun HarnessRecommendationCard(
+    card: HarnessRecommendation,
+    runtime: HarnessRuntime,
+    resultFocus: FocusRequester,
+    enabled: Boolean,
+) {
+    val result = if (LocalAppWindow.current.isTv) {
+        Modifier.focusRequester(resultFocus).readableFocus(RoundedCornerShape(8.dp)).padding(4.dp)
+    } else Modifier
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(card.song, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                IconButton(
+                    onClick = { runtime.dismissRecommendation(card.id) },
+                    enabled = enabled,
+                    modifier = Modifier.tvFocusRing(CircleShape),
+                ) { Icon(Icons.Filled.Close, "关闭推荐") }
+            }
+            if (card.playlist.isNotBlank()) {
+                Text(card.playlist, if (card.status.isBlank()) result else Modifier, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(card.source, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                if (card.reason.isNotBlank()) Text(card.reason, style = MaterialTheme.typography.bodyMedium)
+            }
+            if (card.status.isNotBlank()) Text(card.status, result, style = MaterialTheme.typography.bodyMedium)
+            if (card.canAdd || card.manual) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Button(
+                        onClick = { if (card.canAdd) runtime.addRecommendation(card.id) else runtime.pickPlaylist(card.id) },
+                        enabled = enabled,
+                        modifier = Modifier.heightIn(min = 48.dp).tvFocusRing(CircleShape),
+                    ) { Text(if (card.canAdd) "加入歌单" else "手动选择") }
+                    if (card.canRetry) {
+                        TextButton(
+                            onClick = { runtime.retryRecommendation(card.id) },
+                            enabled = enabled,
+                            modifier = Modifier.tvFocusRing(CircleShape),
+                        ) { Text(if (card.canAdd) "换一个" else "重试") }
+                    }
+                }
+            }
+            if (card.needsSettings) {
+                TextButton(onClick = { runtime.navigate("settings/ai") }, modifier = Modifier.tvFocusRing(CircleShape)) {
+                    Text("打开 AI 设置")
+                }
+            }
+        }
+    }
+}
 // ---------------- 确认与语音面板 ----------------
 
 @Composable
 private fun HarnessPermissionDialog(request: HarnessPermissionRequest, tv: Boolean, runtime: HarnessRuntime) {
+    val classification = request.key == "playlist_classify"
     val dismissFocus = remember { FocusRequester() }
     LaunchedEffect(request.id, tv) {
         if (tv) dismissFocus.requestFocusWithRetry()
@@ -1279,18 +1353,22 @@ private fun HarnessPermissionDialog(request: HarnessPermissionRequest, tv: Boole
     AppAlertDialog(
         onDismissRequest = { runtime.answerPermission(false) },
         properties = DialogProperties(dismissOnClickOutside = false),
-        title = { Text("需要你的确认") },
+        title = { Text(if (classification) "允许歌单分类？" else "需要你的确认") },
         text = {
-            Text("允许把「${request.label}」发给当前模型吗？\n本次允许只对这一次请求有效，不会改变权限设置。")
+            if (classification) {
+                Text("${request.label}。\n允许后会记住此服务，可在「权限与数据」中撤回。拒绝只跳过本次分类，不影响收藏。")
+            } else {
+                Text("允许把「${request.label}」发给当前模型吗？\n本次允许只对这一次请求有效，不会改变权限设置。")
+            }
         },
         confirmButton = {
-            TextButton(onClick = { runtime.answerPermission(true) }, modifier = Modifier.tvFocusRing(CircleShape)) { Text("允许本次") }
+            TextButton(onClick = { runtime.answerPermission(true) }, modifier = Modifier.tvFocusRing(CircleShape)) { Text(if (classification) "允许并记住" else "允许本次") }
         },
         dismissButton = {
             TextButton(
                 onClick = { runtime.answerPermission(false) },
                 modifier = Modifier.focusRequester(dismissFocus).tvFocusRing(CircleShape),
-            ) { Text("不允许") }
+            ) { Text(if (classification) "跳过本次" else "不允许") }
         },
     )
 }

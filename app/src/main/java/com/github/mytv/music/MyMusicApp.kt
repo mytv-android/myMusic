@@ -15,6 +15,9 @@ import com.github.mytv.music.data.AccountProfileStore
 import com.github.mytv.music.data.ListenTaskStore
 import com.github.mytv.music.data.MusicRepository
 import com.github.mytv.music.data.SettingsStore
+import com.github.mytv.music.data.ai.AiSettings
+import com.github.mytv.music.data.ai.resolveClassificationSettings
+import com.github.mytv.music.harness.HarnessStore
 import com.github.mytv.music.data.lx.LxSources
 import com.github.mytv.music.data.native.AppleTokenCache
 import com.github.mytv.music.data.native.KugouProvider
@@ -135,6 +138,11 @@ class MyMusicApp : Application(), ViewModelStoreOwner, Configuration.Provider {
         ViewModelProvider(this, ViewModelProvider.AndroidViewModelFactory.getInstance(this))[MusicViewModel::class.java]
     }
     val musicViewModel: MusicViewModel by musicViewModelLazy
+    /** 模型设置独立于聊天内核运行，启动迁移和分类共用同一实例。 */
+    val harnessStore: HarnessStore by lazy { HarnessStore(this, secretStore) }
+
+    suspend fun classificationSettings(): AiSettings =
+        harnessStore.resolveClassificationSettings(settings.readAiSettings())
 
     /** 应用内 myHarness：运行内核随界面首次使用创建，模型配置、会话与权限都只存本机。 */
     val harness by lazy {
@@ -236,7 +244,12 @@ class MyMusicApp : Application(), ViewModelStoreOwner, Configuration.Provider {
             override fun onActivityDestroyed(activity: android.app.Activity) {}
         })
         repository = MusicRepository()
-        settings = SettingsStore(this)
+        secretStore = SecretStore(this)
+        settings = SettingsStore(this, harnessStore)
+        appScope.launch(Dispatchers.IO) {
+            // 所有设置读取也会通过同一事务迁移，失败保留原配置供下一次重试。
+            runCatching { settings.readAiSettings() }
+        }
         initKaraoke()
         SodaProvider.configureCookieWriter { expectedCookie, updates ->
             settings.rotateCookieIfCurrent(SodaProvider.SODA_PROVIDER_ID, expectedCookie, updates)
@@ -274,7 +287,6 @@ class MyMusicApp : Application(), ViewModelStoreOwner, Configuration.Provider {
                 .distinctUntilChanged()
                 .collect { (url, token, enabled) -> SodaProvider.configureSigner(url, token, enabled) }
         }
-        secretStore = SecretStore(this)
         equalizer = EqualizerController(this, settings)
         rhythmAnalyzer = RhythmAnalyzer()
         automixStore = com.github.mytv.music.playback.AutomixAnalysisStore(database.dao())

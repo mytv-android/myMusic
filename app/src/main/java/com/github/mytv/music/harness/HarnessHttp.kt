@@ -24,6 +24,8 @@ class HarnessHttpClient(private val userAgent: String = "myHarness/unknown(myMus
         .readTimeout(120, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
         .retryOnConnectionFailure(false)
+        .followRedirects(false)
+        .followSslRedirects(false)
         .build()
 
     /**
@@ -42,13 +44,20 @@ class HarnessHttpClient(private val userAgent: String = "myHarness/unknown(myMus
             return@withContext
         }
         val stream = request.stream
-        val url = try {
-            HarnessWire.endpoint(config, stream)
+        val url: String
+        val bodyJson: String
+        try {
+            url = HarnessWire.endpoint(config, stream)
+            bodyJson = HarnessWire.buildBody(request).toString()
         } catch (e: HarnessWireException) {
             onEvent(HarnessStreamEvent.Failed(e.code, e.message ?: "端点地址不合法"))
             return@withContext
         }
-        val bodyJson = HarnessWire.buildBody(request).toString()
+        val responseProtocol = if (config.protocol == HarnessProtocol.AZURE_OPENAI && config.azureResponses) {
+            HarnessProtocol.OPENAI_RESPONSES
+        } else {
+            config.protocol
+        }
         val mediaType = "application/json; charset=utf-8".toMediaType()
         val builder = Request.Builder()
             .url(url)
@@ -81,7 +90,10 @@ class HarnessHttpClient(private val userAgent: String = "myHarness/unknown(myMus
                             }
                         }
                     }.getOrNull().orEmpty().ifBlank { friendlyHttpError(resp.code) }
-                    val code = when (resp.code) {
+                    val searchUnsupported = request.nativeWebSearch && resp.code in listOf(400, 422) &&
+                        errBody.contains(Regex("tool|web.?search|google_search", RegexOption.IGNORE_CASE)) &&
+                        errBody.contains(Regex("unsupported|not supported|unknown|unrecognized|not available", RegexOption.IGNORE_CASE))
+                    val code = if (searchUnsupported) "SEARCH_UNSUPPORTED" else when (resp.code) {
                         401, 403 -> "AUTH_FAILED"
                         404 -> "ENDPOINT_NOT_FOUND"
                         429 -> "RATE_LIMITED"
@@ -97,10 +109,10 @@ class HarnessHttpClient(private val userAgent: String = "myHarness/unknown(myMus
                 }
                 if (!stream) {
                     val text = source.readUtf8()
-                    HarnessWire.parseNonStream(config.protocol, text).forEach(onEvent)
+                    HarnessWire.parseNonStream(responseProtocol, text).forEach(onEvent)
                     return@withContext
                 }
-                val translator = HarnessWire.StreamTranslator(config.protocol)
+                val translator = HarnessWire.StreamTranslator(responseProtocol)
                 fun emit(events: List<HarnessStreamEvent>) {
                     events.forEach(onEvent)
                 }

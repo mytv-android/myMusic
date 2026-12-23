@@ -58,6 +58,7 @@ data class HarnessRequest(
     val messages: List<HarnessOutboundMessage>,
     val tools: List<HarnessToolSpec>,
     val stream: Boolean,
+    val nativeWebSearch: Boolean = false,
 )
 
 /** 协议适配失败或上游错误时抛出的可读错误；[retryable] 表示稍后重试可能成功。 */
@@ -76,7 +77,7 @@ object HarnessWire {
         val base = config.baseUrl.trim().trimEnd('/')
         if (base.isBlank()) throw HarnessWireException("INVALID_CONFIG", "服务地址还是空的")
         return when (config.protocol) {
-            HarnessProtocol.OPENAI_CHAT -> "$base/chat/completions"
+            HarnessProtocol.OPENAI_CHAT -> if (base.endsWith("/chat/completions")) base else "$base/chat/completions"
             HarnessProtocol.OPENAI_RESPONSES -> "$base/responses"
             HarnessProtocol.ANTHROPIC_MESSAGES ->
                 if (base.endsWith("/v1")) "$base/messages" else "$base/v1/messages"
@@ -123,6 +124,9 @@ object HarnessWire {
             return "请填写模型名"
         }
         val uri = runCatching { java.net.URI(config.baseUrl.trim()) }.getOrNull() ?: return "服务地址格式不正确"
+        if (uri.host.isNullOrBlank() || uri.rawUserInfo != null || uri.rawQuery != null || uri.rawFragment != null) {
+            return "服务地址必须是完整地址，且不能包含账号、查询参数或片段"
+        }
         val scheme = uri.scheme?.lowercase().orEmpty()
         if (scheme != "https" && scheme != "http") return "服务地址必须以 https:// 开头"
         if (scheme == "http") {
@@ -136,17 +140,44 @@ object HarnessWire {
 
     // ---------- 请求体 ----------
 
-    fun buildBody(request: HarnessRequest): JsonObject = when (request.config.protocol) {
-        HarnessProtocol.OPENAI_CHAT -> chatBody(request, azure = false)
-        HarnessProtocol.OPENAI_RESPONSES -> responsesBody(request, azure = false)
-        HarnessProtocol.ANTHROPIC_MESSAGES -> anthropicBody(request)
-        HarnessProtocol.GEMINI -> geminiBody(request)
-        HarnessProtocol.OLLAMA -> ollamaBody(request)
-        HarnessProtocol.AZURE_OPENAI -> if (request.config.azureResponses) {
-            responsesBody(request, azure = true)
-        } else {
-            chatBody(request, azure = true)
+    fun buildBody(request: HarnessRequest): JsonObject {
+        val body = when (request.config.protocol) {
+            HarnessProtocol.OPENAI_CHAT -> chatBody(request, azure = false)
+            HarnessProtocol.OPENAI_RESPONSES -> responsesBody(request, azure = false)
+            HarnessProtocol.ANTHROPIC_MESSAGES -> anthropicBody(request)
+            HarnessProtocol.GEMINI -> geminiBody(request)
+            HarnessProtocol.OLLAMA -> ollamaBody(request)
+            HarnessProtocol.AZURE_OPENAI -> if (request.config.azureResponses) {
+                responsesBody(request, azure = true)
+            } else {
+                chatBody(request, azure = true)
+            }
+        }.toMutableMap()
+        request.config.temperature?.let { temperature ->
+            when (request.config.protocol) {
+                HarnessProtocol.GEMINI -> {
+                    val generation = (body["generationConfig"] as? JsonObject).orEmpty()
+                    body["generationConfig"] = JsonObject(generation + ("temperature" to JsonPrimitive(temperature)))
+                }
+                HarnessProtocol.OLLAMA -> body["options"] = buildJsonObject { put("temperature", temperature) }
+                else -> body["temperature"] = JsonPrimitive(temperature)
+            }
         }
+        if (request.nativeWebSearch) {
+            val searchTool = when (request.config.protocol) {
+                HarnessProtocol.OPENAI_CHAT, HarnessProtocol.OPENAI_RESPONSES, HarnessProtocol.AZURE_OPENAI ->
+                    buildJsonObject { put("type", "web_search") }
+                HarnessProtocol.ANTHROPIC_MESSAGES -> buildJsonObject {
+                    put("type", "web_search_20250305")
+                    put("name", "web_search")
+                    put("max_uses", 3)
+                }
+                HarnessProtocol.GEMINI -> buildJsonObject { put("google_search", buildJsonObject {}) }
+                HarnessProtocol.OLLAMA -> throw HarnessWireException("SEARCH_UNSUPPORTED", "当前协议不提供原生网页搜索")
+            }
+            body["tools"] = JsonArray((body["tools"] as? JsonArray).orEmpty() + searchTool)
+        }
+        return JsonObject(body)
     }
 
     private fun chatBody(request: HarnessRequest, azure: Boolean): JsonObject = buildJsonObject {

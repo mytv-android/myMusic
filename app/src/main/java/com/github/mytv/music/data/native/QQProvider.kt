@@ -801,6 +801,12 @@ class QQProvider : BaseNativeProvider(QQ_INFO) {
     override fun playlistWritableFromAccountList(playlist: Playlist): Boolean =
         playlist.id == QQ_FAVORITE_PLAYLIST_ID || (playlist.extra["dirid"]?.toIntOrNull() ?: 0) > 0
 
+    // 「我喜欢的音乐」是平台固定歌单，不能当成 AI 分类的目标歌单。
+    // 它既可能以合成 id 出现，也可能作为真实账号条目出现（id 可能是 dissid/tid/profile:dir:201）；
+    // 真实条目统一带目录号 201，用这个稳定标记识别，不能按歌单名猜。
+    override fun isFixedPlaylist(playlist: Playlist): Boolean =
+        playlist.id == QQ_FAVORITE_PLAYLIST_ID || playlist.extra["dirid"] == "201"
+
     override fun supportsCollect(): Boolean = true
 
     override suspend fun collectTrack(cookie: String, song: Song): String {

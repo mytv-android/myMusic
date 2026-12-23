@@ -69,15 +69,61 @@ import com.github.mytv.music.ui.components.SwitchRow
 import com.github.mytv.music.ui.components.tvFieldFocusExit
 import com.github.mytv.music.ui.components.tvFocusRing
 
+@Composable
+internal fun HarnessConfigPickerSheet(
+    title: String,
+    subtitle: String,
+    configs: List<HarnessConfig>,
+    selectedId: String,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AdaptiveSheet(onDismiss = onDismiss, title = title, subtitle = subtitle) {
+        val count = configs.size + 1
+        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 440.dp).padding(horizontal = 16.dp)) {
+            itemsIndexed(configs, key = { _, config -> config.id }) { index, config ->
+                ListRow(
+                    title = config.title,
+                    summary = "${config.protocol.label} · ${config.model.ifBlank { config.deployment }}",
+                    index = index, count = count, selected = selectedId == config.id,
+                    value = if (selectedId == config.id) "已选" else "",
+                    onClick = { onSelect(config.id); onDismiss() }, showChevron = false,
+                )
+            }
+            item {
+                ListRow(
+                    title = "暂不使用", index = configs.size, count = count,
+                    selected = selectedId.isBlank(), showChevron = false,
+                    onClick = { onSelect(""); onDismiss() },
+                )
+            }
+        }
+    }
+}
+
 // ---------------- 模型配置列表 ----------------
 
 @Composable
-fun HarnessModelsScreen(onBack: () -> Unit, onEdit: (String) -> Unit, onOpenPermissions: () -> Unit) {
+fun HarnessModelsScreen(
+    onBack: () -> Unit,
+    onEdit: (String) -> Unit,
+    onOpenPermissions: () -> Unit,
+    onOpenAi: () -> Unit = {},
+) {
     val runtime = rememberHarnessRuntime()
     val state by runtime.state.collectAsState()
     val window = LocalAppWindow.current
-    val total = state.configs.size + 2
-    PageScaffold(title = "接入模型", subtitle = "myHarness 使用你自己接入的模型端点", onBack = onBack) { padding ->
+    val ai by runtime.classification.collectAsState()
+    var selecting by remember { mutableStateOf(false) }
+    if (selecting) {
+        HarnessConfigPickerSheet(
+            title = "选择聊天模型", subtitle = "不影响歌单分类",
+            configs = state.configs, selectedId = state.activeConfigId,
+            onSelect = runtime::setActiveConfig, onDismiss = { selecting = false },
+        )
+    }
+    val total = state.configs.size + 3
+    PageScaffold(title = "模型管理", subtitle = "聊天和歌单分类可以分别选用模型", onBack = onBack) { padding ->
         LazyColumn(
             Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
@@ -90,10 +136,16 @@ fun HarnessModelsScreen(onBack: () -> Unit, onEdit: (String) -> Unit, onOpenPerm
         ) {
             item(key = "note", contentType = "note") {
                 Text(
-                    "支持 OpenAI Chat / Responses、Anthropic Messages、Gemini、Ollama 和 Azure OpenAI。API Key 只保存在本机 Android Keystore 里，不进同步、不进备份，也不会写进日志。",
+                    "密钥仅保存在本机。点模型可编辑连接，保存不会切换用途。",
                     Modifier.padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 12.dp),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (state.configs.isNotEmpty()) item(key = "selectChat") {
+                ListRow(
+                    title = "聊天模型", summary = state.activeConfig?.title ?: "请选择",
+                    index = 0, count = 1, onClick = { selecting = true }, icon = Icons.Filled.SmartToy,
                 )
             }
             itemsIndexed(state.configs, key = { _, c -> "cfg:${c.id}" }, contentType = { _, _ -> "config" }) { index, cfg ->
@@ -108,14 +160,14 @@ fun HarnessModelsScreen(onBack: () -> Unit, onEdit: (String) -> Unit, onOpenPerm
                     selected = active,
                     summary = listOf(
                         cfg.protocol.label,
-                        cfg.model.ifBlank { "未填模型" },
+                        cfg.model.ifBlank { cfg.deployment.ifBlank { "未填模型" } },
                         when {
                             cfg.connected -> "已连接"
                             cfg.verifiedAt > 0 -> "连接测试未通过"
                             else -> "未测试"
                         },
                     ).joinToString(" · "),
-                    value = if (active) "当前" else "",
+                    value = listOfNotNull("聊天".takeIf { active }, "分类".takeIf { ai.configId == cfg.id }).joinToString(" · "),
                 )
             }
             item(key = "add", contentType = "config") {
@@ -141,6 +193,17 @@ fun HarnessModelsScreen(onBack: () -> Unit, onEdit: (String) -> Unit, onOpenPerm
                     summary = "控制模型能看到的数据与浏览记录",
                 )
             }
+            item(key = "classify", contentType = "config") {
+                ListRow(
+                    title = "歌单分类与推荐",
+                    index = state.configs.size + 2,
+                    count = total,
+                    onClick = onOpenAi,
+                    icon = Icons.Filled.Psychology,
+                    iconTone = IconTone.Secondary,
+                    summary = "分类模型、推荐开关与授权",
+                )
+            }
         }
     }
 }
@@ -164,17 +227,20 @@ fun HarnessModelEditScreen(configId: String?, onBack: () -> Unit) {
     var confirmDelete by remember { mutableStateOf(false) }
     val live = state.configs.firstOrNull { it.id == draft.id }
     val testing = state.testing
-    val steps = state.testSteps
     val normalizedUrl = draft.baseUrl.trim().trimEnd('/')
-    val editedAfterTest = live == null ||
-        live.model != draft.model.trim() ||
-        live.baseUrl != normalizedUrl ||
-        live.protocol != draft.protocol ||
-        live.deployment != draft.deployment.trim() ||
-        live.apiVersion != draft.apiVersion.trim() ||
-        live.azureResponses != draft.azureResponses ||
-        live.reasoning != draft.reasoning
-    val verifiedNow = live?.verified == true && !editedAfterTest
+    val ai by runtime.classification.collectAsState()
+    val uses = listOfNotNull(
+        "聊天".takeIf { state.activeConfigId == draft.id },
+        "歌单分类".takeIf { ai.configId == draft.id },
+    ).joinToString("和")
+    var testedDraft by remember(configId) { mutableStateOf<HarnessConfig?>(null) }
+    var testedKey by remember(configId) { mutableStateOf("") }
+    var saveFailed by remember { mutableStateOf(false) }
+    // 测试过程中仍可编辑，仅把这次草稿和密钥对应的能力写回。
+    val steps = if (draft == testedDraft && testedKey == apiKey) state.testSteps else emptyList()
+    val tested = state.testedConfig?.takeIf { it.id == draft.id && draft == testedDraft && testedKey == apiKey }
+    val unchanged = apiKey.isBlank() && live != null && live.copy(name = draft.name) == draft
+    val verifiedNow = tested != null || (unchanged && live.verified && testedDraft == null)
     val keyOk = !draft.protocol.needsKey || hasSavedKey || apiKey.isNotBlank()
     val canSave = draft.baseUrl.isNotBlank() && (draft.model.isNotBlank() || (draft.protocol == HarnessProtocol.AZURE_OPENAI && draft.deployment.isNotBlank())) && keyOk
 
@@ -201,7 +267,6 @@ fun HarnessModelEditScreen(configId: String?, onBack: () -> Unit) {
                     onClick = { protocolSheet = true },
                     icon = Icons.Filled.SmartToy,
                     iconTone = IconTone.Primary,
-                    summary = draft.protocol.defaultBaseUrl,
                     value = draft.protocol.label,
                 )
             }
@@ -302,7 +367,7 @@ fun HarnessModelEditScreen(configId: String?, onBack: () -> Unit) {
                         index = 0,
                         count = 1,
                         modifier = Modifier.padding(top = 8.dp),
-                        summary = "测试连接会发一张 1×1 的图验证；通过后可在对话里附加图片和截图",
+                        summary = "测试连接会发一张 64×64 的图验证；通过后可在对话里附加图片和截图",
                     )
                     SwitchRow(
                         title = "支持原生音频",
@@ -331,6 +396,8 @@ fun HarnessModelEditScreen(configId: String?, onBack: () -> Unit) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Button(
                             onClick = {
+                                testedDraft = draft
+                                testedKey = apiKey
                                 runtime.testConnection(draft, apiKey.ifBlank { null })
                             },
                             enabled = !testing && draft.baseUrl.isNotBlank() && (draft.model.isNotBlank() || draft.deployment.isNotBlank()),
@@ -344,7 +411,7 @@ fun HarnessModelEditScreen(configId: String?, onBack: () -> Unit) {
                         }
                         if (verifiedNow) {
                             Icon(Icons.Filled.CheckCircle, null, tint = MaterialTheme.colorScheme.primary)
-                            Text("已通过，可以开始对话", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+                            Text("连接正常", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
                         }
                     }
                     if (steps.isNotEmpty()) {
@@ -381,7 +448,7 @@ fun HarnessModelEditScreen(configId: String?, onBack: () -> Unit) {
                             }
                         }
                     }
-                    if (live != null && live.verifiedAt > 0 && !live.verified && !testing) {
+                    if (live != null && live.verifiedAt > 0 && !live.verified && !testing && tested == null) {
                         Text(
                             "上次连接测试没有通过。修好地址 / Key / 模型名后再测一次。",
                             style = MaterialTheme.typography.bodySmall,
@@ -391,10 +458,14 @@ fun HarnessModelEditScreen(configId: String?, onBack: () -> Unit) {
                 }
             }
             item(key = "actions") {
+                if (uses.isNotEmpty()) {
+                    Text("保存后，${uses}将使用新连接。", style = MaterialTheme.typography.bodyMedium)
+                }
+                if (saveFailed) Text("无法保存连接，请检查设置后重试", color = MaterialTheme.colorScheme.error)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(
                         onClick = {
-                            val normalized = draft.copy(
+                            val normalized = tested ?: draft.copy(
                                 name = draft.name.trim(),
                                 baseUrl = normalizedUrl,
                                 model = draft.model.trim(),
@@ -403,12 +474,12 @@ fun HarnessModelEditScreen(configId: String?, onBack: () -> Unit) {
                                 verified = verifiedNow,
                                 verifiedAt = if (verifiedNow) live?.verifiedAt ?: 0L else 0L,
                             )
-                            runtime.saveConfig(normalized, apiKey.ifBlank { null })
-                            onBack()
+                            saveFailed = !runtime.saveConfig(normalized, apiKey.ifBlank { null })
+                            if (!saveFailed) onBack()
                         },
-                        enabled = canSave,
+                        enabled = canSave && !testing,
                         modifier = Modifier.heightIn(min = 48.dp).tvFocusRing(RoundedCornerShape(24.dp)),
-                    ) { Text("保存并设为当前") }
+                    ) { Text("保存模型") }
                     TextButton(onClick = onBack, modifier = Modifier.tvFocusRing(CircleShape)) { Text("取消") }
                 }
             }
@@ -496,7 +567,8 @@ fun HarnessModelEditScreen(configId: String?, onBack: () -> Unit) {
         AppAlertDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text("删除这个配置？") },
-            text = { Text("会从本机删除「${draft.title}」以及它保存的 API Key；当前会话里已有的对话不受影响。") },
+            text = { Text("将删除「${draft.title}」和保存在本机的密钥。" +
+                if (uses.isEmpty()) "" else "${uses}会暂停，直到你重新选择模型。") },
             confirmButton = {
                 TextButton(
                     onClick = { runtime.deleteConfig(draft.id); confirmDelete = false; onBack() },
@@ -573,6 +645,7 @@ fun HarnessPermissionsScreen(onBack: () -> Unit) {
     val state by runtime.state.collectAsState()
     val window = LocalAppWindow.current
     val perms = state.permissions
+    val allowed by runtime.classificationAllowed.collectAsState()
     PageScaffold(title = "权限与数据", subtitle = "模型只拿到你允许发送的数据", onBack = onBack) { padding ->
         LazyColumn(
             Modifier.fillMaxSize(),
@@ -590,6 +663,15 @@ fun HarnessPermissionsScreen(onBack: () -> Unit) {
                     Modifier.padding(start = 4.dp, end = 4.dp, top = 4.dp),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            item(key = "classification") {
+                ListRow(
+                    title = "对话中的歌单分类", index = 0, count = 1, icon = Icons.Filled.Shield,
+                    summary = if (allowed) "已允许当前分类服务接收歌曲信息和歌单样本" else "首次使用或更换服务时询问",
+                    value = if (allowed) "撤回授权" else "未授权",
+                    onClick = if (allowed) runtime::revokeClassificationAccess else null,
+                    showChevron = false,
                 )
             }
             item(key = "scopeHead") {

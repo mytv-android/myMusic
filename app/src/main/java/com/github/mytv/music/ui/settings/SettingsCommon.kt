@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Cloud
@@ -92,6 +93,7 @@ internal enum class SettingsSection(
     Swipe("settings/swipe", "滑动操作", "歌曲列表左右滑的按钮和拉到头", Icons.Filled.Swipe, IconTone.Secondary),
     Accounts("settings/accounts", "平台账号", "扫码登录、Cookie 与退出", Icons.Filled.Person, IconTone.Secondary),
     FavoriteSync("settings/accounts/favorites", "收藏同步", "设置各音源的收藏歌单", Icons.Filled.Favorite, IconTone.Secondary),
+    Ai("settings/ai", "AI 设置", "聊天与分类模型、歌单推荐与授权", Icons.Filled.AutoAwesome, IconTone.Secondary),
     Subsonic("settings/accounts/servers", "音乐服务器", "Navidrome、Airsonic 与 Subsonic 曲库", Icons.Filled.Dns, IconTone.Secondary),
     Sync("settings/sync", "音乐库同步", "自建歌单的云端同步", Icons.Filled.Cloud, IconTone.Secondary),
     LocalMusic("settings/local", "本地音乐", "扫描范围、封面歌词匹配与上传", Icons.Filled.AudioFile, IconTone.Secondary),

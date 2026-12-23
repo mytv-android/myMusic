@@ -125,6 +125,13 @@ private fun SectionContent(
             val state by app.model.state.collectAsState()
             FavoriteSyncSettingsScreen(state, actions, onBack, embedded)
         }
+        SettingsSection.Ai -> AiSettingsScreen(
+            actions = actions,
+            onBack = onBack,
+            onOpenModels = { app.navigate("harness/models") { launchSingleTop = true } },
+            onOpenPermissions = { app.navigate("harness/permissions") { launchSingleTop = true } },
+            embedded = embedded,
+        )
         SettingsSection.Subsonic -> {
             val state by app.model.state.collectAsState()
             SubsonicSettingsScreen(state, onBack, embedded)

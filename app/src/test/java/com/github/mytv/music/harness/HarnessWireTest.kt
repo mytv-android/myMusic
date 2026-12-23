@@ -105,6 +105,8 @@ class HarnessWireTest {
         assertNotNull(HarnessWire.validateConfig(chatCfg.copy(baseUrl = "")))
         assertNotNull(HarnessWire.validateConfig(chatCfg.copy(model = "")))
         assertNull(HarnessWire.validateConfig(chatCfg.copy(model = "", protocol = HarnessProtocol.AZURE_OPENAI, deployment = "dep")))
+        assertTrue(chatCfg.copy(model = "", protocol = HarnessProtocol.AZURE_OPENAI, deployment = "dep", verified = true).connected)
+        assertFalse(chatCfg.copy(model = "", deployment = "dep", verified = true).connected)
     }
 
     // ---------- 请求体 ----------
