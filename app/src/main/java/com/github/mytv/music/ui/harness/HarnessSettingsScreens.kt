@@ -367,7 +367,7 @@ fun HarnessModelEditScreen(configId: String?, onBack: () -> Unit) {
                         index = 0,
                         count = 1,
                         modifier = Modifier.padding(top = 8.dp),
-                        summary = "测试连接会发一张 64×64 的图验证；通过后可在对话里附加图片和截图",
+                        summary = "测试连接会发一张 64×64 的纯色图验证；通过后可在对话里附加图片和截图",
                     )
                     SwitchRow(
                         title = "支持原生音频",
