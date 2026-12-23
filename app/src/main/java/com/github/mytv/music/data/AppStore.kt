@@ -25,6 +25,11 @@ import androidx.room.Transaction
 import androidx.room.Upsert
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.github.mytv.music.data.ai.AiSettings
+import com.github.mytv.music.data.ai.AiSuggestionException
+import com.github.mytv.music.data.ai.migrateClassificationSettings
+import com.github.mytv.music.data.ai.withoutLegacyConnection
+import kotlinx.coroutines.CancellationException
 import com.github.mytv.music.aggregate.AggregationSettings
 import com.github.mytv.music.playback.PlaybackSpeed
 import com.github.mytv.music.data.local.LocalMusicSettings
@@ -46,7 +51,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.util.UUID
 
-private val Context.dataStore by preferencesDataStore("mymusic")
+internal val Context.dataStore by preferencesDataStore("mymusic")
 
 // 每首歌的随机结果和速度单独一个文件：切一首歌写一次，放进主设置会让整个界面跟着收到一次新设置
 private val Context.lyricMemoryStore by preferencesDataStore("lyric_memory")
@@ -436,7 +441,12 @@ internal val PINNED_TAB_ROUTES = setOf("library")
 internal fun parseHiddenTabs(raw: String?): Set<String> =
     raw?.split(',')?.map(String::trim)?.filter { it.isNotEmpty() && it !in PINNED_TAB_ROUTES }?.toSet().orEmpty()
 
-class SettingsStore(private val context: Context) {
+class SettingsStore(
+    private val context: Context,
+    private val harnessStore: com.github.mytv.music.harness.HarnessStore = com.github.mytv.music.harness.HarnessStore(
+        context, com.github.mytv.music.data.sync.SecretStore(context),
+    ),
+) {
     private val providerKey = stringPreferencesKey("provider")
     private val chartsSourceKey = stringPreferencesKey("charts_source")
     private val playlistsSourceKey = stringPreferencesKey("playlists_source")
@@ -459,6 +469,7 @@ class SettingsStore(private val context: Context) {
     private val cookieUpdatedAtKey = stringPreferencesKey("cookie_updated_at")
     private val favoriteSyncKey = stringPreferencesKey("favorite_sync")
     private val favoriteSyncEnabledKey = booleanPreferencesKey("favorite_sync_enabled")
+    private val aiSettingsKey = stringPreferencesKey("ai_settings")
     private val sodaSignerUrlKey = stringPreferencesKey("soda_signer_url")
     private val sodaSignerTokenKey = stringPreferencesKey("soda_signer_token")
     private val sodaSignerEnabledKey = booleanPreferencesKey("soda_signer_enabled")
@@ -613,6 +624,16 @@ class SettingsStore(private val context: Context) {
                 .getOrDefault(emptyMap()),
             favoriteSync = favoriteSyncPreferences(values[favoriteSyncKey]),
             favoriteSyncEnabled = values[favoriteSyncEnabledKey] ?: true,
+            ai = try {
+                // 普通设置变更直接用本次快照，只有遗留连接需要进串行迁移事务。
+                val ai = aiSettingsPreferences(values[aiSettingsKey])
+                if (ai.baseUrl.isNotEmpty() || ai.model.isNotEmpty() || ai.apiKey.isNotEmpty()) readAiSettings() else ai
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // 迁移失败保留磁盘原件，普通设置仍可读取，分类须通过严格解析入口重试。
+                aiSettingsPreferences(values[aiSettingsKey]).withoutLegacyConnection()
+            },
             sodaSignerUrl = values[sodaSignerUrlKey] ?: "",
             sodaSignerToken = values[sodaSignerTokenKey] ?: "",
             sodaSignerEnabled = values[sodaSignerEnabledKey] ?: true,
@@ -1260,6 +1281,33 @@ class SettingsStore(private val context: Context) {
     private fun favoriteSyncPreferences(raw: String?): Map<String, FavoriteSyncPreference> =
         runCatching { json.decodeFromString<Map<String, FavoriteSyncPreference>>(raw ?: "{}") }.getOrDefault(emptyMap())
 
+    private fun aiSettingsPreferences(raw: String?): AiSettings =
+        runCatching { json.decodeFromString<AiSettings>(raw ?: "") }.getOrDefault(AiSettings())
+
+    /** DataStore 的同一串行事务覆盖读取迁移和保存，避免启动迁移覆盖刚保存的选择。 */
+    suspend fun readAiSettings(): AiSettings {
+        try {
+            val values = context.dataStore.edit { prefs ->
+                val raw = prefs[aiSettingsKey] ?: return@edit
+                val old = json.decodeFromString<AiSettings>(raw)
+                val migrated = harnessStore.migrateClassificationSettings(old)
+                if (migrated != old) prefs[aiSettingsKey] = json.encodeToString(migrated)
+            }
+            return aiSettingsPreferences(values[aiSettingsKey])
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            throw AiSuggestionException("分类配置迁移失败，原配置已保留，请重试或重新选择模型")
+        }
+    }
+
+    suspend fun saveAiSettings(value: AiSettings) = context.dataStore.edit { prefs ->
+        // 先迁移磁盘原件，迁移失败时保存开关等操作也不能覆盖仍含旧密钥的数据。
+        prefs[aiSettingsKey]?.let { raw ->
+            harnessStore.migrateClassificationSettings(json.decodeFromString<AiSettings>(raw))
+        }
+        prefs[aiSettingsKey] = json.encodeToString(harnessStore.migrateClassificationSettings(value))
+    }
     suspend fun saveFavoriteSync(provider: String, preference: FavoriteSyncPreference): Boolean {
         var saved = false
         context.dataStore.edit { values ->
@@ -1484,6 +1532,7 @@ data class AppSettings(
     val favoriteSync: Map<String, FavoriteSyncPreference> = emptyMap(),
     /** 收藏时是否联动平台：关闭后只收藏到 App，各音源的收藏目标保留但不执行。 */
     val favoriteSyncEnabled: Boolean = true,
+    val ai: AiSettings = AiSettings(),
     /**
      * 汽水签名器（sodam / libmssdk 的 /sign 协议）。地址和 Token 留空表示用内置的
      * SodaM 公共签名服务；[sodaSignerEnabled] 关掉后只用公开试听流。

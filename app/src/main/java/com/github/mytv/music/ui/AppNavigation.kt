@@ -214,6 +214,7 @@ fun MyMusicApp(model: MusicViewModel) {
     val updatePrompt by model.updatePrompt.collectAsState()
     val transfer by model.transfer.collectAsState()
     val platformImport by model.platformImport.collectAsState()
+    val aiClassifying by model.aiClassifying.collectAsState()
     val context = LocalContext.current
     // 冷启动异步取一次并写“已提示”标记；报告保留在本机，关于页仍可查看。
     var startupCrash by remember { mutableStateOf<CrashReport?>(null) }
@@ -502,6 +503,25 @@ fun MyMusicApp(model: MusicViewModel) {
                         duration = SnackbarDuration.Long,
                     )
                     if (result == SnackbarResult.ActionPerformed) model.openUploadSheet(event.ids)
+                }
+                is UiEvent.AiClassificationFailed -> launch {
+                    val result = snackbar.showSnackbar(
+                        "「${event.title}」收藏已保留，分类失败，可在加歌面板重试",
+                        actionLabel = "AI 设置",
+                        duration = SnackbarDuration.Long,
+                    )
+                    if (result == SnackbarResult.ActionPerformed) openSettings("settings/ai")
+                }
+                is UiEvent.AiClassified -> launch {
+                    val result = snackbar.showSnackbar(
+                        message = event.text,
+                        actionLabel = "撤销",
+                        duration = SnackbarDuration.Short,
+                    )
+                    if (result == SnackbarResult.ActionPerformed) {
+                        // 分类结果写的是云歌单，撤销也要走平台接口，不能当成本机歌单
+                        event.undo()
+                    }
                 }
             }
         }
@@ -814,6 +834,7 @@ fun MyMusicApp(model: MusicViewModel) {
                     },
                 ),
             )
+            AiClassificationProgress(aiClassifying.values)
         }
         }
         }

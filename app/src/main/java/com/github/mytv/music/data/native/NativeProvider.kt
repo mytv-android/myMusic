@@ -239,6 +239,12 @@ interface NativeProvider {
     /** 个人歌单列表已经给出归属时，选择器可直接使用；否则单独检查该歌单。 */
     fun playlistWritableFromAccountList(playlist: Playlist): Boolean? = null
 
+    /**
+     * 平台固定的系统歌单（例如「我喜欢的音乐」）。它们虽然可能可写，但不是用户自己命名、
+     * 有主题的普通歌单，不能作为 AI 分类的目标。
+     */
+    fun isFixedPlaylist(playlist: Playlist): Boolean = false
+
     /** 往平台歌单里加歌；[songs] 必须已经是这个平台的曲目。 */
     suspend fun addPlaylistTracks(cookie: String, playlistId: String, songs: List<Song>) {
         throw PlaylistWriteException("${info.name} 暂不支持修改歌单", PlaylistWriteFailure.Unsupported)

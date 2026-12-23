@@ -246,6 +246,15 @@ import com.github.mytv.music.recognize.RecognitionMerger
 import com.github.mytv.music.recognize.RecognitionPhase
 import com.github.mytv.music.recognize.RecognitionUiState
 import com.github.mytv.music.recognize.RecordedAudio
+import com.github.mytv.music.data.ai.AiCandidates
+import com.github.mytv.music.data.ai.AiClient
+import com.github.mytv.music.data.ai.AiCloudClassifyResult
+import com.github.mytv.music.data.ai.AiCloudClassifier
+import com.github.mytv.music.data.ai.AiPlaylistInput
+import com.github.mytv.music.data.ai.AiSettings
+import com.github.mytv.music.data.ai.AiSong
+import com.github.mytv.music.data.ai.AiSuggestionException
+import com.github.mytv.music.data.ai.undoAiCloudTrack
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
@@ -488,6 +497,7 @@ data class MusicUiState(
     val loginExpiredProviders: Set<String> = emptySet(),
     val favoriteSync: Map<String, FavoriteSyncPreference> = emptyMap(),
     val favoriteSyncEnabled: Boolean = true,
+    val ai: AiSettings = AiSettings(),
     val sourcePickerTrack: CanonicalTrack? = null,
     val sourcePickerQueue: List<CanonicalTrack> = emptyList(),
     val sourcePickerBusy: String = "",
@@ -574,6 +584,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
      * DataStore 的第一帧到没到。[settingsState] 带着初始值，所以 [state] 在磁盘那一帧落下来之前
      * 全是默认设置；界面这时候组合会按默认的启动页、主题画一帧再跳走，外壳要等这个变成 true。
      */
+    // 聊天内核常驻，不因此让整个播放器界面状态在后台一直订阅。
+    internal val classificationSettings = settingsState.map { it.ai }.distinctUntilChanged()
     private val _settingsReady = MutableStateFlow(false)
     // 设置页与媒体卡片共用锁，不能用旧命令的超时回滚覆盖较新的设置。
     // 必须声明在 init 之前：设置已就绪时 startFloatingLyrics 在构造途中就同步走到这里（Main.immediate 不挂起）
@@ -1014,6 +1026,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             accountProfiles = profiles,
             favoriteSync = settings.favoriteSync,
             favoriteSyncEnabled = settings.favoriteSyncEnabled,
+            ai = settings.ai,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), MusicUiState())
 
@@ -3876,11 +3889,32 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
      * [addSongsToPlaylist] 的本体，调用方已经拿着 [playlistMutex]。提示交给 [report]：平常就是外壳的 Snackbar，
      * 「加到歌单」面板换成自己收着（见 [EditSink]）。加进去了返回 true。
      */
-    private suspend fun addSongsLocked(playlistId: String, songs: List<Song>, report: EditReport): Boolean {
+    private suspend fun addSongsLocked(
+        playlistId: String,
+        songs: List<Song>,
+        report: EditReport,
+        recommendation: PlaylistRecommendation? = null,
+    ): Boolean {
         val playlist = libraryDao.playlistOnce(playlistId) ?: return false
         if (playlist.deletedAt != null) return false
+        if (recommendation != null && !recommendation.matches(playlist, cookieFor(playlist.linkProvider))) {
+            report("账号或歌单有变化，请重新推荐", true)
+            return false
+        }
         when (playlistWriteMode(playlist)) {
-            PlaylistWriteMode.Local -> return addSongsToLocalPlaylist(playlist, songs, report)
+            PlaylistWriteMode.Local -> {
+                if (recommendation != null) {
+                    if (playlist.bound) return false
+                    // 与同步写库互斥，防止在校验后刚好绑定到平台时走入普通编辑的解绑路径。
+                    return app.database.withTransaction {
+                        if (!recommendation.matches(libraryDao.playlistOnce(playlistId), "")) {
+                            report("歌单有变化，请重新推荐", true)
+                            false
+                        } else addSongsToLocalPlaylist(playlist, songs, report)
+                    }
+                }
+                return addSongsToLocalPlaylist(playlist, songs, report)
+            }
             PlaylistWriteMode.Unknown -> {
                 report("无法识别绑定的平台：${playlist.linkProvider}", true)
                 return false
@@ -3891,7 +3925,11 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             report("这是收藏的歌单，不能修改", true)
             return false
         }
-        if (!flushPendingReorder(playlistId)) return false
+        if (recommendation != null && reorderJobs.containsKey(playlistId)) {
+            report("歌单正在排序，请稍后重试", true)
+            return false
+        }
+        if (recommendation == null && !flushPendingReorder(playlistId)) return false
         val entries = libraryDao.entriesOnce(playlistId)
         val distinct = songs.distinctBy { it.key }
         val candidates = distinct.filter { song -> entries.none { it.songKey == song.key } }
@@ -3919,10 +3957,35 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             if (present > 0) report(alreadyIn, false) else report("这些歌在${providerLabel(provider)}里都没找到", true)
             return false
         }
+        // 跨平台匹配可能花几秒，期间切换账号或重新绑定都不能继续写入。
+        if (recommendation != null) {
+            val live = try {
+                app.repository.playlistSongs(provider, cookie, playlist.linkId)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                report("无法核对平台歌单，请稍后重试", true)
+                return false
+            }
+            if (live.any { it.key == resolved.single().key }) {
+                report(alreadyIn, false)
+                return false
+            }
+            if (!canRecommend(playlist, cookie)) {
+                report("无法确认平台歌单可写，请重新推荐", true)
+                return false
+            }
+            val current = app.settings.cookieSnapshot().cookies[provider].orEmpty()
+            if (current != cookie || !recommendation.matches(libraryDao.playlistOnce(playlistId), current)) {
+                report("账号或歌单有变化，请重新推荐", true)
+                return false
+            }
+        }
         val snapshot = PlaylistSnapshot(playlist, entries)
         // 加歌默认落到最上面（像网易云那样）；平台不认整单顺序的（网易云只能追加）照旧加到最后
-        val atTop = platformSupportsReorder(playlist)
-        writeEntries(
+        // 推荐只获准添加一首，避免用整单排序覆盖平台上刚发生的编辑。
+        val atTop = recommendation == null && platformSupportsReorder(playlist)
+        if (recommendation == null) writeEntries(
             playlistId,
             if (atTop) {
                 prependPlaylistEntries(playlistId, entries, resolved, ::entryOf)
@@ -3935,12 +3998,33 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             app.repository.addPlaylistTracks(provider, cookie, playlist.linkId, resolved)
         } catch (error: Exception) {
             if (error is CancellationException) throw error
+            if (recommendation != null) {
+                report("无法确认平台是否已加入，请先核对歌单", true)
+                return false
+            }
             AppLog.w("PlaylistWrite", "add failed provider=$provider link=${playlist.linkId}: ${error.message}")
             restoreSnapshot(snapshot)
             report(writeErrorMessage(playlist, "添加", error), true)
             return false
         }
         // 平台的 add 只认追加，要“在最上”还得把新顺序整单写回去
+        if (recommendation != null) {
+            // 平台确认后才合入最新本地副本，避免失败回滚或网络等待覆盖同步期间的更改。
+            val current = app.settings.cookieSnapshot().cookies[provider].orEmpty()
+            val updated = app.database.withTransaction {
+                if (!recommendation.matches(libraryDao.playlistOnce(playlistId), current)) return@withTransaction false
+                val latest = libraryDao.entriesOnce(playlistId)
+                val song = resolved.single()
+                if (latest.none { it.songKey == song.key }) {
+                    writeEntries(playlistId, latest + entryOf(playlistId, latest.size, song))
+                }
+                commitBoundWrite(playlistId)
+                true
+            }
+            if (updated) scheduleBoundReload(playlistId)
+            report("已加入「${playlist.name}」", false)
+            return true
+        }
         if (atTop) pushBoundReorder(playlistId, playlist, "添加", report)
         AppLog.i("PlaylistWrite", "add ok provider=$provider link=${playlist.linkId} songs=${resolved.size}")
         commitBoundWrite(playlistId)
@@ -4631,6 +4715,76 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    internal suspend fun saveAiSettings(settings: AiSettings) {
+        app.settings.saveAiSettings(settings)
+    }
+
+    /** 面板和找歌向导共用候选。普通手动编辑可选择解绑，推荐路径绝不替用户解绑。 */
+    internal suspend fun aiSuggestPlaylist(
+        song: Song,
+        excluded: Set<String> = emptySet(),
+        approved: AiSettings? = null,
+        stillAllowed: () -> Boolean = { true },
+    ): PlaylistRecommendation? {
+        val settings = approved ?: app.classificationSettings()
+        if (!settings.enabled) throw AiSuggestionException("请先在设置的 AI 助手中开启歌单分类")
+        val containing = playlistsContaining(song).first()
+        val cookies = app.settings.cookieSnapshot().cookies
+        val targets = linkedMapOf<String, PlaylistEntity>()
+        val inputs = mutableListOf<AiPlaylistInput>()
+        for (playlist in libraryDao.playlists().first()) {
+            if (playlist.id in containing || playlist.id in excluded || playlist.deletedAt != null) continue
+            if (!canRecommend(playlist, cookies[playlist.linkProvider].orEmpty())) continue
+            val entries = libraryDao.entriesOnce(playlist.id)
+            val tracks = entries.asSequence().take(24).mapNotNull(::decodeEntrySong)
+                .map { "${it.name} - ${it.artist}" }.toList()
+            inputs += AiPlaylistInput(playlist.id, playlist.name, entries.size, tracks)
+            targets[playlist.id] = playlist
+            if (inputs.size == AiCandidates.MAX_PLAYLISTS) break
+        }
+        val candidates = AiCandidates.build(inputs)
+        if (candidates.isEmpty()) return null
+        val result = AiClient().suggest(settings, AiSong(song.name, song.artist, song.album), candidates) {
+            app.classificationSettings() == settings && stillAllowed() && targets.values.all { target ->
+                !target.bound || cookies[target.linkProvider] == cookieFor(target.linkProvider)
+            }
+        }
+        if (result.playlistId.isBlank()) return null
+        val target = targets[result.playlistId] ?: throw AiSuggestionException("推荐的歌单无效，请重试")
+        return PlaylistRecommendation(
+            song, target, if (target.bound) providerLabel(target.linkProvider) else "本地",
+            result.reason, cookies[target.linkProvider].orEmpty(),
+        )
+    }
+
+    private suspend fun canRecommend(playlist: PlaylistEntity, cookie: String): Boolean {
+        if (!playlist.bound) return playlist.linkProvider.isBlank() && playlist.linkId.isBlank()
+        if (cookie.isBlank() || playlistWriteMode(playlist) != PlaylistWriteMode.Platform) return false
+        return try {
+            app.repository.playlistWritable(playlist.linkProvider, cookie, playlist.linkId) == true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    internal fun addRecommendation(target: PlaylistRecommendation): Deferred<PlaylistEditResult> = viewModelScope.async {
+        playlistMutex.withLock {
+            val id = target.playlist.id
+            val cookie = app.settings.cookieSnapshot().cookies[target.playlist.linkProvider].orEmpty()
+            val playlist = libraryDao.playlistOnce(id)
+            if (playlist == null || !target.matches(playlist, cookie)) {
+                return@withLock PlaylistEditResult(false, "账号、歌单或写入权限有变化，请重新推荐", true)
+            }
+            if (id in playlistsContaining(target.song).first()) {
+                return@withLock PlaylistEditResult(false, "这首歌已经在歌单里")
+            }
+            val sink = EditSink()
+            sink.result(addSongsLocked(id, listOf(target.song), sink, target))
+        }
+    }
+
     internal suspend fun setFavoriteSyncEnabled(enabled: Boolean) {
         app.settings.favoriteSyncEnabled(enabled)
     }
@@ -4974,6 +5128,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     private val favoriteMutex = Mutex()
     private val favoriteWrites = FavoriteWriteQueue(viewModelScope)
+    private val aiClassifyJobs = ConcurrentHashMap<String, Job>()
+    private val _aiClassifying = MutableStateFlow<Map<String, String>>(emptyMap())
+    val aiClassifying = _aiClassifying.asStateFlow()
 
     fun toggleFavorite(song: Song) = viewModelScope.launch { changeFavorite(favoriteWriteSong(song)) }
 
@@ -4987,7 +5144,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
      * 播放时 current 可能已被换成实际取流源（例如网易云的歌用 QQ 播放）。
      * 收藏仍写回歌曲原本所属的平台；只有正在播放的这首歌才按主来源校正。
      */
-    private fun favoriteWriteSong(song: Song): Song =
+    internal fun favoriteWriteSong(song: Song): Song =
         favoriteSourceSong(song, base.value.current, base.value.currentTrack?.primarySource?.song)
 
     internal fun undoFavorite(removal: Deferred<FavoriteUndo?>) = viewModelScope.launch {
@@ -5011,9 +5168,16 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** 助手只执行已确认的目标状态；不能把重复点击解释为反向切换。 */
+    internal suspend fun applyFavoriteProposal(
+        song: Song,
+        add: Boolean,
+        approved: (AiSettings) -> Boolean,
+    ): Boolean = changeFavorite(song, selected = add, approved = approved) != null
     private suspend fun changeFavorite(
         song: Song,
         selected: Boolean? = null,
+        approved: ((AiSettings) -> Boolean)? = null,
         reportFailure: (String) -> Unit = { message(it, error = true) },
     ): FavoriteChange? = favoriteMutex.withLock {
         val settings = app.settings.state.first()
@@ -5037,6 +5201,13 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         if (add) uploadPrompt("已加入收藏", listOf(song))?.let { _events.tryEmit(it) }
 
         val target = previous?.let { runCatching { it.song(json) }.getOrNull() } ?: song
+        if (add) {
+            scheduleAiFavoriteClassify(target, settings.ai, settings.cookies[target.source].orEmpty(), approved)
+        } else {
+            // 先停掉还在跑的自动分类，免得移出之后又被异步加回去
+            aiClassifyJobs.remove(target.key)?.cancel()
+            _aiClassifying.update { it - target.key }
+        }
         val write = if (settings.favoriteSyncEnabled) {
             FavoriteSyncWrite.forSong(
                 target,
@@ -5051,6 +5222,103 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         FavoriteChange(previous?.let { FavoriteUndo(it, now, write) }, platformJob)
     }
 
+    /**
+     * 收藏先落库，分类期间持续显示进度；分类失败也要明确告诉用户收藏已保留。
+     *
+     * 只处理歌曲来源平台自己支持的云歌单：本机音乐、自定义音源、未登录账号或平台没有
+     * 个人歌单能力时直接结束，不创建任何本机/云端歌单。
+     */
+    private fun scheduleAiFavoriteClassify(
+        song: Song,
+        settings: AiSettings,
+        cookie: String,
+        approved: ((AiSettings) -> Boolean)?,
+    ) {
+        aiClassifyJobs.remove(song.key)?.cancel()
+        _aiClassifying.update { it - song.key }
+        if (!settings.enabled || !settings.autoClassifyOnFavorite) return
+        if (!settings.configured) {
+            _events.tryEmit(UiEvent.AiClassificationFailed(song.title))
+            return
+        }
+        val provider = NativeProviders.get(song.source)?.takeIf { it.canChooseFavoritePlaylist() } ?: return
+        if (cookie.isBlank()) return
+        val job = viewModelScope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
+            val startedAt = System.currentTimeMillis()
+            try {
+                val resolved = app.classificationSettings()
+                if (approved != null && !approved(resolved)) return@launch
+                val canWrite: suspend () -> Boolean = {
+                    aiClassifyAccountIsCurrent(provider, cookie) &&
+                        (approved == null || approved(resolved)) &&
+                        app.classificationSettings() == resolved &&
+                        app.database.dao().savedSong("favorite", song.key) != null
+                }
+                val classifier = AiCloudClassifier(provider, cookie, resolved)
+                when (val result = classifier.classify(song, canWrite)) {
+                    is AiCloudClassifyResult.Added -> _events.tryEmit(
+                        UiEvent.AiClassified(
+                            aiClassifiedText(result.playlist.name, song.source, providerName(song.source)),
+                            { undoAiClassified(result.playlist.id, song, cookie) },
+                        )
+                    )
+                    // 歌单里本来就有这首歌：没有写平台，也不能给“撤销”，否则会删掉原有条目
+                    is AiCloudClassifyResult.AlreadyPresent -> message(
+                        "「${song.title}」已在「${aiCloudPlaylistLabel(song.source, result.playlist.name)}」中"
+                    )
+                    AiCloudClassifyResult.NoMatch -> Unit
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                if (!isActive) return@launch
+                AppLog.w("AiClassify", "classify failed: ${error.javaClass.simpleName}")
+                _events.tryEmit(UiEvent.AiClassificationFailed(song.title))
+            } finally {
+                // 很快返回时也留一点时间让用户看见进度；取消收藏会取消这个后台等待。
+                val remaining = 650L - (System.currentTimeMillis() - startedAt)
+                if (isActive && remaining > 0) delay(remaining)
+            }
+        }
+        aiClassifyJobs[song.key] = job
+        _aiClassifying.update { it + (song.key to song.title) }
+        job.invokeOnCompletion {
+            // 回到收藏入口所在的主线程清理，旧任务结束不能抹掉同一首歌的新任务进度。
+            viewModelScope.launch {
+                if (aiClassifyJobs.remove(song.key, job)) _aiClassifying.update { it - song.key }
+            }
+        }
+        job.start()
+    }
+
+    /** 撤销 AI 分类：只删本次实际新增的那一条；失败要明说，不能假装已经撤销。 */
+    private fun undoAiClassified(playlistId: String, song: Song, cookie: String) = viewModelScope.launch {
+        val provider = NativeProviders.get(song.source) ?: return@launch
+        if (!aiClassifyAccountIsCurrent(provider, cookie)) {
+            message("账号已变化，未撤销加歌", error = true)
+            return@launch
+        }
+        try {
+            undoAiCloudTrack(provider, cookie, playlistId, song)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            message("撤销失败：${favoriteFailureReason(error)}", error = true)
+        }
+    }
+
+    private suspend fun aiClassifyAccountIsCurrent(
+        provider: com.github.mytv.music.data.native.NativeProvider,
+        cookie: String,
+    ): Boolean =
+        NativeProviders.get(provider.info.id) === provider &&
+            app.settings.cookieSnapshot().cookies[provider.info.id].orEmpty() == cookie
+
+    /** 提示里的「平台 · 歌单」；平台名没命中映射时只显示歌单名，不暴露内部 id。 */
+    private fun aiCloudPlaylistLabel(source: String, playlistName: String): String {
+        val platform = providerName(source)
+        return if (platform.isNotBlank() && platform != source) "$platform · $playlistName" else playlistName
+    }
     private fun enqueueFavoriteWrite(
         write: FavoriteSyncWrite?,
         song: Song,

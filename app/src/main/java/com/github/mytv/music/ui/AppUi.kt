@@ -274,6 +274,11 @@ class MusicActions(private val model: MusicViewModel) {
         cookie: String,
     ) = model.saveFavoriteSync(providerId, mode, playlist, cookie)
     internal suspend fun setFavoriteSyncEnabled(enabled: Boolean) = model.setFavoriteSyncEnabled(enabled)
+    internal suspend fun saveAiSettings(settings: com.github.mytv.music.data.ai.AiSettings) =
+        model.saveAiSettings(settings)
+    internal suspend fun aiSuggestPlaylist(song: Song, excluded: Set<String>) =
+        model.aiSuggestPlaylist(song, excluded)
+    internal fun addRecommendation(target: PlaylistRecommendation) = model.addRecommendation(target)
     fun download(song: Song) = model.download(song)
     fun saveCover(song: Song) = model.saveCover(song)
     /** 多选批量：把选中歌曲的封面都存进相册。 */
@@ -1071,6 +1076,8 @@ fun PlaylistPickerSheet(
     snackbar: androidx.compose.material3.SnackbarHostState? = null,
     focusId: String? = null,
     grouping: PlaylistGrouping? = null,
+    // 面板顶部的额外内容（本地「AI 推荐」入口），官方面板本身没有这块
+    header: (@Composable () -> Unit)? = null,
 ) {
     var creating by remember { mutableStateOf(false) }
     var name by rememberSaveable { mutableStateOf("") }
@@ -1238,6 +1245,8 @@ fun PlaylistPickerSheet(
                         onConfirm = ::enterList,
                     )
                     Spacer(Modifier.height(8.dp))
+                // 本地「AI 推荐」入口插在 tab 与「新建歌单」之间
+                header?.invoke()
                 }
                 // 新建歌单固定在分组 tab 下面：任何分组里都能建，建好归「本地」组
                 com.github.mytv.music.ui.components.ListRow(

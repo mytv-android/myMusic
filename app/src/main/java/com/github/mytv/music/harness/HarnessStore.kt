@@ -17,11 +17,25 @@ import java.util.UUID
  * myHarness 的本机存储。模型配置、权限和会话分别放在独立的 SharedPreferences 里，都已从备份 / 设备迁移排除；
  * API Key 单独放现有 SecretStore（Android Keystore + AES-GCM）。可选浏览记录默认关闭、不进同步。
  */
-class HarnessStore(context: Context, private val secretStore: SecretStore) {
-    private val appContext = context.applicationContext
-    private val main = appContext.getSharedPreferences(PREFS_MAIN, Context.MODE_PRIVATE)
-    private val sessionsPrefs = appContext.getSharedPreferences(PREFS_SESSIONS, Context.MODE_PRIVATE)
-    private val browsePrefs = appContext.getSharedPreferences(PREFS_BROWSE, Context.MODE_PRIVATE)
+class HarnessStore internal constructor(
+    private val main: SharedPreferences,
+    private val sessionsPrefs: SharedPreferences,
+    private val browsePrefs: SharedPreferences,
+    private val readSecret: (String) -> String?,
+    private val writeSecret: (String, String) -> Unit,
+    private val removeSecret: (String) -> Unit,
+    private val persistSecrets: () -> Boolean,
+) {
+    constructor(context: Context, secretStore: SecretStore) : this(
+        context.applicationContext.getSharedPreferences(PREFS_MAIN, Context.MODE_PRIVATE),
+        context.applicationContext.getSharedPreferences(PREFS_SESSIONS, Context.MODE_PRIVATE),
+        context.applicationContext.getSharedPreferences(PREFS_BROWSE, Context.MODE_PRIVATE),
+        secretStore::secret,
+        { name, value -> secretStore.saveSecret(name, value) },
+        secretStore::removeSecret,
+        // SecretStore 用 apply 写入，同一文件的 commit 等待先前写入落盘后才允许清理旧副本。
+        { context.applicationContext.getSharedPreferences("mymusic_secrets", Context.MODE_PRIVATE).edit().commit() },
+    )
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val sessionsSerializer = ListSerializer(HarnessSessionData.serializer())
@@ -43,38 +57,63 @@ class HarnessStore(context: Context, private val secretStore: SecretStore) {
     }
 
     private fun writeSettings(value: HarnessStoredSettings) {
-        main.edit().putString(KEY_SETTINGS, json.encodeToString(HarnessStoredSettings.serializer(), value)).apply()
+        val previous = main.getString(KEY_SETTINGS, null)
+        if (!previous.isNullOrBlank()) {
+            check(runCatching { decodeHarnessSettings(previous, json) }.isSuccess) { "原模型设置无法读取，请先恢复配置" }
+        }
+        val encoded = json.encodeToString(HarnessStoredSettings.serializer(), value)
+        val committed = main.edit().putString(KEY_SETTINGS, encoded).commit()
+        if (!committed || readSettings() != value) {
+            // commit 失败仍可能改了内存值，回滚磁盘和当前进程的可见内容。
+            check(main.edit().putString(KEY_SETTINGS, previous).commit()) { "模型设置恢复失败，请重试" }
+            throw IllegalStateException("模型设置保存失败，请重试")
+        }
         _settings.value = value
     }
 
+    @Synchronized
     fun updateSettings(transform: (HarnessStoredSettings) -> HarnessStoredSettings) {
         writeSettings(transform(_settings.value))
     }
 
-    fun saveConfig(config: HarnessConfig) {
-        updateSettings { current ->
+    /** 保存连接与可选的新密钥，只有 setActiveConfig 会改变聊天选择。 */
+    @Synchronized
+    fun saveConfig(config: HarnessConfig, apiKeyInput: String? = null) {
+        require(config.id.isNotBlank()) { "模型配置编号不能为空" }
+        val current = _settings.value
+        val previousKey = apiKey(config.id)
+        try {
+            if (apiKeyInput != null) saveApiKey(config.id, apiKeyInput)
             val configs = if (current.configs.any { it.id == config.id }) {
                 current.configs.map { if (it.id == config.id) config else it }
             } else {
                 current.configs + config
             }
-            current.copy(configs = configs, activeConfigId = config.id)
+            writeSettings(current.copy(configs = configs))
+        } catch (_: Exception) {
+            // 设置提交失败时恢复旧密钥，已有连接不得变成新旧参数混搭。
+            if (apiKeyInput != null) restoreApiKey(config.id, previousKey)
+            throw IllegalStateException("模型设置保存失败，原配置已保留，请重试")
         }
     }
 
+    @Synchronized
     fun deleteConfig(id: String) {
-        secretStore.removeSecret(secretName(id))
         updateSettings { current ->
-            val remaining = current.configs.filterNot { it.id == id }
             current.copy(
-                configs = remaining,
-                activeConfigId = if (current.activeConfigId == id) remaining.firstOrNull()?.id.orEmpty() else current.activeConfigId,
+                configs = current.configs.filterNot { it.id == id },
+                activeConfigId = if (current.activeConfigId == id) "" else current.activeConfigId,
             )
         }
+        removeSecret(secretName(id))
+        persistSecrets()
     }
 
     fun setActiveConfig(id: String) {
-        updateSettings { it.copy(activeConfigId = id) }
+        updateSettings { current ->
+            require(id.isBlank() || current.configs.any { it.id == id }) { "模型配置已不存在，请重新选择" }
+            current.copy(activeConfigId = id)
+        }
     }
 
     fun setPermissions(permissions: HarnessPermissions) {
@@ -82,10 +121,24 @@ class HarnessStore(context: Context, private val secretStore: SecretStore) {
         if (!permissions.browseRecordEnabled) clearBrowseEvents()
     }
 
-    fun apiKey(id: String): String? = secretStore.secret(secretName(id))
+    @Synchronized
+    fun apiKey(id: String): String? = readSecret(secretName(id))
 
+    @Synchronized
     fun saveApiKey(id: String, key: String) {
-        if (key.isBlank()) secretStore.removeSecret(secretName(id)) else secretStore.saveSecret(secretName(id), key)
+        val previous = apiKey(id)
+        try {
+            if (key.isBlank()) removeSecret(secretName(id)) else writeSecret(secretName(id), key)
+            check(persistSecrets() && apiKey(id).orEmpty() == key.ifBlank { "" })
+        } catch (_: Exception) {
+            restoreApiKey(id, previous)
+            throw IllegalStateException("模型密钥保存失败，请重试")
+        }
+    }
+
+    private fun restoreApiKey(id: String, key: String?) {
+        if (key == null) removeSecret(secretName(id)) else writeSecret(secretName(id), key)
+        check(persistSecrets() && apiKey(id) == key) { "模型密钥恢复失败，请重新填写密钥" }
     }
 
     private fun secretName(id: String) = "harness_key_$id"
@@ -105,6 +158,7 @@ class HarnessStore(context: Context, private val secretStore: SecretStore) {
 
     fun lastSessionId(): String = main.getString(KEY_LAST_SESSION, "").orEmpty()
 
+    @Synchronized
     fun setLastSessionId(id: String) {
         main.edit().putString(KEY_LAST_SESSION, id).apply()
         _settings.value = _settings.value.copy(lastSessionId = id)

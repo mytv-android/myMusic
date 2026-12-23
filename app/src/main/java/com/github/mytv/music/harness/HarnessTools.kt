@@ -61,8 +61,9 @@ class HarnessHost(
 /** 一次会话内应用签发的引用表：模型拿到的 track_ref / entity_ref 都不能换成外部 URL。 */
 class HarnessRegistry {
     private var counter = 0
+    // 历史中的引用不能在会话恢复、清空或切换后指向另一首歌。
+    private val prefix = UUID.randomUUID().toString().take(12)
     private val tracks = LinkedHashMap<String, CanonicalTrack>()
-    private val songs = LinkedHashMap<String, Song>()
     private val collections = LinkedHashMap<String, CollectionDetails>()
 
     data class CollectionDetails(
@@ -74,15 +75,14 @@ class HarnessRegistry {
 
     fun register(track: CanonicalTrack): String {
         tracks.entries.firstOrNull { it.value.id == track.id }?.let { return it.key }
-        val ref = "trk_${++counter}"
+        val ref = "trk_${prefix}_${++counter}"
         tracks[ref] = track
         return ref
     }
 
     fun registerSong(song: Song): String {
-        songs[song.key]?.let { _ -> }
-        val existing = tracks.entries.firstOrNull { it.value.sources.any { s -> s.song.key == song.key } }
-        if (existing != null) return existing.key
+        // 聚合轨道的备用来源可能属于另一个账号，不能拿它的主来源代替正在推荐的歌。
+        tracks.entries.firstOrNull { songFor(it.value)?.key == song.key }?.let { return it.key }
         val canonical = CanonicalTrack(
             id = song.key,
             title = song.title,
@@ -99,13 +99,11 @@ class HarnessRegistry {
                 )
             ),
         )
-        val ref = register(canonical)
-        songs[song.key] = song
-        return ref
+        return register(canonical)
     }
 
     fun registerCollection(title: String, kind: String, source: String, list: List<Song>): String {
-        val ref = "col_${++counter}"
+        val ref = "col_${prefix}_${++counter}"
         collections[ref] = CollectionDetails(title, kind, source, list.take(200))
         return ref
     }
@@ -126,9 +124,7 @@ class HarnessRegistry {
     }
 
     fun clear() {
-        counter = 0
         tracks.clear()
-        songs.clear()
         collections.clear()
     }
 }
@@ -155,6 +151,8 @@ interface HarnessToolRuntime {
     val host: HarnessHost
     val registry: HarnessRegistry
     suspend fun ensureAccess(key: String, access: HarnessAccess, label: String): Boolean
+    val turnSong: Song?
+    fun requestRecommendation(song: Song): Boolean
     suspend fun addProposal(proposal: HarnessProposal)
     suspend fun addDraftPlaylist(playlist: HarnessDraftPlaylist)
     fun navigate(route: String)
@@ -363,10 +361,19 @@ object HarnessToolGateway {
             required = listOf("title", "track_refs"),
         ),
     )
+    private val toolRecommend = spec(
+        "library.playlist.recommend",
+        "为一首歌推荐已有歌单。只在应用内展示建议，不收藏、不写入。收藏并归类请只用 library.favorite.propose。",
+        objSchema(buildJsonObject { put("track_ref", str("本会话歌曲引用；这首歌用 player.snapshot 的引用")) },
+            required = listOf("track_ref")),
+    )
     private val toolFavorite = spec(
         "library.favorite.propose",
         "生成收藏 / 取消收藏指定歌曲的提议，确认后调用原有收藏动作。",
-        objSchema(buildJsonObject { put("track_ref", str("歌曲引用")) }, required = listOf("track_ref")),
+        objSchema(buildJsonObject {
+            put("track_ref", str("本会话歌曲引用"))
+            put("classify", bool("用户同时要求归类时为 true，仅收藏或取消收藏时省略"))
+        }, required = listOf("track_ref")),
     )
     private val toolStats = spec(
         "stats.summary",
@@ -448,7 +455,7 @@ object HarnessToolGateway {
     private val allSpecs: Map<String, HarnessToolSpec> = listOf(
         toolSelect, toolPing, toolRoutes, toolNavigate, toolSnapshot, toolErrors, toolSources,
         toolAudio, toolLyrics, toolLogs, toolLogcat, toolRecovery, toolLyricOffset, toolSearch, toolSimilar, toolLibrarySearch,
-        toolDetails, toolCharts, toolShortlist, toolFavorite, toolStats, toolRecent, toolSearchTerms,
+        toolDetails, toolCharts, toolShortlist, toolFavorite, toolRecommend, toolStats, toolRecent, toolSearchTerms,
         toolBrowse, toolRawEvents, toolCatalog, toolCurrent, toolPropose, toolSleep, toolUndo,
     ).associateBy { it.name }
 
@@ -468,7 +475,7 @@ object HarnessToolGateway {
         )
         HarnessAgent.MUSIC_SCOUT -> listOf(
             toolSnapshot, toolSearch, toolSimilar, toolLibrarySearch, toolDetails, toolCharts,
-            toolShortlist, toolFavorite,
+            toolShortlist, toolFavorite, toolRecommend,
         )
         HarnessAgent.LISTENING_ANALYST -> listOf(toolStats, toolRecent, toolSearchTerms, toolBrowse, toolRawEvents)
         HarnessAgent.SETTINGS_STEWARD -> listOf(toolCatalog, toolCurrent, toolPropose, toolSleep, toolUndo)
@@ -505,6 +512,16 @@ object HarnessToolGateway {
             "music.details" -> musicDetails(call, args, runtime)
             "charts.browse" -> chartsBrowse(call, args, runtime)
             "music.shortlist" -> musicShortlist(call, args, runtime)
+            "library.playlist.recommend" -> {
+                val ref = (args["track_ref"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+                val song = runtime.registry.song(ref)
+                if (song == null || !runtime.requestRecommendation(song)) {
+                    fail(call, "INVALID_ARGUMENT", "请选择一首明确的歌曲")
+                } else {
+                    // 不序列化本地卡片或分类接口响应，历史回放也只含任务状态。
+                    success(call, recommendationStatus(), "已请求应用内推荐")
+                }
+            }
             "library.favorite.propose" -> favoriteProposal(call, args, runtime)
             "stats.summary" -> statsSummary(call, args, runtime)
             "history.recent" -> historyRecent(call, args, runtime)
@@ -596,10 +613,22 @@ object HarnessToolGateway {
 
     // ---------- 播放 ----------
 
+    internal fun recommendationStatus() = buildJsonObject { put("status", "requested") }
     private suspend fun playerSnapshot(call: HarnessToolCall, runtime: HarnessToolRuntime): HarnessToolResult {
         val allowed = accessOk(runtime, "playbackSnapshot", runtime.host.store.settings.value.permissions.playbackSnapshot, "读取当前播放状态")
         if (!allowed) return fail(call, "PERMISSION_REQUIRED", "用户没有允许发送当前播放状态")
         val host = runtime.host
+        if (runtime.currentAgent() == HarnessAgent.MUSIC_SCOUT) {
+            val song = runtime.turnSong ?: return fail(call, "STALE_STATE", "请求时没有播放歌曲，请先选歌")
+            return success(call, buildJsonObject {
+                put("has_song", true)
+                put("track_ref", runtime.registry.registerSong(song))
+                put("title", song.title)
+                put("artist", song.displayArtist)
+                put("album", song.album)
+                put("source", song.source)
+            }, "发起请求时的歌曲")
+        }
         val state = host.state
         val track = state.currentTrack
         val current = state.current
@@ -1143,12 +1172,22 @@ object HarnessToolGateway {
         val ref = args["track_ref"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
         val track = runtime.registry.track(ref) ?: return fail(call, "INVALID_ARGUMENT", "未知的 track_ref")
         val song = runtime.registry.songFor(track) ?: return fail(call, "INVALID_ARGUMENT", "歌曲缺少可播放来源")
-        val isFav = runCatching { runtime.host.vm.favorites.value.any { it.key == song.key } }.getOrDefault(false)
+        // 收藏列表离开页面后会停止订阅，提议以当前落库状态为准。
+        val isFav = runtime.host.app.database.dao().savedSong("favorite", song.key) != null
+        val classify = (args["classify"] as? JsonPrimitive)?.booleanOrNull == true
+        if (classify && !runtime.requestRecommendation(song)) return fail(call, "INVALID_ARGUMENT", "请一次选择一首歌")
+        if (classify && isFav) return success(call, recommendationStatus(), "已收藏，已请求应用内推荐")
+        val auto = !isFav && runtime.host.state.ai.let { it.enabled && it.autoClassifyOnFavorite }
         val proposal = HarnessProposal(
             id = "p_" + UUID.randomUUID().toString().take(10),
             kind = "FAVORITE",
             title = if (isFav) "取消收藏" else "加入收藏",
-            summary = "确认后调用应用原有的收藏动作",
+            summary = when {
+                auto -> "收藏后会尝试自动分类到来源平台的个人云歌单，可单独撤销加歌"
+                isFav -> "确认后移出收藏"
+                else -> "仅收藏，不自动加入歌单"
+            },
+            payload = if (auto) "auto_classify" else "",
             items = listOf(HarnessProposalItem(
                 title = song.title,
                 oldDisplay = if (isFav) "已收藏" else "未收藏",

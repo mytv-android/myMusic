@@ -277,6 +277,11 @@ sealed interface UiEvent {
      * [ids] 是要提示上传的那几首的本地身份，点了打开上传面板。只提示，从不自动上传。
      */
     data class UploadPrompt(val text: String, val ids: List<String>) : UiEvent
+
+    /** 收藏已经落库，只是后台自动分类失败；提示里要说明收藏保留，别让用户以为没收藏上。 */
+    data class AiClassificationFailed(val title: String) : UiEvent
+    /** 收藏后 AI 把歌写进了平台云歌单：提示条带“撤销”，点了只移除本次新增的那一条。 */
+    class AiClassified(val text: String, val undo: () -> Unit) : UiEvent
 }
 
 data class LinkPreview(val link: Boolean, val text: String)
