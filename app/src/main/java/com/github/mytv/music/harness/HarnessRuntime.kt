@@ -1341,7 +1341,7 @@ class HarnessRuntime(app: MyMusicApp, vm: MusicViewModel, actions: MusicActions)
     }
 
     private fun redPngBytes(): ByteArray = Base64.decode(
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/l4e+XQAAAABJRU5ErkJggg==",
+        "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAS0lEQVR42u3PQQkAAAgAsetfWiP4FgYrsKZeS0BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEDgsqnc8OJg6Ln3AAAAAElFTkSuQmCC",
         Base64.DEFAULT,
     )
 
