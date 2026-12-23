@@ -839,6 +839,25 @@ internal class CrossfadeController(
                 }
             }
 
+            override fun onRepeatModeChanged(repeatMode: Int) {
+                if (player !== primary) return
+                val next = secondary ?: return
+                if (next.repeatMode != repeatMode) runCatching { next.repeatMode = repeatMode }
+            }
+
+            override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+                if (player !== primary) return
+                val next = secondary ?: return
+                if (next.shuffleModeEnabled != shuffleModeEnabled) {
+                    runCatching { next.shuffleModeEnabled = shuffleModeEnabled }
+                }
+                if (shuffleModeEnabled) {
+                    (player.shuffleOrder as? QueueShuffleOrder)?.let { order ->
+                        runCatching { next.setShuffleOrder(QueueShuffleOrder.of(order.order())) }
+                    }
+                }
+            }
+
             override fun onPlayerError(error: PlaybackException) {
                 if (player !== primary) return
                 val active = fade ?: return
