@@ -68,12 +68,15 @@ import com.github.mytv.music.ui.theme.isTelevision
 import com.github.mytv.music.widget.WidgetLinks
 import com.github.mytv.music.widget.WidgetTarget
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 @androidx.annotation.OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
@@ -88,6 +91,7 @@ class PlaybackService : MediaSessionService() {
     private var audioOutputJob: Job? = null
     private var karaokeJob: Job? = null
     private var playbackSpeedJob: Job? = null
+    private var sessionLyricsJob: Job? = null
     /** 当前倍速；换主播放器时按这个值补写（预载那一路是按旧设置起的）。 */
     @Volatile
     private var playbackSpeed = PlaybackSpeed.DEFAULT
@@ -251,6 +255,36 @@ class PlaybackService : MediaSessionService() {
         observeAudioOutputMode(app)
         observeKaraokeKey(app)
         observePlaybackSpeed(app)
+        observeSessionLyrics(app)
+    }
+
+    /**
+     * 第三方 TV 桌面（issue #163）通过 MediaSession extras 读当前曲目的同步歌词：
+     * 当前曲目和歌词对得上且歌词能同步解析时，按标准 LRC 发布原文（有译文时另附译文）；
+     * 切歌但新歌词还没回来，或歌词不同步/为空时清空 extras，避免残留上一首。
+     */
+    private fun observeSessionLyrics(app: MyMusicApp?) {
+        if (app == null) return
+        sessionLyricsJob = app.appScope.launch {
+            val model = app.musicViewModel
+            model.state
+                .map { state ->
+                    val key = state.current?.key.orEmpty()
+                    key to if (key.isNotEmpty() && state.lyricsKey == key) state.lyrics else ""
+                }
+                .distinctUntilChanged()
+                .collectLatest { (_, raw) ->
+                    // 解析可能比对歌词流繁琐，放默认调度器，别占主线程
+                    val extras = if (raw.isBlank()) {
+                        emptyMap()
+                    } else {
+                        withContext(Dispatchers.Default) { SessionLyrics.extras(raw) }
+                    }
+                    val bundle = Bundle()
+                    extras.forEach { (key, value) -> bundle.putString(key, value) }
+                    session?.setSessionExtras(bundle)
+                }
+        }
     }
 
     /** 倍速：改完下一帧就生效。伴唱的升降调是同一组参数，写回时一起带上，不能把调子抹掉。 */
@@ -570,6 +604,7 @@ class PlaybackService : MediaSessionService() {
         audioOutputJob?.cancel()
         karaokeJob?.cancel()
         playbackSpeedJob?.cancel()
+        sessionLyricsJob?.cancel()
         PlaybackIslandService.stop(this)
         AudioFormatStatus.publish(null)
         handler.removeCallbacks(foregroundGuard)
