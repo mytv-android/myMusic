@@ -54,7 +54,7 @@ import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import com.github.mytv.music.ui.components.AppOutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -111,7 +111,6 @@ import com.github.mytv.music.ui.components.SectionLabel
 import com.github.mytv.music.ui.components.SegmentGap
 import com.github.mytv.music.ui.components.SwitchRow
 import com.github.mytv.music.ui.components.segmentShape
-import com.github.mytv.music.ui.components.tvFieldFocusExit
 import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.relativeTime
 
@@ -849,10 +848,10 @@ fun SyncConnectScreen(
         }
     }
     val tokenForm: @Composable ColumnScope.() -> Unit = {
-        OutlinedTextField(
+        AppOutlinedTextField(
             value = token,
             onValueChange = { token = it.trim() },
-            modifier = Modifier.fillMaxWidth().focusRequester(tokenFocus).tvFieldFocusExit().tvFocusRing(RoundedCornerShape(4.dp)),
+            modifier = Modifier.fillMaxWidth().focusRequester(tokenFocus).tvFocusRing(RoundedCornerShape(4.dp)),
             singleLine = true,
             label = { Text("访问令牌") },
             leadingIcon = { Icon(Icons.Filled.Lock, null) },
@@ -873,10 +872,10 @@ fun SyncConnectScreen(
                 )
             },
         )
-        OutlinedTextField(
+        AppOutlinedTextField(
             value = remote,
             onValueChange = { remote = it },
-            modifier = Modifier.fillMaxWidth().padding(top = 8.dp).tvFieldFocusExit().tvFocusRing(RoundedCornerShape(4.dp)),
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp).tvFocusRing(RoundedCornerShape(4.dp)),
             singleLine = true,
             label = { Text(if (gist) "Gist ID（可选）" else "代码片段 ID（可选）") },
             placeholder = { Text(if (gist) "留空则新建一个私密 Gist" else "留空则新建一个私密代码片段") },

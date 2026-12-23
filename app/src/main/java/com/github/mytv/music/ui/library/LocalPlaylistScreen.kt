@@ -57,7 +57,7 @@ import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import com.github.mytv.music.ui.components.AppOutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -142,7 +142,6 @@ import com.github.mytv.music.ui.local.rememberLocalDisplay
 import com.github.mytv.music.ui.local.rememberLocalUnplayableHost
 import com.github.mytv.music.ui.components.distinctKeys
 import com.github.mytv.music.ui.components.segmentShape
-import com.github.mytv.music.ui.components.tvFieldFocusExit
 import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.formatDuration
 import com.github.mytv.music.ui.poster.CollectionPosterOps
@@ -486,7 +485,7 @@ fun LocalPlaylistScreen(
         }
     }
     val nameField: @Composable () -> Unit = {
-        OutlinedTextField(
+        AppOutlinedTextField(
             value = nameDraft,
             onValueChange = { nameDraft = it },
             label = { Text("歌单名称") },
@@ -496,7 +495,7 @@ fun LocalPlaylistScreen(
                 val name = nameDraft.trim()
                 if (playlist != null && name.isNotBlank() && name != playlist.name) actions.renamePlaylist(playlistId, name)
             }),
-            modifier = Modifier.fillMaxWidth().tvFieldFocusExit().tvFocusRing(RoundedCornerShape(4.dp)),
+            modifier = Modifier.fillMaxWidth().tvFocusRing(RoundedCornerShape(4.dp)),
         )
     }
     val deleteButton: @Composable () -> Unit = {
@@ -1302,10 +1301,10 @@ internal fun AddTracksSheet(
         subtitle = if (sourceName.isNullOrBlank()) "在默认浏览来源中搜索" else "在${sourceName}中搜索",
     ) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-            OutlinedTextField(
+            AppOutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                modifier = Modifier.fillMaxWidth().focusRequester(field).tvFieldFocusExit(),
+                modifier = Modifier.fillMaxWidth().focusRequester(field),
                 singleLine = true,
                 placeholder = { Text("歌曲名或歌手") },
                 leadingIcon = { Icon(Icons.Filled.Search, null) },

@@ -30,7 +30,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import com.github.mytv.music.ui.components.AppOutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -64,7 +64,6 @@ import com.github.mytv.music.ui.components.ListRow
 import com.github.mytv.music.ui.components.LocalAppSnackbar
 import com.github.mytv.music.ui.components.LocalAppWindow
 import com.github.mytv.music.ui.components.SectionLabel
-import com.github.mytv.music.ui.components.tvFieldFocusExit
 import com.github.mytv.music.ui.components.tvFocusRing
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -279,32 +278,32 @@ private fun SubsonicServerForm(
                         Modifier.padding(if (window.isTv) 24.dp else 20.dp),
                         verticalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
-                        OutlinedTextField(
+                        AppOutlinedTextField(
                             value = name,
                             onValueChange = { name = it; connected = "" },
                             label = { Text("名称") },
                             placeholder = { Text("家里的 Navidrome") },
                             leadingIcon = { Icon(Icons.Filled.Dns, null) },
                             singleLine = true,
-                            modifier = Modifier.fillMaxWidth().focusRequester(firstFocus).tvFieldFocusExit(),
+                            modifier = Modifier.fillMaxWidth().focusRequester(firstFocus),
                         )
-                        OutlinedTextField(
+                        AppOutlinedTextField(
                             value = url,
                             onValueChange = { url = it; connected = ""; error = "" },
                             label = { Text("服务器地址") },
                             placeholder = { Text("https://music.example.com") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                             singleLine = true,
-                            modifier = Modifier.fillMaxWidth().tvFieldFocusExit(),
+                            modifier = Modifier.fillMaxWidth(),
                         )
-                        OutlinedTextField(
+                        AppOutlinedTextField(
                             value = username,
                             onValueChange = { username = it; connected = ""; error = "" },
                             label = { Text("用户名") },
                             singleLine = true,
-                            modifier = Modifier.fillMaxWidth().tvFieldFocusExit(),
+                            modifier = Modifier.fillMaxWidth(),
                         )
-                        OutlinedTextField(
+                        AppOutlinedTextField(
                             value = password,
                             onValueChange = { password = it; connected = ""; error = "" },
                             label = { Text(if (existing == null) "密码 / API key" else "新密码 / API key") },
@@ -320,7 +319,7 @@ private fun SubsonicServerForm(
                                 }
                             },
                             singleLine = true,
-                            modifier = Modifier.fillMaxWidth().tvFieldFocusExit(),
+                            modifier = Modifier.fillMaxWidth(),
                         )
                         if (error.isNotBlank()) ErrorBlock(error)
                         if (connected.isNotBlank()) {

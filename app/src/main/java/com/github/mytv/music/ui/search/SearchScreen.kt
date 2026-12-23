@@ -41,7 +41,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
+import com.github.mytv.music.ui.components.AppBasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -202,7 +202,6 @@ import com.github.mytv.music.ui.components.SongRow
 import com.github.mytv.music.ui.components.rememberRowSwipe
 import com.github.mytv.music.ui.components.segmentShape
 import com.github.mytv.music.ui.components.tvCardFocus
-import com.github.mytv.music.ui.components.tvFieldFocusExit
 import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.components.requestFocusWithRetry
 import com.github.mytv.music.ui.linkProviderId
@@ -639,15 +638,14 @@ private fun SearchField(
             Icon(Icons.Filled.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.width(12.dp))
         }
-        BasicTextField(
+        AppBasicTextField(
             value = value,
             onValueChange = onValueChange,
             modifier = Modifier
                 .weight(1f)
                 .padding(vertical = 14.dp)
                 .focusRequester(focusRequester)
-                .tvFieldFocusExit()
-                .onFocusChanged {
+                                .onFocusChanged {
                     focused = it.isFocused
                     if (it.isFocused) onFocused()
                 },

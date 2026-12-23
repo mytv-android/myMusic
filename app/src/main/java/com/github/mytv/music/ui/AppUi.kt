@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.automirrored.filled.CallMerge
 import com.github.mytv.music.ui.components.PlaylistGroupTabs
 import com.github.mytv.music.ui.components.SectionLabel
-import com.github.mytv.music.ui.components.tvFieldFocusExit
 import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.library.CountTag
 import com.github.mytv.music.ui.library.libraryPlaylistGroups
@@ -72,7 +71,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
+import com.github.mytv.music.ui.components.AppOutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -760,12 +759,12 @@ fun InputDialog(
             Text(title, style = MaterialTheme.typography.titleLarge)
         },
         text = {
-            OutlinedTextField(
+            AppOutlinedTextField(
                 value,
                 { value = it },
                 label = { Text(label) },
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth().tvFieldFocusExit(),
+                modifier = Modifier.fillMaxWidth(),
             )
         },
         confirmButton = {
@@ -1206,10 +1205,10 @@ fun PlaylistPickerSheet(
                 // 点掉的「新建歌单」行已经不在了，焦点直接放进输入框（电视上不然会丢）。
                 // 电视遥控器的方向键在输入框里只挪光标，走不到旁边的「创建并加入」，所以键盘的完成键也能建
                 androidx.compose.runtime.LaunchedEffect(Unit) { runCatching { focusField.requestFocus() } }
-                OutlinedTextField(
+                AppOutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    Modifier.fillMaxWidth().focusRequester(focusField).tvFieldFocusExit().tvFocusRing(RoundedCornerShape(4.dp)),
+                    Modifier.fillMaxWidth().focusRequester(focusField).tvFocusRing(RoundedCornerShape(4.dp)),
                     singleLine = true,
                     placeholder = { Text("歌单名称") },
                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(

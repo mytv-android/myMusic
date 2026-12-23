@@ -20,7 +20,7 @@ import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import com.github.mytv.music.ui.components.AppOutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -61,7 +61,6 @@ import com.github.mytv.music.ui.components.PlatformBadges
 import com.github.mytv.music.ui.components.SectionLabel
 import com.github.mytv.music.ui.components.SongRow
 import com.github.mytv.music.ui.components.SegmentGap
-import com.github.mytv.music.ui.components.tvFieldFocusExit
 import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.formatDuration
 import kotlinx.coroutines.delay
@@ -188,10 +187,10 @@ fun InstrumentalPicker(song: Song, onDismiss: () -> Unit) {
                         "开启伴唱、进入 K 歌或换歌时自动找伴奏：先用酷狗的官方伴奏，再在我的歌单和本地音乐里找，最后按这个词全网搜索。歌单和全网找到的要同名、同歌手、时长差不超过 2 秒，对齐成功才会用。",
                         style = MaterialTheme.typography.bodyMedium,
                     )
-                    OutlinedTextField(
+                    AppOutlinedTextField(
                         value = autoDialogQuery,
                         onValueChange = { autoDialogQuery = it },
-                        modifier = Modifier.fillMaxWidth().tvFieldFocusExit().tvFocusRing(RoundedCornerShape(4.dp)),
+                        modifier = Modifier.fillMaxWidth().tvFocusRing(RoundedCornerShape(4.dp)),
                         singleLine = true,
                         placeholder = { Text(KaraokeSources.defaultQuery(song), maxLines = 1) },
                         leadingIcon = { Icon(Icons.Filled.Search, null) },

@@ -38,7 +38,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import com.github.mytv.music.ui.components.AppOutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -96,7 +96,6 @@ import com.github.mytv.music.ui.components.ProviderIcon
 import com.github.mytv.music.ui.components.SectionLabel
 import com.github.mytv.music.ui.components.SegmentGap
 import com.github.mytv.music.ui.components.segmentShape
-import com.github.mytv.music.ui.components.tvFieldFocusExit
 import com.github.mytv.music.ui.components.tvFocusRing
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -336,10 +335,10 @@ internal fun LocalRematchSheet(target: LocalMatchTarget, library: LocalLibrary, 
         subtitle = "只改应用里显示的封面、歌词和标题，文件不动",
     ) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-            OutlinedTextField(
+            AppOutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                modifier = Modifier.fillMaxWidth().focusRequester(searchFocus).tvFieldFocusExit(),
+                modifier = Modifier.fillMaxWidth().focusRequester(searchFocus),
                 singleLine = true,
                 label = { Text("搜索") },
                 leadingIcon = { Icon(Icons.Filled.Search, null) },

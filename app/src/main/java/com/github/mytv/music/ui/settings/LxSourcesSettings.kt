@@ -38,7 +38,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import com.github.mytv.music.ui.components.AppOutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -77,7 +77,6 @@ import com.github.mytv.music.ui.components.LocalAppWindow
 import com.github.mytv.music.ui.components.SectionLabel
 import com.github.mytv.music.ui.components.SegmentedGroup
 import com.github.mytv.music.ui.components.SwitchRow
-import com.github.mytv.music.ui.components.tvFieldFocusExit
 import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.library.hasRealActivity
 
@@ -504,10 +503,10 @@ private fun LxImportSheet(
                     }
                 }
                 val field: @Composable (Modifier) -> Unit = { fieldModifier ->
-                    OutlinedTextField(
+                    AppOutlinedTextField(
                         value = url,
                         onValueChange = { url = it },
-                        modifier = fieldModifier.tvFieldFocusExit(),
+                        modifier = fieldModifier,
                         label = { Text("脚本地址") },
                         placeholder = { Text("https://…/latest.js") },
                         singleLine = true,

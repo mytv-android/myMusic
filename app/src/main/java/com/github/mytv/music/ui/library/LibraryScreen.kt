@@ -77,7 +77,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import com.github.mytv.music.ui.components.AppOutlinedTextField
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -159,7 +159,6 @@ import com.github.mytv.music.ui.components.SegmentGap
 import com.github.mytv.music.ui.components.Skeleton
 import com.github.mytv.music.ui.components.SkeletonRows
 import com.github.mytv.music.ui.components.tvCardFocus
-import com.github.mytv.music.ui.components.tvFieldFocusExit
 import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.formatBytes
 import com.github.mytv.music.ui.relativeTime
@@ -1638,7 +1637,7 @@ private fun LinkImportDialog(isLink: (String) -> Boolean, onImport: (String) -> 
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                OutlinedTextField(
+                AppOutlinedTextField(
                     value = value,
                     onValueChange = { value = it },
                     label = { Text("链接") },
@@ -1647,7 +1646,7 @@ private fun LinkImportDialog(isLink: (String) -> Boolean, onImport: (String) -> 
                     supportingText = if (value.isNotBlank() && !valid) ({ Text("没有识别到平台链接") }) else null,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                     keyboardActions = KeyboardActions(onGo = { submit() }),
-                    modifier = Modifier.fillMaxWidth().tvFieldFocusExit(),
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
         },

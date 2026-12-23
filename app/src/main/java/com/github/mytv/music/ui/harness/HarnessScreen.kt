@@ -67,7 +67,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import com.github.mytv.music.ui.components.AppOutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -131,7 +131,6 @@ import com.github.mytv.music.ui.components.LocalOverlayPadding
 import com.github.mytv.music.ui.components.PageScaffold
 import com.github.mytv.music.ui.components.ToneIcon
 import com.github.mytv.music.ui.components.requestFocusWithRetry
-import com.github.mytv.music.ui.components.tvFieldFocusExit
 import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.InfoNote
 import com.github.mytv.music.ui.adaptive.FoldRow
@@ -910,12 +909,12 @@ private fun HarnessSaveDraftDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("将 ${draft.tracks.size} 首保存为本地歌单，之后仍可播放这份临时列表。")
-                OutlinedTextField(
+                AppOutlinedTextField(
                     value = name,
                     onValueChange = { name = it.take(60) },
                     label = { Text("歌单名称") },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth().focusRequester(focus).tvFieldFocusExit().tvFocusRing(RoundedCornerShape(20.dp)),
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus).tvFocusRing(RoundedCornerShape(20.dp)),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { save() }),
                 )
@@ -1255,10 +1254,10 @@ private fun HarnessComposer(
                 IconButton(onClick = onPickImage, modifier = Modifier.tvFocusRing(CircleShape)) { Icon(Icons.Filled.Image, "添加图片") }
                 IconButton(onClick = onScreenshot, modifier = Modifier.tvFocusRing(CircleShape)) { Icon(Icons.Filled.Screenshot, "截取当前界面") }
                 IconButton(onClick = onOpenVoice, modifier = Modifier.tvFocusRing(CircleShape)) { Icon(Icons.Filled.Mic, "语音输入") }
-                OutlinedTextField(
+                AppOutlinedTextField(
                     value = state.draft,
                     onValueChange = runtime::setDraft,
-                    modifier = Modifier.weight(1f).tvFieldFocusExit().tvFocusRing(RoundedCornerShape(24.dp)),
+                    modifier = Modifier.weight(1f).tvFocusRing(RoundedCornerShape(24.dp)),
                     placeholder = { Text(if (state.connected) "问问 myHarness…" else "先接入模型") },
                     maxLines = 4,
                     shape = RoundedCornerShape(24.dp),
@@ -1555,10 +1554,10 @@ private fun HarnessVoiceSheet(
                 )
             }
             if (mode == "text") {
-                OutlinedTextField(
+                AppOutlinedTextField(
                     value = if (recording && partial.isNotBlank()) partial else transcript,
                     onValueChange = { if (!recording) transcript = it },
-                    modifier = Modifier.fillMaxWidth().tvFieldFocusExit().tvFocusRing(RoundedCornerShape(20.dp)),
+                    modifier = Modifier.fillMaxWidth().tvFocusRing(RoundedCornerShape(20.dp)),
                     label = { Text(if (recording) "正在听…" else "转写文字（可编辑）") },
                     placeholder = { Text("点下面的按钮开始说话") },
                     minLines = 2,

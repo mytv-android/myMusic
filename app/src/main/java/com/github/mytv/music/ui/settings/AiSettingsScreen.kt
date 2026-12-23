@@ -14,7 +14,7 @@ import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import com.github.mytv.music.ui.components.AppOutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -39,7 +39,6 @@ import com.github.mytv.music.ui.components.IconTone
 import com.github.mytv.music.ui.components.ListRow
 import com.github.mytv.music.ui.components.SegmentedGroup
 import com.github.mytv.music.ui.components.SwitchRow
-import com.github.mytv.music.ui.components.tvFieldFocusExit
 import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.harness.HarnessConfigPickerSheet
 import com.github.mytv.music.ui.harness.rememberHarnessRuntime
@@ -170,10 +169,10 @@ internal fun AiSettingsScreen(
                 Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                OutlinedTextField(
+                AppOutlinedTextField(
                     value = draft.promptTemplate,
                     onValueChange = { edit(draft.copy(promptTemplate = it)) },
-                    modifier = Modifier.fillMaxWidth().tvFieldFocusExit().tvFocusRing(RoundedCornerShape(20.dp)),
+                    modifier = Modifier.fillMaxWidth().tvFocusRing(RoundedCornerShape(20.dp)),
                     label = { Text("分类规则（可选）") },
                     placeholder = { Text("优先按语言或年代分类，现场版归入现场。") },
                     minLines = 3,
@@ -202,19 +201,19 @@ internal fun AiSettingsScreen(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 when (draft.webSearch) {
-                    AiWebSearchMode.Tavily -> OutlinedTextField(
+                    AiWebSearchMode.Tavily -> AppOutlinedTextField(
                         value = draft.tavilyApiKey,
                         onValueChange = { edit(draft.copy(tavilyApiKey = it)) },
-                        modifier = Modifier.fillMaxWidth().tvFieldFocusExit().tvFocusRing(RoundedCornerShape(20.dp)),
+                        modifier = Modifier.fillMaxWidth().tvFocusRing(RoundedCornerShape(20.dp)),
                         label = { Text("Tavily API Key") },
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
                         shape = RoundedCornerShape(20.dp),
                     )
-                    AiWebSearchMode.AnySearch -> OutlinedTextField(
+                    AiWebSearchMode.AnySearch -> AppOutlinedTextField(
                         value = draft.anySearchApiKey,
                         onValueChange = { edit(draft.copy(anySearchApiKey = it)) },
-                        modifier = Modifier.fillMaxWidth().tvFieldFocusExit().tvFocusRing(RoundedCornerShape(20.dp)),
+                        modifier = Modifier.fillMaxWidth().tvFocusRing(RoundedCornerShape(20.dp)),
                         label = { Text("AnySearch API Key") },
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,

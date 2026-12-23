@@ -31,7 +31,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import com.github.mytv.music.ui.components.AppOutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -67,7 +67,6 @@ import com.github.mytv.music.ui.InfoNote
 import com.github.mytv.music.ui.MusicActions
 import com.github.mytv.music.ui.MusicChip
 import com.github.mytv.music.ui.components.SwitchRow
-import com.github.mytv.music.ui.components.tvFieldFocusExit
 import com.github.mytv.music.ui.components.tvFocusRing
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -234,10 +233,10 @@ internal fun WebDavForm(
             MusicChip(text = preset.label, selected = form.preset == preset, onClick = { form.selectPreset(preset) })
         }
     }
-    OutlinedTextField(
+    AppOutlinedTextField(
         value = form.url,
         onValueChange = { form.url = it.trim() },
-        modifier = Modifier.fillMaxWidth().padding(top = 8.dp).focusRequester(firstFocus).tvFieldFocusExit().tvFocusRing(RoundedCornerShape(4.dp)),
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp).focusRequester(firstFocus).tvFocusRing(RoundedCornerShape(4.dp)),
         singleLine = true,
         label = { Text("服务器地址") },
         leadingIcon = { Icon(Icons.Filled.Link, null) },
@@ -251,19 +250,19 @@ internal fun WebDavForm(
             }
         },
     )
-    OutlinedTextField(
+    AppOutlinedTextField(
         value = form.username,
         onValueChange = { form.username = it },
-        modifier = Modifier.fillMaxWidth().padding(top = 4.dp).tvFieldFocusExit().tvFocusRing(RoundedCornerShape(4.dp)),
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp).tvFocusRing(RoundedCornerShape(4.dp)),
         singleLine = true,
         label = { Text("用户名") },
         leadingIcon = { Icon(Icons.Filled.Person, null) },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
     )
-    OutlinedTextField(
+    AppOutlinedTextField(
         value = form.password,
         onValueChange = { form.password = it },
-        modifier = Modifier.fillMaxWidth().padding(top = 8.dp).tvFieldFocusExit().tvFocusRing(RoundedCornerShape(4.dp)),
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp).tvFocusRing(RoundedCornerShape(4.dp)),
         singleLine = true,
         label = { Text(form.preset.passwordLabel) },
         placeholder = if (reusePassword) ({ Text("已保存，留空沿用") }) else null,
@@ -283,10 +282,10 @@ internal fun WebDavForm(
             Text(if (reusePassword) "已保存过密码，留空就沿用。${form.preset.passwordHint}" else form.preset.passwordHint)
         },
     )
-    OutlinedTextField(
+    AppOutlinedTextField(
         value = form.directory,
         onValueChange = { form.directory = it },
-        modifier = Modifier.fillMaxWidth().padding(top = 4.dp).tvFieldFocusExit().tvFocusRing(RoundedCornerShape(4.dp)),
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp).tvFocusRing(RoundedCornerShape(4.dp)),
         singleLine = true,
         label = { Text("目录") },
         placeholder = { Text(WebDavPaths.DEFAULT_DIRECTORY) },
