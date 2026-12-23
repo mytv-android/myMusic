@@ -98,6 +98,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import com.github.mytv.music.CrashReport
 import com.github.mytv.music.CrashReporter
 import com.github.mytv.music.data.Song
+import com.github.mytv.music.data.TvQrCorner
 import kotlin.coroutines.cancellation.CancellationException
 import com.github.mytv.music.data.TopList
 import com.github.mytv.music.data.update.UpdatePrompt
@@ -146,12 +147,14 @@ import com.github.mytv.music.ui.poster.PosterWallBottomChrome
 import com.github.mytv.music.ui.poster.PosterWallScreen
 import com.github.mytv.music.ui.search.searchRoutes
 import com.github.mytv.music.ui.settings.LocalTvPhonePanel
+import com.github.mytv.music.ui.settings.TvPhonePanelCard
 import com.github.mytv.music.ui.settings.TvPhonePanelHost
 import com.github.mytv.music.ui.settings.TvPhonePanelRoot
 import com.github.mytv.music.ui.settings.settingsRoutes
 import com.github.mytv.music.ui.theme.LocalAppearance
 import com.github.mytv.music.ui.theme.LocalHazeState
 import com.github.mytv.music.ui.theme.PlayerTheme
+import com.github.mytv.music.ui.theme.unscaledDp
 import com.github.mytv.music.ui.tv.TvNavRail
 import com.github.mytv.music.widget.SearchRequest
 import com.github.mytv.music.widget.WidgetTarget
@@ -375,7 +378,7 @@ fun MyMusicApp(model: MusicViewModel) {
     val app = remember(nav, model, actions) {
         AppNav(nav, model, actions, ::openTab, ::openSettings, ::navigateRoute, ::openDetailRoute)
     }
-    // 电视「手机点歌」：搜索页亮二维码，服务挂在根上（见下面 TvPhonePanelRoot），换页不断
+    // 电视「手机点歌 / 手机辅助输入」：应用打开就开服的常驻面板（见下面 TvPhonePanelRoot），各处二维码共用
     val phonePanel = remember { TvPhonePanelHost() }
     LaunchedEffect(window.showNowPlayingPane) { model.setAutoOpenPlayer(!window.showNowPlayingPane) }
 
@@ -430,6 +433,10 @@ fun MyMusicApp(model: MusicViewModel) {
     // 从详情页进设置再返回时选中的回到原来的入口，不停在设置上
     val backStack by nav.currentBackStackEntryAsState()
     val route = backStack?.destination?.route
+    // 手机输入面板扫码后先打开哪一页：在设置里扫先看输入，其余场合先看手机点歌
+    LaunchedEffect(route) {
+        phonePanel.initialScene = if (route == "settings/input-panel") "home" else "queue"
+    }
     LaunchedEffect(route, window.isPhone) {
         if (route == null) return@LaunchedEffect
         if (harness.store.settings.value.permissions.browseRecordTitles) {
@@ -652,6 +659,9 @@ fun MyMusicApp(model: MusicViewModel) {
                         selected = selectedTab,
                         current = state.current,
                         tabs = visibleTabs,
+                        playing = state.playing,
+                        duration = state.duration,
+                        position = position,
                         onSelect = ::openTab,
                         onSettings = { openSettings("settings") },
                         onOpenNowPlaying = actions::openNowPlaying,
@@ -751,6 +761,30 @@ fun MyMusicApp(model: MusicViewModel) {
                                     )
                                 }
                             }
+                        }
+                        // 电视启动页角落的手机点歌二维码（类似 KTV 首页扫码点歌）：位置按设置，播放页等整页盖上来时隐藏
+                        val qrCorner = state.tvQrCorner
+                        if (window.isTv && !covered && qrCorner != TvQrCorner.None &&
+                            route == startupTab.route && route != TopTab.Search.route
+                        ) {
+                            val pad = unscaledDp(24.dp, LocalAppearance.current.interfaceScale)
+                            val alignment = when (qrCorner) {
+                                TvQrCorner.TopLeft -> Alignment.TopStart
+                                TvQrCorner.BottomLeft -> Alignment.BottomStart
+                                TvQrCorner.TopRight -> Alignment.TopEnd
+                                else -> Alignment.BottomEnd
+                            }
+                            val corner = when (qrCorner) {
+                                TvQrCorner.TopLeft -> Modifier.padding(start = pad, top = pad)
+                                TvQrCorner.BottomLeft -> Modifier.padding(start = pad, bottom = pad + navInset)
+                                TvQrCorner.TopRight -> Modifier.padding(end = pad, top = pad)
+                                else -> Modifier.padding(end = pad, bottom = pad + navInset)
+                            }
+                            TvPhonePanelCard(
+                                session = phonePanel.ui,
+                                modifier = Modifier.align(alignment).then(corner),
+                                compact = true,
+                            )
                         }
                     }
                     if (window.showBottomPlayerBar && state.current != null && selectionDock == null && !hideMiniPlayer) {
@@ -963,9 +997,8 @@ internal fun tvPlayerBackToOrigin(
     origin != null && origin.kind == "collection" && origin.key.isNotBlank()
 
 /**
- * 电视顶层入口的返回键：按一下就弹退出框，「再按一次返回键退出」的提示写在框里，和选项同时出现；
- * 框里再按返回就是直接退出（照设置里的后台播放：开着接着放，关着暂停），也可以选后台播放 / 强制退出 / 取消。
- * 不管后台播放开没开，有歌时都给这几个选项；没歌时只有退出和取消。
+ * 电视顶层入口的返回键：按一下弹退出框；选择框里的选项才执行退出，返回键与点框外只是收起弹窗，防止误触。
+ * 有歌且设置里开了「后台播放」时给出后台播放 / 强制退出 / 取消；没歌或后台播放关闭时只给退出 / 取消。
  * 放在各入口路由里，页面自己的返回处理（编辑、菜单、播放页）比它晚注册，仍然优先。
  */
 @Composable
@@ -991,35 +1024,38 @@ fun TvExitBackHandler(model: MusicViewModel) {
     }
     if (exitOpen) {
         val hasSong = state.current != null
+        val backgroundOption = hasSong && state.tvBackgroundPlay
         fun leave(action: () -> Unit = {}) {
             action()
             exitOpen = false
             activity?.finish()
         }
         AppAlertDialog(
-            // 框里的返回键 = 第二下返回：直接退出。点框外不算（电视上也点不到）
-            onDismissRequest = { leave() },
+            // 没选选项不能退出：返回 / 点框外都只收起弹窗
+            onDismissRequest = { exitOpen = false },
             properties = DialogProperties(dismissOnClickOutside = false),
             title = { Text("退出应用") },
             text = {
                 Text(
                     when {
-                        !hasSong -> "再按一次返回键退出。"
-                        state.tvBackgroundPlay -> "再按一次返回键退出，音乐在后台接着放。强制退出会停止播放并关闭播放服务。"
-                        else -> "再按一次返回键退出并暂停播放。选后台播放可以让音乐接着放。"
+                        backgroundOption -> "退出后音乐会在后台继续播放。强制退出会停止播放并关闭播放服务。"
+                        hasSong -> "退出应用会暂停播放。"
+                        else -> "确定退出应用？"
                     },
                 )
             },
             confirmButton = {
                 TextButton(
-                    onClick = { leave { if (hasSong) model.keepPlayingOnExit() } },
+                    onClick = {
+                        if (backgroundOption) leave { model.keepPlayingOnExit() } else leave()
+                    },
                     modifier = Modifier.focusRequester(confirmFocus).tvFocusRing(CircleShape),
-                ) { Text(if (hasSong) "后台播放" else "退出") }
+                ) { Text(if (backgroundOption) "后台播放" else "退出") }
             },
             dismissButton = {
                 Row {
                     TextButton(onClick = { exitOpen = false }, modifier = Modifier.tvFocusRing(CircleShape)) { Text("取消") }
-                    if (hasSong) {
+                    if (backgroundOption) {
                         TextButton(onClick = { leave { model.forceExit() } }, modifier = Modifier.tvFocusRing(CircleShape)) {
                             Text("强制退出")
                         }

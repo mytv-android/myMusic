@@ -101,13 +101,11 @@ internal sealed interface TvInputPanelUi {
 internal fun TvInputPanelScreen(app: AppNav, onBack: () -> Unit, embedded: Boolean) {
     val sync by app.model.syncState.collectAsState()
     val context = LocalContext.current.applicationContext
-    val serverRef = remember { AtomicReference<TvInputPanelServer?>(null) }
     // 面板「电视文件夹」渠道：手机翻这台电视的存储，权限状态跟着系统设置变
     val storage = remember(context) { LxTvStorage(context) }
-    var generation by rememberSaveable { mutableIntStateOf(0) }
-    val snapshot = rememberTvPanelSnapshot(app, allowQueue = true, initialScene = "home")
-    val handlers = rememberTvPanelHandlers(app, serverRef, storage)
-    val session = rememberTvInputPanelSession(generation, snapshot, handlers, serverRef)
+    // 电视上整个应用共用一个常驻面板：应用打开就开服，退出应用才失效，这里、搜索页和启动页角落的二维码是同一个
+    val host = LocalTvPhonePanel.current
+    val session = host?.ui ?: TvInputPanelUi.Starting
     val status = rememberTvInputStatus(session)
     // 手机面板的「电视文件夹」渠道要读电视存储。**主动把权限要过来**，别等用户在手机上
     // 翻到 U 盘撞了墙、再把一句「去电视上授权」推给他：Android 10 及以前弹系统对话框，
@@ -135,7 +133,7 @@ internal fun TvInputPanelScreen(app: AppNav, onBack: () -> Unit, embedded: Boole
             TvInputPanelBody(
                 session = session,
                 status = status,
-                onRetry = { generation++ },
+                onRetry = { host?.retry() },
             )
         }
     }
@@ -250,52 +248,48 @@ internal fun rememberTvPanelHandlers(
  */
 @Stable
 internal class TvPhonePanelHost {
-    /** 搜索页出现过一次就一直要；不再关，免得手机点到一半连不上。 */
-    var wanted by mutableStateOf(false)
-
     var ui by mutableStateOf<TvInputPanelUi>(TvInputPanelUi.Starting)
         internal set
+    /** 扫码后先打开哪一页：设置页里配输入用 home，搜索页和启动页角落用 queue。 */
+    var initialScene by mutableStateOf("queue")
+    internal var generation by mutableIntStateOf(0)
+
+    fun retry() {
+        generation++
+    }
 }
 
 internal val LocalTvPhonePanel = staticCompositionLocalOf<TvPhonePanelHost?> { null }
 
-/** 放在电视界面根上：[TvPhonePanelHost.wanted] 之后开服，结果写回宿主给搜索页的二维码卡片读。 */
+/** 放在电视界面根上：应用打开就开服并一直持有，结果写回宿主给各处二维码卡片读。 */
 @Composable
 internal fun TvPhonePanelRoot(app: AppNav, host: TvPhonePanelHost) {
-    if (!host.wanted) return
-    val ui = rememberTvPhonePanel(app)
+    val ui = rememberTvPhonePanel(app, host)
     SideEffect { host.ui = ui }
 }
 
 /**
- * 电视「手机点歌」的服务：应用在前台（RESUMED）时开着，退到后台、屏保盖上就关，回来再开。
- * 中途关掉再开沿用同一个地址（令牌和到期时间不变），手机不用重新扫码；会话按
- * [TV_SEARCH_PANEL_SESSION_MILLIS] 到期后才悄悄换一个新的二维码，不留「已过期」的死角。
- * 开不起来（没连网）30 秒后再试。扫码后先进点歌页，搜索、队列和设置都开放。
+ * 电视「手机点歌 / 手机辅助输入」的常驻服务：应用打开就生效，退出应用才失效；
+ * 跨前后台沿用同一个令牌，手机不用重新扫码。开不起来（没连网）30 秒后再试。
+ * 扫码后先进 [TvPhonePanelHost.initialScene]，搜索、队列和设置都开放。
  */
 @Composable
-private fun rememberTvPhonePanel(app: AppNav): TvInputPanelUi {
+private fun rememberTvPhonePanel(app: AppNav, host: TvPhonePanelHost): TvInputPanelUi {
     RequestLocalNetworkOnce()
     val context = LocalContext.current.applicationContext
     val serverRef = remember { AtomicReference<TvInputPanelServer?>(null) }
     val storage = remember(context) { LxTvStorage(context) }
-    val snapshot = rememberTvPanelSnapshot(app, allowQueue = true, initialScene = "queue")
+    val snapshot = rememberTvPanelSnapshot(app, allowQueue = true, initialScene = host.initialScene)
     val handlers = rememberTvPanelHandlers(app, serverRef, storage)
     return rememberTvInputPanelSession(
-        generation = 0,
+        generation = host.generation,
         snapshot = snapshot,
         handlers = handlers,
         serverRef = serverRef,
-        sessionMillis = TV_SEARCH_PANEL_SESSION_MILLIS,
-        renew = true,
+        sessionMillis = null,
+        persistent = true,
     )
 }
-
-/** [renew] 面板这一轮会话的地址：停服重开时沿用，到期才换。 */
-private class PanelLease(val token: String, val expiresAt: Long)
-
-/** 重开时剩不到这么久就干脆换新码，免得手机刚扫上就过期。 */
-private const val LEASE_MIN_LEFT_MILLIS = 10 * 60 * 1000L
 
 /**
  * 搜索页右上角的小卡：标题、二维码、ip:端口。不抢焦点，遥控器照常在键盘和结果之间走。
@@ -303,30 +297,37 @@ private const val LEASE_MIN_LEFT_MILLIS = 10 * 60 * 1000L
  * 码点用 onSurface 亮色（电视固定深色主题），整张码像贴在页面上的深色块，不再是一块白板。
  */
 @Composable
-internal fun TvPhonePanelCard(session: TvInputPanelUi, modifier: Modifier = Modifier) {
+internal fun TvPhonePanelCard(session: TvInputPanelUi, modifier: Modifier = Modifier, compact: Boolean = false) {
     val scale = LocalAppearance.current.interfaceScale
-    val qrSize = unscaledDp(TvPhoneQrSize, scale)
-    val pad = unscaledDp(14.dp, scale)
+    val qrSize = unscaledDp(if (compact) TvPhoneQrCompactSize else TvPhoneQrSize, scale)
+    val pad = unscaledDp(if (compact) 10.dp else 14.dp, scale)
     val scheme = MaterialTheme.colorScheme
     Surface(
         modifier = modifier,
-        shape = androidx.compose.foundation.shape.RoundedCornerShape(unscaledDp(24.dp, scale)),
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(unscaledDp(if (compact) 18.dp else 24.dp, scale)),
         color = scheme.surfaceContainerHigh,
     ) {
         Column(
             Modifier.fillMaxWidth().padding(horizontal = pad, vertical = pad),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text("手机点歌", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            Box(Modifier.padding(top = unscaledDp(10.dp, scale)).size(qrSize), contentAlignment = Alignment.Center) {
+            Text(
+                "手机点歌",
+                style = if (compact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+            )
+            Box(
+                Modifier.padding(top = unscaledDp(if (compact) 6.dp else 10.dp, scale)).size(qrSize),
+                contentAlignment = Alignment.Center,
+            ) {
                 when (session) {
                     is TvInputPanelUi.Ready -> Surface(
-                        shape = androidx.compose.foundation.shape.RoundedCornerShape(unscaledDp(14.dp, scale)),
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(unscaledDp(if (compact) 10.dp else 14.dp, scale)),
                         color = scheme.surface,
                     ) {
                         QrCodeImage(
                             text = session.url,
-                            modifier = Modifier.size(qrSize).padding(unscaledDp(8.dp, scale)),
+                            modifier = Modifier.size(qrSize).padding(unscaledDp(if (compact) 6.dp else 8.dp, scale)),
                             description = "扫描后用手机点歌、调整播放顺序和设置",
                             background = scheme.surface,
                             foreground = scheme.onSurface,
@@ -341,22 +342,22 @@ internal fun TvPhonePanelCard(session: TvInputPanelUi, modifier: Modifier = Modi
                     else -> LoadingIndicator(Modifier.size(40.dp))
                 }
             }
-            Text(
-                (session as? TvInputPanelUi.Ready)?.url?.substringBefore("/s/")?.removePrefix("http://").orEmpty(),
-                Modifier.padding(top = unscaledDp(8.dp, scale)),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-            )
+            if (!compact) {
+                Text(
+                    (session as? TvInputPanelUi.Ready)?.url?.substringBefore("/s/")?.removePrefix("http://").orEmpty(),
+                    Modifier.padding(top = unscaledDp(8.dp, scale)),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }
 
 /** 二维码的标称边长（不受界面缩放影响，见 [TvPhonePanelCard]）。 */
 private val TvPhoneQrSize = 200.dp
-
-/** 搜索页的二维码一直挂在屏幕上：会话给长一点，到期悄悄换新的（同 K 歌点歌台）。 */
-internal const val TV_SEARCH_PANEL_SESSION_MILLIS = 6 * 60 * 60 * 1000L
+private val TvPhoneQrCompactSize = 132.dp
 
 private suspend fun connectFromPanel(app: AppNav, submission: SyncSetupSubmission) {
     val webDav = submission.webDav
@@ -392,7 +393,7 @@ private fun TvInputPanelBody(
             }
             LocalNetworkHint()
             Text(
-                "面板只在使用期间开放；离开此页或电视进入后台即关闭。",
+                "应用打开期间有效，退出应用后失效。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -408,7 +409,7 @@ private fun TvInputPanelBody(
             ) {
                 Text("扫码在手机上输入", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Text(
-                    "二维码 10 分钟内有效",
+                    "应用打开期间有效，退出后失效",
                     Modifier.padding(top = 3.dp, bottom = 14.dp),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -555,8 +556,8 @@ private fun rememberTvInputStatus(session: TvInputPanelUi): TvInputPanelStatus {
 }
 
 /**
- * 服务只在页面 RESUMED 时存在；墙上时钟过期与协程 delay 分开校准。[renew] 时到期不停在「已过期」，
- * 直接换一个新会话（新令牌、新二维码），开不起来 30 秒后再试。
+ * [persistent] 的会话（电视常驻手机点歌面板）不看过期时间也不跟前后台走：应用界面在就保持同一个令牌开服，
+ * 开不起来 30 秒后再试，退出应用随组合销毁才停服；其余会话只在页面 RESUMED 时存在，按 [sessionMillis] 过期。
  */
 @Composable
 private fun rememberTvInputPanelSession(
@@ -564,8 +565,8 @@ private fun rememberTvInputPanelSession(
     snapshot: TvInputPanelSnapshot,
     handlers: TvInputPanelHandlers,
     serverRef: AtomicReference<TvInputPanelServer?>,
-    sessionMillis: Long = SYNC_SETUP_SESSION_MILLIS,
-    renew: Boolean = false,
+    sessionMillis: Long? = SYNC_SETUP_SESSION_MILLIS,
+    persistent: Boolean = false,
 ): TvInputPanelUi {
     val context = LocalContext.current.applicationContext
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -581,16 +582,16 @@ private fun rememberTvInputPanelSession(
     }
     val currentSnapshot = rememberUpdatedState(snapshot)
     val currentHandlers = rememberUpdatedState(handlers)
-    var renewal by remember { mutableIntStateOf(0) }
-    val lease = remember { AtomicReference<PanelLease?>(null) }
-    return produceState<TvInputPanelUi>(TvInputPanelUi.Starting, generation, renewal, resumed, context) {
+    var attempt by remember { mutableIntStateOf(0) }
+    val token = remember { AtomicReference<String?>(null) }
+    val active = persistent || resumed
+    return produceState<TvInputPanelUi>(TvInputPanelUi.Starting, generation, attempt, active, context) {
         value = TvInputPanelUi.Starting
         serverRef.set(null)
-        if (!resumed) return@produceState
+        if (!active) return@produceState
+        val millis = if (persistent) null else sessionMillis
         var server: TvInputPanelServer? = null
         try {
-            val now = System.currentTimeMillis()
-            val held = lease.get()?.takeIf { renew && it.expiresAt - now > LEASE_MIN_LEFT_MILLIS }
             val started = withContext(Dispatchers.IO) {
                 TvInputPanelServer(
                     assets = { name ->
@@ -599,33 +600,34 @@ private fun rememberTvInputPanelSession(
                     snapshot = { currentSnapshot.value },
                     storage = LxTvStorage(context),
                     handlers = forwardingHandlers(currentHandlers),
-                    sessionMillis = held?.let { it.expiresAt - now } ?: sessionMillis,
-                    accessToken = held?.token ?: newPanelToken(),
+                    sessionMillis = millis,
+                    accessToken = (if (persistent) token.get() else null) ?: newPanelToken(),
                 ).also {
                     server = it
                     serverRef.set(it)
                 }.startPanel()
             }
-            if (renew) lease.set(PanelLease(server!!.accessToken, started.expiresAt))
+            if (persistent) token.set(server!!.accessToken)
             value = TvInputPanelUi.Ready(started.url, server!!)
-            launch {
-                while (true) {
-                    val left = started.expiresAt - System.currentTimeMillis()
-                    if (left <= 0) break
-                    delay(left.coerceAtMost(EXPIRY_CHECK_MILLIS))
+            if (millis != null) {
+                launch {
+                    while (true) {
+                        val left = started.expiresAt - System.currentTimeMillis()
+                        if (left <= 0) break
+                        delay(left.coerceAtMost(EXPIRY_CHECK_MILLIS))
+                    }
+                    server?.stop()
+                    value = TvInputPanelUi.Expired
                 }
-                server?.stop()
-                lease.set(null)
-                if (renew) renewal++ else value = TvInputPanelUi.Expired
             }
             awaitCancellation()
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
             value = TvInputPanelUi.Error(error.message ?: "无法开启局域网输入面板，请检查网络后重试")
-            if (renew) {
+            if (persistent) {
                 delay(RENEW_RETRY_MILLIS)
-                renewal++
+                attempt++
             }
         } finally {
             server?.stop()

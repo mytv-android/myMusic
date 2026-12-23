@@ -94,10 +94,12 @@ internal class TvInputPanelSession(
     private val handlers: TvInputPanelHandlers,
     private val storage: TvStorageProvider = EmptyTvStorage,
     private val clock: () -> Long = System::currentTimeMillis,
-    sessionMillis: Long = SYNC_SETUP_SESSION_MILLIS,
+    sessionMillis: Long? = SYNC_SETUP_SESSION_MILLIS,
     val accessToken: String = newPanelToken(),
 ) {
-    val expiresAt: Long = clock() + sessionMillis
+    /** 不过期的会话（应用打开期间一直有效），服务停下就作废。 */
+    val persistent: Boolean get() = expiresAt == Long.MAX_VALUE
+    val expiresAt: Long = sessionMillis?.let { clock() + it } ?: Long.MAX_VALUE
 
     private enum class Kind { Input, Search, Source, SourceFile, Sync, SyncTest, StorageTest, StorageSave, Signer }
 
@@ -304,10 +306,10 @@ internal class TvInputPanelSession(
         finish(operationId, detail = detail.ifBlank { "脚本已通过校验并启用。" })
     }
 
-    fun isExpired(): Boolean = clock() >= expiresAt
+    fun isExpired(): Boolean = expiresAt != Long.MAX_VALUE && clock() >= expiresAt
 
     /** 还剩多久：手机按自己的时钟倒数，电视的钟不准（常见）也不会把剩余时间算错。 */
-    fun remainingMillis(): Long = (expiresAt - clock()).coerceAtLeast(0L)
+    fun remainingMillis(): Long = if (persistent) 0L else (expiresAt - clock()).coerceAtLeast(0L)
 
     private fun begin(
         scene: String,
@@ -396,7 +398,7 @@ internal class TvInputPanelServer private constructor(
         storage: TvStorageProvider = EmptyTvStorage,
         bindHost: String? = null,
         clock: () -> Long = System::currentTimeMillis,
-        sessionMillis: Long = SYNC_SETUP_SESSION_MILLIS,
+        sessionMillis: Long? = SYNC_SETUP_SESSION_MILLIS,
         accessToken: String = newPanelToken(),
     ) : this(
         assets,
@@ -710,6 +712,7 @@ internal class TvInputPanelServer private constructor(
 
     private fun sessionJson(current: TvInputPanelSnapshot): JsonObject = buildJsonObject {
         put("deviceName", current.deviceName)
+        put("persistent", session.persistent)
         put("expiresAt", expiresAt)
         put("expiresIn", session.remainingMillis())
         put("allowSearch", current.allowSearch)

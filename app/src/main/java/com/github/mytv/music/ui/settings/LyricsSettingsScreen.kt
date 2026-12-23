@@ -891,7 +891,7 @@ internal fun LyricsSettingsScreen(
                 )
             }
             item(key = "tvBackgroundPlayNote", contentType = "note") {
-                SettingsNote("在首页按返回键退出时会弹出“后台播放 / 强制退出”，不管这里开没开。少数电视系统会自己清理后台应用，那种情况下音乐还是会停。")
+                SettingsNote("打开后，首页按返回键退出时可选择后台播放或强制退出；关闭时退出弹窗只显示退出和取消，退出即暂停播放。少数电视系统会自己清理后台应用，那种情况下音乐还是会停。")
             }
         }
     }

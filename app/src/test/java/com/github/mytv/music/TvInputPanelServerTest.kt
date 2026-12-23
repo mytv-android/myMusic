@@ -550,12 +550,26 @@ class TvInputPanelServerTest {
         }
     }
 
+    @Test
+    fun persistentSessionStaysValidUntilClosed() {
+        var now = 5_000_000L
+        val (base, _) = start(TvInputPanelSnapshot(), clock = { now }, sessionMillis = null)
+        now += 1000L * 60 * 60 * 24 * 30
+        get(base, "api/session").use { response ->
+            assertEquals(200, response.code)
+            val session = Json.parseToJsonElement(response.body.string()).jsonObject
+            assertEquals(true, session.getValue("persistent").jsonPrimitive.content.toBoolean())
+            assertEquals(0L, session.getValue("expiresIn").jsonPrimitive.long)
+        }
+        get(base, "api/status").use { assertEquals(200, it.code) }
+    }
+
     private fun start(
         snapshot: TvInputPanelSnapshot,
         handlers: TvInputPanelHandlers = TvInputPanelHandlers(),
         storage: TvStorageProvider = EmptyTvStorage,
         clock: () -> Long = System::currentTimeMillis,
-        sessionMillis: Long = 60_000,
+        sessionMillis: Long? = 60_000,
         accessToken: String? = null,
     ): Pair<HttpUrl, TvInputPanelServer> {
         val assets = mapOf(

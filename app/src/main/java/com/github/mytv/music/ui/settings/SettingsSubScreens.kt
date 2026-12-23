@@ -134,6 +134,7 @@ import com.github.mytv.music.data.CrossfadeMode
 import com.github.mytv.music.data.HapticStrength
 import com.github.mytv.music.data.INTERFACE_SCALE_RANGE
 import com.github.mytv.music.data.PlaybackIslandMode
+import com.github.mytv.music.data.TvQrCorner
 import com.github.mytv.music.data.AudioOutputMode
 import com.github.mytv.music.data.AudioQualityNetwork
 import com.github.mytv.music.data.native.AudioQuality
@@ -228,6 +229,11 @@ fun AppearanceSettingsScreen(
         item(key = "startupHead", contentType = "sectionHeader") { SectionLabel("启动页") }
         item(key = "startup", contentType = "startupOptions") {
             StartupPageOptions(state.startupTab) { actions.setStartupTab(it) }
+        }
+        if (tv) {
+            item(key = "tvQrCorner", contentType = "tvQrCorner") {
+                StartupQrCornerOptions(state.tvQrCorner) { actions.setTvQrCorner(it) }
+            }
         }
         item(key = "navHead", contentType = "sectionHeader") { SectionLabel("导航入口") }
         item(key = "navTabs", contentType = "navTabs") {
@@ -400,6 +406,24 @@ private fun StartupPageOptions(selectedRoute: String, onSelect: (String) -> Unit
             }
         }
         SettingsNote("从桌面图标、最近任务打开时停在这一页；选播放页或海报墙时，有上次的队列就启动后直接打开。桌面小组件点开仍然去它指定的页面。")
+    }
+}
+
+/** 启动页角落的手机点歌二维码：电视上常驻在选中角落，或收起不展示。 */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun StartupQrCornerOptions(selected: TvQrCorner, onSelect: (TvQrCorner) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("启动页二维码", style = MaterialTheme.typography.titleMedium)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TvQrCorner.entries.forEach { corner ->
+                MusicChip(
+                    text = corner.label,
+                    selected = corner == selected,
+                    description = "启动页二维码：${corner.label}",
+                ) { onSelect(corner) }
+            }
+        }
     }
 }
 

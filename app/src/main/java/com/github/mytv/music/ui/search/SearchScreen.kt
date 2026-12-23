@@ -141,6 +141,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.github.mytv.music.widget.SearchRequest
@@ -153,6 +154,8 @@ import com.github.mytv.music.aggregate.ProviderSearchState
 import com.github.mytv.music.aggregate.ProviderStatus
 import com.github.mytv.music.aggregate.SearchStatus
 import com.github.mytv.music.aggregate.availabilityOf
+import com.github.mytv.music.data.INTERFACE_SCALE_DEFAULT
+import com.github.mytv.music.data.INTERFACE_SCALE_RANGE
 import com.github.mytv.music.data.ProviderInfo
 import com.github.mytv.music.data.SavedSong
 import com.github.mytv.music.data.SearchKind
@@ -1201,16 +1204,18 @@ private fun TvMyPlaylistResults(ctx: SearchCtx, onEdit: (Boolean) -> Unit, rowWi
         }
     }
     Row(Modifier.fillMaxSize().onFocusChanged { contentFocused = it.hasFocus }, horizontalArrangement = Arrangement.spacedBy(32.dp)) {
-        Column(
-            Modifier
-                .width(TvLeft)
-                .fillMaxHeight()
-                .verticalScroll(rememberScrollState())
-                .padding(bottom = 48.dp),
-        ) {
-            TvQueryBar(submittedQuery, onClick = { onEdit(true) }, modifier = Modifier.fillMaxWidth())
-            Spacer(Modifier.height(16.dp))
-            MyPlaylistSummary(ctx)
+        FixedSearchScale {
+            Column(
+                Modifier
+                    .width(TvLeft)
+                    .fillMaxHeight()
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = 48.dp),
+            ) {
+                TvQueryBar(submittedQuery, onClick = { onEdit(true) }, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(16.dp))
+                MyPlaylistSummary(ctx)
+            }
         }
         LazyColumn(
             Modifier.weight(1f).fillMaxHeight(),
@@ -2267,14 +2272,38 @@ private fun TvSearch(
     sidePanel: (@Composable (Modifier) -> Unit)? = null,
 ) {
     val window = LocalAppWindow.current
+    val interfaceScale = LocalAppearance.current.interfaceScale
     BoxWithConstraints(Modifier.fillMaxSize().padding(start = 28.dp, end = window.gutter, top = 32.dp)) {
         when {
             showHome -> TvSearchHome(ctx, sidePanel)
-            ctx.kind.value == SearchKind.Song -> TvSongResults(ctx, onEdit, rowWidth = maxWidth - TvLeft - 32.dp)
-            ctx.kind.value == SearchKind.MyPlaylists -> TvMyPlaylistResults(ctx, onEdit, rowWidth = maxWidth - TvLeft - 32.dp)
+            ctx.kind.value == SearchKind.Song -> TvSongResults(
+                ctx,
+                onEdit,
+                rowWidth = maxWidth - unscaledDp(TvLeft, interfaceScale) - 32.dp,
+            )
+            ctx.kind.value == SearchKind.MyPlaylists -> TvMyPlaylistResults(
+                ctx,
+                onEdit,
+                rowWidth = maxWidth - unscaledDp(TvLeft, interfaceScale) - 32.dp,
+            )
             else -> TvCollectionResults(ctx, onEdit)
         }
     }
+}
+
+/**
+ * 电视搜索输入区不跟着「页面缩放」变：输入框、屏幕键盘和查询条的物理大小固定，
+ * 比例调大调小都按原始字号清晰渲染，不会出现文字缩小、按钮大小对不上的情况。
+ */
+@Composable
+private fun FixedSearchScale(content: @Composable () -> Unit) {
+    val density = LocalDensity.current
+    val interfaceScale = LocalAppearance.current.interfaceScale
+    val fixed = remember(density, interfaceScale) {
+        val scale = interfaceScale.coerceIn(INTERFACE_SCALE_RANGE).toFloat() / INTERFACE_SCALE_DEFAULT
+        if (scale == 1f) density else Density(density.density / scale, density.fontScale)
+    }
+    CompositionLocalProvider(LocalDensity provides fixed, content = content)
 }
 
 /**
@@ -2290,32 +2319,34 @@ private fun TvSearchHome(ctx: SearchCtx, sidePanel: (@Composable (Modifier) -> U
     }
     val query = ctx.query.value
     Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(32.dp)) {
-        Column(
-            Modifier
-                .width(320.dp)
-                .fillMaxHeight()
-                .verticalScroll(rememberScrollState())
-                .padding(bottom = 48.dp),
-        ) {
-            SearchField(
-                value = query,
-                onValueChange = ctx.actions::setSearchQuery,
-                onSubmit = { ctx.submit(query) },
-                onVoiceResult = { text -> ctx.submit(text) },
-                onClear = null,
-                onBack = null,
-                focusRequester = fieldFocus,
-                onFocused = {},
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(14.dp))
-            TvKeyboard(
-                query = query,
-                onQueryChange = ctx.actions::setSearchQuery,
-                onSubmit = { ctx.submit(query) },
-                onVoiceResult = { text -> ctx.submit(text) },
-                firstKey = firstKey,
-            )
+        FixedSearchScale {
+            Column(
+                Modifier
+                    .width(320.dp)
+                    .fillMaxHeight()
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = 48.dp),
+            ) {
+                SearchField(
+                    value = query,
+                    onValueChange = ctx.actions::setSearchQuery,
+                    onSubmit = { ctx.submit(query) },
+                    onVoiceResult = { text -> ctx.submit(text) },
+                    onClear = null,
+                    onBack = null,
+                    focusRequester = fieldFocus,
+                    onFocused = {},
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(14.dp))
+                TvKeyboard(
+                    query = query,
+                    onQueryChange = ctx.actions::setSearchQuery,
+                    onSubmit = { ctx.submit(query) },
+                    onVoiceResult = { text -> ctx.submit(text) },
+                    firstKey = firstKey,
+                )
+            }
         }
         Column(
             Modifier
@@ -2457,27 +2488,29 @@ private fun TvSongResults(ctx: SearchCtx, onEdit: (Boolean) -> Unit, rowWidth: D
     }
     val showSkeleton = rememberDelayed(groups.isEmpty() && ctx.loading.value)
     Row(Modifier.fillMaxSize().onFocusChanged { contentFocused = it.hasFocus }, horizontalArrangement = Arrangement.spacedBy(32.dp)) {
-        Column(
-            Modifier
-                .width(TvLeft)
-                .fillMaxHeight()
-                .verticalScroll(rememberScrollState())
-                .padding(bottom = 48.dp),
-        ) {
-            TvQueryBar(submittedQuery, onClick = { onEdit(true) }, modifier = Modifier.fillMaxWidth())
-            Spacer(Modifier.height(16.dp))
-            when {
-                groups.isNotEmpty() -> BestMatchCard(
-                    ctx,
-                    groups.first(),
-                    vertical = true,
-                    modifier = Modifier.focusRequester(bestFocus),
-                    focusRequester = if (groups.size == 1) target else null,
-                )
-                showSkeleton -> BestSkeleton(vertical = true)
+        FixedSearchScale {
+            Column(
+                Modifier
+                    .width(TvLeft)
+                    .fillMaxHeight()
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = 48.dp),
+            ) {
+                TvQueryBar(submittedQuery, onClick = { onEdit(true) }, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(16.dp))
+                when {
+                    groups.isNotEmpty() -> BestMatchCard(
+                        ctx,
+                        groups.first(),
+                        vertical = true,
+                        modifier = Modifier.focusRequester(bestFocus),
+                        focusRequester = if (groups.size == 1) target else null,
+                    )
+                    showSkeleton -> BestSkeleton(vertical = true)
+                }
+                // 重试后失败卡片会被状态条替换，先把焦点交给上面的最佳匹配，免得跟着卡片一起丢
+                StatusArea(ctx, beforeRetry = { runCatching { bestFocus.requestFocus() } })
             }
-            // 重试后失败卡片会被状态条替换，先把焦点交给上面的最佳匹配，免得跟着卡片一起丢
-            StatusArea(ctx, beforeRetry = { runCatching { bestFocus.requestFocus() } })
         }
         LazyColumn(
             Modifier.weight(1f).fillMaxHeight(),
@@ -2542,7 +2575,11 @@ private fun TvCollectionResults(ctx: SearchCtx, onEdit: (Boolean) -> Unit) {
             .padding(bottom = 48.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-            TvQueryBar(submittedQuery, onClick = { onEdit(true) }, modifier = Modifier.weight(1f))
+            Box(Modifier.weight(1f)) {
+                FixedSearchScale {
+                    TvQueryBar(submittedQuery, onClick = { onEdit(true) }, modifier = Modifier.fillMaxWidth())
+                }
+            }
             KindToggle(ctx, Modifier.width(360.dp))
         }
         Spacer(Modifier.height(8.dp))

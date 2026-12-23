@@ -114,6 +114,7 @@ import com.github.mytv.music.data.RemoteShortcut
 import com.github.mytv.music.data.RemoteShortcutAction
 import com.github.mytv.music.data.TabletopTop
 import com.github.mytv.music.data.TvNowPlaying
+import com.github.mytv.music.data.TvQrCorner
 import com.github.mytv.music.data.TvProgressStyle
 import com.github.mytv.music.data.ListeningMode
 import com.github.mytv.music.data.MiniPlayerTarget
@@ -400,6 +401,8 @@ data class MusicUiState(
     val keepScreenOn: Boolean = false,
     /** 电视上离开应用后继续播放（后台播放）；默认关，见 AppSettings.tvBackgroundPlay。 */
     val tvBackgroundPlay: Boolean = false,
+    /** 电视启动页角落里挂手机点歌二维码的位置。 */
+    val tvQrCorner: TvQrCorner = TvQrCorner.None,
     val rhythmOffsetMs: Int = 0,
     val rhythmDebug: Boolean = false,
     val poster: PosterPrefs = PosterPrefs(),
@@ -984,6 +987,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             tvNowPlaying = settings.tvNowPlaying,
             keepScreenOn = settings.keepScreenOn,
             tvBackgroundPlay = settings.tvBackgroundPlay,
+            tvQrCorner = settings.tvQrCorner,
             rhythmOffsetMs = settings.rhythmOffsetMs,
             rhythmDebug = settings.rhythmDebug,
             poster = settings.poster,
@@ -9913,6 +9917,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     fun setTvNowPlaying(value: TvNowPlaying) = viewModelScope.launch { app.settings.tvNowPlaying(value) }
     fun setKeepScreenOn(value: Boolean) = viewModelScope.launch { app.settings.keepScreenOn(value) }
     fun setTvBackgroundPlay(value: Boolean) = viewModelScope.launch { app.settings.tvBackgroundPlay(value) }
+    fun setTvQrCorner(value: TvQrCorner) = viewModelScope.launch { app.settings.tvQrCorner(value) }
     fun setRhythmOffset(value: Int) = viewModelScope.launch { app.settings.rhythmOffsetMs(value) }
     fun setRhythmDebug(value: Boolean) = viewModelScope.launch { app.settings.rhythmDebug(value) }
     fun setPosterPrefs(transform: (PosterPrefs) -> PosterPrefs) = viewModelScope.launch { app.settings.poster(transform) }

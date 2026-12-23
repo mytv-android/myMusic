@@ -116,10 +116,11 @@ internal class SyncSetupSession(
     private val snapshot: () -> SyncSetupSnapshot,
     private val onSubmit: (SyncSetupSubmission) -> Unit,
     private val clock: () -> Long = System::currentTimeMillis,
-    sessionMillis: Long = SYNC_SETUP_SESSION_MILLIS,
+    sessionMillis: Long? = SYNC_SETUP_SESSION_MILLIS,
     val accessToken: String = newPanelToken(),
 ) {
-    val expiresAt: Long = clock() + sessionMillis
+    /** 为空表示不过期：应用打开期间一直有效，服务关掉就作废（电视手机点歌面板）。 */
+    val expiresAt: Long = sessionMillis?.let { clock() + it } ?: Long.MAX_VALUE
 
     private var submittedProvider: String? = null
     private var submissionError = ""
@@ -221,7 +222,7 @@ internal class SyncSetupSession(
         }
     }
 
-    fun isExpired(): Boolean = clock() >= expiresAt
+    fun isExpired(): Boolean = expiresAt != Long.MAX_VALUE && clock() >= expiresAt
 
     /**
      * 手机网页读不到 WebDAV 服务器的证书，打开“信任自签名证书”时由电视第一次连上时自己记下那张；

@@ -1273,7 +1273,10 @@
       const session = await request("api/session");
       $("#device-name").textContent = (session.deviceName || "电视") + " · 已连接";
       // 用剩余时长按手机自己的钟倒数：电视的钟常常不准，直接比 expiresAt 会显示「1 分钟后失效」
-      expiresAt = typeof session.expiresIn === "number" ? Date.now() + session.expiresIn : (session.expiresAt || 0);
+      // 常驻会话（手机点歌 / 手机辅助输入）不过期，电视关闭应用后失效
+      expiresAt = session.persistent
+        ? 0
+        : (typeof session.expiresIn === "number" ? Date.now() + session.expiresIn : (session.expiresAt || 0));
       allowSearch = session.allowSearch !== false;
       allowSettings = session.allowSettings !== false;
       allowQueue = session.allowQueue === true;
@@ -1308,8 +1311,11 @@
       openTab(tabs.includes(session.initialScene) ? session.initialScene : "home");
       updateTargetCopy();
       updateButtons();
-      updateExpiry();
-      window.setInterval(updateExpiry, 30000);
+      if (session.persistent) $("#expiry").textContent = "应用打开期间有效，退出后失效";
+      else {
+        updateExpiry();
+        window.setInterval(updateExpiry, 30000);
+      }
       schedulePoll();
     } catch (error) {
       connecting.hidden = true;

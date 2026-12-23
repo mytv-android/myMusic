@@ -406,6 +406,18 @@ enum class TvNowPlaying { Always, Auto, Never }
 private fun String?.toTvNowPlaying(): TvNowPlaying =
     TvNowPlaying.entries.firstOrNull { it.name == this } ?: TvNowPlaying.Always
 
+/** 电视启动页角落悬挂的手机点歌二维码位置（类似 KTV 首页的扫码点歌）。 */
+enum class TvQrCorner(val label: String) {
+    None("不展示"),
+    TopLeft("左上"),
+    BottomLeft("左下"),
+    TopRight("右上"),
+    BottomRight("右下"),
+}
+
+private fun String?.toTvQrCorner(): TvQrCorner =
+    TvQrCorner.entries.firstOrNull { it.name == this } ?: TvQrCorner.None
+
 private fun String?.toPosterTint(): PosterTint =
     PosterTint.entries.firstOrNull { it.name == this } ?: PosterTint.Medium
 
@@ -538,6 +550,7 @@ class SettingsStore(
     private val tabletopTopKey = stringPreferencesKey("tabletop_top")
     private val keepScreenOnKey = booleanPreferencesKey("tv_keep_screen_on")
     private val tvBackgroundPlayKey = booleanPreferencesKey("tv_background_play")
+    private val tvQrCornerKey = stringPreferencesKey("tv_qr_corner")
     private val rhythmOffsetKey = intPreferencesKey("rhythm_offset_ms")
     private val rhythmDebugKey = booleanPreferencesKey("rhythm_debug")
     // 海报墙：墙内设置六项 + 详情页视图 + 迷你播放器去处，和播放页的设置一样只存在本机
@@ -693,6 +706,7 @@ class SettingsStore(
             tabletopTop = values[tabletopTopKey].toTabletopTop(),
             keepScreenOn = values[keepScreenOnKey] ?: true,
             tvBackgroundPlay = values[tvBackgroundPlayKey] ?: false,
+            tvQrCorner = values[tvQrCornerKey].toTvQrCorner(),
             rhythmOffsetMs = (values[rhythmOffsetKey] ?: 0).coerceIn(-RHYTHM_OFFSET_MAX_MS, RHYTHM_OFFSET_MAX_MS),
             rhythmDebug = values[rhythmDebugKey] ?: false,
             poster = posterPrefs(values),
@@ -856,6 +870,7 @@ class SettingsStore(
     suspend fun tabletopTop(value: TabletopTop) = context.dataStore.edit { it[tabletopTopKey] = value.name }
     suspend fun keepScreenOn(value: Boolean) = context.dataStore.edit { it[keepScreenOnKey] = value }
     suspend fun tvBackgroundPlay(value: Boolean) = context.dataStore.edit { it[tvBackgroundPlayKey] = value }
+    suspend fun tvQrCorner(value: TvQrCorner) = context.dataStore.edit { it[tvQrCornerKey] = value.name }
     suspend fun rhythmOffsetMs(value: Int) =
         context.dataStore.edit { it[rhythmOffsetKey] = value.coerceIn(-RHYTHM_OFFSET_MAX_MS, RHYTHM_OFFSET_MAX_MS) }
     suspend fun rhythmDebug(value: Boolean) = context.dataStore.edit { it[rhythmDebugKey] = value }
@@ -1693,6 +1708,8 @@ data class AppSettings(
      * 和手机、平板相反——那边一直是后台播放。
      */
     val tvBackgroundPlay: Boolean = false,
+    /** 电视启动页角落的手机点歌二维码位置；默认不展示。 */
+    val tvQrCorner: TvQrCorner = TvQrCorner.None,
     /** 跟拍校准：律动画面相对“听到的位置”再晚多少毫秒（负数提前），−200..200。 */
     val rhythmOffsetMs: Int = 0,
     /** 播放页角落显示跟拍调试信息（只在可调试的安装包里能打开）。 */

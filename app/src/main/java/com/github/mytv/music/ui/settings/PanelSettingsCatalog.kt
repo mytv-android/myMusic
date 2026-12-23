@@ -28,6 +28,7 @@ import com.github.mytv.music.data.RHYTHM_OFFSET_MAX_MS
 import com.github.mytv.music.data.RhythmIntensity
 import com.github.mytv.music.data.StageBackdropStyle
 import com.github.mytv.music.data.TvNowPlaying
+import com.github.mytv.music.data.TvQrCorner
 import com.github.mytv.music.data.TvProgressStyle
 import com.github.mytv.music.data.TvTransportAlign
 import com.github.mytv.music.data.local.LocalLibrary
@@ -218,6 +219,11 @@ private fun CatalogBuilder.appearance(state: PanelSettingsState) {
         "appearance.startup", "启动页", StartupPage.entries, { it.id }, { it.label },
         read = { s -> StartupPage.byId(s.ui.startupTab) ?: StartupPage.Charts },
     ) { actions.setStartupTab(it.id) }
+    choice(
+        "appearance.qrCorner", "启动页二维码", TvQrCorner.entries, { it.name }, { it.label },
+        visible = { it.tv },
+        read = { it.ui.tvQrCorner },
+    ) { actions.setTvQrCorner(it) }
     group = "导航入口"
     TopTab.entries.filter { it != TopTab.Library }.forEach { tab ->
         switch("appearance.tab.${tab.route}", tab.label, read = { tab.route !in it.ui.hiddenTabs }) { visible ->

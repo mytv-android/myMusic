@@ -392,6 +392,7 @@ class MusicActions(private val model: MusicViewModel) {
     fun setTvNowPlaying(value: com.github.mytv.music.data.TvNowPlaying) = model.setTvNowPlaying(value)
     fun setKeepScreenOn(value: Boolean) = model.setKeepScreenOn(value)
     fun setTvBackgroundPlay(value: Boolean) = model.setTvBackgroundPlay(value)
+    fun setTvQrCorner(value: com.github.mytv.music.data.TvQrCorner) = model.setTvQrCorner(value)
     fun setRhythmOffset(value: Int) = model.setRhythmOffset(value)
     fun setRhythmDebug(value: Boolean) = model.setRhythmDebug(value)
     fun setPosterPrefs(transform: (com.github.mytv.music.data.PosterPrefs) -> com.github.mytv.music.data.PosterPrefs) =
