@@ -172,6 +172,22 @@ class BoundPlaylistTest {
         val marks = platformImportMarks("netease", remote, local)
         assertEquals(setOf("n1"), marks.boundIds)
         assertEquals(setOf("n2"), marks.mergeableIds)
+        assertTrue(marks.hasImportable(remote))
+    }
+
+    /** 全都绑过、或者账号里没有歌单：登录后不再弹导入面板。 */
+    @Test
+    fun platformImportHasNothingLeftWhenAllBound() {
+        val local = listOf(
+            entity("1", "歌一", provider = "netease", remoteId = "a"),
+            entity("2", "歌二", provider = "netease", remoteId = "b"),
+        )
+        val remote = listOf(playlist("a", "歌一", 10), playlist("b", "歌二", 5))
+        assertFalse(platformImportMarks("netease", remote, local).hasImportable(remote))
+        assertFalse(platformImportMarks("netease", emptyList(), local).hasImportable(emptyList()))
+        // 平台那边新建了一张：又有可导入的了
+        val more = remote + playlist("c", "新歌单", 1)
+        assertTrue(platformImportMarks("netease", more, local).hasImportable(more))
     }
 
     @Test

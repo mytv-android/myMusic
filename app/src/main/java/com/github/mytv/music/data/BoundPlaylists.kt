@@ -36,7 +36,10 @@ fun canReorderBoundPlaylist(bound: Boolean, writeSupported: Boolean, reorderSupp
  * 登录后「导入平台歌单」面板要标出来的两类行：已经绑过的（灰掉、不可勾），
  * 和会合并进同名普通歌单的（[bindingTarget] 的既有行为，面板上写一句提示）。
  */
-data class PlatformImportMarks(val boundIds: Set<String> = emptySet(), val mergeableIds: Set<String> = emptySet())
+data class PlatformImportMarks(val boundIds: Set<String> = emptySet(), val mergeableIds: Set<String> = emptySet()) {
+    /** [remote] 里还有没绑过的歌单。没有的话登录后不用再问要不要导入。 */
+    fun hasImportable(remote: List<Playlist>): Boolean = remote.any { it.id !in boundIds }
+}
 
 fun platformImportMarks(
     provider: String,

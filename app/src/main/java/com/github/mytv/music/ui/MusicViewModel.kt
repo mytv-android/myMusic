@@ -4890,7 +4890,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     // ---------- 登录后导入平台歌单 ----------
 
     /**
-     * 登录成功（或粘贴了新的非空 Cookie）后拉一次这个平台的私人歌单，有歌单就问要不要导入。
+     * 登录成功（或粘贴了新的非空 Cookie）后拉一次这个平台的私人歌单，有还没绑定的就问要不要导入。
      *
      * 只在 Cookie 由空变非空时触发：[previousCookie] 为空才算登录；已经在用的账号、
      * 退出登录、同步推过来的 Cookie 都不弹；[promptPlatformImportEnabled] 为假的平台也不弹。
@@ -4907,8 +4907,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     return@launch
                 }
                 .filter { it.id.isNotBlank() && it.name.isNotBlank() }
-            if (playlists.isEmpty()) return@launch
             val marks = platformImportMarks(providerId, playlists, libraryDao.allPlaylistsOnce())
+            // 没有歌单，或者全都绑过了（退出再登、绑定从别的设备同步过来）：没有可导入的，不打扰
+            if (!marks.hasImportable(playlists)) return@launch
             _platformImport.value = PlatformImportUi(
                 provider = providerId,
                 providerName = providerName(providerId),

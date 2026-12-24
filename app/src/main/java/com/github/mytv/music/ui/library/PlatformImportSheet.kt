@@ -2,6 +2,7 @@ package com.github.mytv.music.ui.library
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,6 +30,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,10 +39,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
@@ -57,6 +62,7 @@ import com.github.mytv.music.ui.components.CollectionSearchField
 import com.github.mytv.music.ui.components.LocalAppWindow
 import com.github.mytv.music.ui.components.ProviderIcon
 import com.github.mytv.music.ui.components.SheetDismissGuard
+import com.github.mytv.music.ui.components.requestFocusWithRetry
 import com.github.mytv.music.ui.components.segmentShape
 import com.github.mytv.music.ui.components.tvFocusRing
 
@@ -68,6 +74,8 @@ import com.github.mytv.music.ui.components.tvFocusRing
  *
  * 歌单超过 [IMPORT_LIST_SEARCH_THRESHOLD] 个时才给搜索框：有人一个账号存了上百个歌单，
  * 逐个翻不现实；「全选 / 全不选」只作用于当前筛出来的这些，被筛掉的勾选不动。
+ *
+ * 全都绑定过时没有可勾的：「全选」的位置写「已全部导入」，底部按钮变成「完成」。
  */
 @Composable
 fun PlatformImportSheet(state: PlatformImportUi, actions: MusicActions) {
@@ -160,8 +168,15 @@ private fun ColumnScope.PlatformImportBody(state: PlatformImportUi, actions: Mus
     val allShownSelected = shownSelectable.isNotEmpty() && shownSelectable.all { it.id in selected }
     val chosen = state.playlists.filter { it.id in selected }
     val applying = state.applying
-    // 第一行能勾的给默认焦点
-    val firstEnabled = shown.indexOfFirst { it.id !in state.boundIds }.coerceAtLeast(0)
+    val allBound = selectable.isEmpty()
+    // 打开时焦点落在第一个能勾的，全都绑过就落在第一行。只放这一次：跟着筛选结果走会把焦点从搜索框抢走
+    val defaultFocusId = remember(state.playlists, state.boundIds) {
+        (selectable.firstOrNull() ?: state.playlists.first()).id
+    }
+    val defaultFocus = remember { FocusRequester() }
+    if (tv) {
+        LaunchedEffect(Unit) { defaultFocus.requestFocusWithRetry(timeoutMs = 1_000L) }
+    }
     val hasSearch = state.playlists.size > IMPORT_LIST_SEARCH_THRESHOLD
     Column(
         Modifier
@@ -204,7 +219,11 @@ private fun ColumnScope.PlatformImportBody(state: PlatformImportUi, actions: Mus
                 shown.isEmpty() -> "没有名字带「${filter.trim()}」的歌单"
                 else -> "${state.providerName.ifBlank { "平台" }} · 筛出 ${shown.size} / ${state.playlists.size} 个歌单"
             },
-            actionLabel = if (allShownSelected) "全不选" else "全选",
+            actionLabel = when {
+                shown.isNotEmpty() && shownSelectable.isEmpty() -> "已全部导入"
+                allShownSelected -> "全不选"
+                else -> "全选"
+            },
             onAction = {
                 val ids = shownSelectable.map { it.id }.toSet()
                 selected = if (allShownSelected) selected - ids else selected + ids
@@ -234,7 +253,8 @@ private fun ColumnScope.PlatformImportBody(state: PlatformImportUi, actions: Mus
                     index = index,
                     count = shown.size,
                     enabled = applying == null && !bound,
-                    modifier = if (index == firstEnabled && !bound && tv) Modifier.sheetDefaultFocus(tv) else Modifier,
+                    tv = tv,
+                    modifier = if (playlist.id == defaultFocusId) Modifier.focusRequester(defaultFocus) else Modifier,
                     onToggle = {
                         selected = if (checked) selected - playlist.id else selected + playlist.id
                     },
@@ -244,8 +264,10 @@ private fun ColumnScope.PlatformImportBody(state: PlatformImportUi, actions: Mus
         Spacer(Modifier.size(8.dp))
     }
     Button(
-        onClick = { actions.applyPlatformImport(chosen.map { it.id }) },
-        enabled = applying == null && chosen.isNotEmpty(),
+        onClick = {
+            if (allBound) actions.dismissPlatformImport() else actions.applyPlatformImport(chosen.map { it.id })
+        },
+        enabled = allBound || (applying == null && chosen.isNotEmpty()),
         modifier = Modifier
             .fillMaxWidth()
             .padding(start = 16.dp, end = 16.dp, top = 12.dp)
@@ -255,6 +277,7 @@ private fun ColumnScope.PlatformImportBody(state: PlatformImportUi, actions: Mus
         Text(
             when {
                 applying != null -> "正在导入 ${applying.first + 1}/${applying.second}…"
+                allBound -> "完成"
                 chosen.isEmpty() -> "没有勾选歌单"
                 else -> "导入 ${chosen.size} 个歌单 · ${chosen.sumOf { it.trackCount }} 首"
             },
@@ -276,7 +299,8 @@ private fun ColumnScope.PlatformImportBody(state: PlatformImportUi, actions: Mus
     }
 }
 
-/** 一行歌单：勾选框 + 名字 + 首数；已绑定的灰掉并标「已绑定」。整行点一下切换勾选。 */@Composable
+/** 一行歌单：勾选框 + 名字 + 首数；已绑定的是灰色的勾并标「已绑定」。整行点一下切换勾选。 */
+@Composable
 private fun PlatformImportRow(
     playlist: Playlist,
     checked: Boolean,
@@ -288,11 +312,12 @@ private fun PlatformImportRow(
     index: Int,
     count: Int,
     enabled: Boolean,
+    tv: Boolean,
     modifier: Modifier = Modifier,
     onToggle: () -> Unit,
 ) {
     val shape = segmentShape(index, count)
-    val on = checked && !bound
+    val on = checked || bound
     Row(
         modifier
             .fillMaxWidth()
@@ -301,8 +326,16 @@ private fun PlatformImportRow(
             .tvFocusRing(shape, scale = 1.02f)
             .clip(shape)
             .background(MaterialTheme.colorScheme.surfaceContainer)
-            .then(if (enabled) Modifier.clickable(onClick = onToggle) else Modifier)
+            .then(
+                when {
+                    enabled -> Modifier.clickable(onClick = onToggle)
+                    // 电视靠焦点滚动列表：勾不了的行也要能停，不然整片被跳过，下面的歌单也滚不出来
+                    tv -> Modifier.focusable()
+                    else -> Modifier
+                },
+            )
             .semantics {
+                if (!enabled) disabled()
                 role = Role.Checkbox
                 toggleableState = ToggleableState(on)
             }
