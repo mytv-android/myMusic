@@ -92,6 +92,7 @@ class PlaybackService : MediaSessionService() {
     private var karaokeJob: Job? = null
     private var playbackSpeedJob: Job? = null
     private var sessionLyricsJob: Job? = null
+    private var flymeLyrics: FlymeStatusBarLyrics? = null
     /** 当前倍速；换主播放器时按这个值补写（预载那一路是按旧设置起的）。 */
     @Volatile
     private var playbackSpeed = PlaybackSpeed.DEFAULT
@@ -109,29 +110,29 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         running = java.lang.ref.WeakReference(this)
-        // 不设置的话媒体通知会用 Media3 自带的小图标（一个圈里的播放键），和品牌图标对不上
-        setMediaNotificationProvider(
-            object : DefaultMediaNotificationProvider(this) {
-                override fun addNotificationActions(
-                    session: MediaSession,
-                    mediaButtons: ImmutableList<CommandButton>,
-                    builder: NotificationCompat.Builder,
-                    actionFactory: MediaNotification.ActionFactory,
-                ): IntArray = super.addNotificationActions(
-                    session, mediaButtons, builder,
-                    object : MediaNotification.ActionFactory by actionFactory {
-                        override fun createCustomActionFromCustomCommandButton(
-                            session: MediaSession, button: CommandButton,
-                        ): NotificationCompat.Action {
-                            val action = actionFactory.createCustomActionFromCustomCommandButton(session, button)
-                            return NotificationCompat.Action.Builder(action.iconCompat, action.title,
-                                notificationActions.pendingIntent(session.id, requireNotNull(button.sessionCommand))).build()
-                        }
-                    },
-                )
-            }.apply { setSmallIcon(R.drawable.ic_stat_mymusic) }
-        )
         val app = application as? MyMusicApp
+        // 不设置的话媒体通知会用 Media3 自带的小图标（一个圈里的播放键），和品牌图标对不上
+        val mediaNotificationProvider = object : DefaultMediaNotificationProvider(this) {
+            override fun addNotificationActions(
+                session: MediaSession,
+                mediaButtons: ImmutableList<CommandButton>,
+                builder: NotificationCompat.Builder,
+                actionFactory: MediaNotification.ActionFactory,
+            ): IntArray = super.addNotificationActions(
+                session, mediaButtons, builder,
+                object : MediaNotification.ActionFactory by actionFactory {
+                    override fun createCustomActionFromCustomCommandButton(
+                        session: MediaSession, button: CommandButton,
+                    ): NotificationCompat.Action {
+                        val action = actionFactory.createCustomActionFromCustomCommandButton(session, button)
+                        return NotificationCompat.Action.Builder(action.iconCompat, action.title,
+                            notificationActions.pendingIntent(session.id, requireNotNull(button.sessionCommand))).build()
+                    }
+                },
+            )
+        }.apply { setSmallIcon(R.drawable.ic_stat_mymusic) }
+        flymeLyrics = app?.flymeStatusBarLyrics
+        setMediaNotificationProvider(flymeLyrics?.wrap(mediaNotificationProvider) ?: mediaNotificationProvider)
         val cache = app?.mediaCache
         // 冷启动竞态：媒体按键 / 续播可以在设置流首帧到达前把服务拉起来，那时候
         // AppleSession 还是空的，授权会白跑一次。先主动取一次。
@@ -599,6 +600,8 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         if (running?.get() === this) running = null
+        flymeLyrics?.detach()
+        flymeLyrics = null
         buttonStateJob?.cancel()
         audioFocusJob?.cancel()
         audioOutputJob?.cancel()

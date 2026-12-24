@@ -842,6 +842,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     // SuperLyricApi 4.0 要求 Android 8.0；低版本只保留接口类型，不加载 AAR 实现。
     private val superLyric: SuperLyricSink? = SuperLyricLoader.createIfSupported()
+    private val flymeLyrics = app.flymeStatusBarLyrics
 
     val syncState = app.sync.state
     val syncEvents = app.sync.events
@@ -7589,14 +7590,26 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private var notifLyricLines: List<LyricLine> = emptyList()
 
     /**
-     * 系统媒体条只有歌名和歌手两行：按设置把其中一行换成当前这句歌词。
-     * 每个进度 tick（100ms）比对一次元数据，只在需要时替换；切换选择、关掉或蓝牙断开后会把原样还原。
+     * 系统媒体条按设置把歌名或歌手换成当前句；Flyme 则复用同一份解析结果更新通知 ticker。
+     * 每个进度 tick（100ms）比对一次，只在文字变化时替换元数据或重发通知。
      */
     private fun syncNotificationLyrics(positionMs: Long) {
-        val player = controller ?: return
-        val song = base.value.current ?: return
-        val item = player.currentMediaItem ?: return
-        if (item.mediaId != song.key) return
+        val player = controller ?: run {
+            flymeLyrics.update(null)
+            return
+        }
+        val song = base.value.current ?: run {
+            flymeLyrics.update(null)
+            return
+        }
+        val item = player.currentMediaItem ?: run {
+            flymeLyrics.update(null)
+            return
+        }
+        if (item.mediaId != song.key) {
+            flymeLyrics.update(null)
+            return
+        }
         val settings = settingsState.value
         val configured = settings.notificationLyricsMode
         // 只有选了蓝牙歌词才需要查路由；其他模式不受路由影响，别为它们创建探测音轨
@@ -7610,23 +7623,25 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             effectiveNotificationLyricsMode(configured, mediaOutputRoute.route.value)
         }
-        if (mode == NotificationLyricsMode.Off) {
-            updateNotificationMetadata(item, resolveNotificationLyricsMetadata(mode, song.title, song.artist, null))
-            return
-        }
-        // 歌词还是上一首的（新歌还没取回来）：先还原歌名和歌手，免得显示串了的歌词
+        // 歌词还是上一首的（新歌还没取回来）：两处都清掉，不能继续显示上一首。
         val key = base.value.lyricsKey
-        if (key.isBlank() || key != song.key) {
+        if (stopped || key.isBlank() || key != song.key) {
+            flymeLyrics.update(null)
             updateNotificationMetadata(item, resolveNotificationLyricsMetadata(mode, song.title, song.artist, null))
             return
         }
-        // 按歌词文字设置拆双语、简转繁（罗马音这里用不上）；转换放后台，算好之前这一行先显示原始歌名/歌手
+        // 普通 Android 且没开媒体条歌词时不解析歌词；Flyme 不受媒体条替换模式开关影响。
+        if (mode == NotificationLyricsMode.Off && !flymeLyrics.supported) {
+            updateNotificationMetadata(item, resolveNotificationLyricsMetadata(mode, song.title, song.artist, null))
+            return
+        }
+        // 按歌词文字设置拆双语、简转繁（罗马音这里用不上）；转换放后台，算好之前先清掉旧句。
         val text = settings.lyricText.copy(autoRomanize = false)
-        val cacheKey = key + "#" + text.hashCode()
+        val raw = base.value.lyrics
+        val cacheKey = key + "#" + raw.hashCode() + "#" + text.hashCode()
         if (notifLyricsKey != cacheKey) {
             notifLyricsKey = cacheKey
             notifLyricLines = emptyList()
-            val raw = base.value.lyrics
             viewModelScope.launch {
                 val lines = withContext(Dispatchers.Default) { LyricPipeline.prepare(raw, text).lines }
                 if (notifLyricsKey == cacheKey) notifLyricLines = lines
@@ -7634,6 +7649,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
         val line = notifLyricLines.getOrNull(LyricsParser.activeLineIndex(notifLyricLines, positionMs))
             ?.text?.trim().orEmpty()
+        flymeLyrics.update(line)
         val metadata = if (mode == NotificationLyricsMode.Bluetooth) {
             // 车机一般只看歌名：歌名放歌词，歌手行保留“歌名 - 歌手”，仍能看出是哪首歌
             resolveBluetoothLyricsMetadata(song.title, song.artist, line)
@@ -9115,6 +9131,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         lost.removeListener(playerListener)
         controller = null
         connected.value = null
+        flymeLyrics.detach()
         progressClock = ProgressClock()
         lastProgressRaw = -1L
         progressJumpAllowed = true
@@ -9131,6 +9148,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     fun releasePlayer() {
         resetQualitySession()
         persistCursor()
+        flymeLyrics.update(null)
         val player = controller ?: return
         sleepQueue(player.currentMediaItemIndex, player.currentPosition)
         interruptedBySystem = false
@@ -11162,6 +11180,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         runCatching { connectivityManager?.unregisterNetworkCallback(qualityNetworkCallback) }
         lyricon.destroy()
         superLyric?.destroy()
+        flymeLyrics.detach()
         progressJob?.cancel()
         aggregateSearchJob?.cancel()
         collectionSearchJob?.cancel()
