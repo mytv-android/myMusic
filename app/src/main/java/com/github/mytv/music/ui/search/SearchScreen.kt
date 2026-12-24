@@ -336,6 +336,8 @@ fun SearchScreen(
     val snackbar = LocalAppSnackbar.current
     val scope = rememberCoroutineScope()
     val editing = rememberSaveable { mutableStateOf(false) }
+    // 电视从结果按返回退到搜索首页（不是点搜索词进来改字）：这时再按返回是退出，不再回结果
+    val leftResults = rememberSaveable { mutableStateOf(false) }
     val actionTrack = remember { mutableStateOf<CanonicalTrack?>(null) }
     val showHome = search.landing || editing.value
 
@@ -380,6 +382,7 @@ fun SearchScreen(
                     } else {
                         actions.submitSearch(text)
                         editing.value = false
+                        leftResults.value = false
                     }
                 }
             },
@@ -388,7 +391,20 @@ fun SearchScreen(
             openActions = { actionTrack.value = it },
         )
     }
-    val onEdit: (Boolean) -> Unit = remember(editing) { { editing.value = it } }
+    val onEdit: (Boolean) -> Unit = remember(editing, leftResults) {
+        {
+            editing.value = it
+            leftResults.value = false
+        }
+    }
+    // 手机面板替电视提交的搜索不经过上面的 submit：停在输入首页时也要收起输入，否则只换了搜索词、看不到结果
+    val seenSubmission = rememberSaveable { mutableIntStateOf(search.submission) }
+    LaunchedEffect(search.submission) {
+        if (search.submission == seenSubmission.intValue) return@LaunchedEffect
+        seenSubmission.intValue = search.submission
+        editing.value = false
+        leftResults.value = false
+    }
 
     val context = LocalContext.current
     val recognitionPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -425,13 +441,19 @@ fun SearchScreen(
         }
     }
 
-    // 编辑态返回：手势过程中首页内容跟手淡出上移，松手才收起编辑、回到结果
+    // 编辑态返回：手势过程中首页内容跟手淡出上移，松手才收起编辑、回到结果；电视在结果上返回则退到搜索首页
     var editingBack by remember { mutableFloatStateOf(0f) }
-    PredictiveBackHandler(enabled = editing.value && !ctx.landing) { events ->
+    val backTarget = searchBackTarget(window.isTv, search.landing, editing.value, leftResults.value)
+    PredictiveBackHandler(enabled = backTarget != null) { events ->
         try {
             events.collect { event -> editingBack = backGestureProgress(event.progress) }
-            editing.value = false
-            focusManager.clearFocus()
+            if (backTarget == SearchBackTarget.Home) {
+                leftResults.value = true
+                editing.value = true
+            } else {
+                editing.value = false
+                focusManager.clearFocus()
+            }
         } catch (_: CancellationException) {
         } finally {
             editingBack = 0f
@@ -2716,6 +2738,18 @@ internal fun SearchResultsTestHost(
 }
 
 /* ======================== 工具 ======================== */
+
+internal enum class SearchBackTarget { Results, Home }
+
+/**
+ * 搜索页里返回键去哪：点搜索词进来改字的回到结果；电视在结果上先退到搜索首页（#169），
+ * 退到首页后再按一次才轮到入口的退出框。返回 null 表示搜索页自己不处理。
+ */
+internal fun searchBackTarget(isTv: Boolean, landing: Boolean, editing: Boolean, leftResults: Boolean): SearchBackTarget? = when {
+    landing -> null
+    editing -> if (leftResults) null else SearchBackTarget.Results
+    else -> if (isTv) SearchBackTarget.Home else null
+}
 
 /** 电视遥控器菜单键打开歌曲操作。 */
 private fun Modifier.onMenuKey(action: () -> Unit): Modifier = onPreviewKeyEvent { event ->

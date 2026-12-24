@@ -21,21 +21,26 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentWidth
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.WavyProgressIndicatorDefaults
+import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,20 +48,21 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -65,9 +71,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import com.github.mytv.music.data.CoverShapeChoice
 import com.github.mytv.music.data.Song
+import com.github.mytv.music.playback.NowPlayingShape
 import com.github.mytv.music.ui.Cover
 import com.github.mytv.music.ui.TopTab
+import com.github.mytv.music.ui.player.polygon
 import com.github.mytv.music.ui.theme.LocalAppearance
 
 private val Collapsed = 88.dp
@@ -142,14 +151,15 @@ fun TvNavRail(
                             locked = false
                             onOpenNowPlaying()
                         },
-                        leading = { color ->
+                        leading = { color, focused ->
                             NowPlayingCover(
-                                cover = current.cover,
-                                title = current.title,
+                                song = current,
                                 position = position,
                                 duration = duration,
                                 playing = playing,
-                                ringColor = color,
+                                // 聚焦时底色是浅色，主题色压在上面看不清，改用内容色
+                                ringColor = if (focused) color else MaterialTheme.colorScheme.primary,
+                                trackColor = color.copy(alpha = 0.25f),
                             )
                         },
                         progressPosition = position,
@@ -244,7 +254,7 @@ private fun TvRailItem(
     expanded: Boolean,
     onClick: () -> Unit,
     icon: ImageVector? = null,
-    leading: (@Composable (Color) -> Unit)? = null,
+    leading: (@Composable (content: Color, focused: Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier,
     onFocus: (() -> Unit)? = null,
     progressPosition: State<Long>? = null,
@@ -281,13 +291,17 @@ private fun TvRailItem(
     ) {
         Box(Modifier.fillMaxWidth()) {
             Row(
-                Modifier.padding(horizontal = 16.dp),
+                // Surface 把 56dp 的最小高度传给了外面的 Box，这一行只有内容高，要自己居中
+                Modifier.align(Alignment.CenterStart).padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                when {
-                    leading != null -> leading(content)
-                    icon != null -> Icon(icon, if (expanded) null else label, Modifier.size(28.dp))
+                // 图标和封面共用一个 32dp 的格子：收起时正好在胶囊正中，展开时文字左缘对齐
+                Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
+                    when {
+                        leading != null -> leading(content, focused)
+                        icon != null -> Icon(icon, if (expanded) null else label, Modifier.size(28.dp))
+                    }
                 }
                 if (expanded) {
                     Column(Modifier.weight(1f)) {
@@ -324,60 +338,66 @@ private fun progressOf(positionMs: Long, durationMs: Long): Float =
 /** 一圈转完的时长。 */
 private const val SPIN_PERIOD_MS = 14_000
 
-/** 抽屉里的正在播放封面：圆形封面播放时慢慢旋转（暂停停在当前角度），外圈环形进度显示播到哪了。 */
+/** 波浪进度环的外径，比图标格子大一圈，隔远了也看得清。 */
+private val RingSize = 46.dp
+
+/** 环里封面的边长：和波谷之间留一道底色，不和进度环糊在一起。 */
+private val RingCoverSize = 28.dp
+
+/**
+ * 抽屉里的正在播放：和播放页同一套样子——封面裁成这首歌的花瓣形状，播放时轮廓慢慢转、画面保持正向；
+ * 外圈是波浪进度环，暂停或减少动画时拉平停住。
+ */
 @Composable
 private fun NowPlayingCover(
-    cover: String,
-    title: String,
+    song: Song,
     position: State<Long>,
     duration: Long,
     playing: Boolean,
     ringColor: Color,
+    trackColor: Color,
 ) {
-    val spin = playing && !LocalAppearance.current.reduceMotion
+    val moving = playing && !LocalAppearance.current.reduceMotion
+    val playerShape by NowPlayingShape.current.collectAsState()
+    val choice = playerShape.shape.takeIf { playerShape.songKey == song.key } ?: CoverShapeChoice.Cookie12
+    // 「无花瓣」是圆角方形，和播放页一样不转
+    val spin = moving && choice != CoverShapeChoice.Plain
     val rotation = remember { Animatable(0f) }
-    LaunchedEffect(spin) {
-        if (!spin) return@LaunchedEffect
+    LaunchedEffect(spin, choice) {
+        if (!spin) {
+            if (choice == CoverShapeChoice.Plain) rotation.snapTo(0f)
+            return@LaunchedEffect
+        }
         while (true) {
             val start = rotation.value
             rotation.animateTo(start + 360f, tween(SPIN_PERIOD_MS, easing = LinearEasing))
             rotation.snapTo(0f)
         }
     }
-    Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
-        Cover(
-            url = cover,
-            key = title,
-            size = 32.dp,
-            shape = CircleShape,
-            modifier = Modifier.graphicsLayer { rotationZ = rotation.value },
+    // 名字由整行给，进度不逐次报给读屏
+    Box(Modifier.requiredSize(RingSize).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
+        CircularWavyProgressIndicator(
+            progress = { progressOf(position.value, duration) },
+            modifier = Modifier.matchParentSize(),
+            color = ringColor,
+            trackColor = trackColor,
+            amplitude = { if (moving) 1f else 0f },
+            // 停住时波速也为 0，只在进度变化时重画
+            waveSpeed = if (moving) WavyProgressIndicatorDefaults.CircularWavelength else 0.dp,
         )
-        Canvas(Modifier.matchParentSize()) {
-            val stroke = 3.dp.toPx()
-            val inset = stroke / 2f
-            val arcSize = Size(size.width - stroke, size.height - stroke)
-            val topLeft = Offset(inset, inset)
-            drawArc(
-                color = ringColor.copy(alpha = 0.25f),
-                startAngle = -90f,
-                sweepAngle = 360f,
-                useCenter = false,
-                topLeft = topLeft,
-                size = arcSize,
-                style = Stroke(width = stroke),
+        Box(
+            Modifier
+                .size(RingCoverSize)
+                .graphicsLayer { rotationZ = rotation.value }
+                .clip((choice.polygon ?: MaterialShapes.Cookie12Sided).toShape()),
+        ) {
+            Cover(
+                url = song.cover,
+                key = song.title,
+                size = RingCoverSize,
+                shape = RectangleShape,
+                modifier = Modifier.graphicsLayer { rotationZ = -rotation.value },
             )
-            val progress = progressOf(position.value, duration)
-            if (progress > 0f) {
-                drawArc(
-                    color = ringColor,
-                    startAngle = -90f,
-                    sweepAngle = 360f * progress,
-                    useCenter = false,
-                    topLeft = topLeft,
-                    size = arcSize,
-                    style = Stroke(width = stroke, cap = StrokeCap.Round),
-                )
-            }
         }
     }
 }

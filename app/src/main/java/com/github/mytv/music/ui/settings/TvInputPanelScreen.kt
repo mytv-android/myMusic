@@ -297,14 +297,14 @@ private fun rememberTvPhonePanel(app: AppNav, host: TvPhonePanelHost): TvInputPa
  * 码点用 onSurface 亮色（电视固定深色主题），整张码像贴在页面上的深色块，不再是一块白板。
  */
 @Composable
-internal fun TvPhonePanelCard(session: TvInputPanelUi, modifier: Modifier = Modifier, compact: Boolean = false) {
+internal fun TvPhonePanelCard(session: TvInputPanelUi, modifier: Modifier = Modifier) {
     val scale = LocalAppearance.current.interfaceScale
-    val qrSize = unscaledDp(if (compact) TvPhoneQrCompactSize else TvPhoneQrSize, scale)
-    val pad = unscaledDp(if (compact) 10.dp else 14.dp, scale)
+    val qrSize = unscaledDp(TvPhoneQrSize, scale)
+    val pad = unscaledDp(14.dp, scale)
     val scheme = MaterialTheme.colorScheme
     Surface(
         modifier = modifier,
-        shape = androidx.compose.foundation.shape.RoundedCornerShape(unscaledDp(if (compact) 18.dp else 24.dp, scale)),
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(unscaledDp(24.dp, scale)),
         color = scheme.surfaceContainerHigh,
     ) {
         Column(
@@ -313,21 +313,21 @@ internal fun TvPhonePanelCard(session: TvInputPanelUi, modifier: Modifier = Modi
         ) {
             Text(
                 "手机点歌",
-                style = if (compact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
             )
             Box(
-                Modifier.padding(top = unscaledDp(if (compact) 6.dp else 10.dp, scale)).size(qrSize),
+                Modifier.padding(top = unscaledDp(10.dp, scale)).size(qrSize),
                 contentAlignment = Alignment.Center,
             ) {
                 when (session) {
                     is TvInputPanelUi.Ready -> Surface(
-                        shape = androidx.compose.foundation.shape.RoundedCornerShape(unscaledDp(if (compact) 10.dp else 14.dp, scale)),
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(unscaledDp(14.dp, scale)),
                         color = scheme.surface,
                     ) {
                         QrCodeImage(
                             text = session.url,
-                            modifier = Modifier.size(qrSize).padding(unscaledDp(if (compact) 6.dp else 8.dp, scale)),
+                            modifier = Modifier.size(qrSize).padding(unscaledDp(8.dp, scale)),
                             description = "扫描后用手机点歌、调整播放顺序和设置",
                             background = scheme.surface,
                             foreground = scheme.onSurface,
@@ -342,14 +342,52 @@ internal fun TvPhonePanelCard(session: TvInputPanelUi, modifier: Modifier = Modi
                     else -> LoadingIndicator(Modifier.size(40.dp))
                 }
             }
-            if (!compact) {
-                Text(
-                    (session as? TvInputPanelUi.Ready)?.url?.substringBefore("/s/")?.removePrefix("http://").orEmpty(),
-                    Modifier.padding(top = unscaledDp(8.dp, scale)),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                )
+            Text(
+                (session as? TvInputPanelUi.Ready)?.url?.substringBefore("/s/")?.removePrefix("http://").orEmpty(),
+                Modifier.padding(top = unscaledDp(8.dp, scale)),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+/**
+ * 启动页角落的小码：只有一块纯黑圆角底，宽度跟着二维码走，不铺满整行，才能真的停在左右角上、少挡封面和文字。
+ * 和 [TvPhonePanelCard] 一样不抢焦点，大小不受界面缩放影响。
+ */
+@Composable
+internal fun TvPhoneCornerQr(session: TvInputPanelUi, modifier: Modifier = Modifier) {
+    val scale = LocalAppearance.current.interfaceScale
+    val qrSize = unscaledDp(TvPhoneCornerQrSize, scale)
+    Surface(
+        modifier = modifier,
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(unscaledDp(16.dp, scale)),
+        color = Color.Black,
+        contentColor = Color.White,
+    ) {
+        Column(
+            Modifier.padding(unscaledDp(8.dp, scale)).width(qrSize),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text("手机点歌", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
+            Box(Modifier.size(qrSize), contentAlignment = Alignment.Center) {
+                when (session) {
+                    is TvInputPanelUi.Ready -> QrCodeImage(
+                        text = session.url,
+                        modifier = Modifier.size(qrSize),
+                        description = "扫描后用手机点歌、调整播放顺序和设置",
+                        background = Color.Black,
+                        foreground = Color.White,
+                    )
+                    is TvInputPanelUi.Error -> Text(
+                        session.message,
+                        style = MaterialTheme.typography.bodySmall,
+                        textAlign = TextAlign.Center,
+                    )
+                    else -> LoadingIndicator(Modifier.size(40.dp))
+                }
             }
         }
     }
@@ -357,7 +395,7 @@ internal fun TvPhonePanelCard(session: TvInputPanelUi, modifier: Modifier = Modi
 
 /** 二维码的标称边长（不受界面缩放影响，见 [TvPhonePanelCard]）。 */
 private val TvPhoneQrSize = 200.dp
-private val TvPhoneQrCompactSize = 132.dp
+private val TvPhoneCornerQrSize = 132.dp
 
 private suspend fun connectFromPanel(app: AppNav, submission: SyncSetupSubmission) {
     val webDav = submission.webDav

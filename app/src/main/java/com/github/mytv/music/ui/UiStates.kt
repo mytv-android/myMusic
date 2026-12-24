@@ -136,6 +136,8 @@ data class PlaylistsUiState(
 data class SearchUiState(
     val query: String = "",
     val submittedQuery: String = "",
+    /** 每提交一次搜索加一：手机面板替电视提交时，搜索页据此收起输入、露出结果（同一个词再搜一次也算）。 */
+    val submission: Int = 0,
     val kind: SearchKind = SearchKind.Song,
     val aggregateGroups: List<CanonicalTrack> = emptyList(),
     val aggregateCollections: List<CanonicalCollection> = emptyList(),

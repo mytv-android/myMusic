@@ -83,6 +83,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavController
 import androidx.navigation.NavHostController
 import androidx.navigation.NavOptionsBuilder
 import androidx.navigation.compose.NavHost
@@ -147,7 +148,7 @@ import com.github.mytv.music.ui.poster.PosterWallBottomChrome
 import com.github.mytv.music.ui.poster.PosterWallScreen
 import com.github.mytv.music.ui.search.searchRoutes
 import com.github.mytv.music.ui.settings.LocalTvPhonePanel
-import com.github.mytv.music.ui.settings.TvPhonePanelCard
+import com.github.mytv.music.ui.settings.TvPhoneCornerQr
 import com.github.mytv.music.ui.settings.TvPhonePanelHost
 import com.github.mytv.music.ui.settings.TvPhonePanelRoot
 import com.github.mytv.music.ui.settings.settingsRoutes
@@ -333,11 +334,7 @@ fun MyMusicApp(model: MusicViewModel) {
         }
         captureContentFocus()
         selectedTab = tab
-        nav.navigate(tab) {
-            popUpTo(nav.graph.findStartDestination().id) { saveState = true }
-            launchSingleTop = true
-            restoreState = true
-        }
+        nav.switchTab(tab, phone = window.isPhone)
     }
 
     fun navigateSettings(route: String) {
@@ -355,7 +352,13 @@ fun MyMusicApp(model: MusicViewModel) {
     }
 
     fun openTab(tab: String) {
-        if (navigating()) pendingNav = PendingNav.Tab(tab) else navigateTab(tab)
+        val pending = pendingNav
+        when {
+            !navigating() -> navigateTab(tab)
+            // 转场途中移走又移回当前入口：只是作废前一次切换，不当成“再点一次回到首页”
+            tab == selectedTab && (pending is PendingNav.Tab || pending is PendingNav.Settings) -> pendingNav = null
+            else -> pendingNav = PendingNav.Tab(tab)
+        }
     }
 
     fun openSettings(route: String) {
@@ -656,10 +659,16 @@ fun MyMusicApp(model: MusicViewModel) {
             ) {
                 when {
                     window.isTv -> TvNavRail(
-                        selected = selectedTab,
+                        // 转场途中排着的那次切换也算数：连续按上下键时选中项跟着焦点走，不落在后面
+                        selected = when (val pending = pendingNav) {
+                            is PendingNav.Tab -> pending.tab
+                            is PendingNav.Settings -> "settings"
+                            else -> selectedTab
+                        },
                         current = state.current,
                         tabs = visibleTabs,
-                        playing = state.playing,
+                        // 播放页等整页盖上来时抽屉看不见，封面和波浪停下，不白画
+                        playing = state.playing && !covered,
                         duration = state.duration,
                         position = position,
                         onSelect = ::openTab,
@@ -780,11 +789,7 @@ fun MyMusicApp(model: MusicViewModel) {
                                 TvQrCorner.TopRight -> Modifier.padding(end = pad, top = pad)
                                 else -> Modifier.padding(end = pad, bottom = pad + navInset)
                             }
-                            TvPhonePanelCard(
-                                session = phonePanel.ui,
-                                modifier = Modifier.align(alignment).then(corner),
-                                compact = true,
-                            )
+                            TvPhoneCornerQr(phonePanel.ui, Modifier.align(alignment).then(corner))
                         }
                     }
                     if (window.showBottomPlayerBar && state.current != null && selectionDock == null && !hideMiniPlayer) {
@@ -1083,6 +1088,25 @@ internal fun NavHostController.openDetail(base: String, key: String) {
     val top = currentBackStackEntry
     if (top?.destination?.route == "$base/{key}" && top.arguments?.getString("key") == key) return
     navigate("$base/${android.net.Uri.encode(key)}")
+}
+
+/**
+ * 切到另一个页签：原来那个页签的返回栈存起来，要去的恢复出来。
+ *
+ * 平板和电视的「设置」是导航栏里单独的入口，不属于任何页签，离开时直接弹掉、不存状态。
+ * 否则 popUpTo(saveState) 会把它记在起始页（或它底下那个页签）名下，下次切回那个入口时又恢复出来：
+ * 侧边栏焦点停在「榜单」，内容和选中项却跳回了「设置」（#169）。手机的设置归「我的」，照旧保留。
+ */
+internal fun NavController.switchTab(tab: String, phone: Boolean) {
+    while (!phone) {
+        val settings = currentBackStack.value.firstOrNull { tabOf(it.destination.route, phone = false) == "settings" } ?: break
+        if (!popBackStack(settings.destination.id, inclusive = true)) break
+    }
+    navigate(tab) {
+        popUpTo(graph.findStartDestination().id) { saveState = true }
+        launchSingleTop = true
+        restoreState = true
+    }
 }
 
 private fun tabOf(route: String?, phone: Boolean): String? = when {

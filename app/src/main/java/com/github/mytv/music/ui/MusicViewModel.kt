@@ -3204,6 +3204,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 query = text,
                 submittedQuery = text,
+                submission = it.submission + 1,
                 page = 1,
                 aggregateGroups = emptyList(),
                 aggregateCollections = emptyList(),
@@ -3236,7 +3237,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         aggregateSearchJob?.cancel()
         collectionSearchJob?.cancel()
         playlistSearchJob?.cancel()
-        _search.value = SearchUiState()
+        _search.update { SearchUiState(submission = it.submission) }
     }
 
     fun removeSearchHistory(query: String) {
