@@ -1264,7 +1264,8 @@ internal fun rememberCoverTint(url: String, actions: MusicActions): State<Color>
 /** 播放量：过亿 / 过万用中文单位。 */
 internal fun formatPlayCount(count: Long): String = when {
     count >= 100_000_000L -> String.format(Locale.ROOT, "%.1f 亿", count / 100_000_000.0).replace(".0 ", " ")
-    count >= 10_000L -> String.format(Locale.ROOT, "%,d 万", count / 10_000)
+    // 万档最多 9999，无需分组；Android 7.1 的 %,d 会触发 Formatter 除零崩溃。
+    count >= 10_000L -> "${count / 10_000} 万"
     count > 0 -> count.toString()
     else -> ""
 }
