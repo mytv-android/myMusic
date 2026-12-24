@@ -81,6 +81,23 @@ class FlymeStatusBarLyricsTest {
     }
 
     @Test
+    fun `metadata change publishes the new line only through media3 rebuild`() {
+        val posted = mutableListOf<Pair<Int, String?>>()
+        val lyrics = lyrics(posted)
+        lyrics.decorate(mediaNotification())
+        lyrics.update("旧句")
+        assertEquals(1, posted.size)
+
+        lyrics.update("新句", deferToMedia3 = true)
+
+        assertEquals(1, posted.size)
+        val rebuilt = mediaNotification()
+        lyrics.decorate(rebuilt)
+        assertEquals("新句", rebuilt.notification.tickerText.toString())
+        assertEquals(1, posted.size)
+    }
+
+    @Test
     fun `detach never reposts a removed media notification`() {
         val posted = mutableListOf<Pair<Int, String?>>()
         val lyrics = lyrics(posted)

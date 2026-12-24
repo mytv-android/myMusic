@@ -91,12 +91,17 @@ internal class FlymeStatusBarLyrics(
         }
     }
 
-    fun update(text: String?) {
+    /**
+     * [deferToMedia3] 表示本次元数据替换必然触发 Media3 重建通知：只记录新句，
+     * 由 [decorate] 随那次通知发布，避免主动 notify 与 Media3 各刷新一次。
+     */
+    fun update(text: String?, deferToMedia3: Boolean = false) {
         if (!supported) return
         val next = text?.trim().orEmpty()
         synchronized(lock) {
             if (next == line) return
             line = next
+            if (deferToMedia3) return
             val held = current ?: return
             val media = apply(held)
             runCatching { publish(media.notificationId, media.notification) }

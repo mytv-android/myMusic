@@ -7650,28 +7650,31 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
         val line = notifLyricLines.getOrNull(LyricsParser.activeLineIndex(notifLyricLines, positionMs))
             ?.text?.trim().orEmpty()
-        flymeLyrics.update(line)
         val metadata = if (mode == NotificationLyricsMode.Bluetooth) {
             // 车机一般只看歌名：歌名放歌词，歌手行保留“歌名 - 歌手”，仍能看出是哪首歌
             resolveBluetoothLyricsMetadata(song.title, song.artist, line)
         } else {
             resolveNotificationLyricsMetadata(mode, song.title, song.artist, line)
         }
-        updateNotificationMetadata(item, metadata)
+        val metadataChanged = updateNotificationMetadata(item, metadata)
+        flymeLyrics.update(line, deferToMedia3 = metadataChanged)
     }
 
-    /** 只改当前曲目的歌名和歌手：地址和 mediaId 不变，ExoPlayer 走仅元数据更新，不会重新加载歌曲。 */
+    /**
+     * 只改当前曲目的歌名和歌手：地址和 mediaId 不变，ExoPlayer 走仅元数据更新，不会重新加载歌曲。
+     * 返回是否真的替换了元数据；Flyme 借此让 Media3 的重建成为唯一一次通知发布。
+     */
     private fun updateNotificationMetadata(
         item: MediaItem,
         metadata: NotificationLyricsMetadata,
-    ) {
+    ): Boolean {
         if (item.mediaMetadata.title?.toString() == metadata.title &&
             item.mediaMetadata.artist?.toString() == metadata.artist
-        ) return
+        ) return false
         // HLS / DASH / SmoothStreaming 源不支持仅更新元数据，替换会把整首歌重新加载，这类音源保持原始歌名和歌手
         val path = item.localConfiguration?.uri?.path.orEmpty().lowercase()
-        if (path.endsWith(".m3u8") || path.endsWith(".mpd") || path.endsWith(".ism") || path.endsWith(".sdp")) return
-        val player = controller ?: return
+        if (path.endsWith(".m3u8") || path.endsWith(".mpd") || path.endsWith(".ism") || path.endsWith(".sdp")) return false
+        val player = controller ?: return false
         val mediaMetadata = item.mediaMetadata.buildUpon()
             .setTitle(metadata.title)
             .setArtist(metadata.artist)
@@ -7680,6 +7683,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             player.currentMediaItemIndex,
             item.buildUpon().setMediaMetadata(mediaMetadata).build(),
         )
+        return true
     }
 
     private fun canonicalForSong(song: Song): CanonicalTrack {
