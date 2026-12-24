@@ -315,11 +315,11 @@ private fun TvRailItem(
             // 抽屉展开时在「正在播放」这一行底部画进度条
             if (expanded && progressPosition != null) {
                 Canvas(Modifier.matchParentSize()) {
-                    val inset = 12.dp.toPx()
+                    // 只垫在文字下面：左边是波浪进度环，伸过去会贴在一起，胶囊的圆角也会切掉线头
                     val y = size.height - 4.dp.toPx()
                     val stroke = 3.dp.toPx()
-                    val start = Offset(inset, y)
-                    val end = Offset(size.width - inset, y)
+                    val start = Offset(64.dp.toPx(), y)
+                    val end = Offset(size.width - 24.dp.toPx(), y)
                     drawLine(content.copy(alpha = 0.22f), start, end, stroke, StrokeCap.Round)
                     val progress = progressOf(progressPosition.value, progressDuration)
                     if (progress > 0f) {
