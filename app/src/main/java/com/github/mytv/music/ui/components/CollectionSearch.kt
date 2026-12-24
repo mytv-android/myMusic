@@ -8,6 +8,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -34,10 +35,10 @@ fun CollectionSearchField(
     modifier: Modifier = Modifier,
     placeholder: String = "搜索本页歌名、歌手或专辑",
 ) {
-    AppOutlinedTextField(
+    OutlinedTextField(
         value = query,
         onValueChange = onQueryChange,
-        modifier = modifier.fillMaxWidth().tvFocusRing(RoundedCornerShape(4.dp)),
+        modifier = modifier.fillMaxWidth().tvFieldFocusExit().tvFocusRing(RoundedCornerShape(4.dp)),
         textStyle = MaterialTheme.typography.bodyMedium,
         placeholder = { Text(placeholder, maxLines = 1) },
         leadingIcon = { Icon(Icons.Filled.Search, null) },

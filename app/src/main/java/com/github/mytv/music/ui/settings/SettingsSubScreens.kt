@@ -73,7 +73,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
-import com.github.mytv.music.ui.components.AppOutlinedTextField
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Slider
@@ -172,6 +172,7 @@ import com.github.mytv.music.ui.components.SkeletonRows
 import com.github.mytv.music.ui.components.SwitchRow
 import com.github.mytv.music.ui.components.requestFocusWithRetry
 import com.github.mytv.music.ui.components.segmentShape
+import com.github.mytv.music.ui.components.tvFieldFocusExit
 import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.formatBytes
 import com.github.mytv.music.ui.providerName
@@ -2072,7 +2073,7 @@ private fun CookieDialog(provider: ProviderInfo, initial: String, onSave: (Strin
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                AppOutlinedTextField(
+                OutlinedTextField(
                     value = value,
                     onValueChange = { value = it },
                     modifier = Modifier.fillMaxWidth().padding(top = 12.dp).heightIn(min = 100.dp),
@@ -2118,17 +2119,17 @@ private fun PasswordLoginDialog(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                AppOutlinedTextField(
+                OutlinedTextField(
                     value = username,
                     onValueChange = { username = it },
-                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp).tvFieldFocusExit(),
                     label = { Text("用户名") },
                     singleLine = true,
                 )
-                AppOutlinedTextField(
+                OutlinedTextField(
                     value = password,
                     onValueChange = { password = it },
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp).tvFieldFocusExit(),
                     label = { Text("密码") },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
@@ -2247,18 +2248,18 @@ private fun SodaSignerDialog(
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                     )
                     if (custom) {
-                        AppOutlinedTextField(
+                        OutlinedTextField(
                             value = url,
                             onValueChange = { url = it },
-                            modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                            modifier = Modifier.fillMaxWidth().padding(top = 10.dp).tvFieldFocusExit(),
                             label = { Text("签名服务地址") },
                             placeholder = { Text("http://192.168.1.10:8899/sign") },
                             singleLine = true,
                         )
-                        AppOutlinedTextField(
+                        OutlinedTextField(
                             value = token,
                             onValueChange = { token = it },
-                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp).tvFieldFocusExit(),
                             label = { Text("Token（可选）") },
                             visualTransformation = PasswordVisualTransformation(),
                             singleLine = true,

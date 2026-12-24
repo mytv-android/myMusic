@@ -45,7 +45,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import com.github.mytv.music.ui.components.AppOutlinedTextField
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -103,6 +103,7 @@ import com.github.mytv.music.ui.components.PlatformBadge
 import com.github.mytv.music.ui.components.SongRow
 import com.github.mytv.music.ui.components.rememberRowSwipe
 import com.github.mytv.music.ui.components.selectionBackPreview
+import com.github.mytv.music.ui.components.tvFieldFocusExit
 import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.formatBytes
 import com.github.mytv.music.ui.formatDuration
@@ -273,10 +274,10 @@ fun LocalMusicScreen(
                 val field = remember { FocusRequester() }
                 val keyboard = LocalSoftwareKeyboardController.current
                 LaunchedEffect(Unit) { runCatching { field.requestFocus() } }
-                AppOutlinedTextField(
+                OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).focusRequester(field),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).focusRequester(field).tvFieldFocusExit(),
                     singleLine = true,
                     label = { Text("搜索本地音乐") },
                     leadingIcon = { Icon(Icons.Filled.Search, null) },

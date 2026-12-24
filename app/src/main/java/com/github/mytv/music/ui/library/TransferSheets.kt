@@ -476,9 +476,6 @@ private fun ColumnScope.ImportPreviewBody(plan: ImportPlan, applying: Boolean, a
     }
     val hasSearch = plan.lists.size > IMPORT_LIST_SEARCH_THRESHOLD
     val firstImportable = shown.indexOfFirst { it.importable > 0 }
-    val searchFocus = remember { FocusRequester() }
-    val selectAllFocus = remember { FocusRequester() }
-    val firstRowFocus = remember { FocusRequester() }
     Column(
         Modifier
             .fillMaxWidth()
@@ -504,44 +501,26 @@ private fun ColumnScope.ImportPreviewBody(plan: ImportPlan, applying: Boolean, a
                 query = filter,
                 onQueryChange = { filter = it },
                 placeholder = "搜索歌单名",
-                modifier = Modifier
-                    .padding(horizontal = 4.dp)
-                    .focusRequester(searchFocus)
-                    // 整行歌单比右上角的按钮更近，二维搜索会跳过「全选」；电视上明确向下走按钮
-                    .focusProperties {
-                        if (!applying && shown.any { it.importable > 0 }) down = selectAllFocus
-                    },
+                modifier = Modifier.padding(horizontal = 4.dp),
             )
             Spacer(Modifier.size(8.dp))
         }
         val allShownSelected = shown.isNotEmpty() && shown.all { choices[it.sourceId]?.include == true }
-        SectionLabel(
-            when {
+        ImportSelectionHeader(
+            summary = when {
                 filter.isBlank() -> "文件里的 ${plan.lists.size} 个歌单"
                 shown.isEmpty() -> "没有名字带「${filter.trim()}」的歌单"
                 else -> "筛出 ${shown.size} / ${plan.lists.size} 个歌单"
             },
-            trailing = {
-                TextButton(
-                    onClick = {
-                        choices = shown.fold(choices) { acc, list ->
-                            val choice = acc[list.sourceId] ?: ImportChoice(false, ImportTarget.New)
-                            acc + (list.sourceId to choice.copy(include = !allShownSelected))
-                        }
-                    },
-                    enabled = !applying && shown.isNotEmpty(),
-                    modifier = Modifier
-                        .focusRequester(selectAllFocus)
-                        .focusProperties {
-                            if (hasSearch) {
-                                up = searchFocus
-                                left = searchFocus
-                            }
-                            if (!applying && firstImportable >= 0) down = firstRowFocus
-                        }
-                        .tvFocusRing(RoundedCornerShape(20.dp)),
-                ) { Text(if (allShownSelected) "全不选" else "全选") }
+            actionLabel = if (allShownSelected) "全不选" else "全选",
+            onAction = {
+                choices = shown.fold(choices) { acc, list ->
+                    val choice = acc[list.sourceId] ?: ImportChoice(false, ImportTarget.New)
+                    acc + (list.sourceId to choice.copy(include = !allShownSelected))
+                }
             },
+            enabled = !applying && shown.isNotEmpty(),
+            tv = tv,
         )
         if (shown.isEmpty()) {
             Text(
@@ -561,17 +540,7 @@ private fun ColumnScope.ImportPreviewBody(plan: ImportPlan, applying: Boolean, a
                     index = index,
                     count = shown.size,
                     enabled = !applying,
-                    modifier = if (index == firstImportable) {
-                        Modifier
-                            .focusRequester(firstRowFocus)
-                            .focusProperties {
-                                if (!applying) {
-                                    up = selectAllFocus
-                                    right = selectAllFocus
-                                }
-                            }
-                            .then(if (tv) Modifier.sheetDefaultFocus(tv) else Modifier)
-                    } else Modifier,
+                    modifier = if (index == firstImportable && tv) Modifier.sheetDefaultFocus(tv) else Modifier,
                     onToggle = { choices = choices + (list.sourceId to choice.copy(include = !choice.include)) },
                     onTarget = { target ->
                         choices = choices + (list.sourceId to choice.copy(target = target))

@@ -33,7 +33,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import com.github.mytv.music.ui.components.AppOutlinedTextField
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -66,6 +66,7 @@ import com.github.mytv.music.ui.components.ListRow
 import com.github.mytv.music.ui.components.LocalAppWindow
 import com.github.mytv.music.ui.components.PageScaffold
 import com.github.mytv.music.ui.components.SwitchRow
+import com.github.mytv.music.ui.components.tvFieldFocusExit
 import com.github.mytv.music.ui.components.tvFocusRing
 
 @Composable
@@ -310,10 +311,10 @@ fun HarnessModelEditScreen(configId: String?, onBack: () -> Unit) {
                         )
                     }
                     if (draft.protocol != HarnessProtocol.OLLAMA) {
-                        AppOutlinedTextField(
+                        OutlinedTextField(
                             value = apiKey,
                             onValueChange = { apiKey = it },
-                            modifier = Modifier.fillMaxWidth().tvFocusRing(RoundedCornerShape(20.dp)),
+                            modifier = Modifier.fillMaxWidth().tvFieldFocusExit().tvFocusRing(RoundedCornerShape(20.dp)),
                             label = { Text(if (hasSavedKey) "API Key（已保存，留空不修改）" else "API Key") },
                             placeholder = { Text(if (hasSavedKey) "••••••••" else "只保存在本机 Keystore") },
                             singleLine = true,
@@ -588,10 +589,10 @@ private fun HarnessField(
     onChange: (String) -> Unit,
     placeholder: String = "",
 ) {
-    AppOutlinedTextField(
+    OutlinedTextField(
         value = value,
         onValueChange = onChange,
-        modifier = Modifier.fillMaxWidth().tvFocusRing(RoundedCornerShape(20.dp)),
+        modifier = Modifier.fillMaxWidth().tvFieldFocusExit().tvFocusRing(RoundedCornerShape(20.dp)),
         label = { Text(label) },
         placeholder = if (placeholder.isNotBlank()) ({ Text(placeholder, maxLines = 1, overflow = TextOverflow.Ellipsis) }) else null,
         singleLine = true,
