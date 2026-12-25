@@ -9624,14 +9624,18 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---------- 桌面小组件 ----------
 
-    /** MainActivity 每次创建时调；[fresh] 是全新启动（不是旋转重建），收起上次留下的播放页和海报墙。 */
+    /**
+     * MainActivity 每次创建时调；[fresh] 是全新启动（不是配置变化重建），收起上次留下的播放页和海报墙。
+     * 进程被杀后系统带着 savedInstanceState 恢复任务也是全新启动：ViewModel 是新的，
+     * [uiLaunched] 还是 false，不能只看 savedInstanceState。进程还活着时播放服务和恢复可能早就跑完了，
+     * [launchRestoreSettled] 不再重置，否则这次启动页永远等不到下一个回调。
+     */
     fun onUiLaunched(fresh: Boolean, fromLauncher: Boolean = false) {
-        if (fresh) {
+        if (fresh || !uiLaunched.value) {
             base.update { it.copy(playerOpen = false, posterOpen = false) }
             autoPlayOnLaunch = true
             launchedFromLauncher = fromLauncher
             launchOverlay = null
-            launchRestoreSettled = false
             // 进程可能先被服务或媒体键拉起，restoreDormant 的早退路径不会读到这个设置。
             viewModelScope.launch {
                 val settings = app.settings.state.first()

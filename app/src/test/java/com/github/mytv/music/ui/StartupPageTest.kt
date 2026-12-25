@@ -1,5 +1,6 @@
 package com.github.mytv.music.ui
 
+import android.content.Intent
 import com.github.mytv.music.data.PINNED_TAB_ROUTES
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -48,5 +49,18 @@ class StartupPageTest {
         assertEquals(TopTab.Library, startupTabFor("search", setOf("charts", "playlists", "search")))
         // 启动页选的是整页/未知值时底层仍用第一个可见入口
         assertEquals(TopTab.Library, startupTabFor("poster_wall", setOf("charts", "playlists", "search")))
+    }
+
+    @Test
+    fun launcherEntryIsAnyActionWithoutExplicitLandingTarget() {
+        assertTrue(isLauncherEntry(Intent.ACTION_MAIN, hasWidgetTarget = false))
+        // 有的电视桌面拉起应用时不给 action 或给自定义 action
+        assertTrue(isLauncherEntry(null, hasWidgetTarget = false))
+        assertTrue(isLauncherEntry("com.oem.tv.LAUNCH_APP", hasWidgetTarget = false))
+        // 小组件、打开文件、分享文件各有落点，不算桌面启动
+        assertFalse(isLauncherEntry(Intent.ACTION_MAIN, hasWidgetTarget = true))
+        assertFalse(isLauncherEntry(Intent.ACTION_VIEW, hasWidgetTarget = false))
+        assertFalse(isLauncherEntry(Intent.ACTION_SEND, hasWidgetTarget = false))
+        assertFalse(isLauncherEntry(Intent.ACTION_SEND_MULTIPLE, hasWidgetTarget = false))
     }
 }

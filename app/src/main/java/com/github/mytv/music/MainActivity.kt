@@ -33,6 +33,7 @@ import androidx.window.layout.WindowInfoTracker
 import com.github.mytv.music.data.RemoteShortcutAction
 import com.github.mytv.music.playback.ScreensaverState
 import com.github.mytv.music.ui.RemoteShortcutKeyHandler
+import com.github.mytv.music.ui.isLauncherEntry
 import com.github.mytv.music.ui.components.Fold
 import com.github.mytv.music.ui.components.LocalWindowFold
 import com.github.mytv.music.ui.components.toFold
@@ -75,8 +76,11 @@ class MainActivity : ComponentActivity() {
         // 启动主题换成 Theme.MyMusic 后窗口底色回到系统默认，先垫成启动屏同色；设置就绪后按真实主题刷新（见 setContent）
         window.setBackgroundDrawable(ColorDrawable(getColor(R.color.splash_surface)))
         // ViewModel 是进程级的，activity 退出后它还在：全新启动时收起上次留下的播放页。
-        // 从桌面图标进来（ACTION_MAIN）才算「启动」：通知栏、小组件、打开文件不按启动时自动播放处理进程还活着的那份队列
-        model.onUiLaunched(fresh = savedInstanceState == null, fromLauncher = intent?.action == Intent.ACTION_MAIN)
+        // 从桌面打开应用才算「启动」：小组件、通知、打开文件各有落点，不按启动时自动播放处理进程还活着的那份队列
+        model.onUiLaunched(
+            fresh = savedInstanceState == null,
+            fromLauncher = isLauncherEntry(intent?.action, WidgetLinks.parse(intent) != null),
+        )
         if (savedInstanceState == null) {
             openWidgetTarget(intent)
             openExternalFile(intent)

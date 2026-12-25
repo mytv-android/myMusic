@@ -1,5 +1,7 @@
 package com.github.mytv.music.ui
 
+import android.content.Intent
+
 /** 冷启动落点：四个顶层入口，或者启动后直接盖在上面的播放页 / 海报墙。id 存在设置 `startup_tab` 里。 */
 enum class StartupPage(val id: String, val label: String, val tab: TopTab? = null) {
     Charts(TopTab.Charts.route, TopTab.Charts.label, TopTab.Charts),
@@ -27,3 +29,10 @@ fun startupTabFor(startup: String?, hiddenTabs: Set<String>): TopTab {
     val visible = visibleTopTabs(hiddenTabs)
     return visible.firstOrNull { it.route == startup } ?: visible.first()
 }
+
+/**
+ * 这次入口是不是「从桌面打开应用」。有的电视桌面拉起应用时用的 Intent 不是 ACTION_MAIN（甚至没有 action），
+ * 所以反过来认：只有带明确落点的入口——小组件目标、查看 / 分享文件——不算，其余都按启动处理。
+ */
+fun isLauncherEntry(action: String?, hasWidgetTarget: Boolean): Boolean =
+    !hasWidgetTarget && action !in setOf(Intent.ACTION_VIEW, Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE)
