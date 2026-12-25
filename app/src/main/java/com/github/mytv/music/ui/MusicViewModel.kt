@@ -8362,7 +8362,6 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             extendFeedIfNeeded(index)
             if (song.url.isNotBlank()) {
                 skipNotice = null
-                unplayableSkips = 0
                 loadLyrics(song)
                 return
             }
@@ -8389,7 +8388,6 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     val resolved = AggregateFeedMetadata.preserve(queued, local.first.song.copy(url = local.second))
                     controller?.replaceMediaItem(index, mediaItem(resolved))
                     prepareIfStopped()
-                    unplayableSkips = 0
                     resolvedSources[track.id] = local.first
                     base.value = base.value.copy(
                         queue = base.value.queue.mapIndexed { i, queued -> if (i == index) resolved else queued },
@@ -8419,7 +8417,6 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 controller?.replaceMediaItem(at, mediaItem(resolved))
                 AppLog.d("Player", "解析换入 index=$at 《${resolved.title}》${resolution.source.providerName}")
                 prepareIfStopped()
-                unplayableSkips = 0
                 resolvedSources[result.track.id] = resolution.source
                 base.value = base.value.copy(
                     queue = base.value.queue.mapIndexed { i, queued -> if (i == at) resolved else queued },
@@ -8489,8 +8486,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         /**
-         * 第 [index] 首解析不出来：还停在它上面就用播放提示说明原因并跳到下一首；没有下一首，或连着跳过了整个队列 /
-         * [MAX_UNPLAYABLE_SKIPS] 首（多半是断网或账号问题，再跳也是白跑），就暂停只留提示。用户已经切走时只提示，不再动播放器。
+         * 第 [index] 首解析不出来，或播放出错后换源也换不到能播的：还停在它上面就用播放提示说明原因并跳到下一首；
+         * 没有下一首，或连着跳过了整个队列 / [MAX_UNPLAYABLE_SKIPS] 首（多半是断网或账号问题，再跳也是白跑），
+         * 就暂停只留提示。用户已经切走时只提示，不再动播放器。
          */
         private fun skipUnplayable(index: Int, title: String, message: String) {
             AppLog.w("Player", "跳过《$title》：$message")
@@ -8520,6 +8518,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             if (playbackState == Player.STATE_READY) {
                 base.value.currentTrack?.id?.let(failoverExcluded::remove)
                 base.value.current?.key?.let(LxSources::clearPlaybackFailures)
+                // 连续跳过只在真的放出声音后才清零：能解析出地址、格式却放不了的歌不能把计数重置掉
+                unplayableSkips = 0
             }
         }
 
@@ -8664,11 +8664,30 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     rememberCanonical(result.track)
                     loadLyrics(resolved)
                 } else {
-                    controller?.pause()
-                    base.value = base.value.copy(playbackNotice = noSourceMessage(result.track, result.resolution))
+                    val message = formatErrorMessage(error) ?: noSourceMessage(result.track, result.resolution)
+                    failoverInProgress = false
+                    if (live) {
+                        controller?.pause()
+                        base.value = base.value.copy(playbackNotice = message)
+                    } else {
+                        // 所有平台都换不到能播的（典型是格式不支持）：和解析失败一样跳到下一首，别停在这一首上不动
+                        skipUnplayable(index, track.title, message)
+                    }
+                    return@launch
                 }
                 failoverInProgress = false
             }
+        }
+
+        /** 播放器报的是容器/解码器不认识的格式时，提示比“都没有返回可播放地址”更准确；其它错误返回 null。 */
+        private fun formatErrorMessage(error: PlaybackException): String? = when (error.errorCode) {
+            PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+            PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED,
+            PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+            PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
+            PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+            -> "当前设备不支持这首歌的格式"
+            else -> null
         }
 
         override fun onEvents(player: Player, events: Player.Events) {
