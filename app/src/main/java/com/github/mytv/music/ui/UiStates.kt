@@ -151,6 +151,10 @@ data class SearchUiState(
     val error: String = "",
     /** [SearchKind.MyPlaylists] 的结果：全歌单并集里找过的歌，带它所在的歌单名。 */
     val myPlaylistHits: List<PlaylistSongHit> = emptyList(),
+    /** 输入中的平台候选词（联想）；提交或清空后清掉。 */
+    val suggestions: List<String> = emptyList(),
+    /** 搜索首页的热门搜索词；加载一次后在进程内复用。 */
+    val hotKeywords: List<String> = emptyList(),
 ) {
     val hasQuery: Boolean get() = submittedQuery.isNotBlank()
     val landing: Boolean get() = submittedQuery.isBlank()

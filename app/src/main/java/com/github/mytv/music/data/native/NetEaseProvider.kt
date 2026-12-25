@@ -89,6 +89,33 @@ class NetEaseProvider internal constructor(
     private val availableQualityCache = ConcurrentHashMap<String, List<AudioQualityOption>>()
 
     override val supportsSearchPagination: Boolean = true
+    override val supportsSearchSuggestions: Boolean = true
+
+    override suspend fun searchSuggestions(cookie: String, keyword: String): List<String> {
+        val query = keyword.trim()
+        if (query.isEmpty()) return emptyList()
+        val url = "$SEARCH_SUGGEST_API?s=${URLEncoder.encode(query, "UTF-8")}&limit=$SEARCH_SUGGEST_LIMIT"
+        val response = NativeHttp.get(
+            url,
+            headers = mapOf("Referer" to REFERER),
+            cookie = "",
+            randomIp = true,
+        )
+        return parseSearchSuggestions(response)
+    }
+
+    internal fun parseSearchSuggestions(raw: String): List<String> {
+        val root = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return emptyList()
+        val result = root["result"] as? JsonObject ?: return emptyList()
+        val names = LinkedHashSet<String>()
+        listOf("songs", "artists", "albums", "playlists").forEach { key ->
+            (result[key] as? JsonArray)?.forEach { element ->
+                val name = (element as? JsonObject)?.string("name").orEmpty().trim()
+                if (name.isNotEmpty()) names += name
+            }
+        }
+        return names.toList()
+    }
 
     override suspend fun searchSongsPage(cookie: String, keyword: String, page: Int, limit: Int): SongSearchPage {
         val safePage = page.coerceAtLeast(1)
@@ -1638,6 +1665,8 @@ class NetEaseProvider internal constructor(
         const val SHORT_LINK_HOST = "163cn.tv"
         const val REFERER = "http://music.163.com/"
         const val SEARCH_EAPI = "https://music.163.com/eapi/cloudsearch/pc"
+        const val SEARCH_SUGGEST_API = "https://music.163.com/api/search/suggest/web"
+        const val SEARCH_SUGGEST_LIMIT = 10
         const val AUDIO_MATCH_API = "https://interface.music.163.com/api/music/audio/match"
         const val MATCH_ORIGIN = "chrome-extension://pgphbbekcgpfaekhcbjamjjkegcclhhd"
         const val MATCH_USER_AGENT =

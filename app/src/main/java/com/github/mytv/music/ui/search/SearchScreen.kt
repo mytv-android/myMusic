@@ -240,6 +240,8 @@ private class SearchCtx(
     val error: State<String>,
     val myHits: State<List<PlaylistSongHit>>,
     val history: State<List<String>>,
+    val suggestions: State<List<String>>,
+    val hotKeywords: State<List<String>>,
     val providers: State<List<ProviderInfo>>,
     val aggregation: State<AggregationSettings>,
     val cookies: State<Map<String, String>>,
@@ -251,6 +253,7 @@ private class SearchCtx(
     val actions: MusicActions,
     val openSettings: () -> Unit,
     val submit: (String) -> Unit,
+    val loadHotKeywords: () -> Unit,
     val removeHistory: (String) -> Unit,
     val clearHistory: () -> Unit,
     val openActions: (CanonicalTrack) -> Unit,
@@ -280,6 +283,7 @@ private fun buildSearchCtx(
     removeHistory: (String) -> Unit,
     clearHistory: () -> Unit,
     openActions: (CanonicalTrack) -> Unit,
+    loadHotKeywords: () -> Unit = {},
 ): SearchCtx = SearchCtx(
     query = derivedStateOf { searchState.value.query },
     submittedQuery = derivedStateOf { searchState.value.submittedQuery },
@@ -296,6 +300,8 @@ private fun buildSearchCtx(
     error = derivedStateOf { searchState.value.error },
     myHits = derivedStateOf { searchState.value.myPlaylistHits },
     history = derivedStateOf { appState.value.searchHistory },
+    suggestions = derivedStateOf { searchState.value.suggestions },
+    hotKeywords = derivedStateOf { searchState.value.hotKeywords },
     providers = derivedStateOf { appState.value.providers },
     aggregation = derivedStateOf { appState.value.aggregation },
     cookies = derivedStateOf { appState.value.cookies },
@@ -307,6 +313,7 @@ private fun buildSearchCtx(
     actions = actions,
     openSettings = openSettings,
     submit = submit,
+    loadHotKeywords = loadHotKeywords,
     removeHistory = removeHistory,
     clearHistory = clearHistory,
     openActions = openActions,
@@ -389,6 +396,7 @@ fun SearchScreen(
             removeHistory = { item -> undoable("已删除“$item”") { actions.removeHistory(item) } },
             clearHistory = { undoable("已清除搜索记录") { actions.clearHistory() } },
             openActions = { actionTrack.value = it },
+            loadHotKeywords = actions::loadHotSearchKeywords,
         )
     }
     val onEdit: (Boolean) -> Unit = remember(editing, leftResults) {
@@ -780,6 +788,7 @@ private fun HomeContent(ctx: SearchCtx, modifier: Modifier, readClipboard: Boole
     var dismissedClip by rememberSaveable { mutableStateOf("") }
     val query = ctx.query.value.trim()
     val typedLink = query.takeIf { it.isNotEmpty() && ctx.actions.isLink(it) }
+    LaunchedEffect(Unit) { ctx.loadHotKeywords() }
     Column(modifier) {
         when {
             typedLink != null -> LinkCard(
@@ -803,6 +812,7 @@ private fun HomeContent(ctx: SearchCtx, modifier: Modifier, readClipboard: Boole
         if (query.isNotEmpty() && typedLink == null) {
             Suggestions(ctx, query)
         }
+        if (query.isEmpty()) HotSearchSection(ctx, big)
         HistorySection(ctx, big)
         PlatformsNote(ctx)
     }
@@ -860,13 +870,19 @@ private fun LinkCard(title: String, url: String, busy: Boolean, onParse: () -> U
     }
 }
 
-/** 联想：只用本机搜索记录匹配，不额外请求平台。 */
+/** 联想：本机搜索记录 + 已启用平台返回的候选词；记不全歌名时点一条直接搜。 */
 @Composable
 private fun Suggestions(ctx: SearchCtx, query: String) {
     val matches = ctx.history.value
         .filter { it != query && it.contains(query, ignoreCase = true) }
         .take(5)
-    val rows = listOf(query) + matches
+    val known = matches.mapTo(mutableSetOf()) { it.lowercase() }
+    known += query.lowercase()
+    val remote = ctx.suggestions.value
+        .map { it.trim() }
+        .filter { it.isNotEmpty() && known.add(it.lowercase()) }
+        .take(8)
+    val rows = listOf(query) + matches + remote
     SectionLabel("联想")
     Column(verticalArrangement = Arrangement.spacedBy(SegmentGap)) {
         rows.forEachIndexed { index, text ->
@@ -884,7 +900,7 @@ private fun Suggestions(ctx: SearchCtx, query: String) {
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Icon(
-                    if (index == 0) Icons.Filled.Search else Icons.Filled.History,
+                    if (index in 1..matches.size) Icons.Filled.History else Icons.Filled.Search,
                     null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -898,6 +914,48 @@ private fun Suggestions(ctx: SearchCtx, query: String) {
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun HotSearchSection(ctx: SearchCtx, big: Boolean) {
+    val hot = ctx.hotKeywords.value
+    if (hot.isEmpty()) return
+    SectionLabel("热门搜索")
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        hot.forEachIndexed { index, word ->
+            HotKeywordChip(rank = index + 1, text = word, big = big, onClick = { ctx.submit(word) })
+        }
+    }
+}
+
+@Composable
+private fun HotKeywordChip(rank: Int, text: String, big: Boolean, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(if (big) 16.dp else 12.dp)
+    Row(
+        Modifier
+            .heightIn(min = if (big) 56.dp else 40.dp)
+            .tvFocusRing(shape)
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            rank.toString(),
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+            color = if (rank <= 3) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text,
+            Modifier.widthIn(max = 220.dp),
+            style = if (big) MaterialTheme.typography.titleMedium else MaterialTheme.typography.labelLarge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

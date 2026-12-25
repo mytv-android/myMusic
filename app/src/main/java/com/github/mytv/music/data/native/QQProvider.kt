@@ -37,6 +37,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.URI
 import java.net.URLDecoder
+import java.net.URLEncoder
 import java.util.Base64
 import java.util.Locale
 import java.util.UUID
@@ -94,6 +95,36 @@ class QQProvider : BaseNativeProvider(QQ_INFO) {
     private val dirIdCache = ConcurrentHashMap<Pair<String, String>, QQWriteTarget>()
 
     override val supportsSearchPagination: Boolean = true
+    override val supportsSearchSuggestions: Boolean = true
+
+    override suspend fun searchSuggestions(cookie: String, keyword: String): List<String> {
+        val query = keyword.trim()
+        if (query.isEmpty()) return emptyList()
+        val url = "$QQ_SMARTBOX_API?format=json&inCharset=utf8&outCharset=utf-8&key=${URLEncoder.encode(query, "UTF-8")}"
+        val body = NativeHttp.get(
+            url,
+            headers = mapOf("Referer" to "https://y.qq.com/"),
+            cookie = "",
+            randomIp = true,
+            userAgent = QQ_WINDOWS_USER_AGENT,
+        )
+        return parseSearchSuggestions(body)
+    }
+
+    internal fun parseSearchSuggestions(raw: String): List<String> {
+        val root = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return emptyList()
+        if (root.mapInt("code") != 0) return emptyList()
+        val data = root["data"] as? JsonObject ?: return emptyList()
+        val names = LinkedHashSet<String>()
+        listOf("song", "singer", "album").forEach { key ->
+            val items = ((data[key] as? JsonObject)?.get("itemlist") as? JsonArray) ?: return@forEach
+            items.forEach { element ->
+                val name = ((element as? JsonObject)?.get("name") as? JsonPrimitive)?.content?.trim().orEmpty()
+                if (name.isNotEmpty()) names += name
+            }
+        }
+        return names.toList()
+    }
 
     override suspend fun searchSongs(cookie: String, keyword: String): List<Song> =
         searchSongsInternal(cookie, keyword, 1, 10)
@@ -3512,6 +3543,7 @@ class QQProvider : BaseNativeProvider(QQ_INFO) {
 
         const val QQ_MUSICU_API = "https://u.y.qq.com/cgi-bin/musicu.fcg"
         const val QQ_MUSIC_SEARCH_MODULE = "music.search.SearchCgiService"
+        const val QQ_SMARTBOX_API = "https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg"
         const val QQ_MUSIC_SEARCH_METHOD = "DoSearchForQQMusicDesktop"
         const val QQ_SEARCH_TYPE_SONG = 0
         const val QQ_SEARCH_TYPE_ALBUM = 2

@@ -81,6 +81,8 @@ private val SODA_INFO = ProviderInfo(
 )
 
 class SodaProvider : BaseNativeProvider(SODA_INFO) {
+    override val supportsSearchSuggestions: Boolean = true
+    override val supportsHotSearchKeywords: Boolean = true
 
     /** 音质探测结果按 cookie 缓存：探测要把整首曲目的所有流抓一遍，不能每次进设置页都重跑。 */
     private val availableQualityCache = java.util.concurrent.ConcurrentHashMap<String, List<AudioQualityOption>>()
@@ -2603,7 +2605,7 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
     // ---------------- 搜索联想 / 热搜词（对齐 libresoda search.rs） ----------------
 
     /** 联想词：`GET /luna/pc/sug`，客户端每次请求带一个新的 v4 UUID。 */
-    suspend fun searchSuggestions(cookie: String, keyword: String): List<String> {
+    override suspend fun searchSuggestions(cookie: String, keyword: String): List<String> {
         val query = keyword.trim()
         if (query.isEmpty()) return emptyList()
         val raw = pcGet(
@@ -2611,31 +2613,13 @@ class SodaProvider : BaseNativeProvider(SODA_INFO) {
             listOf("q" to query, "sug_scene" to "main", "sug_search_id" to java.util.UUID.randomUUID().toString()),
             cookie = "",
         )
-        val root = SodaJson.parse(raw) ?: return emptyList()
-        return SodaArtistApi.firstArray(root, "sugs", "items").mapNotNull { entry ->
-            val text = listOf(
-                jsonText(entry, "content"),
-                jsonText(entry, "word"),
-                jsonText(entry, "title"),
-                jsonText(entry, "q"),
-            ).firstOrNull { it.isNotBlank() }
-            text?.takeIf { it.isNotBlank() }
-        }.distinct()
+        return parseSodaSearchSuggestions(raw)
     }
 
     /** 热搜词：`GET /luna/suggest-words/{type}`，`default` 是客户端默认那一档。 */
-    suspend fun hotSearchWords(cookie: String, type: String = "default"): List<String> {
-        val kind = type.trim().ifEmpty { "default" }
-        val raw = pcGet("${SODA_SUGGEST_WORDS_PATH}/$kind", cookie = "")
-        val root = SodaJson.parse(raw) ?: return emptyList()
-        return SodaArtistApi.firstArray(root, "words", "suggest_words", "items").mapNotNull { entry ->
-            val text = listOf(
-                jsonText(entry, "word"),
-                jsonText(entry, "content"),
-                jsonText(entry, "title"),
-            ).firstOrNull { it.isNotBlank() }
-            text?.takeIf { it.isNotBlank() }
-        }.distinct()
+    override suspend fun hotSearchKeywords(cookie: String): List<String> {
+        val raw = pcGet("${SODA_SUGGEST_WORDS_PATH}/default", cookie = "")
+        return parseSodaHotKeywords(raw)
     }
 
     /** 推荐歌单：`GET /luna/me/playlist/recommend`。 */
@@ -4631,6 +4615,24 @@ private val SODA_RAW_CLIENT: OkHttpClient by lazy {
         .followRedirects(true)
         .followSslRedirects(true)
         .build()
+}
+
+/** `/luna/pc/sug` 回包：`sugs[].suggestion` 是当前接口的字段，旧字段留作兼容。 */
+internal fun parseSodaSearchSuggestions(raw: String): List<String> {
+    val root = SodaJson.parse(raw) ?: return emptyList()
+    return SodaArtistApi.firstArray(root, "sugs", "items").mapNotNull { entry ->
+        listOf("suggestion", "content", "word", "title", "q")
+            .firstNotNullOfOrNull { key -> jsonText(entry, key).trim().takeIf { it.isNotEmpty() } }
+    }.distinct()
+}
+
+/** `/luna/suggest-words/{type}` 回包：`suggest_words[].keyword` 是当前接口的字段，旧字段留作兼容。 */
+internal fun parseSodaHotKeywords(raw: String): List<String> {
+    val root = SodaJson.parse(raw) ?: return emptyList()
+    return SodaArtistApi.firstArray(root, "words", "suggest_words", "items").mapNotNull { entry ->
+        listOf("keyword", "word", "content", "title")
+            .firstNotNullOfOrNull { key -> jsonText(entry, key).trim().takeIf { it.isNotEmpty() } }
+    }.distinct()
 }
 
 /** 无损整曲可能几十 MB，下载/解密不能用 45 秒的接口超时。 */

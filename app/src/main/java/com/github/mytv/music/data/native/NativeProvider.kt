@@ -46,6 +46,18 @@ interface NativeProvider {
     /** 平台提供「相似歌曲」。false 时界面不显示入口，而不是点进去才知道没有。 */
     val supportsSimilarSongs: Boolean get() = false
 
+    /** 搜索页输入中的候选词（联想）；false 时不会参与聚合联想。 */
+    val supportsSearchSuggestions: Boolean get() = false
+
+    /** 搜索页空一栏里的热门搜索词；false 时不会参与聚合热搜。 */
+    val supportsHotSearchKeywords: Boolean get() = false
+
+    /** 输入到一半时的搜索候选词。 */
+    suspend fun searchSuggestions(cookie: String, keyword: String): List<String> = emptyList()
+
+    /** 搜索首页展示的热门搜索词。 */
+    suspend fun hotSearchKeywords(cookie: String): List<String> = emptyList()
+
     suspend fun searchSongs(cookie: String, keyword: String): List<Song> =
         throw UnsupportedOperationException("${info.name} 暂不支持搜索")
 

@@ -703,6 +703,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     val searchRequest: StateFlow<SearchRequest?> = _searchRequest.asStateFlow()
     private var loginJob: Job? = null
     private var aggregateSearchJob: Job? = null
+    private var searchSuggestJob: Job? = null
+    private var hotSearchJob: Job? = null
+    private var hotKeywordsLoadedAt = 0L
     private var aggregateSearchGeneration = 0
     private var collectionSearchJob: Job? = null
     private var collectionSearchGeneration = 0
@@ -3194,12 +3197,93 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     // ---------- search ----------
 
     fun setSearchQuery(value: String) {
-        _search.update { it.copy(query = value) }
+        _search.update { it.copy(query = value, suggestions = emptyList()) }
+        requestSearchSuggestions(value)
+    }
+
+    /** 搜索首页空一栏的热门搜索词；成功拿到的结果在本进程内按 TTL 复用。 */
+    fun loadHotSearchKeywords() {
+        val now = System.currentTimeMillis()
+        if (_search.value.hotKeywords.isNotEmpty() && now - hotKeywordsLoadedAt < HOT_KEYWORDS_TTL_MS) return
+        if (hotSearchJob?.isActive == true) return
+        hotSearchJob = viewModelScope.launch {
+            val words = fetchHotSearchKeywords()
+            if (words.isNotEmpty()) {
+                hotKeywordsLoadedAt = System.currentTimeMillis()
+                _search.update { it.copy(hotKeywords = words) }
+            }
+        }
+    }
+
+    private fun requestSearchSuggestions(value: String) {
+        searchSuggestJob?.cancel()
+        val keyword = value.trim()
+        if (keyword.isEmpty() || isLinkQuery(keyword)) return
+        searchSuggestJob = viewModelScope.launch {
+            delay(SEARCH_SUGGEST_DEBOUNCE_MS)
+            val suggestions = fetchSearchSuggestions(keyword)
+            if (_search.value.query.trim() == keyword) {
+                _search.update { it.copy(suggestions = suggestions) }
+            }
+        }
+    }
+
+    private suspend fun fetchSearchSuggestions(keyword: String): List<String> = coroutineScope {
+        val providers = enabledProviders().mapNotNull { info ->
+            NativeProviders.get(info.id)?.takeIf { it.supportsSearchSuggestions }
+        }
+        if (providers.isEmpty()) return@coroutineScope emptyList()
+        val batches = providers.map { provider ->
+            async {
+                try {
+                    withTimeoutOrNull(SEARCH_SUGGEST_TIMEOUT_MS) {
+                        provider.searchSuggestions(cookieFor(provider.info.id), keyword)
+                    }.orEmpty()
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Throwable) {
+                    emptyList()
+                }
+            }
+        }.map { it.await() }
+        batches.flatten()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .take(MAX_SEARCH_SUGGESTIONS)
+    }
+
+    private suspend fun fetchHotSearchKeywords(): List<String> {
+        val enabled = enabledProviders().mapNotNull { info ->
+            NativeProviders.get(info.id)?.takeIf { it.supportsHotSearchKeywords }
+        }
+        // 默认启用平台里只有汽水提供热搜词；用户把汽水关掉时仍用它匿名取一份候选词
+        val providers = enabled.ifEmpty {
+            listOfNotNull(
+                NativeProviders.get(SodaProvider.SODA_PROVIDER_ID)?.takeIf { it.supportsHotSearchKeywords },
+            )
+        }
+        for (provider in providers) {
+            val words = try {
+                withTimeoutOrNull(SEARCH_SUGGEST_TIMEOUT_MS) {
+                    provider.hotSearchKeywords(cookieFor(provider.info.id))
+                }.orEmpty()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Throwable) {
+                emptyList()
+            }
+            if (words.isNotEmpty()) {
+                return words.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(MAX_HOT_KEYWORDS)
+            }
+        }
+        return emptyList()
     }
 
     fun submitSearch(value: String = _search.value.query) {
         val text = value.trim()
         if (text.isBlank()) return
+        searchSuggestJob?.cancel()
         _search.update {
             it.copy(
                 query = text,
@@ -3215,6 +3299,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 error = "",
                 hasMore = false,
                 myPlaylistHits = emptyList(),
+                suggestions = emptyList(),
             )
         }
         viewModelScope.launch { app.settings.addSearchHistory(text) }
@@ -3237,7 +3322,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         aggregateSearchJob?.cancel()
         collectionSearchJob?.cancel()
         playlistSearchJob?.cancel()
-        _search.update { SearchUiState(submission = it.submission) }
+        searchSuggestJob?.cancel()
+        _search.update { SearchUiState(submission = it.submission, hotKeywords = it.hotKeywords) }
     }
 
     fun removeSearchHistory(query: String) {
@@ -11209,6 +11295,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         progressJob?.cancel()
         aggregateSearchJob?.cancel()
         collectionSearchJob?.cancel()
+        searchSuggestJob?.cancel()
+        hotSearchJob?.cancel()
         app.update.cancelDownload()
         controllerFuture?.cancel(true)
         controller?.release()
@@ -11230,6 +11318,11 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         const val QUALITY_URL_TTL_MS = 3 * 60_000L
         const val QUALITY_READY_TIMEOUT_MS = 8_000L
         const val BROWSE_CACHE_MS = 10L * 60 * 1000
+        const val SEARCH_SUGGEST_DEBOUNCE_MS = 250L
+        const val SEARCH_SUGGEST_TIMEOUT_MS = 3_000L
+        const val MAX_SEARCH_SUGGESTIONS = 8
+        const val MAX_HOT_KEYWORDS = 10
+        const val HOT_KEYWORDS_TTL_MS = 30L * 60 * 1000
 
         /** 聚合分类按来源分页时每页条数，与单源分类页保持一致。 */
         const val AGGREGATE_CATEGORY_PAGE_SIZE = 30
