@@ -2,9 +2,9 @@ package com.github.mytv.music.data.ai
 
 import kotlinx.serialization.Serializable
 
-/** 网页搜索来源：关闭 / 聊天服务自带 / Tavily / AnySearch。 */
+/** 网页搜索来源：关闭 / 聊天服务自带 / Tavily / AnySearch / Keenable。 */
 @Serializable
-enum class AiWebSearchMode { Off, Native, Tavily, AnySearch }
+enum class AiWebSearchMode { Off, Native, Tavily, AnySearch, Keenable }
 
 /** AI 歌单分类的独立选择与规则；连接和模型密钥由共享模型列表管理。 */
 @Serializable
@@ -20,6 +20,7 @@ data class AiSettings(
     val webSearch: AiWebSearchMode = AiWebSearchMode.Off,
     val tavilyApiKey: String = "",
     val anySearchApiKey: String = "",
+    val keenableApiKey: String = "",
     /** 固定分类用途，聊天切换和连接测试均不修改它。 */
     val configId: String = "",
     /** 只在发起分类前解析，禁止把带密钥的快照重新序列化。 */

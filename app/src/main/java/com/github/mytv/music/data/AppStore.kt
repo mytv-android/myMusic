@@ -658,7 +658,7 @@ class SettingsStore(
                     harnessStore.aiSearchBackfilled(aiSettingsPreferences(values[aiSettingsKey]).withoutLegacyConnection())
                 }.getOrElse {
                     aiSettingsPreferences(values[aiSettingsKey]).withoutLegacyConnection()
-                        .copy(tavilyApiKey = "", anySearchApiKey = "")
+                        .copy(tavilyApiKey = "", anySearchApiKey = "", keenableApiKey = "")
                 }
             },
             sodaSignerUrl = values[sodaSignerUrlKey] ?: "",
@@ -1319,19 +1319,20 @@ class SettingsStore(
 
     private fun aiSettingsHasInlineSearchKeys(raw: String?): Boolean {
         val root = aiSearchRoot(raw) ?: return false
-        return "tavilyApiKey" in root || "anySearchApiKey" in root
+        return "tavilyApiKey" in root || "anySearchApiKey" in root || "keenableApiKey" in root
     }
 
     private fun HarnessStore.aiSearchBackfilled(settings: AiSettings): AiSettings = settings.copy(
         tavilyApiKey = aiSearchKey(HarnessStore.AI_SEARCH_TAVILY),
         anySearchApiKey = aiSearchKey(HarnessStore.AI_SEARCH_ANYSEARCH),
+        keenableApiKey = aiSearchKey(HarnessStore.AI_SEARCH_KEENABLE),
     )
 
     /** 搜索密钥只落脚 SecretStore，JSON 里剥离对应字段，避免随 DataStore 进入备份。 */
     private fun encodeAiSettings(value: AiSettings): String {
-        val encoded = json.encodeToString(value.copy(tavilyApiKey = "", anySearchApiKey = ""))
+        val encoded = json.encodeToString(value.copy(tavilyApiKey = "", anySearchApiKey = "", keenableApiKey = ""))
         val root = runCatching { json.parseToJsonElement(encoded) as? JsonObject }.getOrNull() ?: return encoded
-        return JsonObject(root - "tavilyApiKey" - "anySearchApiKey").toString()
+        return JsonObject(root - "tavilyApiKey" - "anySearchApiKey" - "keenableApiKey").toString()
     }
 
     /** DataStore 的同一串行事务覆盖读取迁移和保存，避免启动迁移覆盖刚保存的选择。 */
@@ -1349,14 +1350,17 @@ class SettingsStore(
                 val root = aiSearchRoot(raw)
                 val hasTavily = root != null && "tavilyApiKey" in root
                 val hasAnySearch = root != null && "anySearchApiKey" in root
+                val hasKeenable = root != null && "keenableApiKey" in root
                 val currentTavily = harnessStore.aiSearchKey(HarnessStore.AI_SEARCH_TAVILY)
                 val currentAnySearch = harnessStore.aiSearchKey(HarnessStore.AI_SEARCH_ANYSEARCH)
+                val currentKeenable = harnessStore.aiSearchKey(HarnessStore.AI_SEARCH_KEENABLE)
                 val tavily = if (hasTavily) stored.tavilyApiKey else currentTavily
                 val anySearch = if (hasAnySearch) stored.anySearchApiKey else currentAnySearch
-                if (hasTavily || hasAnySearch) {
-                    harnessStore.saveAiSearchKeys(tavily, anySearch)
+                val keenable = if (hasKeenable) stored.keenableApiKey else currentKeenable
+                if (hasTavily || hasAnySearch || hasKeenable) {
+                    harnessStore.saveAiSearchKeys(tavily, anySearch, keenable)
                 }
-                val resolved = migrated.copy(tavilyApiKey = tavily, anySearchApiKey = anySearch)
+                val resolved = migrated.copy(tavilyApiKey = tavily, anySearchApiKey = anySearch, keenableApiKey = keenable)
                 val encoded = encodeAiSettings(resolved)
                 if (encoded != raw) prefs[aiSettingsKey] = encoded
                 loaded = resolved
@@ -1375,6 +1379,7 @@ class SettingsStore(
                 // 先迁移磁盘原件，迁移失败时保存开关等操作也不能覆盖仍含旧密钥的数据。
                 var legacyTavily = ""
                 var legacyAnySearch = ""
+                var legacyKeenable = ""
                 prefs[aiSettingsKey]?.let { raw ->
                     val stored = json.decodeFromString<AiSettings>(raw)
                     harnessStore.migrateClassificationSettings(stored)
@@ -1382,14 +1387,16 @@ class SettingsStore(
                         val root = aiSearchRoot(raw)
                         if (root != null && "tavilyApiKey" in root) legacyTavily = stored.tavilyApiKey
                         if (root != null && "anySearchApiKey" in root) legacyAnySearch = stored.anySearchApiKey
+                        if (root != null && "keenableApiKey" in root) legacyKeenable = stored.keenableApiKey
                     }
                 }
                 val migrated = harnessStore.migrateClassificationSettings(value)
                 val tavily = migrated.tavilyApiKey.ifBlank { legacyTavily }
                 val anySearch = migrated.anySearchApiKey.ifBlank { legacyAnySearch }
-                harnessStore.saveAiSearchKeys(tavily, anySearch)
+                val keenable = migrated.keenableApiKey.ifBlank { legacyKeenable }
+                harnessStore.saveAiSearchKeys(tavily, anySearch, keenable)
                 prefs[aiSettingsKey] = encodeAiSettings(
-                    migrated.copy(tavilyApiKey = tavily, anySearchApiKey = anySearch),
+                    migrated.copy(tavilyApiKey = tavily, anySearchApiKey = anySearch, keenableApiKey = keenable),
                 )
             }
         } catch (cancelled: CancellationException) {

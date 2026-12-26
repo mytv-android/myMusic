@@ -197,6 +197,7 @@ internal fun AiSettingsScreen(
                             AiWebSearchMode.Native -> "服务自带"
                             AiWebSearchMode.Tavily -> "Tavily"
                             AiWebSearchMode.AnySearch -> "AnySearch"
+                            AiWebSearchMode.Keenable -> "Keenable"
                         }
                     },
                     modifier = Modifier.fillMaxWidth(),
@@ -216,6 +217,15 @@ internal fun AiSettingsScreen(
                         onValueChange = { edit(draft.copy(anySearchApiKey = it)) },
                         modifier = Modifier.fillMaxWidth().tvFieldFocusExit().tvFocusRing(RoundedCornerShape(20.dp)),
                         label = { Text("AnySearch API Key") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        shape = RoundedCornerShape(20.dp),
+                    )
+                    AiWebSearchMode.Keenable -> OutlinedTextField(
+                        value = draft.keenableApiKey,
+                        onValueChange = { edit(draft.copy(keenableApiKey = it)) },
+                        modifier = Modifier.fillMaxWidth().tvFieldFocusExit().tvFocusRing(RoundedCornerShape(20.dp)),
+                        label = { Text("Keenable API Key") },
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
                         shape = RoundedCornerShape(20.dp),

@@ -29,6 +29,7 @@ import java.io.IOException
 class AiClient(
     private val tavilyEndpoint: String = "https://api.tavily.com/search",
     private val anySearchEndpoint: String = "https://api.anysearch.com/v1/search",
+    private val keenableEndpoint: String = "https://api.keenable.ai/v1/search",
 ) {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val http = HarnessHttpClient("myMusic-classification")
@@ -49,7 +50,7 @@ class AiClient(
         if (candidates.isEmpty()) return AiSuggestion("", 0.0, "")
         val config = connectionConfig(settings)
         try {
-            if (settings.webSearch == AiWebSearchMode.Tavily || settings.webSearch == AiWebSearchMode.AnySearch) {
+            if (settings.webSearch == AiWebSearchMode.Tavily || settings.webSearch == AiWebSearchMode.AnySearch || settings.webSearch == AiWebSearchMode.Keenable) {
                 if (!canSend()) throw AiSuggestionException("分类授权或设置已变化，请重试")
             }
             val web = webResults(settings, song)
@@ -113,6 +114,7 @@ class AiClient(
         when (settings.webSearch) {
             AiWebSearchMode.Tavily -> searchTavily(settings.tavilyApiKey, song)
             AiWebSearchMode.AnySearch -> searchAnySearch(settings.anySearchApiKey, song)
+            AiWebSearchMode.Keenable -> searchKeenable(settings.keenableApiKey, song)
             else -> emptyList()
         }
 
@@ -207,6 +209,34 @@ class AiClient(
             val url = item["url"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
             val snippet = (item["snippet"]?.jsonPrimitive?.contentOrNull
                 ?: item["content"]?.jsonPrimitive?.contentOrNull).orEmpty().trim()
+            if (title.isEmpty() && snippet.isEmpty()) null
+            else AiWebResult(title = title.ifEmpty { url }, url = url, snippet = snippet.take(300))
+        }
+    }
+
+    private suspend fun searchKeenable(key: String, song: AiSong): List<AiWebResult> {
+        if (key.isBlank()) throw AiSuggestionException("请先在设置中填写 Keenable API Key")
+        val query = listOf(song.name, song.artist).filter { it.isNotBlank() }.joinToString(" ")
+        val body = buildJsonObject {
+            put("query", query)
+            put("max_results", 3)
+        }.toString()
+        val response = postSearch(
+            keenableEndpoint,
+            body,
+            mapOf(
+                "Content-Type" to "application/json; charset=utf-8",
+                "X-API-Key" to key,
+            ),
+        )
+        val root = runCatching { json.parseToJsonElement(response.body).jsonObject }
+            .getOrElse { throw AiSuggestionException("Keenable 搜索结果无法解析") }
+        val results = root["results"] as? JsonArray ?: return emptyList()
+        return results.take(3).mapNotNull { element ->
+            val item = element as? JsonObject ?: return@mapNotNull null
+            val title = item["title"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
+            val url = item["url"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
+            val snippet = item["snippet"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
             if (title.isEmpty() && snippet.isEmpty()) null
             else AiWebResult(title = title.ifEmpty { url }, url = url, snippet = snippet.take(300))
         }

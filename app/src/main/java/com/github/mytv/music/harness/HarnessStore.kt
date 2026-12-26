@@ -156,23 +156,27 @@ class HarnessStore internal constructor(
     fun aiSearchKey(kind: String): String = when (kind) {
         AI_SEARCH_TAVILY -> loadedAiSearchKeys().tavily
         AI_SEARCH_ANYSEARCH -> loadedAiSearchKeys().anySearch
+        AI_SEARCH_KEENABLE -> loadedAiSearchKeys().keenable
         else -> ""
     }
 
     @Synchronized
-    fun saveAiSearchKeys(tavily: String, anySearch: String) {
+    fun saveAiSearchKeys(tavily: String, anySearch: String, keenable: String = loadedAiSearchKeys().keenable) {
         val nextTavily = tavily.ifBlank { "" }
         val nextAnySearch = anySearch.ifBlank { "" }
+        val nextKeenable = keenable.ifBlank { "" }
         val previous = loadedAiSearchKeys()
         try {
             writeSearchSecret(AI_SEARCH_TAVILY, nextTavily)
             writeSearchSecret(AI_SEARCH_ANYSEARCH, nextAnySearch)
+            writeSearchSecret(AI_SEARCH_KEENABLE, nextKeenable)
             check(
                 persistSecrets() &&
                     readSearchSecret(AI_SEARCH_TAVILY) == nextTavily &&
-                    readSearchSecret(AI_SEARCH_ANYSEARCH) == nextAnySearch,
+                    readSearchSecret(AI_SEARCH_ANYSEARCH) == nextAnySearch &&
+                    readSearchSecret(AI_SEARCH_KEENABLE) == nextKeenable,
             )
-            aiSearchCache = AiSearchKeys(nextTavily, nextAnySearch)
+            aiSearchCache = AiSearchKeys(nextTavily, nextAnySearch, nextKeenable)
         } catch (_: Exception) {
             restoreAiSearchKeys(previous)
             throw IllegalStateException("搜索密钥保存失败，请重试")
@@ -183,6 +187,7 @@ class HarnessStore internal constructor(
         aiSearchCache ?: AiSearchKeys(
             readSearchSecret(AI_SEARCH_TAVILY),
             readSearchSecret(AI_SEARCH_ANYSEARCH),
+            readSearchSecret(AI_SEARCH_KEENABLE),
         ).also { aiSearchCache = it }
 
     private fun readSearchSecret(kind: String): String = readSecret(aiSecretName(kind)).orEmpty()
@@ -194,17 +199,19 @@ class HarnessStore internal constructor(
     private fun restoreAiSearchKeys(keys: AiSearchKeys) {
         writeSearchSecret(AI_SEARCH_TAVILY, keys.tavily)
         writeSearchSecret(AI_SEARCH_ANYSEARCH, keys.anySearch)
+        writeSearchSecret(AI_SEARCH_KEENABLE, keys.keenable)
         check(
             persistSecrets() &&
                 readSearchSecret(AI_SEARCH_TAVILY) == keys.tavily &&
-                readSearchSecret(AI_SEARCH_ANYSEARCH) == keys.anySearch,
+                readSearchSecret(AI_SEARCH_ANYSEARCH) == keys.anySearch &&
+                readSearchSecret(AI_SEARCH_KEENABLE) == keys.keenable,
         ) { "搜索密钥恢复失败，请重新填写密钥" }
         aiSearchCache = keys
     }
 
     private fun aiSecretName(kind: String) = "ai_search_$kind"
 
-    private data class AiSearchKeys(val tavily: String, val anySearch: String)
+    private data class AiSearchKeys(val tavily: String, val anySearch: String, val keenable: String = "")
 
     // ---------- 会话 ----------
 
@@ -276,6 +283,7 @@ class HarnessStore internal constructor(
         private const val BROWSE_RETENTION_MS = 90L * 24 * 3600 * 1000
         const val AI_SEARCH_TAVILY = "tavily"
         const val AI_SEARCH_ANYSEARCH = "anysearch"
+        const val AI_SEARCH_KEENABLE = "keenable"
     }
 }
 
