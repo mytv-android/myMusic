@@ -253,7 +253,9 @@ fun MyMusicApp(model: MusicViewModel) {
     // 导航栏里可见的入口（设置里可以隐藏）；启动页只在建图时定一次，切走的 tab 由返回栈同步
     val visibleTabs = remember(state.hiddenTabs) { visibleTopTabs(state.hiddenTabs) }
     val startupTab = startupTabFor(state.startupTab, state.hiddenTabs)
-    var selectedTab by rememberSaveable { mutableStateOf(startupTab.route) }
+    // 返回栈的起点。不能跟着设置实时变：NavHost 一换起点就重建整张图，在设置里选启动页、隐藏入口会被直接踢出设置
+    var startRoute by rememberSaveable { mutableStateOf(model.startupRoute) }
+    var selectedTab by rememberSaveable { mutableStateOf(startRoute) }
     var queueOpen by rememberSaveable { mutableStateOf(false) }
     var timerOpen by rememberSaveable { mutableStateOf(false) }
     // 列表左右滑：收藏 / 下载状态包成 State 交给滑开的那一行自己读，平时列表不跟着下载进度重组
@@ -431,6 +433,12 @@ fun MyMusicApp(model: MusicViewModel) {
     // 从详情页进设置再返回时选中的回到原来的入口，不停在设置上
     val backStack by nav.currentBackStackEntryAsState()
     val route = backStack?.destination?.route
+    // 起点那个入口被隐藏后又退回到它：换到还看得见的启动页（等转场结束，转场中不能动返回栈）
+    LaunchedEffect(route, visibleTabs, visibleEntries.size) {
+        if (route == startRoute && visibleEntries.size == 1 && visibleTabs.none { it.route == startRoute }) {
+            startRoute = startupTab.route
+        }
+    }
     // 手机输入面板扫码后先打开哪一页：在设置里扫先看输入，其余场合先看手机点歌
     LaunchedEffect(route) {
         phonePanel.initialScene = if (route == "settings/input-panel") "home" else "queue"
@@ -682,7 +690,7 @@ fun MyMusicApp(model: MusicViewModel) {
                         CompositionLocalProvider(LocalOverlayPadding provides PaddingValues(bottom = overlayBottom)) {
                             NavHost(
                                 navController = nav,
-                                startDestination = startupTab.route,
+                                startDestination = startRoute,
                                 // 手指一滚列表，开着的那一行收起
                                 modifier = Modifier.fillMaxSize().nestedScroll(swipeEnv.coordinator.scrollConnection).hazeSource(hazeState),
                                 enterTransition = { if (reduceMotion) EnterTransition.None else fadeIn(enterSpec) },

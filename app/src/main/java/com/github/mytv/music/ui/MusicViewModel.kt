@@ -601,6 +601,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     internal val floatingLyricsCommandMutex = Mutex()
     val settingsReady: StateFlow<Boolean> = _settingsReady.asStateFlow()
 
+    /** 这次启动停在哪个入口：[settingsReady] 变 true 之前按磁盘上的设置定好。[state] 走另一条流，那一刻可能还是默认值。 */
+    var startupRoute: String = TopTab.Charts.route
+        private set
+
     /** 电视遥控器快捷指令的最新一份；MainActivity 拦遥控器按键时同步读取。 */
     val remoteShortcuts: StateFlow<List<RemoteShortcut>> = settingsState
         .map { it.remoteShortcuts }
@@ -1132,6 +1136,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             publishAggregateSelection()
             updateAggregateListen { it.copy(settingsReady = true) }
             AppleLyricsConfig.configure(settingsState.value.thirdPartyLyrics)
+            startupRoute = startupTabFor(settings?.startupTab, settings?.hiddenTabs.orEmpty()).route
             _settingsReady.value = true
         }
         // 酷狗概念版「听歌领会员」：进程里第一次拿到设置就试着把今天那一份领了，
