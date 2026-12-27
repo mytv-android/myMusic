@@ -104,9 +104,138 @@ class KugouProviderTest {
         assertEquals("high", kugouV5Quality(AudioQuality.HiRes))
         assertEquals("flac", kugouV5Quality(AudioQuality.Lossless))
         assertEquals("320", kugouV5Quality(AudioQuality.High))
-        assertEquals("192", kugouV5Quality(AudioQuality.Higher))
+        assertEquals("320", kugouV5Quality(AudioQuality.Higher))
         assertEquals("128", kugouV5Quality(AudioQuality.Standard))
-        assertEquals("64", kugouV5Quality(AudioQuality.Low))
+        assertEquals("128", kugouV5Quality(AudioQuality.Low))
+    }
+
+    @Test
+    fun `url candidate picks the best tier not above the requested one`() {
+        val provider = KugouProvider()
+        val root = Json.parseToJsonElement(
+            """
+            {
+              "status": 1,
+              "data": {
+                "flac": {"url": ["http://cdn/a_quflac_x.flac"], "bitrate": 900, "extname": "flac"},
+                "high": {"url": ["http://cdn/b_quhigh_x.flac"], "bitrate": 2000, "extname": "flac"},
+                "320": {"url": ["http://cdn/c_qu320_x.mp3"], "bitrate": 320, "extname": "mp3"},
+                "cover": {"url": "http://img/cover.jpg"}
+              }
+            }
+            """.trimIndent(),
+        ).jsonObject
+
+        assertEquals("http://cdn/b_quhigh_x.flac", provider.pickKugouUrlCandidate(root)?.url)
+        assertEquals(
+            "http://cdn/a_quflac_x.flac",
+            provider.pickKugouUrlCandidate(root, AudioQuality.Lossless)?.url,
+        )
+        assertEquals("http://cdn/c_qu320_x.mp3", provider.pickKugouUrlCandidate(root, AudioQuality.High)?.url)
+        assertEquals("http://cdn/c_qu320_x.mp3", provider.pickKugouUrlCandidate(root, AudioQuality.Standard)?.url)
+        assertEquals("high", provider.pickKugouUrlCandidate(root)?.quality)
+        assertEquals("mp3", provider.pickKugouUrlCandidate(root, AudioQuality.High)?.ext)
+    }
+
+    @Test
+    fun `url candidate handles nested arrays and skips non-http links`() {
+        val provider = KugouProvider()
+        val root = Json.parseToJsonElement(
+            """
+            {
+              "data": [
+                {
+                  "play_url": ["javascript:void(0)", "http:\\/\\/cdn\\/nested_qu128_x.mp3"],
+                  "backup_url": ["https://cdn/backup_qu320_x.mp3"]
+                }
+              ]
+            }
+            """.trimIndent(),
+        ).jsonObject
+
+        val picked = provider.pickKugouUrlCandidate(root)
+        assertEquals("https://cdn/backup_qu320_x.mp3", picked?.url)
+        assertEquals(4, picked?.level)
+    }
+
+    @Test
+    fun `relate response fills missing high quality hashes and options`() {
+        val provider = KugouProvider()
+        val root = Json.parseToJsonElement(
+            """
+            {
+              "status": 1,
+              "error_code": 0,
+              "data": [{
+                "album_audio_id": 590964610,
+                "relate_goods": [
+                  {"quality": "128", "hash": "11111111111111111111111111111111", "privilege": 0, "status": 0, "info": {"filesize": 1000, "bitrate": 128000, "extname": "mp3"}},
+                  {"quality": "hq", "hash": "22222222222222222222222222222222", "privilege": 0, "status": 0, "info": {"filesize": 3000, "bitrate": 320, "extname": "mp3"}},
+                  {"quality": "sq", "hash": "33333333333333333333333333333333", "privilege": 10, "status": 0, "info": {"filesize": 9000, "bitrate": 900, "extname": "flac"}},
+                  {"quality": "hires", "hash": "44444444444444444444444444444444", "privilege": 10, "status": 0, "info": {"filesize": 20000, "bitrate": 1500, "extname": "flac"}},
+                  {"quality": "320", "hash": "55555555555555555555555555555555", "privilege": 0, "status": 1, "info": {"filesize": 3000, "bitrate": 320, "extname": "mp3"}}
+                ]
+              }]
+            }
+            """.trimIndent(),
+        ).jsonObject
+        val relate = provider.parseKugouRelateResponse(root)
+        assertEquals("590964610", relate.albumAudioId)
+        assertEquals(listOf("128", "320", "flac", "high", "320"), relate.items.map { it.quality })
+        assertEquals(128, relate.items.first().bitrate)
+        assertEquals("mp3", relate.items.first().ext)
+
+        val base = Song(
+            id = "11111111111111111111111111111111",
+            source = "kugou",
+            extra = mapOf("hash" to "11111111111111111111111111111111"),
+        )
+        assertTrue(needsKugouRelate(base))
+        val enriched = kugouSongWithRelate(base, relate)
+        assertEquals("22222222222222222222222222222222", enriched.extra["hq_hash"])
+        assertEquals("22222222222222222222222222222222", enriched.extra["ogg_320_hash"])
+        assertEquals("33333333333333333333333333333333", enriched.extra["sq_hash"])
+        assertEquals("44444444444444444444444444444444", enriched.extra["res_hash"])
+        assertEquals("590964610", enriched.extra["album_audio_id"])
+        assertFalse(needsKugouRelate(enriched))
+
+        val vipOptions = kugouAvailableQualityOptions(relate, isVip = true)
+        assertEquals(
+            listOf(AudioQuality.HiRes, AudioQuality.Lossless, AudioQuality.High, AudioQuality.Standard),
+            vipOptions.map { it.value },
+        )
+        assertEquals(listOf(AudioQuality.Standard), kugouAvailableQualityOptions(relate, isVip = false).map { it.value })
+    }
+
+    @Test
+    fun `relate quality names accept aliases and numeric levels`() {
+        assertEquals("320", kugouRelateQualityName("hq", 0))
+        assertEquals("flac", kugouRelateQualityName("sq", 0))
+        assertEquals("high", kugouRelateQualityName("hires", 0))
+        assertEquals("super", kugouRelateQualityName("viper_tape", 0))
+        assertEquals("128", kugouRelateQualityName("", 2))
+        assertEquals("320", kugouRelateQualityName("", 4))
+        assertEquals("flac", kugouRelateQualityName("", 5))
+        assertEquals("high", kugouRelateQualityName("", 6))
+        assertEquals("", kugouRelateQualityName("multitrack", 0))
+    }
+
+    @Test
+    fun `song quality uses url markers and keeps kbps bitrates intact`() {
+        val marked128 = Song(url = "http://cdn/x_qu128_y.mp3", ext = "mp3", bitrate = 320)
+        assertEquals(AudioQuality.Standard, kugouSongQuality(marked128))
+
+        val markedFlac = Song(url = "http://cdn/x_quflac_y.flac", ext = "flac", bitrate = 1035)
+        assertEquals(AudioQuality.Lossless, kugouSongQuality(markedFlac))
+
+        val hires = Song(url = "http://cdn/plain.flac", ext = "flac", bitrate = 1035)
+        assertEquals(AudioQuality.HiRes, kugouSongQuality(hires))
+
+        assertEquals(1035, kugouBitrateKbps(1035))
+        assertEquals(128, kugouBitrateKbps(128000))
+        assertEquals("flac", resolveKugouExt("", "high", "http://cdn/plain"))
+        assertEquals("mp3", resolveKugouExt("", "320", "http://cdn/plain"))
+        assertEquals("flac", resolveKugouExt("", "", "http://cdn/plain.flac"))
     }
 
     @Test

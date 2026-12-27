@@ -7022,7 +7022,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             } catch (_: Throwable) {
                 false
             }
-            if (!ok) base.update { it.copy(playbackNotice = "暂时连不上播放器，请稍后再试") }
+            if (!ok && base.value.playbackNotice.isBlank()) {
+                base.update { it.copy(playbackNotice = "暂时连不上播放器，请稍后再试") }
+            }
         }
     }
 
@@ -7898,6 +7900,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             reasons.any { it.contains("签名器") } -> reasons.first { it.contains("签名器") }
             // 汽水 1000006 = 私有请求被拒，不是「这首歌要会员」；把具体原因摆出来
             reasons.any { it.contains("1000006") } -> reasons.first { it.contains("1000006") }
+            reasons.any { it.contains("安全验证") } -> reasons.first { it.contains("安全验证") }
             reasons.any { it.contains("登录") || it.contains("会员") } -> "这首歌需要登录或会员后才能播放"
             reasons.any { it.contains("试听") } -> "只有试听片段可用，请在设置中允许试听"
             // 会员曲的兜底不再拿「需要会员」盖住真实原因（签名/网络/接口拒绝都可能走到这里）
@@ -9498,7 +9501,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun resumeDormant(index: Int?, positionMs: Long?, fromLaunch: Boolean): Boolean {
-        val player = awaitController() ?: return false
+        val player = awaitController() ?: run {
+            base.update { it.copy(playbackNotice = "暂时连不上播放器，请稍后再试") }
+            return false
+        }
         restoreJob?.await()
         val saved = dormant ?: return player.mediaItemCount > 0
         if (player.mediaItemCount > 0) {
@@ -11521,9 +11527,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         /** 播放器和 current 对不上时进度最多停这么多拍（每拍 PROGRESS_TICK_MS），再对不上就照常走，不会一直卡住。 */
         const val MISMATCH_HOLD_TICKS = 15
 
-        /** 继续播放最多往后试几首、总共等多久：系统要求前台服务 10 秒内起来。 */
+        /** 继续播放最多往后试几首、总共等多久：系统要求前台服务 10 秒内起来，留一点取源余量。 */
         const val RESUME_TRIES = 3
-        const val RESUME_TIMEOUT_MS = 6_000L
+        const val RESUME_TIMEOUT_MS = 12_000L
 
         /** 放开音频焦点后这么久之内因丢焦点停下的，算抢焦点赛跑输了，补播。 */
         const val LEAVE_FOCUS_RACE_MS = 5_000L

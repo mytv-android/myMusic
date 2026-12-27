@@ -24,6 +24,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -42,6 +43,8 @@ import java.security.SecureRandom
 import java.security.interfaces.RSAPublicKey
 import java.security.spec.X509EncodedKeySpec
 import java.util.Base64
+import java.util.Collections
+import java.util.IdentityHashMap
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.Inflater
@@ -82,6 +85,8 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
     private val volumeCache = ConcurrentHashMap<String, Map<String, String>>()
     /** 音质探测结果按 cookie 缓存：一次会试完所有档位，进设置页不能每次都重跑。 */
     private val availableQualityCache = ConcurrentHashMap<String, List<AudioQualityOption>>()
+    /** privilege/lite 的 relate 结果按 `hash|albumId` 缓存，同一首歌补 hash 与查权益共用一次请求。 */
+    private val relateCache = ConcurrentHashMap<String, KugouRelateResult>()
 
     override val supportsSearchPagination: Boolean = true
 
@@ -164,13 +169,12 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
         val firstBody = NativeHttp.get(
             url,
             cookie = cookie,
-            randomIp = true,
             userAgent = SEARCH_USER_AGENT,
         )
         var resp = json.decodeFromString<KugouSearchResponse>(firstBody)
         if (resp.data.lists.isEmpty() && cookie.trim().isNotEmpty()) {
             val retryBody = runCatching {
-                NativeHttp.get(url, randomIp = true, userAgent = SEARCH_USER_AGENT)
+                NativeHttp.get(url, userAgent = SEARCH_USER_AGENT)
             }.getOrNull()
             val retry = retryBody?.let { runCatching { json.decodeFromString<KugouSearchResponse>(it) }.getOrNull() }
             if (retry != null && retry.data.lists.isNotEmpty()) resp = retry
@@ -244,6 +248,9 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
 
     private suspend fun resolveKugouStream(cookie: String, song: Song, quality: AudioQuality): Song {
         if (song.source != "kugou") throw IllegalArgumentException("source mismatch")
+        if (kugouVerificationRequired()) {
+            throw IllegalStateException("酷狗要求完成安全验证，请稍后再试")
+        }
         return if (quality != AudioQuality.Auto) {
             downloadAtQuality(cookie, song, quality)
         } else {
@@ -252,17 +259,18 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
     }
 
     private suspend fun resolveAutoStream(cookie: String, song: Song): Song {
-        val hash = song.extra["hash"].orEmpty().ifEmpty { song.id }
-        val privilege = song.extra["privilege"]?.trim()?.toIntOrNull() ?: -1
+        val enriched = enrichKugouSongWithRelate(cookie, song)
+        val hash = enriched.extra["hash"].orEmpty().ifEmpty { enriched.id }
+        val privilege = enriched.extra["privilege"]?.trim()?.toIntOrNull() ?: -1
         val vipCache = VipCache()
         val candidates = mutableListOf<Song>()
         var lastError: Exception? = null
 
         if (shouldTryHighQuality(cookie, privilege)) {
             try {
-                fetchVipSongInfo(cookie, song, vipCache)?.let { candidates += it }
+                fetchVipSongInfo(cookie, enriched, vipCache)?.let { candidates += it }
             } catch (error: Exception) {
-                if (error is CancellationException) throw error
+                rethrowIfFatal(error)
                 lastError = error
             }
         }
@@ -270,7 +278,7 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
         val isVip = vipCache.value ?: try {
             isVipAccount(cookie, vipCache)
         } catch (error: Exception) {
-            if (error is CancellationException) throw error
+            rethrowIfFatal(error)
             lastError = error
             false
         }
@@ -278,15 +286,15 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
             try {
                 candidates += fetchTrackerSongInfo(cookie, hash)
             } catch (error: Exception) {
-                if (error is CancellationException) throw error
+                rethrowIfFatal(error)
                 lastError = error
             }
         }
 
         try {
-            candidates += fetchSongInfo(cookie, hash)
+            candidates += fetchSongInfo(cookie, hash, enriched, isVip)
         } catch (error: Exception) {
-            if (error is CancellationException) throw error
+            rethrowIfFatal(error)
             lastError = error
         }
 
@@ -299,28 +307,29 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
      * 取回的流再按 ext+码率复核：接口给低了就换下一个 hash，绝不返回低档地址。
      */
     private suspend fun downloadAtQuality(cookie: String, song: Song, quality: AudioQuality): Song {
-        val hashes = kugouHashesForQuality(song, quality)
+        val enriched = enrichKugouSongWithRelate(cookie, song)
+        val hashes = kugouHashesForQuality(enriched, quality)
         if (hashes.isEmpty()) {
             throw IllegalStateException("kugou audio quality ${quality.id} is unavailable for this song")
         }
         var lastError: Exception? = null
         for (hash in hashes) {
-            val candidate = song.copy(
+            val candidate = enriched.copy(
                 id = hash,
                 extra = mapOf(
                     "hash" to hash,
                     "album_audio_id" to firstNonEmpty(
-                        song.extra["album_audio_id"].orEmpty(),
-                        song.extra["audio_id"].orEmpty(),
+                        enriched.extra["album_audio_id"].orEmpty(),
+                        enriched.extra["audio_id"].orEmpty(),
                     ),
-                    "album_id" to firstNonEmpty(song.extra["album_id"].orEmpty(), song.albumId),
-                    "privilege" to song.extra["privilege"].orEmpty(),
+                    "album_id" to firstNonEmpty(enriched.extra["album_id"].orEmpty(), enriched.albumId),
+                    "privilege" to enriched.extra["privilege"].orEmpty(),
                 ),
             )
             val info = try {
                 fetchKugouQualityInfo(cookie, candidate, hash, quality)
             } catch (error: Exception) {
-                if (error is CancellationException) throw error
+                rethrowIfFatal(error)
                 lastError = error
                 continue
             }
@@ -345,20 +354,20 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
             val info = fetchVipSongInfo(cookie, song, VipCache(), quality)
             if (info != null && info.url.isNotEmpty()) return info
         } catch (error: Exception) {
-            if (error is CancellationException) throw error
+            rethrowIfFatal(error)
             lastError = error
         }
         val attempts: List<suspend () -> Song> = listOf(
-            { fetchSonginfoV2(cookie, hash) },
+            { fetchSonginfoV2(cookie, hash, song) },
             { fetchTrackerSongInfo(cookie, hash) },
-            { fetchSongInfo(cookie, hash) },
+            { fetchSongInfo(cookie, hash, song) },
         )
         for (attempt in attempts) {
             try {
                 val info = attempt()
                 if (info.url.isNotEmpty()) return info
             } catch (error: Exception) {
-                if (error is CancellationException) throw error
+                rethrowIfFatal(error)
                 lastError = error
             }
         }
@@ -366,39 +375,21 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
     }
 
     /**
-     * 探测账号实际能取的音质档：逐首试，第一首能唱出任何一档就停——音质是曲目属性，
-     * 拿很多首无关歌曲去补缺档只会更慢。搜索词固定，结果可复现。
+     * 账号能选哪些音质档：只查一次 privilege/lite 的权益表（relate），不再逐档真实取流。
+     * 旧实现打开面板会按档 × 歌曲 × hash × 端点打上百个请求，直接触发酷狗 20028 风控。
      */
     override suspend fun availableQualityOptions(cookie: String): List<AudioQualityOption> {
         val cacheKey = NativeCrypto.md5Hex(cookie)
         availableQualityCache[cacheKey]?.let { return it }
-        val probeSongs = buildList {
-            val searched = try {
-                searchSongs(cookie, KUGOU_QUALITY_PROBE_KEYWORD)
-            } catch (error: Exception) {
-                if (error is CancellationException) throw error
-                emptyList()
-            }
-            addAll(searched.take(3))
-            add(KUGOU_QUALITY_PROBE_SONG)
+        if (kugouVerificationRequired()) return emptyList()
+        val result = try {
+            val vip = isKugouVipForSearch(cookie)
+            kugouAvailableQualityOptions(kugouRelateForSong(cookie, KUGOU_QUALITY_PROBE_SONG), vip)
+        } catch (error: Exception) {
+            rethrowIfFatal(error)
+            emptyList()
         }
-        var result: List<AudioQualityOption> = emptyList()
-        for (song in probeSongs) {
-            val available = KUGOU_QUALITY_LADDER.options.filter { option ->
-                try {
-                    downloadAtQuality(cookie, song, option.value)
-                    true
-                } catch (error: Exception) {
-                    if (error is CancellationException) throw error
-                    false
-                }
-            }
-            if (available.isNotEmpty()) {
-                result = available
-                break
-            }
-        }
-        availableQualityCache[cacheKey] = result
+        if (result.isNotEmpty()) availableQualityCache[cacheKey] = result
         return result
     }
 
@@ -427,7 +418,6 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
             searchUrl,
             headers = mapOf("Referer" to MOBILE_REFERER),
             cookie = cookie,
-            randomIp = true,
             userAgent = MOBILE_USER_AGENT,
         )
         val search = json.decodeFromString<KugouLyricSearchResponse>(searchBody)
@@ -439,7 +429,6 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
             downloadUrl,
             headers = mapOf("Referer" to MOBILE_REFERER),
             cookie = cookie,
-            randomIp = true,
             userAgent = MOBILE_USER_AGENT,
         )
         val download = json.decodeFromString<KugouLyricDownloadResponse>(body)
@@ -469,7 +458,6 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
         val body = NativeHttp.get(
             url,
             cookie = cookie,
-            randomIp = true,
             userAgent = MOBILE_USER_AGENT,
         )
         val resp = json.decodeFromString<KugouPlaylistSearchResponse>(body)
@@ -706,7 +694,6 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
             data,
             headers = androidHeaders(ctx.dfid, ctx.mid, ctx.clienttime, router),
             cookie = kugouCookieString(ctx),
-            randomIp = true,
             userAgent = KUGOU_ANDROID_UA,
         ).body
     }
@@ -741,7 +728,6 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
             aesCbcEncrypt(data.toString().toByteArray(Charsets.UTF_8), key, iv),
             headers = androidHeaders(ctx.dfid, ctx.mid, ctx.clienttime, KUGOU_CLOUD_ROUTER),
             cookie = kugouCookieString(ctx),
-            randomIp = true,
             userAgent = KUGOU_ANDROID_UA,
         )
         val raw = response.bytes
@@ -777,7 +763,6 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
             "http://m.kugou.com/plist/index&json=true",
             headers = mapOf("Referer" to MOBILE_REFERER),
             cookie = cookie,
-            randomIp = true,
             userAgent = MOBILE_USER_AGENT,
         )
         if (body.isEmpty() || body[0] != '{') {
@@ -813,7 +798,6 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
         val body = NativeHttp.get(
             url,
             cookie = cookie,
-            randomIp = true,
             userAgent = MOBILE_USER_AGENT,
         )
         val resp = json.decodeFromString<KugouAlbumSearchResponse>(body)
@@ -850,7 +834,7 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
                 "page" to "1",
             )
         )
-        val body = NativeHttp.get(url, cookie = cookie, randomIp = true, userAgent = MOBILE_USER_AGENT)
+        val body = NativeHttp.get(url, cookie = cookie, userAgent = MOBILE_USER_AGENT)
         val resp = json.decodeFromString<KugouSingerSearchResponse>(body)
         if (resp.errcode != 0 || resp.status != 1) {
             throw IllegalStateException("kugou singer search api error: status=${resp.status} errcode=${resp.errcode} error=${resp.error}")
@@ -902,7 +886,7 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
         val url = "http://mobilecdn.kugou.com/api/v3/singer/info?" + query(
             mapOf("singerid" to singerId, "with_res_tag" to "1")
         )
-        val body = NativeHttp.get(url, cookie = cookie, randomIp = true, userAgent = MOBILE_USER_AGENT)
+        val body = NativeHttp.get(url, cookie = cookie, userAgent = MOBILE_USER_AGENT)
         return ArtistDetail(parseSingerProfile(body, singerId))
     }
 
@@ -947,7 +931,7 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
                 "with_res_tag" to "1",
             )
         )
-        val body = NativeHttp.get(url, cookie = cookie, randomIp = true, userAgent = MOBILE_USER_AGENT)
+        val body = NativeHttp.get(url, cookie = cookie, userAgent = MOBILE_USER_AGENT)
         return parseSingerAlbums(body, singerId, pageNo, size)
     }
 
@@ -985,7 +969,6 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
             "http://mobilecdnbj.kugou.com/api/v3/tag/list?pid=0&apiver=2&plat=0",
             headers = mapOf("Referer" to MOBILE_REFERER),
             cookie = cookie,
-            randomIp = true,
             userAgent = MOBILE_USER_AGENT,
         )
         val resp = json.decodeFromString<KugouCategoryResponse>(body)
@@ -1047,7 +1030,6 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
             url,
             headers = mapOf("Referer" to MOBILE_REFERER),
             cookie = cookie,
-            randomIp = true,
             userAgent = MOBILE_USER_AGENT,
         )
         val resp = json.decodeFromString<KugouCategoryPlaylistResponse>(body)
@@ -1104,7 +1086,6 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
                 url,
                 headers = mapOf("Referer" to MOBILE_REFERER),
                 cookie = cookie,
-                randomIp = true,
                 userAgent = MOBILE_USER_AGENT,
             )
         } catch (error: Exception) {
@@ -1138,7 +1119,6 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
             url,
             headers = mapOf("Referer" to MOBILE_REFERER),
             cookie = cookie,
-            randomIp = true,
             userAgent = MOBILE_USER_AGENT,
         )
         val resp = json.decodeFromString<KugouTopListResponse>(body)
@@ -1260,7 +1240,6 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
             "",
             headers = androidHeaders(dfid, mid, clienttime, KUGOU_DAILY_RECOMMEND_ROUTER),
             cookie = cookie,
-            randomIp = true,
             userAgent = KUGOU_ANDROID_UA,
         ).body
         return parseListeningModeSongs(body, "每日推荐")
@@ -1341,7 +1320,6 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
             body,
             headers = androidHeaders(dfid, mid, clienttime, KUGOU_GUESS_ROUTER),
             cookie = cookie,
-            randomIp = true,
             userAgent = KUGOU_ANDROID_UA,
         ).body
         return parseListeningModeSongs(response, "猜你喜欢")
@@ -1610,7 +1588,18 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
         }
         cookies["token"] = token
         cookies["userid"] = userID
-        runCatching { registerLoginDevice(cookies) }
+        // 概念版登录响应里就带着 vip_token / vip_type，/v6/priv_url 的 viptoken 要用；
+        // 丢了只能指望 get_union_vip 回填，回填不到时 VIP 曲会被当成非会员。
+        val vipToken = resp.data.vipToken.trim()
+        val vipType = resp.data.vipType.numericString()
+        if (vipToken.isNotEmpty()) cookies["vip_token"] = vipToken
+        if (vipType.isNotEmpty() && vipType != "0") cookies["vip_type"] = vipType
+        try {
+            registerLoginDevice(cookies)
+        } catch (error: Exception) {
+            if (error is CancellationException) throw error
+            AppLog.w(TAG, "酷狗登录设备注册失败，取流可能被要求二次验证: ${error.message}")
+        }
         return QRCheckResult(status = "success", message = message, cookie = joinCookies(cookies))
     }
 
@@ -1665,7 +1654,6 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
                 bodyData,
                 headers = androidHeaders(dfid, mid, clienttimeSeconds.toString(), "usercenter.kugou.com"),
                 cookie = cookie,
-                randomIp = true,
                 userAgent = KUGOU_ANDROID_UA,
             ).body
         }.getOrNull() ?: return null
@@ -1721,14 +1709,14 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
             "userid" to userid,
             "busi_type" to "concept",
         )
-        val body = NativeHttp.get(
+        val response = NativeHttp.getResponse(
             buildAndroidUrl("https://kugouvip.kugou.com/v1/get_union_vip", params, ""),
             headers = androidHeaders(dfid, mid, clienttime),
             cookie = cookie,
-            randomIp = true,
             userAgent = KUGOU_ANDROID_UA,
         )
-        val root = json.parseToJsonElement(body).jsonObject
+        val root = json.parseToJsonElement(response.body).jsonObject
+        checkKugouVerification(response, root)
         val data = root["data"] as? JsonObject
         rememberKugouVipSession(cookie, data ?: root)
         return data
@@ -1836,25 +1824,43 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
             emptyMap(),
             headers = androidHeaders(dfid, mid, clienttime),
             cookie = cookie,
-            randomIp = true,
             userAgent = KUGOU_ANDROID_UA,
         ).body
     }
 
     // ---- song info / download ----
 
-    private suspend fun fetchSongInfo(cookie: String, hash: String): Song {
-        val url = "http://m.kugou.com/app/i/getSongInfo.php?" + query(
-            mapOf("cmd" to "playInfo", "hash" to hash)
+    private suspend fun fetchSongInfo(
+        cookie: String,
+        hash: String,
+        song: Song? = null,
+        isVip: Boolean = kugouCookieHasVipSession(cookie),
+    ): Song {
+        val cookieMap = parseKugouCookie(cookie)
+        val params = mutableMapOf(
+            "cmd" to "playInfo",
+            "hash" to hash,
+            "key" to NativeCrypto.md5Hex(hash + "kgcloud"),
+            "album_id" to firstNonEmpty(song?.extra?.get("album_id").orEmpty(), song?.albumId.orEmpty(), "0"),
+            "pid" to "1",
+            "forceDown" to "0",
+            "vip" to if (isVip) "1" else "65530",
         )
-        val body = NativeHttp.get(
+        val userID = cookieMap["userid"].orEmpty().trim()
+        if (userID.isNotEmpty() && userID != "0") params["userid"] = userID
+        val token = cookieMap["token"].orEmpty().trim()
+        if (token.isNotEmpty()) params["token"] = token
+        val url = "http://m.kugou.com/app/i/getSongInfo.php?" + query(params)
+        val response = NativeHttp.getResponse(
             url,
             headers = mapOf("Referer" to MOBILE_REFERER),
             cookie = cookie,
-            randomIp = true,
             userAgent = MOBILE_USER_AGENT,
         )
-        val resp = json.decodeFromString<KugouSongInfoResponse>(body)
+        runCatching { json.parseToJsonElement(response.body).jsonObject }.getOrNull()?.let {
+            checkKugouVerification(response, it)
+        }
+        val resp = json.decodeFromString<KugouSongInfoResponse>(response.body)
         if (resp.errcode != 0 || resp.url.isEmpty()) {
             throw IllegalStateException("kugou song info unavailable, errcode=${resp.errcode}")
         }
@@ -1864,10 +1870,10 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
             artist = resp.authorName,
             duration = resp.timeLength,
             size = resp.fileSize,
-            bitrate = resp.bitRate / 1000,
+            bitrate = normalizeKugouBitrate(resp.bitRate),
             source = "kugou",
             url = resp.url,
-            ext = resp.extName,
+            ext = normalizeKugouExt(resp.extName, resp.url),
             cover = resp.albumImg.replaceFirst("{size}", "240"),
             link = "https://www.kugou.com/song/#hash=$hash",
             extra = mapOf("hash" to hash),
@@ -1891,6 +1897,139 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
         return kugouHasAppCookie(parseKugouCookie(cookie))
     }
 
+    // ---- privilege / relate：补全各音质 hash ----
+
+    /**
+     * 概念版 `privilege/lite`：返回这首歌各音质对应的真实 hash 与权益。
+     * 歌单/解析链接拿到的元数据经常只有 128k 的 hash，靠它补齐无损/Hi-Res 才能取到高音质。
+     */
+    private suspend fun fetchKugouRelate(cookie: String, rawHash: String, albumId: String): KugouRelateResult {
+        val hash = rawHash.trim().lowercase(Locale.ROOT)
+        if (!kugouValidHash(hash)) return KugouRelateResult(emptyList())
+        val key = "$hash|$albumId"
+        relateCache[key]?.let { return it }
+
+        val cookieMap = parseKugouCookie(cookie)
+        val mid = firstNonEmpty(
+            cookieMap["KUGOU_API_MID"].orEmpty(),
+            cookieMap["kg_mid"].orEmpty(),
+            cookieMap["mid"].orEmpty(),
+        )
+        if (mid.isEmpty()) throw IllegalStateException("kugou relate requires device mid")
+        val dfid = firstNonEmpty(
+            cookieMap["dfid"].orEmpty(),
+            cookieMap["KUGOU_API_DFID"].orEmpty(),
+            cookieMap["kg_dfid"].orEmpty(),
+            "-",
+        )
+        val token = cookieMap["token"].orEmpty().trim()
+        val userid = cookieMap["userid"].orEmpty().trim()
+        val clienttime = nowSeconds()
+        val body = buildJsonObject {
+            put("appid", KUGOU_LITE_APP_ID.toInt())
+            put("area_code", 1)
+            put("behavior", "play")
+            put("clientver", KUGOU_LITE_VER.toInt())
+            put("need_hash_offset", 1)
+            put("relate", 1)
+            put("support_verify", 1)
+            put("resource", buildJsonArray {
+                add(
+                    buildJsonObject {
+                        put("type", "audio")
+                        put("page_id", 0)
+                        put("hash", hash)
+                        put("album_id", albumId.toLongOrNull() ?: 0L)
+                    },
+                )
+            })
+            put("qualities", buildJsonArray {
+                KUGOU_RELATE_QUALITIES.forEach { add(JsonPrimitive(it)) }
+            })
+        }.toString()
+        val params = buildMap {
+            put("dfid", dfid)
+            put("mid", mid)
+            put("uuid", "-")
+            put("appid", KUGOU_LITE_APP_ID)
+            put("clientver", KUGOU_LITE_VER)
+            put("clienttime", clienttime)
+            if (token.isNotEmpty()) put("token", token)
+            if (userid.isNotEmpty() && userid != "0") put("userid", userid)
+        }
+        val response = NativeHttp.postJson(
+            buildAndroidUrl(KUGOU_GATEWAY + KUGOU_RELATE_PATH, params, body),
+            body,
+            headers = androidHeaders(dfid, mid, clienttime, KUGOU_RELATE_ROUTER),
+            cookie = cookie,
+            userAgent = KUGOU_ANDROID_UA,
+        )
+        val root = json.parseToJsonElement(response.body).jsonObject
+        checkKugouVerification(response, root)
+        val result = parseKugouRelateResponse(root)
+        if (result.items.isNotEmpty()) {
+            if (relateCache.size > 300) relateCache.clear()
+            relateCache[key] = result
+        }
+        return result
+    }
+
+    internal fun parseKugouRelateResponse(root: JsonObject): KugouRelateResult {
+        val data = when (val element = root["data"]) {
+            is JsonArray -> element.firstOrNull() as? JsonObject
+            is JsonObject -> element
+            else -> null
+        } ?: return KugouRelateResult(emptyList())
+        val albumAudioId = data.findString("album_audio_id")
+        val relate = (data["relate_goods"] as? JsonArray) ?: (data["relate"] as? JsonArray)
+            ?: return KugouRelateResult(emptyList(), albumAudioId)
+        val transParam = data["trans_param"] as? JsonObject
+        val ogg128 = transParam?.findString("ogg_128_hash").orEmpty()
+        val ogg320 = transParam?.findString("ogg_320_hash").orEmpty()
+        val items = relate.mapNotNull { element ->
+            val item = element as? JsonObject ?: return@mapNotNull null
+            val quality = kugouRelateQualityName(item.findString("quality"), item.findInt("level"))
+            if (quality.isEmpty()) return@mapNotNull null
+            val info = item["info"] as? JsonObject
+            val rawHash = item.findString("hash").lowercase(Locale.ROOT)
+            val hash = when (quality) {
+                "128" -> firstNonEmpty(ogg128, rawHash).lowercase(Locale.ROOT)
+                "320" -> firstNonEmpty(ogg320, rawHash).lowercase(Locale.ROOT)
+                else -> rawHash
+            }
+            if (!kugouValidHash(hash)) return@mapNotNull null
+            KugouRelateItem(
+                quality = quality,
+                hash = hash,
+                level = item.findInt("level"),
+                privilege = item.findInt("privilege"),
+                status = item.findInt("status"),
+                size = info?.findLong("filesize") ?: 0L,
+                bitrate = normalizeKugouBitrate(info?.findInt("bitrate") ?: 0),
+                ext = info?.findString("extname").orEmpty(),
+            )
+        }
+        return KugouRelateResult(items, albumAudioId)
+    }
+
+    private suspend fun enrichKugouSongWithRelate(cookie: String, song: Song): Song {
+        if (!needsKugouRelate(song)) return song
+        val relate = kugouRelateForSong(cookie, song) ?: return song
+        return kugouSongWithRelate(song, relate)
+    }
+
+    private suspend fun kugouRelateForSong(cookie: String, song: Song): KugouRelateResult? {
+        val hash = firstNonEmpty(song.extra["hash"].orEmpty(), song.id)
+        if (!kugouValidHash(hash)) return null
+        val albumId = firstNonEmpty(song.extra["album_id"].orEmpty(), song.albumId, "0")
+        return try {
+            fetchKugouRelate(cookie, hash, albumId)
+        } catch (error: Exception) {
+            rethrowIfFatal(error)
+            null
+        }
+    }
+
     private suspend fun fetchVipSongInfo(
         cookie: String,
         song: Song,
@@ -1910,8 +2049,8 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
             }
             val attempts: List<suspend () -> Song> = listOf(
                 { fetchUrlV5(sessionCookie, song, hash, hashQuality) },
-                { fetchPrivUrlV6(sessionCookie, song, hash) },
-                { fetchSonginfoV2(sessionCookie, hash) },
+                { fetchPrivUrlV6(sessionCookie, song, hash, hashQuality) },
+                { fetchSonginfoV2(sessionCookie, hash, song) },
                 { fetchTrackerSongInfo(sessionCookie, hash) },
             )
             for (attempt in attempts) {
@@ -1931,7 +2070,7 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
                         return info
                     }
                 } catch (error: Exception) {
-                    if (error is CancellationException) throw error
+                    rethrowIfFatal(error)
                     lastError = error
                 }
             }
@@ -1996,20 +2135,29 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
         params["key"] = NativeCrypto.md5Hex(hash + KUGOU_LITE_KEY + KUGOU_LITE_APP_ID + mid + userID)
 
         val url = buildAndroidUrl("https://gateway.kugou.com/v5/url", params, "")
-        val body = NativeHttp.get(
+        val response = NativeHttp.getResponse(
             url,
             headers = androidHeaders(dfid, mid, clienttime, "trackercdn.kugou.com"),
             cookie = cookie,
-            randomIp = true,
             userAgent = KUGOU_ANDROID_UA,
         )
-        val resp = json.parseToJsonElement(body).jsonObject
-        val downloadUrl = pickKugouResponseUrl(resp)
+        val resp = json.parseToJsonElement(response.body).jsonObject
+        checkKugouVerification(response, resp)
+        val picked = pickKugouUrlCandidate(resp, quality)
+        val downloadUrl = picked?.url.orEmpty()
         if (downloadUrl.trim().isEmpty()) {
             throw IllegalStateException("kugou v5 url unavailable, status=${resp.findInt("status")} error_code=${resp.findInt("error_code", "errcode")}")
         }
 
-        val ext = normalizeKugouExt(resp.findString("fileType", "extName", "extname"), downloadUrl)
+        val qualityText = picked?.quality.orEmpty().ifBlank { resp.findString("quality", "audio_quality", "level") }
+        val ext = resolveKugouExt(
+            firstNonEmpty(picked?.ext.orEmpty(), resp.findString("fileType", "extName", "extname")),
+            qualityText,
+            downloadUrl,
+        )
+        val size = picked?.size?.takeIf { it > 0 } ?: resp.findLong("fileSize", "filesize")
+        val bitrate = picked?.bitrate?.takeIf { it > 0 }
+            ?: normalizeKugouBitrate(resp.findInt("bitRate", "bitrate"))
         val volumeExtra = kugouVolumeExtra(resp)
         if (volumeExtra.isNotEmpty()) {
             if (volumeCache.size > 300) volumeCache.clear()
@@ -2022,8 +2170,8 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
             album = song.album,
             albumId = albumID,
             duration = song.duration,
-            size = resp.findLong("fileSize", "filesize"),
-            bitrate = normalizeKugouBitrate(resp.findInt("bitRate", "bitrate")),
+            size = size,
+            bitrate = bitrate,
             source = "kugou",
             url = downloadUrl,
             ext = ext,
@@ -2037,7 +2185,12 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
         )
     }
 
-    private suspend fun fetchPrivUrlV6(cookie: String, song: Song, rawHash: String): Song {
+    private suspend fun fetchPrivUrlV6(
+        cookie: String,
+        song: Song,
+        rawHash: String,
+        requestedQuality: AudioQuality? = null,
+    ): Song {
         val hash = rawHash.trim().lowercase()
         if (!isValidHash(hash)) throw IllegalArgumentException("invalid kugou hash")
 
@@ -2052,7 +2205,12 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
 
         var albumAudioID = firstNonEmpty(song.extra["album_audio_id"].orEmpty(), song.extra["audio_id"].orEmpty())
         if (albumAudioID.isEmpty()) {
-            val info = runCatching { fetchSonginfoV2(cookie, hash) }.getOrNull()
+            val info = try {
+                fetchSonginfoV2(cookie, hash, song)
+            } catch (error: Exception) {
+                rethrowIfFatal(error)
+                null
+            }
             if (info != null) {
                 albumAudioID = firstNonEmpty(info.extra["album_audio_id"].orEmpty(), info.extra["audio_id"].orEmpty())
             }
@@ -2061,7 +2219,7 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
 
         val dfid = firstNonEmpty(cookieMap["dfid"].orEmpty(), randomKugouDfid())
         val vipToken = firstNonEmpty(cookieMap["vip_token"].orEmpty(), cookieMap["viptoken"].orEmpty())
-        val vipType = firstNonEmpty(cookieMap["vip_type"].orEmpty(), cookieMap["vipType"].orEmpty(), "6")
+        val vipType = firstNonEmpty(cookieMap["vip_type"].orEmpty(), cookieMap["vipType"].orEmpty(), "0")
         val clienttimeMs = System.currentTimeMillis()
 
         val bodyData = buildJsonObject {
@@ -2092,11 +2250,11 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
                 put("open_time", "")
                 put("pid", "411")
                 put("pidversion", "3001")
-                put("priv_vip_type", vipType)
+                put("priv_vip_type", "6")
                 put("viptoken", vipToken)
             })
             put("userid", userID)
-            put("vip", vipType)
+            put("vip", vipType.toIntOrNull() ?: 0)
         }.toString()
 
         val clienttime = nowSeconds()
@@ -2111,20 +2269,30 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
             "userid" to userID,
         )
         val url = buildAndroidUrl("http://tracker.kugou.com/v6/priv_url", params, bodyData)
-        val body = NativeHttp.postJson(
+        val response = NativeHttp.postJson(
             url,
             bodyData,
             headers = androidHeaders(dfid, mid, clienttime),
             cookie = sessionCookie,
-            randomIp = true,
             userAgent = KUGOU_ANDROID_UA,
-        ).body
-        val resp = json.parseToJsonElement(body).jsonObject
-        val downloadUrl = pickKugouResponseUrl(resp)
+        )
+        val resp = json.parseToJsonElement(response.body).jsonObject
+        checkKugouVerification(response, resp)
+        val picked = pickKugouUrlCandidate(resp, requestedQuality)
+        val downloadUrl = picked?.url.orEmpty()
         if (downloadUrl.trim().isEmpty()) {
             throw IllegalStateException("kugou priv_url v6 unavailable, status=${resp.findInt("status")} error_code=${resp.findInt("error_code", "errcode")}")
         }
 
+        val qualityText = picked?.quality.orEmpty().ifBlank { resp.findString("quality", "audio_quality", "level") }
+        val ext = resolveKugouExt(
+            firstNonEmpty(picked?.ext.orEmpty(), resp.findString("fileType", "extName", "extname")),
+            qualityText,
+            downloadUrl,
+        )
+        val size = picked?.size?.takeIf { it > 0 } ?: resp.findLong("fileSize", "filesize")
+        val bitrate = picked?.bitrate?.takeIf { it > 0 }
+            ?: normalizeKugouBitrate(resp.findInt("bitRate", "bitrate"))
         val volumeExtra = kugouVolumeExtra(resp)
         if (volumeExtra.isNotEmpty()) {
             if (volumeCache.size > 300) volumeCache.clear()
@@ -2137,11 +2305,11 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
             album = song.album,
             albumId = song.albumId,
             duration = song.duration,
-            size = resp.findLong("fileSize", "filesize"),
-            bitrate = normalizeKugouBitrate(resp.findInt("bitRate", "bitrate")),
+            size = size,
+            bitrate = bitrate,
             source = "kugou",
             url = downloadUrl,
-            ext = normalizeKugouExt(resp.findString("fileType", "extName", "extname"), downloadUrl),
+            ext = ext,
             link = "https://www.kugou.com/song/#hash=$hash",
             extra = buildMap {
                 put("hash", hash)
@@ -2151,7 +2319,109 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
         )
     }
 
-    private suspend fun fetchSonginfoV2(cookie: String, hash: String): Song {
+    /**
+     * H5 的 `/play/songinfo`：用概念版登录态（token/userid/mid/dfid）加 web 盐签名即可取流。
+     * 扫码登录没有网页版的 t/KugooID，旧的两段式实现因此在这条兜底上必挂；
+     * 有 t/KugooID 的网页登录 cookie 仍保留两段式兜底。
+     */
+    private suspend fun fetchSonginfoV2(cookie: String, hash: String, song: Song? = null): Song {
+        val cookieMap = parseKugouCookie(cookie)
+        val token = cookieMap["token"].orEmpty().trim()
+        val userID = cookieMap["userid"].orEmpty().trim()
+        var h5Error: Exception? = null
+        if (token.isNotEmpty() && userID.isNotEmpty() && userID != "0") {
+            try {
+                return fetchKugouH5Songinfo(cookie, hash, song)
+            } catch (error: Exception) {
+                rethrowIfFatal(error)
+                h5Error = error
+            }
+        }
+        return try {
+            fetchKugouWebSonginfoV2(cookie, hash)
+        } catch (error: Exception) {
+            rethrowIfFatal(error)
+            throw h5Error ?: error
+        }
+    }
+
+    private suspend fun fetchKugouH5Songinfo(cookie: String, rawHash: String, song: Song?): Song {
+        val hash = rawHash.trim().lowercase(Locale.ROOT)
+        val cookieMap = parseKugouCookie(cookie)
+        val token = cookieMap["token"].orEmpty().trim()
+        val userID = cookieMap["userid"].orEmpty().trim()
+        val mid = firstNonEmpty(
+            cookieMap["KUGOU_API_MID"].orEmpty(),
+            cookieMap["kg_mid"].orEmpty(),
+            cookieMap["mid"].orEmpty(),
+        )
+        val dfid = firstNonEmpty(
+            cookieMap["dfid"].orEmpty(),
+            cookieMap["KUGOU_API_DFID"].orEmpty(),
+            cookieMap["kg_dfid"].orEmpty(),
+            "-",
+        )
+        val nowMs = System.currentTimeMillis().toString()
+        val params = mutableMapOf(
+            "srcappid" to "2919",
+            "clientver" to "20000",
+            "clienttime" to nowMs,
+            "mid" to mid,
+            "uuid" to nowMs,
+            "dfid" to dfid,
+            "appid" to "1014",
+            "token" to token,
+            "userid" to userID,
+            "platid" to "4",
+            "hash" to hash,
+            "album_id" to firstNonEmpty(song?.extra?.get("album_id").orEmpty(), song?.albumId.orEmpty(), "0"),
+        )
+        val albumAudioID = firstNonEmpty(song?.extra?.get("album_audio_id").orEmpty(), song?.extra?.get("audio_id").orEmpty())
+        if (albumAudioID.isNotEmpty()) params["album_audio_id"] = albumAudioID
+        val response = NativeHttp.getResponse(
+            buildSonginfoUrl(params),
+            headers = mapOf(
+                "Referer" to "https://www.kugou.com/",
+                "Accept" to "application/json, text/plain, */*",
+            ),
+            cookie = kugouH5Cookie(cookie, mid, dfid),
+            userAgent = PC_USER_AGENT,
+        )
+        val root = json.parseToJsonElement(response.body).jsonObject
+        checkKugouVerification(response, root)
+        val data = root["data"] as? JsonObject ?: throw IllegalStateException("kugou h5 songinfo missing data")
+        val picked = pickKugouUrlCandidate(data)
+        val downloadUrl = picked?.url.orEmpty()
+        if (downloadUrl.isEmpty()) throw IllegalStateException("kugou h5 songinfo missing play url")
+        val qualityText = picked?.quality.orEmpty().ifBlank { data.findString("quality", "audio_quality", "level") }
+        val ext = resolveKugouExt(
+            firstNonEmpty(picked?.ext.orEmpty(), data.findString("extname", "extName", "file_type")),
+            qualityText,
+            downloadUrl,
+        )
+        val timeLength = data.findInt("timelength", "time_length", "duration").let { if (it > 0) it else song?.duration ?: 0 }
+        return Song(
+            id = hash,
+            name = firstNonEmpty(data.findString("song_name", "songname", "audio_name"), song?.name.orEmpty()),
+            artist = firstNonEmpty(data.findString("author_name", "authorname", "singer_name"), song?.artist.orEmpty()),
+            album = firstNonEmpty(data.findString("album_name"), song?.album.orEmpty()),
+            albumId = firstNonEmpty(data.findString("album_id"), song?.albumId.orEmpty()),
+            duration = normalizeKugouDuration(timeLength),
+            size = picked?.size?.takeIf { it > 0 } ?: data.findLong("filesize", "file_size"),
+            bitrate = picked?.bitrate?.takeIf { it > 0 } ?: normalizeKugouBitrate(data.findInt("bitrate", "bit_rate")),
+            source = "kugou",
+            url = downloadUrl,
+            ext = ext,
+            cover = firstNonEmpty(data.findString("img", "album_img", "cover"), song?.cover.orEmpty()).replaceFirst("{size}", "240"),
+            link = "https://www.kugou.com/song/#hash=$hash",
+            extra = buildMap {
+                put("hash", hash)
+                if (albumAudioID.isNotEmpty()) put("album_audio_id", albumAudioID)
+            },
+        )
+    }
+
+    private suspend fun fetchKugouWebSonginfoV2(cookie: String, hash: String): Song {
         val cookieMap = parseKugouCookie(cookie)
         val t = cookieMap["t"].orEmpty().trim()
         val kugooId = cookieMap["KugooID"].orEmpty().trim()
@@ -2207,17 +2477,19 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
     }
 
     private suspend fun getSonginfoV2(cookie: String, params: Map<String, String>): String {
-        val url = buildSonginfoUrl(params)
-        return NativeHttp.get(
-            url,
+        val response = NativeHttp.getResponse(
+            buildSonginfoUrl(params),
             headers = mapOf(
                 "Referer" to "https://www.kugou.com/",
                 "Accept" to "application/json, text/plain, */*",
             ),
             cookie = cookie,
-            randomIp = true,
             userAgent = PC_USER_AGENT,
         )
+        runCatching { json.parseToJsonElement(response.body).jsonObject }.getOrNull()?.let {
+            checkKugouVerification(response, it)
+        }
+        return response.body
     }
 
     private suspend fun fetchTrackerSongInfo(cookie: String, rawHash: String): Song {
@@ -2230,16 +2502,18 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
             "http://trackercdn.kugou.com/i/?cmd=4&pid=1&forceDown=0&vip=1&hash=$hash&key=${NativeCrypto.md5Hex(hash + "kgcloud")}",
         )
         for (url in urls) {
-            val body = runCatching {
-                NativeHttp.get(
+            val response = runCatching {
+                NativeHttp.getResponse(
                     url,
                     headers = mapOf("Referer" to "https://www.kugou.com/"),
                     cookie = cookie,
-                    randomIp = true,
                     userAgent = PC_USER_AGENT,
                 )
             }.getOrNull() ?: continue
-            val resp = runCatching { json.decodeFromString<KugouTrackerResponse>(body) }.getOrNull() ?: continue
+            runCatching { json.parseToJsonElement(response.body).jsonObject }.getOrNull()?.let {
+                checkKugouVerification(response, it)
+            }
+            val resp = runCatching { json.decodeFromString<KugouTrackerResponse>(response.body) }.getOrNull() ?: continue
             var downloadUrl = resp.url.pickUrlValue().orEmpty()
             if (downloadUrl.isEmpty()) downloadUrl = resp.backupUrl.pickUrlValue().orEmpty()
             if (downloadUrl.isEmpty() || resp.errcode != 0) continue
@@ -2265,7 +2539,7 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
         val url = "http://mobilecdn.kugou.com/api/v3/singer/info?" + query(
             mapOf("singerid" to singerId.toString(), "with_res_tag" to "1")
         )
-        val body = NativeHttp.get(url, cookie = cookie, randomIp = true, userAgent = MOBILE_USER_AGENT)
+        val body = NativeHttp.get(url, cookie = cookie, userAgent = MOBILE_USER_AGENT)
         val resp = json.decodeFromString<KugouSingerInfoResponse>(kugouStripTag(body))
         if (resp.errcode != 0 || resp.status != 1) {
             throw IllegalStateException("kugou singer info api error: status=${resp.status} errcode=${resp.errcode}")
@@ -2293,7 +2567,7 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
                     "page" to page.toString(),
                 )
             )
-            val body = NativeHttp.get(url, cookie = cookie, randomIp = true, userAgent = MOBILE_USER_AGENT)
+            val body = NativeHttp.get(url, cookie = cookie, userAgent = MOBILE_USER_AGENT)
             val resp = json.decodeFromString<KugouAlbumSongsResponse>(body)
             if (resp.errcode != 0 || resp.status != 1) {
                 throw IllegalStateException("kugou singer songs api error: status=${resp.status} errcode=${resp.errcode} error=${resp.error}")
@@ -2332,14 +2606,17 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
                     source = "kugou",
                     cover = item.transParam.unionCover.replaceFirst("{size}", "240"),
                     link = "https://www.kugou.com/song/#hash=$finalHash",
-                    extra = mapOf(
-                        "hash" to finalHash,
-                        "sq_hash" to item.sqHash,
-                        "hq_hash" to item.hqHash,
-                        "audio_id" to item.audioId.toString(),
-                        "album_id" to item.albumId,
-                        "privilege" to item.privilege.toString(),
-                    ),
+                    extra = buildMap {
+                        put("hash", finalHash)
+                        if (item.sqHash.isNotBlank()) put("sq_hash", item.sqHash)
+                        if (item.hqHash.isNotBlank()) put("hq_hash", item.hqHash)
+                        if (item.resHash.isNotBlank()) put("res_hash", item.resHash)
+                        if (item.transParam.ogg320Hash.isNotBlank()) put("ogg_320_hash", item.transParam.ogg320Hash)
+                        if (item.transParam.ogg128Hash.isNotBlank()) put("ogg_128_hash", item.transParam.ogg128Hash)
+                        put("audio_id", item.audioId.toString())
+                        put("album_id", item.albumId)
+                        put("privilege", item.privilege.toString())
+                    },
                 )
             }
             if (resp.data.info.size < pageSize) break
@@ -2360,7 +2637,6 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
             VIP_INFO_API,
             headers = mapOf("Accept" to "*/*"),
             cookie = cookie,
-            randomIp = true,
             userAgent = PC_USER_AGENT,
         )
         val resp = json.decodeFromString<KugouVipInfoResponse>(body)
@@ -2382,7 +2658,6 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
         val infoBody = NativeHttp.get(
             "http://mobilecdn.kugou.com/api/v3/album/info?albumid=$id&version=9108&area_code=1",
             cookie = cookie,
-            randomIp = true,
             userAgent = MOBILE_USER_AGENT,
         )
         val info = json.decodeFromString<KugouAlbumInfoResponse>(infoBody)
@@ -2398,7 +2673,6 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
             val songBody = NativeHttp.get(
                 "http://mobilecdn.kugou.com/api/v3/album/song?albumid=$id&page=$page&pagesize=$pageSize&version=9108&area_code=1",
                 cookie = cookie,
-                randomIp = true,
                 userAgent = MOBILE_USER_AGENT,
             )
             val resp = json.decodeFromString<KugouAlbumSongsResponse>(songBody)
@@ -2535,7 +2809,6 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
             val body = NativeHttp.get(
                 "http://mobilecdn.kugou.com/api/v3/special/song?specialid=$specialId&page=$page&pagesize=$pageSize&version=9108&area_code=1",
                 cookie = cookie,
-                randomIp = true,
                 userAgent = MOBILE_USER_AGENT,
             )
             val resp = json.decodeFromString<KugouSpecialSongResponse>(body)
@@ -2625,7 +2898,6 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
             "https://www.kugou.com/songlist/$id/",
             headers = mapOf("Referer" to MOBILE_REFERER),
             cookie = cookie,
-            randomIp = true,
             userAgent = MOBILE_USER_AGENT,
         )
         val resp = parseSonglistPayload(body)
@@ -2760,7 +3032,6 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
             url,
             data,
             cookie = "",
-            randomIp = true,
             userAgent = KUGOU_GID_DECODE_UA,
             headers = mapOf("Referer" to MOBILE_REFERER),
         ).body
@@ -2782,7 +3053,6 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
         val redirect = NativeHttp.getResponse(
             KUGOU_SHORT_LINK_API + id,
             cookie = "",
-            randomIp = true,
             userAgent = KUGOU_GID_DECODE_UA,
             followRedirects = false,
             throwOnError = false,
@@ -2808,7 +3078,6 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
         val body = NativeHttp.get(
             url,
             cookie = "",
-            randomIp = true,
             userAgent = KUGOU_GID_DECODE_UA,
         )
         val resp = json.decodeFromString<KugouShareChainResponse>(body)
@@ -2835,7 +3104,6 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
         val body = NativeHttp.get(
             url,
             cookie = "",
-            randomIp = true,
             userAgent = KUGOU_GID_DECODE_UA,
             headers = mapOf(
                 "mid" to KUGOU_SHARE_CLIENTTIME,
@@ -2869,7 +3137,6 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
         val body = NativeHttp.get(
             url,
             cookie = "",
-            randomIp = true,
             userAgent = KUGOU_COLLECTION_FILE_UA,
             headers = mapOf("Referer" to KUGOU_SHARE_REFERER),
         )
@@ -3236,7 +3503,6 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
             data,
             headers = androidHeaders(dfid, mid, clienttime, "cloudlist.service.kugou.com"),
             cookie = cookie,
-            randomIp = true,
             userAgent = KUGOU_ANDROID_UA,
         ).body
         val resp = json.decodeFromString<KugouCloudlistResponse>(body)
@@ -3283,7 +3549,6 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
             data,
             headers = androidHeaders(dfid, mid, clienttime, "cloudlist.service.kugou.com"),
             cookie = cookie,
-            randomIp = true,
             userAgent = KUGOU_ANDROID_UA,
         ).body
         return parseKugouUserPlaylists(body, userID)
@@ -3426,7 +3691,6 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
                 url,
                 headers = mapOf("Referer" to MOBILE_REFERER),
                 cookie = cookie,
-                randomIp = true,
                 userAgent = MOBILE_USER_AGENT,
             )
             val (pageSongs, total) = parseTopListSongs(body, topListId, (page - 1) * pageSize)
@@ -3542,7 +3806,6 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
             "$url?${query(fullParams)}",
             headers = androidHeaders(finalParams["dfid"].orEmpty(), finalParams["mid"].orEmpty(), clienttime),
             cookie = joinCookies(cookies),
-            randomIp = true,
             userAgent = KUGOU_ANDROID_UA,
         )
     }
@@ -3616,7 +3879,6 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
             data,
             headers = androidHeaders(dfid, mid, clienttime),
             cookie = joinCookies(cookies),
-            randomIp = true,
             userAgent = KUGOU_ANDROID_UA,
         ).body
         val resp = json.decodeFromString<KugouRegisterResponse>(decryptRegisterBody(body, aesKey, aesIv))
@@ -4013,33 +4275,130 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
 
     private fun normalizeKugouDuration(value: Int): Int = if (value > 1000) value / 1000 else value
 
-    private fun normalizeKugouBitrate(value: Int): Int = if (value > 1000) value / 1000 else value
+    private fun normalizeKugouBitrate(value: Int): Int = kugouBitrateKbps(value)
 
-    private fun normalizeKugouExt(extName: String, downloadUrl: String): String {
-        val ext = extName.trim().lowercase()
-        if (ext.isNotEmpty()) return ext
-        val path = runCatching { URI(downloadUrl).path.orEmpty().lowercase() }.getOrDefault("")
-        return when {
-            path.endsWith(".flac") -> "flac"
-            path.endsWith(".ape") -> "ape"
-            path.endsWith(".mp3") -> "mp3"
-            else -> ""
+    private fun normalizeKugouExt(extName: String, downloadUrl: String): String =
+        resolveKugouExt(extName, "", downloadUrl)
+
+    /**
+     * 从取流响应里递归收集音频地址并按请求档位挑一个：优先选不超过请求档的最高档，
+     * 响应里只有更高档时选最接近的一档。响应形状随接口变化（顶层 url/backup_url、
+     * `data.flac.url`、`data: [{...}]`），不能只认固定几个字段。
+     */
+    internal fun pickKugouUrlCandidate(root: JsonObject, requested: AudioQuality? = null): KugouUrlCandidate? {
+        val candidates = mutableListOf<KugouUrlCandidate>()
+        val visited = Collections.newSetFromMap(IdentityHashMap<Any, Boolean>())
+        val urlKeys = setOf("url", "play_url", "playUrl", "backup_url", "backupUrl", "play_backup_url", "playBackupUrl")
+        fun collect(value: JsonElement?, context: JsonObject?, hint: String, depth: Int, allowString: Boolean) {
+            if (value == null || depth > 7) return
+            when (value) {
+                is JsonPrimitive -> {
+                    if (!allowString || !value.isString) return
+                    val url = value.content.replace("\\/", "/").trim()
+                    if (!url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true)) return
+                    candidates += buildKugouUrlCandidate(context ?: JsonObject(emptyMap()), url, hint)
+                }
+                is JsonArray -> value.forEach { collect(it, context, hint, depth + 1, allowString) }
+                is JsonObject -> {
+                    if (!visited.add(value)) return
+                    for (key in urlKeys) {
+                        if (value.containsKey(key)) collect(value[key], value, hint, depth + 1, true)
+                    }
+                    for ((key, child) in value) {
+                        if (key in urlKeys) continue
+                        if (KUGOU_NON_AUDIO_URL_FIELD_REGEX.containsMatchIn(key)) continue
+                        val looksLikeAudioUrlField = KUGOU_AUDIO_URL_FIELD_REGEX.containsMatchIn(key)
+                        val childHint = if (kugouLevelFromText(key) > 0) key else hint
+                        collect(child, value, childHint, depth + 1, looksLikeAudioUrlField)
+                    }
+                }
+            }
         }
+        collect(root, null, "", 0, false)
+        val unique = candidates.distinctBy { it.url }
+        if (unique.isEmpty()) return null
+        val maxLevel = kugouRequestedLevel(requested)
+        return unique.sortedWith(
+            compareBy<KugouUrlCandidate> { if (it.level > maxLevel) 1 else 0 }
+                .thenBy { if (it.level > maxLevel) it.level else -it.level }
+                .thenByDescending { it.bitrate }
+                .thenByDescending { it.size },
+        ).firstOrNull()
     }
 
-    private fun pickKugouResponseUrl(resp: JsonObject): String {
-        resp["url"].pickUrlValue()?.let { return it.replace("\\/", "/") }
-        resp["backup_url"].pickUrlValue()?.let { return it.replace("\\/", "/") }
-        val data = resp["data"] as? JsonObject ?: return ""
-        data["url"].pickUrlValue()?.let { return it.replace("\\/", "/") }
-        data["backup_url"].pickUrlValue()?.let { return it.replace("\\/", "/") }
-        for (key in listOf("flac", "high", "320", "128", "super")) {
-            val item = data[key] as? JsonObject ?: continue
-            item["url"].pickUrlValue()?.let { return it.replace("\\/", "/") }
-            item["backup_url"].pickUrlValue()?.let { return it.replace("\\/", "/") }
+    private fun buildKugouUrlCandidate(context: JsonObject, url: String, hint: String): KugouUrlCandidate {
+        val info = context["info"] as? JsonObject
+        val qualityText = firstNonEmpty(
+            info?.directString("quality", "audio_quality", "audioQuality", "file_type", "fileType").orEmpty(),
+            context.directString("quality", "audio_quality", "audioQuality", "file_type", "fileType"),
+            hint,
+            info?.directString("extname", "extName", "ext_name").orEmpty(),
+            context.directString("extname", "extName", "ext_name"),
+        )
+        val explicitLevel = info?.directInt("level")?.takeIf { it > 0 }
+            ?: context.directInt("level").takeIf { it > 0 }
+            ?: 0
+        val rawBitrate = firstNonZero(
+            info?.directInt("bitrate", "bit_rate", "br", "rate") ?: 0,
+            context.directInt("bitrate", "bit_rate", "br", "rate"),
+        )
+        val bitrate = normalizeKugouBitrate(rawBitrate)
+        val size = firstNonZeroLong(
+            info?.directLong("filesize", "fileSize", "size") ?: 0L,
+            context.directLong("filesize", "fileSize", "size"),
+        )
+        val extName = firstNonEmpty(
+            info?.directString("extname", "extName", "file_type", "fileType", "format").orEmpty(),
+            context.directString("extname", "extName", "file_type", "fileType", "format"),
+        )
+        val level = kugouLevelOf(qualityText, explicitLevel, bitrate, extName, url)
+        return KugouUrlCandidate(
+            url = url,
+            quality = kugouQualityTextOf(level, qualityText),
+            level = level,
+            ext = extName,
+            size = size,
+            bitrate = bitrate,
+        )
+    }
+
+    private fun JsonObject.directString(vararg keys: String): String {
+        for (key in keys) {
+            val text = this[key].plainString()
+            if (text.isNotEmpty()) return text
         }
         return ""
     }
+
+    private fun JsonObject.directInt(vararg keys: String): Int {
+        for (key in keys) {
+            val text = this[key].plainString()
+            if (text.isEmpty()) continue
+            text.toIntOrNull()?.let { return it }
+            text.toDoubleOrNull()?.let { return it.toInt() }
+        }
+        return 0
+    }
+
+    private fun JsonObject.directLong(vararg keys: String): Long {
+        for (key in keys) {
+            val text = this[key].plainString()
+            if (text.isEmpty()) continue
+            text.toLongOrNull()?.let { return it }
+            text.toDoubleOrNull()?.let { return it.toLong() }
+        }
+        return 0L
+    }
+
+    private fun JsonElement?.plainString(): String {
+        val primitive = this as? JsonPrimitive ?: return ""
+        if (primitive is JsonNull) return ""
+        return primitive.content.trim()
+    }
+
+    private fun firstNonZero(vararg values: Int): Int = values.firstOrNull { it > 0 } ?: 0
+
+    private fun firstNonZeroLong(vararg values: Long): Long = values.firstOrNull { it > 0 } ?: 0L
 
     private fun JsonElement?.pickUrlValue(): String? = when (this) {
         is JsonPrimitive -> content.takeIf { it.isNotEmpty() }
@@ -4101,6 +4460,40 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
             if (value.trim().isNotEmpty()) return value.trim()
         }
         return ""
+    }
+
+    private fun checkKugouVerification(response: NativeResponse, root: JsonObject) {
+        val code = kugouErrorCode(root)
+        if (response.ssaCode.isNotBlank() || code == KUGOU_VERIFY_ERROR_CODE || code == KUGOU_VERIFY_ERROR_CODE_ALT) {
+            markKugouVerificationRequired()
+            throw KugouVerificationException("酷狗要求完成安全验证，请稍后再试")
+        }
+    }
+
+    private fun kugouErrorCode(root: JsonObject): Int {
+        root.directInt("error_code", "err_code", "errcode", "errno").takeIf { it != 0 }?.let { return it }
+        val data = root["data"] as? JsonObject ?: return 0
+        return data.directInt("error_code", "err_code", "errcode", "errno")
+    }
+
+    private fun rethrowIfFatal(error: Throwable) {
+        if (error is CancellationException || error is KugouVerificationException) throw error
+    }
+
+    private fun kugouH5Cookie(cookie: String, mid: String, dfid: String): String {
+        val jar = parseKugouCookie(cookie).toMutableMap()
+        if (mid.isNotBlank()) {
+            if (jar["kg_mid"].orEmpty().isBlank()) jar["kg_mid"] = mid
+            if (jar["mid"].orEmpty().isBlank()) jar["mid"] = mid
+        }
+        if (dfid.isNotBlank()) {
+            if (jar["kg_dfid"].orEmpty().isBlank()) jar["kg_dfid"] = dfid
+            if (jar["dfid"].orEmpty().isBlank()) jar["dfid"] = dfid
+        }
+        return jar.entries
+            .filter { it.key.trim().isNotEmpty() }
+            .sortedBy { it.key }
+            .joinToString("; ") { "${it.key}=${it.value}" }
     }
 
     private fun cleanKugouText(value: String): String =
@@ -4294,6 +4687,19 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
         private val vipSessionCache = ConcurrentHashMap<String, KugouVipSessionEntry>()
         private const val KUGOU_VIP_SESSION_TTL_MS = 10 * 60 * 1000L
 
+        /** 酷狗要求二次安全验证后的冷却截止时间；期间不再打取流接口，免得把风控越打越死。 */
+        @Volatile private var kugouVerificationUntil = 0L
+        private const val KUGOU_VERIFICATION_COOLDOWN_MS = 60_000L
+        private const val KUGOU_VERIFY_ERROR_CODE = 20028
+        private const val KUGOU_VERIFY_ERROR_CODE_ALT = 30020
+
+        internal fun kugouVerificationRequired(): Boolean =
+            kugouVerificationUntil > System.currentTimeMillis()
+
+        internal fun markKugouVerificationRequired() {
+            kugouVerificationUntil = System.currentTimeMillis() + KUGOU_VERIFICATION_COOLDOWN_MS
+        }
+
         fun configureLoginDevice(seed: String) {
             val next = seed.trim()
             if (next == loginDeviceSeed) return
@@ -4343,6 +4749,10 @@ class KugouProvider : BaseNativeProvider(KUGOU_INFO) {
         const val KUGOU_LITE_APP_ID = "3116"
         const val KUGOU_LITE_VER = "11440"
         const val KUGOU_GATEWAY = "https://gateway.kugou.com"
+        const val KUGOU_RELATE_PATH = "/v2/get_res_privilege/lite"
+        const val KUGOU_RELATE_ROUTER = "media.store.kugou.com"
+        private val KUGOU_RELATE_QUALITIES =
+            listOf("128", "320", "flac", "high", "viper_atmos", "viper_tape", "viper_clear", "super", "multitrack")
         const val KUGOU_CLOUD_ADD_SONG = "/cloudlist.service/v6/add_song"
         const val KUGOU_CLOUD_DELETE_SONGS = "/v4/delete_songs"
         const val KUGOU_CLOUD_SORT = "/v1/modify_song_sort"
@@ -4436,8 +4846,6 @@ internal val KUGOU_QUALITY_PROBE_SONG: Song = Song(
     ),
 )
 
-private const val KUGOU_QUALITY_PROBE_KEYWORD = "痛仰乐队"
-
 internal data class KugouVipSession(val vipType: String = "", val vipToken: String = "")
 
 private data class KugouVipSessionEntry(val session: KugouVipSession, val fetchedAt: Long)
@@ -4526,10 +4934,230 @@ internal fun kugouV5Quality(quality: AudioQuality): String = when (quality) {
     AudioQuality.HiRes -> "high"
     AudioQuality.Lossless -> "flac"
     AudioQuality.High -> "320"
-    AudioQuality.Higher -> "192"
+    AudioQuality.Higher -> "320"
     AudioQuality.Standard -> "128"
-    AudioQuality.Low -> "64"
+    AudioQuality.Low -> "128"
     else -> "flac"
+}
+
+internal class KugouVerificationException(message: String) : IllegalStateException(message)
+
+internal data class KugouRelateItem(
+    val quality: String,
+    val hash: String,
+    val level: Int = 0,
+    val privilege: Int = 0,
+    val status: Int = 0,
+    val size: Long = 0L,
+    val bitrate: Int = 0,
+    val ext: String = "",
+)
+
+internal data class KugouRelateResult(
+    val items: List<KugouRelateItem> = emptyList(),
+    val albumAudioId: String = "",
+)
+
+internal data class KugouUrlCandidate(
+    val url: String,
+    val quality: String = "",
+    val level: Int = 0,
+    val ext: String = "",
+    val size: Long = 0L,
+    val bitrate: Int = 0,
+)
+
+private val KUGOU_AUDIO_URL_FIELD_REGEX = Regex("url|tracker|play", RegexOption.IGNORE_CASE)
+private val KUGOU_NON_AUDIO_URL_FIELD_REGEX = Regex("cover|image|img|avatar|pic", RegexOption.IGNORE_CASE)
+private val KUGOU_URL_LEVEL_REGEXES = listOf(
+    7 to Regex("""[/_]qu(?:super|jymaster)[/_.-]"""),
+    6 to Regex("""[/_]qu(?:hires|high)[/_.-]"""),
+    5 to Regex("""[/_]quflac[/_.-]"""),
+    4 to Regex("""[/_]qu320[/_.-]"""),
+    3 to Regex("""[/_]qu192[/_.-]"""),
+    2 to Regex("""[/_]qu128[/_.-]"""),
+)
+
+/** 把 `privilege/lite` 的 quality 别名或 level 数字归一成档位名；识别不了返回空串。 */
+internal fun kugouRelateQualityName(rawQuality: String, level: Int): String {
+    val levelName = when {
+        level >= 100 || level >= 7 -> "super"
+        level == 6 -> "high"
+        level == 5 -> "flac"
+        level == 4 -> "320"
+        level == 3 -> "192"
+        level == 2 -> "128"
+        level == 1 -> "64"
+        else -> ""
+    }
+    val text = kugouLevelFromText(rawQuality)
+    return when {
+        text == 7 -> "super"
+        text == 6 -> "high"
+        text == 5 -> "flac"
+        text == 4 -> "320"
+        text == 3 -> "192"
+        text == 2 -> "128"
+        text == 1 -> "64"
+        else -> levelName
+    }
+}
+
+internal fun kugouQualityTextOf(level: Int, raw: String = ""): String = when (level) {
+    7 -> "super"
+    6 -> "high"
+    5 -> "flac"
+    4 -> "320"
+    3 -> "192"
+    2 -> "128"
+    1 -> "64"
+    else -> raw.trim().lowercase(Locale.ROOT)
+}
+
+internal fun kugouLevelFromText(raw: String): Int {
+    val text = raw.trim().lowercase(Locale.ROOT)
+    if (text.isEmpty()) return 0
+    return when {
+        text.contains("jymaster") || text.contains("master") || text == "super" ||
+            text.contains("viper_tape") || text.contains("dsd") -> 7
+        text == "high" || text.contains("hires") || text.contains("hi-res") ||
+            text.contains("hi_res") || text == "res" || text.contains("24bit") -> 6
+        text.contains("flac") || text.contains("lossless") || text == "sq" ||
+            text == "ape" || text == "wav" -> 5
+        text.contains("320") || text == "hq" || text.contains("exhigh") -> 4
+        text.contains("192") || text == "higher" -> 3
+        text.contains("128") || text == "standard" || text == "std" || text == "normal" -> 2
+        text == "64" || text == "low" -> 1
+        else -> 0
+    }
+}
+
+internal fun kugouLevelFromExplicit(level: Int): Int = when {
+    level >= 100 || level >= 7 -> 7
+    level == 6 -> 6
+    level == 5 -> 5
+    level == 4 -> 4
+    level == 3 -> 3
+    level == 2 -> 2
+    level == 1 -> 1
+    else -> 0
+}
+
+/** 酷狗 CDN 地址里的 `_qu128_`/`_qu320_`/`_quflac_`/`_quhigh_` 标记，直接代表实际码率档。 */
+internal fun kugouUrlLevel(url: String): Int {
+    if (url.isBlank()) return 0
+    val path = url.lowercase(Locale.ROOT).substringBefore('?').substringBefore('#')
+    return KUGOU_URL_LEVEL_REGEXES.firstOrNull { it.second.containsMatchIn(path) }?.first ?: 0
+}
+
+internal fun kugouLevelOf(
+    qualityText: String,
+    explicitLevel: Int,
+    bitrateKbps: Int,
+    ext: String,
+    url: String,
+): Int {
+    kugouLevelFromText(qualityText).takeIf { it > 0 }?.let { return it }
+    kugouLevelFromExplicit(explicitLevel).takeIf { it > 0 }?.let { return it }
+    kugouUrlLevel(url).takeIf { it > 0 }?.let { return it }
+    val extText = ext.trim().lowercase(Locale.ROOT).trimStart('.')
+    val path = url.lowercase(Locale.ROOT).substringBefore('?').substringBefore('#')
+    val lossless = extText == "flac" || extText == "ape" || extText == "wav" ||
+        path.endsWith(".flac") || path.endsWith(".ape") || path.endsWith(".wav")
+    if (lossless) return if (bitrateKbps >= 1000) 6 else 5
+    return when {
+        bitrateKbps >= 1000 -> 6
+        bitrateKbps >= 700 -> 5
+        bitrateKbps >= 280 -> 4
+        bitrateKbps >= 180 -> 3
+        bitrateKbps >= 96 -> 2
+        bitrateKbps > 0 -> 1
+        else -> 0
+    }
+}
+
+internal fun kugouRequestedLevel(requested: AudioQuality?): Int = when (requested) {
+    null, AudioQuality.Auto -> 7
+    AudioQuality.HiRes -> 6
+    AudioQuality.Lossless -> 5
+    AudioQuality.High, AudioQuality.Higher -> 4
+    AudioQuality.Standard, AudioQuality.Low -> 2
+    else -> 7
+}
+
+/** 响应里的码率可能是 bps（128000），也可能是 kbps（320 / 1035）；只有 >= 10000 才按 bps 处理。 */
+internal fun kugouBitrateKbps(value: Int): Int = if (value >= 10000) value / 1000 else value
+
+internal fun resolveKugouExt(extName: String, qualityText: String, downloadUrl: String): String {
+    val known = setOf("flac", "mp3", "ape", "wav", "ogg", "m4a", "aac", "wma", "dsf", "dff")
+    val ext = extName.trim().lowercase(Locale.ROOT).trimStart('.')
+    if (ext in known) return ext
+    val path = runCatching { URI(downloadUrl).path.orEmpty().lowercase(Locale.ROOT) }.getOrDefault("")
+    val fromPath = path.substringAfterLast('.', "").takeIf { it in known }
+    if (fromPath != null) return fromPath
+    val level = kugouLevelFromText(qualityText)
+    return when {
+        level >= 5 -> "flac"
+        level > 0 -> "mp3"
+        else -> ""
+    }
+}
+
+/** 歌单/解析接口常只带 128k hash，缺任意高档 hash 时用 relate 补齐。 */
+internal fun needsKugouRelate(song: Song): Boolean {
+    if (song.source != "kugou") return false
+    val hash = song.extra["hash"].orEmpty().trim().ifEmpty { song.id }.lowercase(Locale.ROOT)
+    if (!kugouValidHash(hash)) return false
+    return listOf("res_hash", "sq_hash", "ogg_320_hash", "hq_hash").any {
+        !kugouValidHash(song.extra[it].orEmpty().trim().lowercase(Locale.ROOT))
+    }
+}
+
+internal fun kugouSongWithRelate(song: Song, relate: KugouRelateResult): Song {
+    if (relate.items.isEmpty() && relate.albumAudioId.isBlank()) return song
+    val extra = song.extra.toMutableMap()
+    for (item in relate.items) {
+        val hash = item.hash.trim().lowercase(Locale.ROOT)
+        if (!kugouValidHash(hash)) continue
+        when (item.quality) {
+            "128" -> {
+                if (extra["ogg_128_hash"].orEmpty().isBlank()) extra["ogg_128_hash"] = hash
+                if (extra["file_hash"].orEmpty().isBlank()) extra["file_hash"] = hash
+            }
+            "192" -> if (extra["higher_hash"].orEmpty().isBlank()) extra["higher_hash"] = hash
+            "320" -> {
+                if (extra["ogg_320_hash"].orEmpty().isBlank()) extra["ogg_320_hash"] = hash
+                if (extra["hq_hash"].orEmpty().isBlank()) extra["hq_hash"] = hash
+            }
+            "flac" -> if (extra["sq_hash"].orEmpty().isBlank()) extra["sq_hash"] = hash
+            "high" -> if (extra["res_hash"].orEmpty().isBlank()) extra["res_hash"] = hash
+            "super" -> if (extra["super_hash"].orEmpty().isBlank()) extra["super_hash"] = hash
+        }
+    }
+    if (relate.albumAudioId.isNotBlank() && extra["album_audio_id"].orEmpty().isBlank()) {
+        extra["album_audio_id"] = relate.albumAudioId
+    }
+    return song.copy(extra = extra)
+}
+
+internal fun kugouAvailableQualityOptions(relate: KugouRelateResult?, isVip: Boolean): List<AudioQualityOption> {
+    if (relate == null || relate.items.isEmpty()) return emptyList()
+    val available = relate.items.filter { it.status == 0 && kugouValidHash(it.hash.trim().lowercase(Locale.ROOT)) }
+    if (available.isEmpty()) return emptyList()
+    val qualities = available.map { it.quality }.toSet()
+    val tiers = mutableSetOf<AudioQuality>()
+    if (qualities.any { it == "128" || it == "64" }) tiers += AudioQuality.Standard
+    if (qualities.any { it == "192" }) tiers += AudioQuality.Higher
+    if (qualities.any { it == "320" }) tiers += AudioQuality.High
+    if (qualities.any { it == "flac" }) tiers += AudioQuality.Lossless
+    if (qualities.any { it == "high" || it == "super" }) tiers += AudioQuality.HiRes
+    if (!isVip) {
+        // 非会员只有标准音质能稳定取到，高档位交给服务端也会被拒
+        tiers.retainAll(setOf(AudioQuality.Standard))
+        if (tiers.isEmpty()) tiers += AudioQuality.Standard
+    }
+    if (tiers.isEmpty()) return emptyList()
+    return KUGOU_QUALITY_LADDER.options.filter { it.value in tiers }
 }
 
 internal fun kugouBestStream(songs: List<Song>): Song? =
@@ -4565,7 +5193,7 @@ internal fun kugouPlayableStream(
 internal fun kugouHashesForQuality(song: Song, quality: AudioQuality): List<String> {
     val keys = when (quality) {
         AudioQuality.Low, AudioQuality.Standard -> listOf("ogg_128_hash", "file_hash", "hash")
-        AudioQuality.Higher -> listOf("ogg_320_hash", "hq_hash", "res_hash", "hash")
+        AudioQuality.Higher -> listOf("ogg_320_hash", "higher_hash", "hq_hash", "res_hash", "hash")
         AudioQuality.High -> listOf("ogg_320_hash", "hq_hash", "res_hash", "file_hash", "hash")
         AudioQuality.Lossless -> listOf("sq_hash", "hash")
         AudioQuality.HiRes -> listOf("res_hash", "sq_hash", "hash")
@@ -4588,6 +5216,17 @@ internal fun kugouHashesForQuality(song: Song, quality: AudioQuality): List<Stri
  * 用于「不静默降档」校验，口径与 Go 侧 kugouSongQuality 一致。
  */
 internal fun kugouSongQuality(song: Song): AudioQuality {
+    val urlLevel = kugouUrlLevel(song.url)
+    if (urlLevel > 0) {
+        return when {
+            urlLevel >= 6 -> AudioQuality.HiRes
+            urlLevel == 5 -> AudioQuality.Lossless
+            urlLevel == 4 -> AudioQuality.High
+            urlLevel == 3 -> AudioQuality.Higher
+            urlLevel == 2 -> AudioQuality.Standard
+            else -> AudioQuality.Low
+        }
+    }
     val ext = song.ext.trim().lowercase(Locale.ROOT)
     val bitrate = kugouInferBitrate(song.bitrate, song.size, song.duration)
     return when {
@@ -4601,7 +5240,7 @@ internal fun kugouSongQuality(song: Song): AudioQuality {
 }
 
 private fun kugouInferBitrate(bitrate: Int, size: Long, duration: Int): Int {
-    val normalized = if (bitrate > 1000) bitrate / 1000 else bitrate
+    val normalized = kugouBitrateKbps(bitrate)
     if (normalized > 0) return normalized
     val seconds = if (duration > 1000) duration / 1000 else duration
     if (size <= 0 || seconds <= 0) return 0
@@ -5528,6 +6167,8 @@ private data class KugouQrCheckData(
     val status: Int = 0,
     val token: String = "",
     @SerialName("userid") val userId: JsonElement? = null,
+    @SerialName("vip_token") val vipToken: String = "",
+    @SerialName("vip_type") val vipType: JsonElement? = null,
 )
 
 @Serializable
