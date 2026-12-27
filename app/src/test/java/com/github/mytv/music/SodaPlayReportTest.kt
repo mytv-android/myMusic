@@ -43,7 +43,8 @@ class SodaPlayReportTest {
         cookie = { "sessionid=fake" },
         deviceId = { "7123456789012345" },
     ) {
-        val events = mutableListOf<SodaReportEvent>()
+        // 上报在 PlayReportHub 的 IO 线程里并发落地，普通 ArrayList 并发 add 会丢事件（CI 上偶发）
+        val events = java.util.concurrent.CopyOnWriteArrayList<SodaReportEvent>()
         var clock = 1_700_000_000_000L
 
         override fun now(): Long = clock
