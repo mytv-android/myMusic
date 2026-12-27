@@ -1,5 +1,6 @@
 package com.github.mytv.music.ui.player
 
+import android.os.Build
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -7,6 +8,7 @@ import androidx.compose.ui.platform.LocalContext
 import com.github.mytv.music.overlay.FloatingLyricsService
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.material3.IconToggleButtonShapes
 import androidx.compose.material3.IconButtonDefaults
 import kotlinx.coroutines.flow.collectLatest
@@ -539,6 +541,12 @@ fun PlayerScreen(
         Modifier
             .fillMaxSize()
             .graphicsLayer {
+                // Android 10 先把播放页和子图层合成，再做整页透明度动画；其他版本不常驻全屏离屏纹理
+                compositingStrategy = if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) {
+                    CompositingStrategy.Offscreen
+                } else {
+                    CompositingStrategy.Auto
+                }
                 val scale = 1f - 0.08f * backProgress
                 scaleX = scale
                 scaleY = scale
