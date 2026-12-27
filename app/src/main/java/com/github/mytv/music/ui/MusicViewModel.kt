@@ -5515,7 +5515,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         if (key in autoSaveAttempted || key in downloading) return
         val threshold = autoSaveThresholdMs(durationMs)
         if (positionMs < threshold) return
-        if (downloads.value.any { it.key == key && it.state == DOWNLOAD_DONE && File(it.path).isFile }) return
+        if (downloads.value.any { it.key == key && it.state == DOWNLOAD_DONE }) return
         if (autoSaveAttempted.size > AUTO_SAVE_MEMORY) autoSaveAttempted.clear()
         autoSaveAttempted += key
         viewModelScope.launch { startDownload(song, automatic = true) }
@@ -5568,7 +5568,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         // 先落库再取流：汽水要整曲下载解密，跨源回退还要搜别的平台，第一次可能很慢。
         // 这期间下载页要能看到「正在下载」，而不是一片空白。已经下好过的保留原记录，
         // 重下期间和进程被杀时都不会把旧文件和记录一起顶掉。
-        val keepExisting = previous != null && File(previous.path).isFile
+        val keepExisting = previous != null && withContext(Dispatchers.IO) { File(previous.path).isFile }
         if (!keepExisting) {
             dao.saveDownload(
                 DownloadRecord(
@@ -5732,12 +5732,14 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 file.length()
             }
         } catch (cancel: CancellationException) {
-            temp.delete()
             // 协程已取消，Room 的挂起函数会立刻再抛取消；恢复记录要用 NonCancellable
-            withContext(NonCancellable) { restoreDownload(song.key, previous) }
+            withContext(NonCancellable) {
+                withContext(Dispatchers.IO) { temp.delete() }
+                restoreDownload(song.key, previous)
+            }
             throw cancel
         } catch (error: Exception) {
-            temp.delete()
+            withContext(Dispatchers.IO) { temp.delete() }
             val text = error.message?.takeIf { it.isNotBlank() } ?: "下载失败"
             failDownload(text)
             return
@@ -5747,9 +5749,11 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             DownloadRecord(song.key, json.encodeToString(stored), file.absolutePath, DOWNLOAD_DONE, System.currentTimeMillis())
         )
         if (previous != null && previous.path != file.absolutePath) {
-            File(previous.path).delete()
-            LocalLrc.writeSidecar(File(previous.path), "")
-            DownloadCover.deleteSidecar(File(previous.path))
+            withContext(Dispatchers.IO) {
+                File(previous.path).delete()
+                LocalLrc.writeSidecar(File(previous.path), "")
+                DownloadCover.deleteSidecar(File(previous.path))
+            }
         }
         if (!automatic) message("已下载「${song.title}」（${extensionOf(streamUrl).uppercase(Locale.ROOT)}）")
         // 歌词跟着一起存到音频旁边：断网时从本机文件放也能出词
@@ -5760,7 +5764,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         } catch (_: Exception) {
             ""
         }
-        LocalLrc.writeSidecar(file, lyric)
+        withContext(Dispatchers.IO) { LocalLrc.writeSidecar(file, lyric) }
         // 封面和歌词一样存在音频旁边：别的播放器按同名文件找得到；取不到就静默，下载本身已经成功
         DownloadCover.save(file, coverUrlAt(song.cover, COVER_DOWNLOAD_PX))
     }
@@ -5827,7 +5831,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     /** 下载失败留下一条可见的记录，下载页能提示原因并直接重试；上一次已经下好的保持原样。 */
     private suspend fun markDownloadFailed(song: Song, previous: DownloadRecord?, text: String) {
-        if (previous != null && File(previous.path).isFile) {
+        if (previous != null && withContext(Dispatchers.IO) { File(previous.path).isFile }) {
             app.database.dao().saveDownload(previous)
             return
         }
@@ -5845,7 +5849,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     /** 下载没成时恢复上一次已完成的记录；没有旧记录就删掉「下载中」占位。 */
     private suspend fun restoreDownload(key: String, previous: DownloadRecord?) {
-        if (previous != null && File(previous.path).isFile) {
+        if (previous != null && withContext(Dispatchers.IO) { File(previous.path).isFile }) {
             app.database.dao().saveDownload(previous)
         } else {
             app.database.dao().deleteDownload(key)
@@ -10266,11 +10270,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     fun exportSettingsBackup(uri: Uri) = viewModelScope.launch {
         val context = getApplication<Application>()
         val result = runCatching {
-            withContext(Dispatchers.IO) {
-                val text = app.settings.exportBackup()
-                context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(text.toByteArray(Charsets.UTF_8)) }
-                    ?: error("无法写入所选文件")
-            }
+            SettingsBackup.writeTo(context, uri, app.settings.exportBackup())
         }
         result.onSuccess { message("已导出设置备份") }
             .onFailure { error ->
@@ -10300,13 +10300,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     fun importSettingsBackup(uri: Uri) = viewModelScope.launch {
         val context = getApplication<Application>()
         val result = runCatching {
-            withContext(Dispatchers.IO) {
-                val input = context.contentResolver.openInputStream(uri) ?: error("无法读取所选文件")
-                val bytes = input.use { TransferReader.readBounded(it, SettingsBackup.MAX_BYTES.toLong()) }
-                    ?: error("文件太大，不像是设置备份")
-                val count = app.settings.importBackup(bytes.toString(Charsets.UTF_8))
-                count
-            }
+            app.settings.importBackup(SettingsBackup.readFrom(context, uri))
         }
         result.onSuccess { count ->
             onSettingsImported()

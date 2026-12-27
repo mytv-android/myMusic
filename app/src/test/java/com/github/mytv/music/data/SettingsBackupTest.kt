@@ -1,6 +1,8 @@
 package com.github.mytv.music.data
 
 import android.app.Application
+import android.net.Uri
+import android.os.Looper
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.byteArrayPreferencesKey
 import androidx.datastore.preferences.core.floatPreferencesKey
@@ -19,7 +21,11 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.io.InputStream
+import java.io.OutputStream
+import java.util.Collections
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [31], manifest = Config.NONE, application = Application::class)
@@ -71,6 +77,65 @@ class SettingsBackupTest {
         assertEquals(70, restored.playerVolume)
         assertTrue(restored.saveWhileListening)
         assertEquals("MUSIC_U=abc", restored.cookies["netease"])
+    }
+
+    @Test
+    fun backupFileIoRunsOffMainThread() = runTest {
+        val context = RuntimeEnvironment.getApplication()
+        val mainThread = Looper.getMainLooper().thread
+        assertEquals("Robolectric 用例线程应为主线程", mainThread, Thread.currentThread())
+        val raw = SettingsBackup.encode(
+            mutablePreferencesOf(stringPreferencesKey("theme") to "dark"),
+            exportedAt = 777L,
+        )
+
+        val uri = Uri.parse("content://com.github.mytv.music.test/settings.json")
+        val writeThreads = Collections.synchronizedList(mutableListOf<Thread>())
+        val written = StringBuilder()
+        shadowOf(context.contentResolver).registerOutputStream(
+            uri,
+            object : OutputStream() {
+                override fun write(b: Int) {
+                    writeThreads += Thread.currentThread()
+                    written.append(b.toChar())
+                }
+
+                override fun write(b: ByteArray, off: Int, len: Int) {
+                    writeThreads += Thread.currentThread()
+                    written.append(String(b, off, len, Charsets.UTF_8))
+                }
+            },
+        )
+        SettingsBackup.writeTo(context, uri, raw)
+        assertEquals(raw, written.toString())
+        assertTrue("写备份没有发生", writeThreads.isNotEmpty())
+        assertTrue("写备份落在主线程", writeThreads.none { it === mainThread })
+
+        val readThreads = Collections.synchronizedList(mutableListOf<Thread>())
+        val bytes = raw.toByteArray(Charsets.UTF_8)
+        shadowOf(context.contentResolver).registerInputStream(
+            uri,
+            object : InputStream() {
+                private var index = 0
+
+                override fun read(): Int {
+                    readThreads += Thread.currentThread()
+                    return if (index < bytes.size) bytes[index++].toInt() and 0xFF else -1
+                }
+
+                override fun read(b: ByteArray, off: Int, len: Int): Int {
+                    readThreads += Thread.currentThread()
+                    if (index >= bytes.size) return -1
+                    val count = minOf(len, bytes.size - index)
+                    System.arraycopy(bytes, index, b, off, count)
+                    index += count
+                    return count
+                }
+            },
+        )
+        assertEquals(raw, SettingsBackup.readFrom(context, uri))
+        assertTrue("读备份没有发生", readThreads.isNotEmpty())
+        assertTrue("读备份落在主线程", readThreads.none { it === mainThread })
     }
 
     @Test

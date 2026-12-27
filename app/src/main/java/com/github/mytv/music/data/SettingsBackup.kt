@@ -1,5 +1,7 @@
 package com.github.mytv.music.data
 
+import android.content.Context
+import android.net.Uri
 import android.util.Base64
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -10,6 +12,9 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
+import com.github.mytv.music.data.transfer.TransferReader
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -136,6 +141,20 @@ object SettingsBackup {
             }
             else -> null
         }
+    }
+
+    /** 把备份写到系统文件选择器返回的地址；磁盘 I/O 固定在 IO 线程。 */
+    suspend fun writeTo(context: Context, uri: Uri, text: String) = withContext(Dispatchers.IO) {
+        context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(text.toByteArray(Charsets.UTF_8)) }
+            ?: error("无法写入所选文件")
+    }
+
+    /** 从系统文件选择器返回的地址读备份文本；超过 [MAX_BYTES] 视为不是设置备份。 */
+    suspend fun readFrom(context: Context, uri: Uri): String = withContext(Dispatchers.IO) {
+        val input = context.contentResolver.openInputStream(uri) ?: error("无法读取所选文件")
+        val bytes = input.use { TransferReader.readBounded(it, MAX_BYTES.toLong()) }
+            ?: error("文件太大，不像是设置备份")
+        bytes.toString(Charsets.UTF_8)
     }
 
     private fun JsonObject.string(name: String): String? = (this[name] as? JsonPrimitive)?.contentOrNull
