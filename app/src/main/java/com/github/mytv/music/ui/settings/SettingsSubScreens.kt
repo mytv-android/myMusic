@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
@@ -1189,6 +1190,7 @@ internal fun SourcesSettingsScreen(
     val disabled = orderable.filterNot { it.id in enabledIds }
     val rowFocus = remember(orderable.map { it.id }) { orderable.associate { it.id to FocusRequester() } }
     var pendingFocusId by remember { mutableStateOf<String?>(null) }
+    val listState = rememberLazyListState()
 
     fun toggleSource(id: String) {
         if (tv) pendingFocusId = id
@@ -1199,11 +1201,17 @@ internal fun SourcesSettingsScreen(
     LaunchedEffect(tv, enabledIds, rowFocus) {
         val id = pendingFocusId ?: return@LaunchedEffect
         if (!tv) return@LaunchedEffect
+        // 平台多的时候另一组整段在屏幕外，那一行根本没有组合，等多久都拿不到焦点：先滚过去
+        withFrameNanos { }
+        val group = if (id in enabledIds) "enabled" else "disabled"
+        if (listState.layoutInfo.visibleItemsInfo.none { it.key == group }) {
+            listState.scrollToItem(if (id in enabledIds) SOURCES_ENABLED_INDEX else SOURCES_DISABLED_INDEX)
+        }
         rowFocus[id]?.requestFocusWithRetry()
         if (pendingFocusId == id) pendingFocusId = null
     }
 
-    SettingsPage(SettingsSection.Sources, embedded, onBack) {
+    SettingsPage(SettingsSection.Sources, embedded, onBack, listState = listState) {
         item(key = "enabledHead", contentType = "sectionHeader") {
             SectionLabel("已启用") {
                 Text(
@@ -1275,6 +1283,10 @@ internal fun SourcesSettingsScreen(
         }
     }
 }
+
+// 「已启用」「已关闭」两组在音乐源列表里的位置，标题各占前一项
+private const val SOURCES_ENABLED_INDEX = 1
+private const val SOURCES_DISABLED_INDEX = 3
 
 /** 已启用平台的排序列表：每行行尾的上移 / 下移按钮，电话、平板和电视都能用。 */
 @Composable

@@ -2,6 +2,7 @@ package com.github.mytv.music.ui.settings
 
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -65,6 +66,7 @@ import com.github.mytv.music.ui.components.LocalAppWindow
 import com.github.mytv.music.ui.components.LocalOverlayPadding
 import com.github.mytv.music.ui.components.PageScaffold
 import com.github.mytv.music.ui.components.SegmentedGroup
+import com.github.mytv.music.ui.components.requestFocusWithRetry
 import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.formatBytes
 import com.github.mytv.music.ui.player.label
@@ -215,7 +217,10 @@ internal fun SettingsTwoPane(
     val listed = selected.parent ?: selected
     val requesters = remember { SettingsSection.groups.flatten().associateWith { FocusRequester() } }
     val backFocus = remember { FocusRequester() }
+    val detailFocus = remember { FocusRequester() }
     var detailFocused by remember { mutableStateOf(false) }
+    // 右栏里点了去别的分区的入口（「搜索与浏览」里的「音乐源」之类），焦点要跟到那个分区里去
+    var openedFromDetail by remember { mutableStateOf(false) }
     val bottom = LocalOverlayPadding.current.calculateBottomPadding()
 
     fun focusList(section: SettingsSection) {
@@ -234,7 +239,12 @@ internal fun SettingsTwoPane(
         if (tv && selected.parent != null) {
             withFrameNanos { }
             runCatching { backFocus.requestFocus() }
+        } else if (tv && openedFromDetail) {
+            // 点的那一行随旧分区一起没了：落到新分区的第一项，没有可聚焦的内容就落到左栏对应的一项
+            detailFocus.requestFocusWithRetry(maxFrames = 20)
+            if (!detailFocused) focusList(listed)
         }
+        openedFromDetail = false
     }
     // 预测性返回：在“开源许可 / 隐私说明”这类子分区上，手势过程中右栏内容跟手右移淡出，松手才退回上一级
     var backProgress by remember { mutableFloatStateOf(0f) }
@@ -323,8 +333,13 @@ internal fun SettingsTwoPane(
                     onBack = selected.parent?.let { parent -> { selected = parent; focusList(parent) } },
                     backFocus = backFocus,
                 )
-                Box(Modifier.weight(1f).fillMaxWidth()) {
-                    key(selected) { detail(selected) { selected = it } }
+                Box(Modifier.weight(1f).fillMaxWidth().focusRequester(detailFocus).focusGroup()) {
+                    key(selected) {
+                        detail(selected) {
+                            openedFromDetail = true
+                            selected = it
+                        }
+                    }
                 }
             }
         },
