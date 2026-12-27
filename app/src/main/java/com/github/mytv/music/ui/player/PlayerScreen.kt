@@ -541,8 +541,8 @@ fun PlayerScreen(
         Modifier
             .fillMaxSize()
             .graphicsLayer {
-                // Android 10 先把播放页和子图层合成，再做整页透明度动画；其他版本不常驻全屏离屏纹理
-                compositingStrategy = if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) {
+                // Android 10 及以下先把播放页和子图层合成，再做整页透明度动画；高版本不常驻全屏离屏纹理
+                compositingStrategy = if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.Q) {
                     CompositingStrategy.Offscreen
                 } else {
                     CompositingStrategy.Auto
