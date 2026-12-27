@@ -49,6 +49,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.github.mytv.music.aggregate.AggregationSettings
 import com.github.mytv.music.aggregate.Availability
 import com.github.mytv.music.aggregate.CanonicalTrack
 import com.github.mytv.music.aggregate.PlaybackMode
@@ -68,6 +69,26 @@ import com.github.mytv.music.ui.components.requestFocusWithRetry
 import com.github.mytv.music.ui.components.tvFocusRing
 
 /**
+ * 选择音源面板列出的平台。「按音质」「按顺序」自动播放只用已启用的音乐源，面板也只列这些；
+ * 「首选平台」还要列出轨道匹配到的平台和固定的首选，方便换回来源平台或换固定平台。
+ */
+internal fun sourcePickerProviders(
+    aggregation: AggregationSettings,
+    track: CanonicalTrack,
+    lxAvailable: Boolean,
+): List<String> {
+    val providerIds = buildList {
+        addAll(aggregation.enabledProviders)
+        if (aggregation.playbackMode == PlaybackMode.Pinned) {
+            addAll(track.sources.map { it.providerId })
+            addAll(track.alternatives.map { it.providerId })
+            aggregation.pinnedProvider?.let(::add)
+        }
+    }.distinct().filter { it != LxPlatform.PROVIDER_ID || lxAvailable }
+    return aggregation.priorityFor(providerIds)
+}
+
+/**
  * 换源：选择这首歌从哪个平台播放。手机是底部面板，平板是侧边面板，电视是右侧面板（AdaptiveSheet）。
  * 当前音源打勾；可用性同时用文字和形状标注。常从深色播放页打开，所以只用 colorScheme 角色。
  */
@@ -78,12 +99,7 @@ fun SourcePickerSheet(state: MusicUiState, actions: MusicActions) {
     val lxRecords by LxSources.records.collectAsState()
     // 只要有启用的脚本就给洛雪留位：轨道缺的平台变体在点了之后按歌曲信息现配（MatchJob 有缓存）
     val lxAvailable = lxRecords.any { it.enabled }
-    val providerIds = buildList {
-        addAll(state.aggregation.enabledProviders)
-        addAll(track.sources.map { it.providerId })
-        addAll(track.alternatives.map { it.providerId })
-    }.distinct().filter { it != LxPlatform.PROVIDER_ID || lxAvailable }
-    val ordered = state.aggregation.priorityFor(providerIds)
+    val ordered = sourcePickerProviders(state.aggregation, track, lxAvailable)
     // 只有正在播放的就是这首歌时才有“当前音源”
     val currentId = state.currentSource?.providerId?.takeIf { state.currentTrack?.id == track.id }
     val pinnedId = state.aggregation.pinnedProvider?.takeIf { state.aggregation.playbackMode == PlaybackMode.Pinned }

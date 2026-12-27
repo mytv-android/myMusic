@@ -1,5 +1,8 @@
 package com.github.mytv.music.ui.settings
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -25,6 +28,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
@@ -48,6 +52,8 @@ import androidx.compose.material.icons.filled.Contrast
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.History
@@ -60,10 +66,12 @@ import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Tune
 import com.github.mytv.music.ui.components.AppAlertDialog
+import com.github.mytv.music.ui.library.hasRealActivity
 import androidx.compose.material3.Button
 import com.github.mytv.music.ui.components.AppDropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -130,6 +138,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import com.github.mytv.music.aggregate.MatchStrictness
 import com.github.mytv.music.aggregate.PlaybackMode
 import com.github.mytv.music.data.CrossfadeAnimation
+import com.github.mytv.music.data.SettingsBackup
 import com.github.mytv.music.data.CrossfadeMode
 import com.github.mytv.music.data.HapticStrength
 import com.github.mytv.music.data.INTERFACE_SCALE_RANGE
@@ -891,6 +900,17 @@ internal fun PlaybackSettingsScreen(
                 icon = Icons.Filled.History,
             )
         }
+        item(key = "saveWhileListening", contentType = "switch") {
+            SwitchRow(
+                title = "边听边存",
+                checked = state.saveWhileListening,
+                onCheckedChange = { actions.setSaveWhileListening(it) },
+                index = 2,
+                count = 1,
+                summary = "在线播放满 20 秒（短歌播到一半）后自动存到「下载」，下次断网也能听；可在「下载」里删除",
+                icon = Icons.Filled.SaveAlt,
+            )
+        }
         if (!television) {
             item(key = "islandHead", contentType = "sectionHeader") { SectionLabel("播放岛") }
             item(key = "islandMode", contentType = "toggleGroup") {
@@ -1170,6 +1190,7 @@ internal fun SourcesSettingsScreen(
     val disabled = orderable.filterNot { it.id in enabledIds }
     val rowFocus = remember(orderable.map { it.id }) { orderable.associate { it.id to FocusRequester() } }
     var pendingFocusId by remember { mutableStateOf<String?>(null) }
+    val listState = rememberLazyListState()
 
     fun toggleSource(id: String) {
         if (tv) pendingFocusId = id
@@ -1180,11 +1201,17 @@ internal fun SourcesSettingsScreen(
     LaunchedEffect(tv, enabledIds, rowFocus) {
         val id = pendingFocusId ?: return@LaunchedEffect
         if (!tv) return@LaunchedEffect
+        // 平台多的时候另一组整段在屏幕外，那一行根本没有组合，等多久都拿不到焦点：先滚过去
+        withFrameNanos { }
+        val group = if (id in enabledIds) "enabled" else "disabled"
+        if (listState.layoutInfo.visibleItemsInfo.none { it.key == group }) {
+            listState.scrollToItem(if (id in enabledIds) SOURCES_ENABLED_INDEX else SOURCES_DISABLED_INDEX)
+        }
         rowFocus[id]?.requestFocusWithRetry()
         if (pendingFocusId == id) pendingFocusId = null
     }
 
-    SettingsPage(SettingsSection.Sources, embedded, onBack) {
+    SettingsPage(SettingsSection.Sources, embedded, onBack, listState = listState) {
         item(key = "enabledHead", contentType = "sectionHeader") {
             SectionLabel("已启用") {
                 Text(
@@ -1256,6 +1283,10 @@ internal fun SourcesSettingsScreen(
         }
     }
 }
+
+// 「已启用」「已关闭」两组在音乐源列表里的位置，标题各占前一项
+private const val SOURCES_ENABLED_INDEX = 1
+private const val SOURCES_DISABLED_INDEX = 3
 
 /** 已启用平台的排序列表：每行行尾的上移 / 下移按钮，电话、平板和电视都能用。 */
 @Composable
@@ -2302,9 +2333,44 @@ fun StorageSettingsScreen(
     cacheLimitMb: Int,
     onCacheLimit: (Int) -> Unit,
     onOpenDownloads: () -> Unit,
+    actions: MusicActions,
     onBack: () -> Unit,
     embedded: Boolean = false,
 ) {
+    val context = LocalContext.current
+    var pendingImport by remember { mutableStateOf<Uri?>(null) }
+    var pickerError by remember { mutableStateOf<String?>(null) }
+    val exportPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(SettingsBackup.MIME)) { uri ->
+        if (uri != null) actions.exportSettingsBackup(uri)
+    }
+    val importPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) pendingImport = uri
+    }
+    val exportSettings: () -> Unit = {
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).setType(SettingsBackup.MIME)
+        if (hasRealActivity(context, intent)) {
+            try {
+                exportPicker.launch(SettingsBackup.fileName())
+            } catch (_: ActivityNotFoundException) {
+                actions.exportSettingsBackupToDownload()
+            }
+        } else {
+            // 电视盒子多半没有文件选择器：直接写到公共 Download/myMusic，和听歌统计导出一致
+            actions.exportSettingsBackupToDownload()
+        }
+    }
+    val importSettings: () -> Unit = {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*")
+        if (!hasRealActivity(context, intent)) {
+            pickerError = "这台设备没有系统文件选择器，无法导入设置备份。"
+        } else {
+            try {
+                importPicker.launch(arrayOf("*/*"))
+            } catch (_: ActivityNotFoundException) {
+                pickerError = "这台设备没有系统文件选择器，无法导入设置备份。"
+            }
+        }
+    }
     SettingsPage(SettingsSection.Storage, embedded, onBack, subtitle = "应用共占用 ${formatBytes(cacheBytes + downloadsBytes)}") {
         item(key = "usage", contentType = "storageUsage") { StorageUsageCard(cacheBytes, downloadsBytes) }
         item(key = "limitHead", contentType = "sectionHeader") { SectionLabel("播放缓存上限") }
@@ -2368,6 +2434,66 @@ fun StorageSettingsScreen(
             }
         }
         item(key = "note", contentType = "note") { SettingsNote("清除缓存不会影响歌单、收藏和下载文件。下载文件是唯一的离线音源，请在“下载”里管理。") }
+        item(key = "backupHead", contentType = "sectionHeader") { SectionLabel("设置备份") }
+        item(key = "backup", contentType = "settingsGroup") {
+            SegmentedGroup {
+                ListRow(
+                    title = "导出设置",
+                    index = 0,
+                    count = 2,
+                    onClick = exportSettings,
+                    icon = Icons.Filled.FileUpload,
+                    iconTone = IconTone.Tertiary,
+                    summary = "把外观、播放、歌词、音源和账号登录状态等设置存成备份文件",
+                    value = "导出",
+                )
+                ListRow(
+                    title = "导入设置",
+                    index = 1,
+                    count = 2,
+                    onClick = importSettings,
+                    icon = Icons.Filled.FileDownload,
+                    iconTone = IconTone.Tertiary,
+                    summary = "用之前导出的备份覆盖当前设置，歌单、收藏和下载不受影响",
+                    value = "导入",
+                )
+            }
+        }
+        item(key = "backupNote", contentType = "note") {
+            SettingsNote("备份包含平台登录状态（Cookie），请像保管账号一样保管备份文件。同步令牌、WebDAV 密码和 AI 搜索密钥等加密凭据不在备份里。")
+        }
+    }
+    pendingImport?.let { uri ->
+        AppAlertDialog(
+            onDismissRequest = { pendingImport = null },
+            title = {
+                DialogAvoidsFold()
+                Text("导入设置备份")
+            },
+            text = { Text("当前设置会被备份文件整份覆盖，歌单、收藏、下载文件和本地音乐不受影响。确定导入吗？") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingImport = null
+                        actions.importSettingsBackup(uri)
+                    },
+                    modifier = Modifier.tvFocusRing(CircleShape),
+                ) { Text("导入") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingImport = null }, modifier = Modifier.tvFocusRing(CircleShape)) { Text("取消") }
+            },
+        )
+    }
+    pickerError?.let { text ->
+        AppAlertDialog(
+            onDismissRequest = { pickerError = null },
+            title = { Text("无法选择文件") },
+            text = { Text(text) },
+            confirmButton = {
+                TextButton(onClick = { pickerError = null }, modifier = Modifier.tvFocusRing(CircleShape)) { Text("知道了") }
+            },
+        )
     }
 }
 

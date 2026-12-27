@@ -30,6 +30,8 @@ import androidx.media3.session.SessionToken
 import androidx.room.withTransaction
 import com.google.common.util.concurrent.ListenableFuture
 import com.github.mytv.music.data.local.DownloadExport
+import com.github.mytv.music.data.SettingsBackup
+import com.github.mytv.music.data.transfer.TransferReader
 import com.github.mytv.music.data.local.DownloadCover
 import com.github.mytv.music.data.local.LocalUploadRules
 import com.github.mytv.music.AppLog
@@ -437,6 +439,8 @@ data class MusicUiState(
     /** 交叉淡化还是智能过渡，见 [com.github.mytv.music.data.CrossfadeMode]。 */
     val crossfadeMode: com.github.mytv.music.data.CrossfadeMode = com.github.mytv.music.data.CrossfadeMode.Automix,
     val cacheLimitMb: Int = 512,
+    /** 边听边存：在线播放到一定进度后自动存进「下载」。 */
+    val saveWhileListening: Boolean = false,
     /** 更新检查与下载用哪条 GitHub 线路，见 [com.github.mytv.music.data.GithubMirror]。 */
     val githubMirror: com.github.mytv.music.data.GithubMirror = com.github.mytv.music.data.GithubMirror.Auto,
     val reduceMotion: Boolean = false,
@@ -596,6 +600,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     // 必须声明在 init 之前：设置已就绪时 startFloatingLyrics 在构造途中就同步走到这里（Main.immediate 不挂起）
     internal val floatingLyricsCommandMutex = Mutex()
     val settingsReady: StateFlow<Boolean> = _settingsReady.asStateFlow()
+
+    /** 这次启动停在哪个入口：[settingsReady] 变 true 之前按磁盘上的设置定好。[state] 走另一条流，那一刻可能还是默认值。 */
+    var startupRoute: String = TopTab.Charts.route
+        private set
 
     /** 电视遥控器快捷指令的最新一份；MainActivity 拦遥控器按键时同步读取。 */
     val remoteShortcuts: StateFlow<List<RemoteShortcut>> = settingsState
@@ -1016,6 +1024,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 ?: com.github.mytv.music.data.CrossfadeMode.Automix,
             // -1 是没设置过、用设备默认；0 是用户关掉了缓存，原样带到界面上
             cacheLimitMb = settings.cacheLimitMb.let { if (it < 0) app.defaultCacheLimitMb() else it },
+            saveWhileListening = settings.saveWhileListening,
             githubMirror = settings.githubMirror,
             reduceMotion = settings.reduceMotion,
             volumeNormalization = settings.volumeNormalization,
@@ -1127,6 +1136,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             publishAggregateSelection()
             updateAggregateListen { it.copy(settingsReady = true) }
             AppleLyricsConfig.configure(settingsState.value.thirdPartyLyrics)
+            startupRoute = startupTabFor(settings?.startupTab, settings?.hiddenTabs.orEmpty()).route
             _settingsReady.value = true
         }
         // 酷狗概念版「听歌领会员」：进程里第一次拿到设置就试着把今天那一份领了，
@@ -5488,38 +5498,72 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     /** 同一首歌同时只跑一次下载；重复点击只提示，不并发写同一个文件。 */
     private val downloading = mutableSetOf<String>()
 
-    fun download(song: Song) = viewModelScope.launch {
+    /** 边听边存这一轮进程里已经试过的歌：失败不重试、不写失败记录，也不刷提示。 */
+    private val autoSaveAttempted = mutableSetOf<String>()
+
+    fun download(song: Song) = viewModelScope.launch { startDownload(song, automatic = false) }
+
+    /**
+     * 边听边存：在线播放满一小段后自动存进「下载」。已下载、本地音乐、直播和试听片段跳过；
+     * 失败时静默收回占位记录，不弹提示也不在下载页留下失败条目。
+     */
+    private fun maybeAutoSaveWhileListening(positionMs: Long, durationMs: Long) {
+        if (!settingsState.value.saveWhileListening) return
+        val song = base.value.current ?: return
+        if (song.source == LOCAL_SOURCE || song.isLive || song.url.isBlank()) return
+        // 在线播放清单（Apple 整曲、云听回听）不是音频文件，存下来也放不了
+        val urlExtension = Uri.parse(song.url).path?.let { File(it).extension }.orEmpty()
+        if (song.ext.lowercase(Locale.ROOT) in PLAYLIST_EXTENSIONS ||
+            urlExtension.lowercase(Locale.ROOT) in PLAYLIST_EXTENSIONS
+        ) return
+        val key = song.key
+        if (key in autoSaveAttempted || key in downloading) return
+        val threshold = autoSaveThresholdMs(durationMs)
+        if (positionMs < threshold) return
+        if (downloads.value.any { it.key == key && it.state == DOWNLOAD_DONE }) return
+        if (autoSaveAttempted.size > AUTO_SAVE_MEMORY) autoSaveAttempted.clear()
+        autoSaveAttempted += key
+        viewModelScope.launch { startDownload(song, automatic = true) }
+    }
+
+    private suspend fun startDownload(song: Song, automatic: Boolean) {
         if (song.source == LOCAL_SOURCE) {
+            if (automatic) return
             // 云端副本只当在线歌放（可以进播放缓存），不另存一份到“下载”
             if (app.localLibrary.playableItem(song.id) != null) {
                 message("「${song.title}」是本地音乐，文件已经在设备上")
             } else {
                 message("「${song.title}」是另一台设备上的本地音乐，只能在线播放，不能下载")
             }
-            return@launch
+            return
         }
         if (!downloading.add(song.key)) {
-            message("「${song.title}」正在下载")
-            return@launch
+            if (!automatic) message("「${song.title}」正在下载")
+            return
         }
         try {
-            downloadSong(song)
+            downloadSong(song, automatic)
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (error: Exception) {
-            message(error.message?.takeIf { it.isNotBlank() } ?: "下载失败", error = true)
+            if (!automatic) message(error.message?.takeIf { it.isNotBlank() } ?: "下载失败", error = true)
         } finally {
             downloading.remove(song.key)
         }
     }
 
-    private suspend fun downloadSong(song: Song) {
+    private suspend fun downloadSong(song: Song, automatic: Boolean = false) {
         val appContext = getApplication<Application>()
         val dao = app.database.dao()
         // 上一次已完成的结果：这次重下失败时还原，别把原来的记录和文件一起弄丢
         val previous = runCatching {
             dao.downloads().first().firstOrNull { it.key == song.key && it.state == DOWNLOAD_DONE }
         }.getOrNull()
+        // 自动保存失败时安静退回：有旧下载就还原，没有就删掉「下载中」占位，不写失败记录
+        suspend fun failDownload(text: String) {
+            if (automatic) restoreDownload(song.key, previous) else markDownloadFailed(song, previous, text)
+            if (!automatic) message(text, error = true)
+        }
         val directory = appContext.getExternalFilesDir("music") ?: appContext.filesDir
         fun targetFile(extension: String) = File(
             directory,
@@ -5529,7 +5573,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         // 先落库再取流：汽水要整曲下载解密，跨源回退还要搜别的平台，第一次可能很慢。
         // 这期间下载页要能看到「正在下载」，而不是一片空白。已经下好过的保留原记录，
         // 重下期间和进程被杀时都不会把旧文件和记录一起顶掉。
-        val keepExisting = previous != null && File(previous.path).isFile
+        val keepExisting = previous != null && withContext(Dispatchers.IO) { File(previous.path).isFile }
         if (!keepExisting) {
             dao.saveDownload(
                 DownloadRecord(
@@ -5541,7 +5585,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 )
             )
         }
-        message("开始下载「${song.title}」")
+        if (!automatic) message("开始下载「${song.title}」")
 
         var failure: Throwable? = null
         val resolved = runCatching { resolvePlayable(canonicalForSong(song), forDownload = true) }
@@ -5556,15 +5600,12 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 ?.takeIf { it.isNotBlank() }
                 ?: failure?.message?.takeIf { it.isNotBlank() }
                 ?: "没有可下载的地址"
-            markDownloadFailed(song, previous, text)
-            message(text, error = true)
+            failDownload(text)
             return
         }
         // 试听片段不是整曲，不能落成「已下载」（正常流程里 forDownload 已经排除了它，这里兜底）
         if (ready.isPreview) {
-            val text = "「${song.title}」当前账号只能试听，无法下载整曲"
-            markDownloadFailed(song, previous, text)
-            message(text, error = true)
+            failDownload("「${song.title}」当前账号只能试听，无法下载整曲")
             return
         }
         val url = try {
@@ -5574,9 +5615,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 ready.url
             }
         } catch (error: Exception) {
-            val text = error.message?.takeIf { it.isNotBlank() } ?: "没有可下载的地址"
-            markDownloadFailed(song, previous, text)
-            message(text, error = true)
+            failDownload(error.message?.takeIf { it.isNotBlank() } ?: "没有可下载的地址")
             return
         }
         val subsonicDownload = ready.source.providerId.startsWith(com.github.mytv.music.data.subsonic.SUBSONIC_PROVIDER_PREFIX)
@@ -5645,6 +5684,18 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             withContext(Dispatchers.IO) {
                 // 缓存直出用的暂存文件：命中后按缓存地址的真实后缀起名再改成正式文件
                 val staged = File(directory, ".download-${song.key.hashCode()}.part")
+                // 边听边存：播放器已经把整首读进播放缓存时直接拷出来，不再发一遍网络请求
+                if (automatic && playbackUrl != null && extensionOf(playbackUrl) !in PLAYLIST_EXTENSIONS &&
+                    copyCachedStream(playbackUrl, staged)
+                ) {
+                    streamUrl = playbackUrl
+                    file = targetFile(extensionOf(playbackUrl))
+                    if (!staged.renameTo(file)) {
+                        staged.delete()
+                        error("无法保存文件")
+                    }
+                    return@withContext file.length()
+                }
                 val networkError = runCatching {
                     try {
                         fetchInto(temp)
@@ -5686,15 +5737,16 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 file.length()
             }
         } catch (cancel: CancellationException) {
-            temp.delete()
             // 协程已取消，Room 的挂起函数会立刻再抛取消；恢复记录要用 NonCancellable
-            withContext(NonCancellable) { restoreDownload(song.key, previous) }
+            withContext(NonCancellable) {
+                withContext(Dispatchers.IO) { temp.delete() }
+                restoreDownload(song.key, previous)
+            }
             throw cancel
         } catch (error: Exception) {
-            temp.delete()
+            withContext(Dispatchers.IO) { temp.delete() }
             val text = error.message?.takeIf { it.isNotBlank() } ?: "下载失败"
-            markDownloadFailed(song, previous, text)
-            message(text, error = true)
+            failDownload(text)
             return
         }
         val stored = song.copy(url = "", ext = extensionOf(streamUrl), bitrate = ready.source.song.bitrate, size = size)
@@ -5702,11 +5754,13 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             DownloadRecord(song.key, json.encodeToString(stored), file.absolutePath, DOWNLOAD_DONE, System.currentTimeMillis())
         )
         if (previous != null && previous.path != file.absolutePath) {
-            File(previous.path).delete()
-            LocalLrc.writeSidecar(File(previous.path), "")
-            DownloadCover.deleteSidecar(File(previous.path))
+            withContext(Dispatchers.IO) {
+                File(previous.path).delete()
+                LocalLrc.writeSidecar(File(previous.path), "")
+                DownloadCover.deleteSidecar(File(previous.path))
+            }
         }
-        message("已下载「${song.title}」（${extensionOf(streamUrl).uppercase(Locale.ROOT)}）")
+        if (!automatic) message("已下载「${song.title}」（${extensionOf(streamUrl).uppercase(Locale.ROOT)}）")
         // 歌词跟着一起存到音频旁边：断网时从本机文件放也能出词
         val lyric = try {
             downloadLyricFor(ready.source.song)
@@ -5715,7 +5769,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         } catch (_: Exception) {
             ""
         }
-        LocalLrc.writeSidecar(file, lyric)
+        withContext(Dispatchers.IO) { LocalLrc.writeSidecar(file, lyric) }
         // 封面和歌词一样存在音频旁边：别的播放器按同名文件找得到；取不到就静默，下载本身已经成功
         DownloadCover.save(file, coverUrlAt(song.cover, COVER_DOWNLOAD_PX))
     }
@@ -5782,7 +5836,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     /** 下载失败留下一条可见的记录，下载页能提示原因并直接重试；上一次已经下好的保持原样。 */
     private suspend fun markDownloadFailed(song: Song, previous: DownloadRecord?, text: String) {
-        if (previous != null && File(previous.path).isFile) {
+        if (previous != null && withContext(Dispatchers.IO) { File(previous.path).isFile }) {
             app.database.dao().saveDownload(previous)
             return
         }
@@ -5800,7 +5854,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     /** 下载没成时恢复上一次已完成的记录；没有旧记录就删掉「下载中」占位。 */
     private suspend fun restoreDownload(key: String, previous: DownloadRecord?) {
-        if (previous != null && File(previous.path).isFile) {
+        if (previous != null && withContext(Dispatchers.IO) { File(previous.path).isFile }) {
             app.database.dao().saveDownload(previous)
         } else {
             app.database.dao().deleteDownload(key)
@@ -6973,7 +7027,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             } catch (_: Throwable) {
                 false
             }
-            if (!ok) base.update { it.copy(playbackNotice = "暂时连不上播放器，请稍后再试") }
+            if (!ok && base.value.playbackNotice.isBlank()) {
+                base.update { it.copy(playbackNotice = "暂时连不上播放器，请稍后再试") }
+            }
         }
     }
 
@@ -7849,6 +7905,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             reasons.any { it.contains("签名器") } -> reasons.first { it.contains("签名器") }
             // 汽水 1000006 = 私有请求被拒，不是「这首歌要会员」；把具体原因摆出来
             reasons.any { it.contains("1000006") } -> reasons.first { it.contains("1000006") }
+            reasons.any { it.contains("安全验证") } -> reasons.first { it.contains("安全验证") }
             reasons.any { it.contains("登录") || it.contains("会员") } -> "这首歌需要登录或会员后才能播放"
             reasons.any { it.contains("试听") } -> "只有试听片段可用，请在设置中允许试听"
             // 会员曲的兜底不再拿「需要会员」盖住真实原因（签名/网络/接口拒绝都可能走到这里）
@@ -8838,6 +8895,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     // 在线 Progressive 流没有 Content-Length 时播放器给不出时长，用歌曲信息里的时长算还差几秒
                     val effectiveDuration = if (duration != C.TIME_UNSET && duration > 0) duration else base.value.duration
                     if (it.isPlaying) {
+                        maybeAutoSaveWhileListening(bounded, effectiveDuration)
                         maybePrefetchNextForCrossfade(it, bounded, effectiveDuration)
                         if (aggregateActiveFeed != null && ticks % 10 == 0) {
                             val index = it.currentMediaItemIndex
@@ -9448,7 +9506,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun resumeDormant(index: Int?, positionMs: Long?, fromLaunch: Boolean): Boolean {
-        val player = awaitController() ?: return false
+        val player = awaitController() ?: run {
+            base.update { it.copy(playbackNotice = "暂时连不上播放器，请稍后再试") }
+            return false
+        }
         restoreJob?.await()
         val saved = dormant ?: return player.mediaItemCount > 0
         if (player.mediaItemCount > 0) {
@@ -10214,6 +10275,64 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setCacheLimit(mb: Int) = viewModelScope.launch { app.settings.cacheLimitMb(mb) }
+    fun setSaveWhileListening(value: Boolean) = viewModelScope.launch { app.settings.saveWhileListening(value) }
+
+    /** 设置备份导出到系统文件选择器选好的文件。 */
+    fun exportSettingsBackup(uri: Uri) = viewModelScope.launch {
+        val context = getApplication<Application>()
+        val result = runCatching {
+            SettingsBackup.writeTo(context, uri, app.settings.exportBackup())
+        }
+        result.onSuccess { message("已导出设置备份") }
+            .onFailure { error ->
+                if (error is CancellationException) throw error
+                message("导出设置失败：${error.message.orEmpty()}", error = true)
+            }
+    }
+
+    /** 没有系统文件选择器（电视盒子）时的导出：直接写到 Download/myMusic，照听歌统计导出的做法。 */
+    fun exportSettingsBackupToDownload() = viewModelScope.launch {
+        val context = getApplication<Application>()
+        val result = runCatching {
+            withContext(Dispatchers.IO) {
+                val name = SettingsBackup.fileName()
+                DownloadExport.exportText(context, name, SettingsBackup.MIME, app.settings.exportBackup())
+                name
+            }
+        }
+        result.onSuccess { name -> message("已导出设置到 Download/${DownloadExport.FOLDER}/$name") }
+            .onFailure { error ->
+                if (error is CancellationException) throw error
+                message("导出设置失败：${error.message.orEmpty()}", error = true)
+            }
+    }
+
+    /** 从备份文件恢复设置：整份覆盖当前设置，歌单、收藏、下载不动。 */
+    fun importSettingsBackup(uri: Uri) = viewModelScope.launch {
+        val context = getApplication<Application>()
+        val result = runCatching {
+            app.settings.importBackup(SettingsBackup.readFrom(context, uri))
+        }
+        result.onSuccess { count ->
+            onSettingsImported()
+            message("已导入设置备份（$count 项）")
+        }.onFailure { error ->
+            if (error is CancellationException) throw error
+            message(error.message?.takeIf { it.isNotBlank() } ?: "导入设置失败", error = true)
+        }
+    }
+
+    /** 导入备份后，把内存里缓存的设置快照重新对齐（音质偏好、听歌来源权重）；其余部分跟着设置流自动更新。 */
+    private suspend fun onSettingsImported() {
+        val settings = runCatching { app.settings.state.first() }.getOrNull() ?: return
+        audioQualitySettings = settings
+        aggregatePreference = settings.aggregateListenSources?.let(::parseAggregateSources)
+        aggregateWeights = settings.aggregateListenWeights?.let { raw ->
+            runCatching { json.decodeFromString<Map<String, Int>>(raw) }.getOrNull()
+        }.orEmpty()
+        publishAggregateSelection()
+        if (qualityTracker.changed(effectiveAudioQuality(settings))) invalidateResolvedStreams()
+    }
 
     fun startLogin(providerId: String = settingsState.value.provider, type: String = "qq") {
         loginJob?.cancel()
@@ -11344,6 +11463,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         /** 下载/缓存直出时的读写块大小。 */
         private const val COPY_BUFFER_BYTES = 64 * 1024
 
+        /** 边听边存记住多少首试过的歌，超过就清空重记。 */
+        const val AUTO_SAVE_MEMORY = 500
+
         /**
          * 取流地址被 CDN 拒绝。抛出来让下载逻辑清掉缓存重新取流，别把原始状态码直接
          * 当成交给用户的错误——「下载失败：403 Forbidden」对用户没有任何可操作的线索。
@@ -11410,9 +11532,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         /** 播放器和 current 对不上时进度最多停这么多拍（每拍 PROGRESS_TICK_MS），再对不上就照常走，不会一直卡住。 */
         const val MISMATCH_HOLD_TICKS = 15
 
-        /** 继续播放最多往后试几首、总共等多久：系统要求前台服务 10 秒内起来。 */
+        /** 继续播放最多往后试几首、总共等多久：系统要求前台服务 10 秒内起来，留一点取源余量。 */
         const val RESUME_TRIES = 3
-        const val RESUME_TIMEOUT_MS = 6_000L
+        const val RESUME_TIMEOUT_MS = 12_000L
 
         /** 放开音频焦点后这么久之内因丢焦点停下的，算抢焦点赛跑输了，补播。 */
         const val LEAVE_FOCUS_RACE_MS = 5_000L
@@ -11549,3 +11671,7 @@ internal fun linkProviderId(link: String): String {
         else -> ""
     }
 }
+
+/** 边听边存：在线播放至少听满 20 秒（短歌播到一半）才自动保存。 */
+internal fun autoSaveThresholdMs(durationMs: Long): Long =
+    if (durationMs > 0) minOf(20_000L, durationMs / 2) else 20_000L

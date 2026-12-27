@@ -204,6 +204,7 @@ private fun StorageContent(app: AppNav, onBack: () -> Unit, embedded: Boolean, o
             }
         },
         onOpenDownloads = { app.navigate("downloads") { launchSingleTop = true } },
+        actions = app.actions,
         onBack = onBack,
         embedded = embedded,
     )

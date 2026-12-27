@@ -129,6 +129,16 @@ These are best-effort unofficial interfaces. They are only used when the user is
 - License: the fingerprint JavaScript / WASM assets carry no explicit license declaration upstream. They are included unmodified for the NetEase song-recognition feature.
 - Usage: computes the NetEase audio-match fingerprint (`algorithmCode=shazam_v2`) from exactly 3 seconds of 8 kHz mono PCM inside an off-screen WebView (`recognize/NeteaseFingerprinter.kt`). The matcher endpoint itself is an unofficial API reverse-engineered from NetEase's official browser extension.
 
+## Kugou stream resolution (protocol only)
+
+- Upstream references: https://github.com/MakcRe/KuGouMusicApi (MIT License, `module/privilege_lite.js`, `module/song_url.js`, `module/song_url_new.js`, `module/song_auth.js`), https://github.com/YOLOk0i/Mineradio-KugouConcept (GPL-3.0, `kugou-api.js`), https://github.com/hoowhoami/EchoMusic (GPL-3.0), https://github.com/lyswhut/lx-music-desktop (`src/renderer/utils/musicSdk/kg/musicInfo.js`).
+- Usage: reference for the Concept Edition (`appid=3116`) playback contract implemented in `data/native/KugouProvider.kt`:
+  - `POST https://gateway.kugou.com/v2/get_res_privilege/lite` (`x-router: media.store.kugou.com`, `relate=1`, `behavior=play`, `qualities` list) returns `relate_goods[]` with per-quality `hash`/`level`/`privilege`/`status`/`info`, used to fill missing high-quality hashes and to list available quality tiers without probing every tier with real stream requests.
+  - `GET https://gateway.kugou.com/v5/url` (`pid=411`, `quality=128|320|flac|high`, `ppage_id=356753938,823673182,967485191`) and `POST http://tracker.kugou.com/v6/priv_url` (`tracker_param.priv_vip_type=6`, `viptoken` from the login cookie) for VIP streams.
+  - `GET https://wwwapi.kugou.com/play/songinfo` (H5 signature, `srcappid=2919`, `clientver=20000`, `appid=1014`) using the Concept Edition token/userid as the primary fallback, and `GET http://m.kugou.com/app/i/getSongInfo.php` (`key=md5(hash + "kgcloud")`, `vip=1|65530`, `album_id`, `userid`, `token`) for the public fallback.
+  - Recursive URL picking across response shapes with `_qu128_` / `_qu320_` / `_quflac_` / `_quhigh_` CDN markers, and handling of the `ssa-code` response header plus upstream error codes `20028` / `30020` (secondary verification required, with a short cooldown).
+- No upstream source code is bundled; the Kotlin implementation is written against these request formats.
+
 ## KuGouMusicApi / MoeKoeMusic (Kugou song recognition protocol)
 
 - Upstream: https://github.com/MakcRe/KuGouMusicApi (MIT License), https://github.com/MoeKoeMusic/MoeKoeMusic

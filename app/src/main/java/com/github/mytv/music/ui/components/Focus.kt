@@ -10,7 +10,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusEventModifierNode
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.FocusRequesterModifierNode
 import androidx.compose.ui.focus.FocusState
+import androidx.compose.ui.focus.requestFocus
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
@@ -24,9 +27,12 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.TraversableNode
 import androidx.compose.ui.node.invalidateDraw
+import androidx.compose.ui.node.requireLayoutCoordinates
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -100,6 +106,18 @@ fun Modifier.tvCardFocus(shape: Shape = RoundedCornerShape(20.dp), onFocused: ()
     )
 }
 
+/** 遥控器能停的一个控件。挂了焦点框的都算；电视内容区丢了焦点时靠它找就近的一项。 */
+internal interface TvFocusTarget {
+    /** 在 [root] 里看得见的部分；还没排版时是 null。 */
+    fun boundsIn(root: LayoutCoordinates): Rect?
+
+    /** 把焦点给它。不可用、里面没有可聚焦的东西时返回 false。 */
+    fun takeFocus(): Boolean
+
+    /** 遍历用的 key。 */
+    companion object
+}
+
 private data class TvFocusElement(
     val shape: Shape,
     val scale: Float,
@@ -124,7 +142,9 @@ private class TvFocusNode(
     var ring: Color,
     var spec: AnimationSpec<Float>,
     var onFocused: (() -> Unit)?,
-) : Modifier.Node(), FocusEventModifierNode, DrawModifierNode {
+) : Modifier.Node(), FocusEventModifierNode, DrawModifierNode, FocusRequesterModifierNode, TraversableNode, TvFocusTarget {
+    override val traverseKey: Any get() = TvFocusTarget
+
     private val animated = Animatable(1f)
     private var focused = false
 
@@ -137,6 +157,14 @@ private class TvFocusNode(
     private var cachedOutlineDensity: Float = Float.NaN
     private var cachedOutlineFontScale: Float = Float.NaN
     private var cachedStrokeDensity: Float = Float.NaN
+
+    override fun boundsIn(root: LayoutCoordinates): Rect? {
+        if (!isAttached) return null
+        val own = requireLayoutCoordinates()
+        return if (own.isAttached) root.localBoundingBoxOf(own) else null
+    }
+
+    override fun takeFocus(): Boolean = isAttached && requestFocus()
 
     override fun onFocusEvent(focusState: FocusState) {
         val now = focusState.isFocused || focusState.hasFocus

@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
@@ -136,11 +138,13 @@ internal fun SettingsPage(
     embedded: Boolean,
     onBack: () -> Unit,
     subtitle: String = section.subtitle,
+    listState: LazyListState = rememberLazyListState(),
     content: LazyListScope.() -> Unit,
 ) {
     if (embedded) {
         LazyColumn(
             Modifier.fillMaxSize(),
+            state = listState,
             contentPadding = PaddingValues(bottom = LocalOverlayPadding.current.calculateBottomPadding() + 32.dp),
             verticalArrangement = Arrangement.spacedBy(SegmentGap),
             content = content,
@@ -151,6 +155,7 @@ internal fun SettingsPage(
     PageScaffold(title = section.title, subtitle = subtitle, onBack = onBack) { padding ->
         LazyColumn(
             Modifier.fillMaxSize(),
+            state = listState,
             contentPadding = PaddingValues(
                 start = gutter,
                 end = gutter,

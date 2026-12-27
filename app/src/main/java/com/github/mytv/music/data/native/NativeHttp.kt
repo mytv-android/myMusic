@@ -82,6 +82,8 @@ data class NativeResponse(
     val finalUrl: String = "",
     /** 302 的 Location 原值；只有传了 followRedirects = false 的请求才可能有值。 */
     val location: String = "",
+    /** 上游要求二次安全验证时返回的 ssa-code 响应头（酷狗 20028 风控会带）。 */
+    val ssaCode: String = "",
 )
 
 object NativeHttp {
@@ -297,6 +299,7 @@ object NativeHttp {
                                     bytes = bytes,
                                     finalUrl = it.request.url.toString(),
                                     location = it.header("Location").orEmpty(),
+                                    ssaCode = it.header("ssa-code").orEmpty(),
                                 )
                             )
                         }

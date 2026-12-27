@@ -445,6 +445,10 @@ class MusicActions(private val model: MusicViewModel) {
     fun clearMatchCache() = model.clearMatchCache()
     fun clearMediaCache() = model.clearMediaCache()
     fun setCacheLimit(mb: Int) = model.setCacheLimit(mb)
+    fun setSaveWhileListening(value: Boolean) = model.setSaveWhileListening(value)
+    fun exportSettingsBackup(uri: Uri) = model.exportSettingsBackup(uri)
+    fun exportSettingsBackupToDownload() = model.exportSettingsBackupToDownload()
+    fun importSettingsBackup(uri: Uri) = model.importSettingsBackup(uri)
     fun startLogin(providerId: String, type: String = "qq") = model.startLogin(providerId, type)
     fun saveCookie(providerId: String, cookie: String) = model.saveCookie(providerId, cookie)
     fun loginWithPassword(providerId: String, username: String, password: String) =
