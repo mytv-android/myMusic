@@ -525,6 +525,8 @@ class SettingsStore(
     private val crossfadeAnimationKey = stringPreferencesKey("crossfade_animation")
     private val crossfadeModeKey = stringPreferencesKey("crossfade_mode")
     private val cacheLimitKey = intPreferencesKey("cache_limit_mb")
+    /** 边听边存：在线播放到一定进度后自动存进「下载」。 */
+    private val saveWhileListeningKey = booleanPreferencesKey("save_while_listening")
     private val lyricsBackgroundKey = stringPreferencesKey("lyrics_background")
     // 旧版只存“是否替换歌手名”；新键存三选一，读到旧键时按原行为迁移。
     private val notificationLyricsKey = booleanPreferencesKey("notification_lyrics")
@@ -765,6 +767,7 @@ class SettingsStore(
             crossfadeAnimation = values[crossfadeAnimationKey] ?: CrossfadeAnimation.Ring.name,
             crossfadeMode = values[crossfadeModeKey] ?: CrossfadeMode.Automix.name,
             cacheLimitMb = values[cacheLimitKey] ?: CACHE_LIMIT_DEFAULT,
+            saveWhileListening = values[saveWhileListeningKey] ?: false,
             githubMirror = GithubMirror.fromName(values[githubMirrorKey]),
         )
     }
@@ -1133,6 +1136,24 @@ class SettingsStore(
     suspend fun crossfadeMode(value: CrossfadeMode) =
         context.dataStore.edit { it[crossfadeModeKey] = value.name }
     suspend fun cacheLimitMb(value: Int) = context.dataStore.edit { it[cacheLimitKey] = value }
+    suspend fun saveWhileListening(value: Boolean) = context.dataStore.edit { it[saveWhileListeningKey] = value }
+
+    /** 把全部设置编码成备份 JSON；导入会整份覆盖当前设置。 */
+    suspend fun exportBackup(): String = SettingsBackup.encode(context.dataStore.data.first())
+
+    /** 用备份文件覆盖当前设置，返回恢复的项数；文件不对时抛 [SettingsBackupException]。 */
+    suspend fun importBackup(raw: String): Int {
+        val data = SettingsBackup.decode(raw)
+        context.dataStore.edit { values ->
+            values.clear()
+            data.entries.forEach { (key, value) ->
+                @Suppress("UNCHECKED_CAST")
+                values[key as Preferences.Key<Any>] = value
+            }
+        }
+        return data.entries.size
+    }
+
     suspend fun githubMirror(value: GithubMirror) = context.dataStore.edit { it[githubMirrorKey] = value.name }
 
     /** 墙内设置：在同一次 edit 里读出当前值再写回，连着点两个开关也不会互相覆盖。 */
@@ -1784,6 +1805,8 @@ data class AppSettings(
      * 0 表示关闭缓存、只在线播放；大于 0 就是上限。
      */
     val cacheLimitMb: Int = CACHE_LIMIT_DEFAULT,
+    /** 边听边存：在线播放到一定进度后自动把这首歌保存到「下载」，下次离线也能听。 */
+    val saveWhileListening: Boolean = false,
     /** 更新检查与下载用哪条 GitHub 线路。 */
     val githubMirror: GithubMirror = GithubMirror.Auto,
 )
