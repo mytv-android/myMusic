@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -94,6 +96,7 @@ import com.github.mytv.music.ui.components.AppAlertDialog
 import com.github.mytv.music.ui.components.LocalAppSnackbar
 import com.github.mytv.music.ui.components.LocalAppWindow
 import com.github.mytv.music.ui.components.PageScaffold
+import com.github.mytv.music.ui.components.PinnedAboveList
 import com.github.mytv.music.ui.components.PlayAllSplitButton
 import com.github.mytv.music.ui.components.SegmentGap
 import com.github.mytv.music.ui.components.SelectionBar
@@ -102,6 +105,8 @@ import com.github.mytv.music.ui.components.SelectionState
 import com.github.mytv.music.ui.components.PlatformBadge
 import com.github.mytv.music.ui.components.SongRow
 import com.github.mytv.music.ui.components.rememberRowSwipe
+import com.github.mytv.music.ui.components.rememberSearchFocus
+import com.github.mytv.music.ui.components.rememberSearchListState
 import com.github.mytv.music.ui.components.selectionBackPreview
 import com.github.mytv.music.ui.components.tvFieldFocusExit
 import com.github.mytv.music.ui.components.tvFocusRing
@@ -112,7 +117,6 @@ import com.github.mytv.music.ui.library.FilterRow
 import com.github.mytv.music.ui.library.Tag
 import com.github.mytv.music.ui.library.TvDefaultFocus
 import com.github.mytv.music.ui.library.TwoColumns
-import com.github.mytv.music.ui.library.withGutter
 import kotlinx.coroutines.launch
 import java.text.Collator
 import java.util.Locale
@@ -153,6 +157,11 @@ fun LocalMusicScreen(
     var filter by rememberSaveable { mutableStateOf(LocalFilter.All) }
     var searching by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
+    val searchFocus = rememberSearchFocus(searching)
+    val listState = rememberLazyListState()
+    val shownState = rememberSearchListState(query, listState)
+    // 单栏检索时占用卡片和操作行让开，结果紧跟在搜索框下面；双栏的在左栏，不用让
+    val resultsOnly = query.isNotBlank() && !window.twoPane
     // 「文件夹」视图里点进去的那个文件夹；空表示还在文件夹列表
     var openFolder by rememberSaveable { mutableStateOf<String?>(null) }
     var excludeFor by remember { mutableStateOf<FolderTarget?>(null) }
@@ -194,37 +203,40 @@ fun LocalMusicScreen(
     // 只在 Wi-Fi 下上传时，“等 Wi-Fi”那句要知道现在是不是移动网络；进度一变重查一次就够
     val metered = remember(uploadState.running, uploadState.pendingCount) { LocalUploadNetwork.metered(context) }
 
+    val selectionBar: @Composable (Modifier) -> Unit = { modifier ->
+        SelectionBar(
+            selection = selection,
+            orderedKeys = songs.map { it.key },
+            onPlay = {
+                val picked = songs.filter { it.key in selection.selected }
+                if (picked.isNotEmpty()) actions.play(picked.first(), picked)
+            },
+            onPlayNext = { actions.playSongsNext(songs.filter { it.key in selection.selected }) },
+            onAddTo = { pickerSongs = songs.filter { it.key in selection.selected } },
+            onSaveCovers = { actions.saveCovers(songs.filter { it.key in selection.selected }) },
+            onExit = { selection.exit() },
+            modifier = modifier.selectionBackPreview(selection),
+            onUpload = {
+                val picked = shown.filter { it.song.key in selection.selected }
+                val ids = picked.filter { it.onDevice }.map { it.localId }
+                if (ids.isEmpty()) {
+                    scope.launch { snackbar.showSnackbar("选中的歌这台设备上都没有文件，传不了") }
+                } else {
+                    uploads.openSheet(ids)
+                    selection.exit()
+                }
+            },
+        )
+    }
     val header: LazyListScope.() -> Unit = {
-        item(key = "card", contentType = "card") {
+        if (!resultsOnly) item(key = "card", contentType = "card") {
             LocalStorageCard(index, scan, matching, onCleanMissing = { library.launch { removeMissing() } })
         }
         // 文件夹列表这一屏没有“播放全部”：先点进一个文件夹
-        if (!browsingFolders) {
+        if (!browsingFolders && !resultsOnly) {
             item(key = "actions", contentType = "actions") {
                 if (selection.active) {
-                    SelectionBar(
-                        selection = selection,
-                        orderedKeys = songs.map { it.key },
-                        onPlay = {
-                            val picked = songs.filter { it.key in selection.selected }
-                            if (picked.isNotEmpty()) actions.play(picked.first(), picked)
-                        },
-                        onPlayNext = { actions.playSongsNext(songs.filter { it.key in selection.selected }) },
-                        onAddTo = { pickerSongs = songs.filter { it.key in selection.selected } },
-                        onSaveCovers = { actions.saveCovers(songs.filter { it.key in selection.selected }) },
-                        onExit = { selection.exit() },
-                        modifier = Modifier.padding(top = 12.dp).selectionBackPreview(selection),
-                        onUpload = {
-                            val picked = shown.filter { it.song.key in selection.selected }
-                            val ids = picked.filter { it.onDevice }.map { it.localId }
-                            if (ids.isEmpty()) {
-                                scope.launch { snackbar.showSnackbar("选中的歌这台设备上都没有文件，传不了") }
-                            } else {
-                                uploads.openSheet(ids)
-                                selection.exit()
-                            }
-                        },
-                    )
+                    selectionBar(Modifier.padding(top = 12.dp))
                 } else {
                     Row(
                         Modifier.fillMaxWidth().padding(top = 12.dp),
@@ -268,29 +280,26 @@ fun LocalMusicScreen(
         item(key = "filters", contentType = "filters") {
             FilterRow(LocalFilter.entries, filter, { it.label }) { filter = it }
         }
-        if (searching) {
-            item(key = "search", contentType = "search") {
-                // 点了搜索就是要输入：打开时直接把焦点和键盘给输入框，不用再点一下
-                val field = remember { FocusRequester() }
-                val keyboard = LocalSoftwareKeyboardController.current
-                LaunchedEffect(Unit) { runCatching { field.requestFocus() } }
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).focusRequester(field).tvFieldFocusExit(),
-                    singleLine = true,
-                    label = { Text("搜索本地音乐") },
-                    leadingIcon = { Icon(Icons.Filled.Search, null) },
-                    trailingIcon = {
-                        IconButton(onClick = { query = ""; searching = false }, modifier = Modifier.tvFocusRing(CircleShape)) { Icon(Icons.Filled.Close, "关闭搜索") }
-                    },
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    // 边输边筛，回车只收起键盘
-                    keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
-                )
-            }
-        }
     }
+    // 固定在歌曲列表上方，不放进列表：滑到哪里点搜索都能直接输入
+    val searchPinned: (@Composable () -> Unit)? = if (!searching) null else ({
+        val keyboard = LocalSoftwareKeyboardController.current
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).focusRequester(searchFocus).tvFieldFocusExit(),
+            singleLine = true,
+            label = { Text("搜索本地音乐") },
+            leadingIcon = { Icon(Icons.Filled.Search, null) },
+            trailingIcon = {
+                IconButton(onClick = { query = ""; searching = false }, modifier = Modifier.tvFocusRing(CircleShape)) { Icon(Icons.Filled.Close, "关闭搜索") }
+            },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            // 边输边筛，回车只收起键盘
+            keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
+        )
+        if (resultsOnly && selection.active) selectionBar(Modifier.padding(bottom = 8.dp))
+    })
     val list: LazyListScope.() -> Unit = {
         localUploadSection(uploadState, index, prefs.uploadWifiOnly, metered, uploads)
         if (browsingFolders) {
@@ -370,7 +379,14 @@ fun LocalMusicScreen(
         onBack = onBack,
         actions = {
             if (!empty) {
-                IconButton(onClick = { searching = !searching }, modifier = Modifier.tvFocusRing(CircleShape)) {
+                IconButton(
+                    onClick = {
+                        // 收起搜索框时关键词一起清掉，不然列表还筛着却看不到原因
+                        if (searching) query = ""
+                        searching = !searching
+                    },
+                    modifier = Modifier.tvFocusRing(CircleShape),
+                ) {
                     Icon(Icons.Filled.Search, "搜索本地音乐")
                 }
             }
@@ -399,14 +415,17 @@ fun LocalMusicScreen(
                     onAction = access.pickFolder,
                 )
             }
-            window.twoPane -> TwoColumns(padding, if (window.isTv) 360.dp else 380.dp, header, list)
-            else -> LazyColumn(
-                Modifier.fillMaxSize(),
-                contentPadding = padding.withGutter(window.gutter),
-                verticalArrangement = Arrangement.spacedBy(SegmentGap),
-            ) {
-                header()
-                list()
+            window.twoPane -> TwoColumns(padding, if (window.isTv) 360.dp else 380.dp, header, list, shownState, searchPinned)
+            else -> PinnedAboveList(padding.calculateTopPadding(), searchPinned, horizontal = window.gutter) { top ->
+                LazyColumn(
+                    Modifier.fillMaxSize(),
+                    state = shownState,
+                    contentPadding = PaddingValues(start = window.gutter, end = window.gutter, top = top, bottom = padding.calculateBottomPadding()),
+                    verticalArrangement = Arrangement.spacedBy(SegmentGap),
+                ) {
+                    header()
+                    list()
+                }
             }
         }
     }
