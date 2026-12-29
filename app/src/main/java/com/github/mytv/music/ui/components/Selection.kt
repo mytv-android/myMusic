@@ -513,6 +513,7 @@ fun SelectionActionDock(content: SelectionContent, modifier: Modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 56.dp)
                         .alpha(if (enabled) 1f else 0.38f)
+                        .tvFocusRing(RoundedCornerShape(24.dp), scale = 1f)
                         .clickable(
                             enabled = enabled,
                             role = Role.Button,

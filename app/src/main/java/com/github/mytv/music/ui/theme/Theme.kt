@@ -5,11 +5,15 @@ import android.content.Context
 import android.os.Build
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material.ripple.RippleAlpha
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MotionScheme
+import androidx.compose.material3.RippleConfiguration
+import androidx.compose.material3.RippleDefaults
 import androidx.compose.material3.Typography
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -97,6 +101,17 @@ private fun typographyWith(family: FontFamily): Typography {
 
 private const val COLOR_TRANSITION_MS = 450
 
+/** 电视上焦点所在的控件整块提亮一档。M3 默认只盖 10%，隔几米看不出来；按下、悬停、拖动仍是默认值。 */
+@Suppress("DEPRECATION")
+private val TvRippleConfiguration = RippleConfiguration(
+    rippleAlpha = RippleAlpha(
+        draggedAlpha = RippleDefaults.RippleAlpha.draggedAlpha,
+        focusedAlpha = 0.2f,
+        hoveredAlpha = RippleDefaults.RippleAlpha.hoveredAlpha,
+        pressedAlpha = RippleDefaults.RippleAlpha.pressedAlpha,
+    ),
+)
+
 /** 页面比例只乘一次 density；sp 会随 density 缩放，文字大小再独立乘到 fontScale。 */
 internal fun appDensity(source: Density, interfaceScale: Int, fontScale: FontScale): Density {
     val scale = interfaceScale.coerceIn(INTERFACE_SCALE_RANGE).toFloat() / INTERFACE_SCALE_DEFAULT
@@ -122,6 +137,7 @@ fun MyMusicTheme(appearance: Appearance, coverSeed: Color?, content: @Composable
         LocalDensity provides scaledDensity,
         LocalSeedColor provides seed,
         LocalBlurPolicy provides rememberBlurPolicy(appearance.blur, tv),
+        LocalRippleConfiguration provides if (tv) TvRippleConfiguration else LocalRippleConfiguration.current,
     ) {
         ProvideAppHaptics(appearance.hapticStrength) {
             MaterialExpressiveTheme(

@@ -76,6 +76,7 @@ import com.github.mytv.music.data.Song
 import com.github.mytv.music.playback.NowPlayingShape
 import com.github.mytv.music.ui.Cover
 import com.github.mytv.music.ui.TopTab
+import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.player.polygon
 import com.github.mytv.music.ui.theme.LocalAppearance
 
@@ -281,7 +282,7 @@ private fun TvRailItem(
     Surface(
         onClick = onClick,
         // 当前入口只靠底色区分，读屏要读出“已选择”
-        modifier = modifier.fillMaxWidth().height(56.dp).semantics {
+        modifier = modifier.fillMaxWidth().height(56.dp).tvFocusRing(RoundedCornerShape(28.dp), scale = 1f).semantics {
             if (selected) this.selected = true
             // 收起时只有封面（没有图标描述），要给一个名字
             if (!expanded && icon == null) contentDescription = listOf(label, detail).filter { it.isNotBlank() }.joinToString("，")

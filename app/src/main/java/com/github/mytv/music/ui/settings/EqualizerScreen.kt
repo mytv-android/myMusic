@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
@@ -89,6 +90,7 @@ private fun VolumeNormalizationCard(enabled: Boolean, onToggle: (Boolean) -> Uni
         Modifier
             .widthIn(max = 560.dp)
             .fillMaxWidth()
+            .tvFocusRing(RoundedCornerShape(24.dp), scale = 1.02f)
             .clip(RoundedCornerShape(24.dp))
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .toggleable(value = enabled, role = Role.Switch, onValueChange = onToggle)
@@ -151,9 +153,9 @@ fun EqualizerScreen(
         }
         item(key = "buttons", contentType = "actions") {
             Row(Modifier.widthIn(max = 560.dp).fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = actions::resetEq, modifier = Modifier.focusRequester(buttonsFocus).tvFocusRing()) { Text("恢复平直") }
+                TextButton(onClick = actions::resetEq, modifier = Modifier.focusRequester(buttonsFocus).tvFocusRing(CircleShape)) { Text("恢复平直") }
                 Spacer(Modifier.weight(1f))
-                FilledTonalButton(onClick = actions::saveEqCustom, modifier = Modifier.tvFocusRing()) { Text("保存为自定义") }
+                FilledTonalButton(onClick = actions::saveEqCustom, modifier = Modifier.tvFocusRing(CircleShape)) { Text("保存为自定义") }
             }
         }
         if (window.isTv) item(key = "tvTip", contentType = "note") { SettingsNote("左右键选择频段，上下键调整增益；在最右侧频段再按右键，移到下方按钮。") }
@@ -295,6 +297,7 @@ private fun BandSlider(
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val tv = LocalAppWindow.current.isTv
     var focused by remember { mutableStateOf(false) }
     var heightPx by remember { mutableFloatStateOf(1f) }
     val latestBand by rememberUpdatedState(band)
@@ -309,6 +312,7 @@ private fun BandSlider(
             Modifier
                 .width(40.dp)
                 .height(trackHeight)
+                .tvFocusRing(shape, scale = 1f)
                 .focusRequester(focusRequester)
                 .onFocusChanged { focused = it.isFocused }
                 .semantics {
@@ -352,7 +356,7 @@ private fun BandSlider(
                         set(levelFromY(change.position.y, heightPx, latestBand))
                     }
                 }
-                .then(if (focused) Modifier.border(3.dp, scheme.primary, shape) else Modifier)
+                .then(if (focused && !tv) Modifier.border(3.dp, scheme.primary, shape) else Modifier)
                 .clip(shape)
                 .background(scheme.secondaryContainer),
         ) {

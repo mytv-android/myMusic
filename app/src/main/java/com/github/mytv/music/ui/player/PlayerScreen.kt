@@ -856,10 +856,10 @@ private fun LyricOffsetDialog(offsetMs: Long, adjust: (Long) -> Unit, onDismiss:
                 )
                 OffsetButtons(listOf(-1000L, -500L, -100L), adjust)
                 OffsetButtons(listOf(100L, 500L, 1000L), adjust)
-                TextButton(onClick = { adjust(-offsetMs) }, enabled = offsetMs != 0L) { Text("重置") }
+                TextButton(onClick = { adjust(-offsetMs) }, modifier = Modifier.tvFocusRing(CircleShape), enabled = offsetMs != 0L) { Text("重置") }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("完成") } },
+        confirmButton = { TextButton(onClick = onDismiss, modifier = Modifier.tvFocusRing(CircleShape)) { Text("完成") } },
     )
 }
 
@@ -869,6 +869,7 @@ private fun OffsetButtons(deltas: List<Long>, adjust: (Long) -> Unit) {
         for (delta in deltas) {
             OutlinedButton(
                 onClick = { adjust(delta) },
+                modifier = Modifier.tvFocusRing(CircleShape),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 6.dp),
             ) {
                 Text(formatLyricDelta(delta))
@@ -984,7 +985,7 @@ internal fun PlaybackSpeedDialog(entry: PlayerSpeedEntry, onDismiss: () -> Unit)
                 )
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("完成") } },
+        confirmButton = { TextButton(onClick = onDismiss, modifier = Modifier.tvFocusRing(CircleShape)) { Text("完成") } },
     )
 }
 
@@ -1018,7 +1019,7 @@ internal fun MoreMenu(
     if (commentsOpen) CommentsSheet(song, actions, onDismiss = { commentsOpen = false })
     if (speedOpen && speedEntry != null) PlaybackSpeedDialog(speedEntry, onDismiss = { speedOpen = false })
     Box {
-        IconButton(onClick = { open = true }, modifier = Modifier.focusRequester(triggerFocus)) { Icon(Icons.Filled.MoreVert, "更多", tint = MaterialTheme.colorScheme.onSurface) }
+        IconButton(onClick = { open = true }, modifier = Modifier.focusRequester(triggerFocus).tvFocusRing(CircleShape)) { Icon(Icons.Filled.MoreVert, "更多", tint = MaterialTheme.colorScheme.onSurface) }
         val itemModifier = Modifier.tvFocusRing(RoundedCornerShape(4.dp))
         AppDropdownMenu(open, onDismissRequest = { open = false }, restoreFocus = triggerFocus, shape = RoundedCornerShape(20.dp)) {
             DropdownMenuItem(text = { Text("全屏歌词") }, leadingIcon = { Icon(Icons.Filled.Lyrics, null) }, onClick = { open = false; onLyricsMode(true) }, modifier = itemModifier)

@@ -547,7 +547,7 @@ private fun LxImportSheet(
                 Button(
                     onClick = { onImport(url) },
                     enabled = url.isNotBlank() && !busy,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).tvFocusRing(),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).tvFocusRing(CircleShape),
                 ) {
                     if (busy) LoadingIndicator(Modifier.size(20.dp))
                     Text(if (busy) "下载并验证中…" else "下载并导入", Modifier.padding(start = 8.dp))

@@ -321,9 +321,8 @@ private fun WelfareRulesCard(info: SodaWelfareInfo) {
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .clip(shape)
                     .tvFocusRing(shape)
-                    .focusable()
+                    .clip(shape)
                     .clickable { expanded = !expanded }
                     .padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,

@@ -188,7 +188,7 @@ private fun PhoneCharts(
                 enabled = pool.isNotEmpty(),
                 modifier = Modifier.tvFocusRing(CircleShape),
             ) { Icon(Icons.Filled.DoneAll, "批量选择歌曲") }
-            IconButton(onClick = actions::refreshCharts) { Icon(Icons.Filled.Refresh, "刷新榜单") }
+            IconButton(onClick = actions::refreshCharts, modifier = Modifier.tvFocusRing(CircleShape)) { Icon(Icons.Filled.Refresh, "刷新榜单") }
         },
     ) { padding ->
         BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -433,6 +433,8 @@ private fun ChartCarousel(
         Box(
             Modifier
                 .fillMaxHeight()
+                // 轮播项被两侧裁窄时，焦点框跟着露出来的那一块走
+                .tvFocusRing(rememberMaskShape(RoundedCornerShape(28.dp)), scale = 1f)
                 .maskClip(RoundedCornerShape(28.dp))
                 // 不另设 contentDescription：轮播项的描述会落在子节点上，和下面的标题文字一起被读两遍
                 .clickable { onOpen(chart) },
@@ -468,7 +470,7 @@ private fun ChartCarousel(
                 }
                 // 只有大项才能点播放键，窄条上点到的一律是“打开榜单”
                 if (showPlay) {
-                    FilledIconButton(onClick = { onPlay(chart) }) {
+                    FilledIconButton(onClick = { onPlay(chart) }, modifier = Modifier.tvFocusRing(CircleShape)) {
                         Icon(Icons.Filled.PlayArrow, "播放${chart.name}")
                     }
                 }
@@ -495,7 +497,7 @@ private fun FeaturedChart(
 ) {
     val picking = selection.active
     SectionLabel(chart.name.ifBlank { "榜首" }) {
-        FilledTonalButton(onClick = { actions.playChart(chart) }, modifier = Modifier.heightIn(min = 40.dp)) {
+        FilledTonalButton(onClick = { actions.playChart(chart) }, modifier = Modifier.heightIn(min = 40.dp).tvFocusRing(CircleShape)) {
             Icon(Icons.Filled.PlayArrow, null, Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
             Text("播放全部")
@@ -552,7 +554,7 @@ private fun FeaturedChart(
             )
         }
     }
-    TextButton(onClick = { actions.openChart(chart) }, modifier = Modifier.padding(top = 4.dp).heightIn(min = 48.dp)) {
+    TextButton(onClick = { actions.openChart(chart) }, modifier = Modifier.padding(top = 4.dp).heightIn(min = 48.dp).tvFocusRing(CircleShape)) {
         Text("查看完整榜单")
         Spacer(Modifier.width(6.dp))
         Icon(Icons.AutoMirrored.Filled.ArrowForward, null, Modifier.size(18.dp))
@@ -575,6 +577,7 @@ private fun ChartSpotlight(
         Modifier
             .fillMaxWidth()
             .heightIn(min = 124.dp)
+            .tvFocusRing(shape, scale = 1.02f)
             .clip(shape)
             .background(MaterialTheme.colorScheme.tertiaryContainer)
             .then(if (selected) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, shape) else Modifier)
@@ -601,7 +604,7 @@ private fun ChartSpotlight(
             }
             FilledIconButton(
                 onClick = onPlay,
-                modifier = Modifier.padding(top = 6.dp),
+                modifier = Modifier.padding(top = 6.dp).tvFocusRing(CircleShape),
                 colors = if (selecting) {
                     IconButtonDefaults.filledIconButtonColors(
                         containerColor = MaterialTheme.colorScheme.primary,

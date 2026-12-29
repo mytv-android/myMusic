@@ -139,6 +139,9 @@ import com.github.mytv.music.ui.InputDialog
 import com.github.mytv.music.ui.LocalPlaylistSummary
 import com.github.mytv.music.ui.MusicActions
 import com.github.mytv.music.ui.MusicUiState
+import com.github.mytv.music.ui.components.ConnectedFocusScale
+import com.github.mytv.music.ui.components.splitLeadingFocusShape
+import com.github.mytv.music.ui.components.splitTrailingFocusShape
 import com.github.mytv.music.ui.providerName
 import com.github.mytv.music.ui.playlistGroupOf
 import com.github.mytv.music.ui.adaptive.DialogAvoidsFold
@@ -1577,7 +1580,7 @@ private fun NewPlaylistSplitButton(menu: NewMenu, modifier: Modifier = Modifier)
     SplitButton(
         modifier = modifier,
         leadingButton = {
-            SplitButtonDefaults.LeadingButton(onClick = menu.onCreate, modifier = Modifier.tvFocusRing()) {
+            SplitButtonDefaults.LeadingButton(onClick = menu.onCreate, modifier = Modifier.tvFocusRing(splitLeadingFocusShape(), ConnectedFocusScale)) {
                 Icon(Icons.Filled.Add, null, Modifier.size(SplitButtonDefaults.LeadingIconSize))
                 Spacer(Modifier.width(8.dp))
                 Text("新建歌单", maxLines = 1)
@@ -1588,7 +1591,7 @@ private fun NewPlaylistSplitButton(menu: NewMenu, modifier: Modifier = Modifier)
                 SplitButtonDefaults.TrailingButton(
                     checked = expanded,
                     onCheckedChange = { expanded = it },
-                    modifier = Modifier.focusRequester(triggerFocus).tvFocusRing().semantics {
+                    modifier = Modifier.focusRequester(triggerFocus).tvFocusRing(splitTrailingFocusShape(expanded), ConnectedFocusScale).semantics {
                         contentDescription = "更多新建方式"
                         stateDescription = if (expanded) "已展开" else "已收起"
                     },

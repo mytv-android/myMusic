@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import com.github.mytv.music.ui.components.AppDialog
@@ -471,7 +472,7 @@ private fun TvInputSessionContent(
             Text("二维码已过期", color = MaterialTheme.colorScheme.error)
             Button(
                 onClick = onRetry,
-                modifier = Modifier.padding(top = 14.dp).tvFocusRing(),
+                modifier = Modifier.padding(top = 14.dp).tvFocusRing(CircleShape),
             ) { Text("重新生成二维码") }
         }
         is TvInputPanelUi.Ready -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -573,7 +574,7 @@ internal fun TvFieldInputDialog(
                 LocalNetworkHint(Modifier.padding(top = 12.dp))
                 FilledTonalButton(
                     onClick = onDismiss,
-                    modifier = Modifier.fillMaxWidth().padding(top = 16.dp).heightIn(min = 48.dp).tvFocusRing(),
+                    modifier = Modifier.fillMaxWidth().padding(top = 16.dp).heightIn(min = 48.dp).tvFocusRing(CircleShape),
                 ) { Text("关闭") }
             }
         }

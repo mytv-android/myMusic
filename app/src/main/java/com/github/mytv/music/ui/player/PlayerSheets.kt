@@ -216,7 +216,7 @@ fun QueueSheet(state: MusicUiState, actions: MusicActions, onDismiss: () -> Unit
             ) {
                 FilledTonalButton(
                     onClick = { editing = false },
-                    modifier = Modifier.focusRequester(editDoneFocus).tvFocusRing(),
+                    modifier = Modifier.focusRequester(editDoneFocus).tvFocusRing(CircleShape),
                 ) {
                     Icon(Icons.Filled.Check, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
@@ -234,7 +234,7 @@ fun QueueSheet(state: MusicUiState, actions: MusicActions, onDismiss: () -> Unit
                 // 随机开没开看填充色（读屏读状态），文字不跟着变长
                 FilledTonalButton(
                     onClick = { actions.transport("shuffle") },
-                    modifier = Modifier.tvFocusRing().semantics { stateDescription = if (state.shuffle) "已开" else "已关" },
+                    modifier = Modifier.tvFocusRing(CircleShape).semantics { stateDescription = if (state.shuffle) "已开" else "已关" },
                     colors = if (state.shuffle) ButtonDefaults.buttonColors() else ButtonDefaults.filledTonalButtonColors(),
                     contentPadding = QueueModePadding,
                 ) {
@@ -244,7 +244,7 @@ fun QueueSheet(state: MusicUiState, actions: MusicActions, onDismiss: () -> Unit
                 }
                 FilledTonalButton(
                     onClick = { actions.transport("repeat") },
-                    modifier = Modifier.tvFocusRing(),
+                    modifier = Modifier.tvFocusRing(CircleShape),
                     colors = if (repeat != RepeatMode.Off) ButtonDefaults.buttonColors() else ButtonDefaults.filledTonalButtonColors(),
                     contentPadding = QueueModePadding,
                 ) {
@@ -284,7 +284,7 @@ fun QueueSheet(state: MusicUiState, actions: MusicActions, onDismiss: () -> Unit
                 ) {
                     TextButton(
                         onClick = { editing = true },
-                        modifier = Modifier.tvFocusRing(),
+                        modifier = Modifier.tvFocusRing(CircleShape),
                         enabled = canEdit,
                     ) {
                         Icon(Icons.Filled.Edit, null, Modifier.size(18.dp))
@@ -523,7 +523,7 @@ fun SleepTimerSheet(state: MusicUiState, sleep: SleepTimerState, actions: MusicA
             if (sleep.active) {
                 TextButton(
                     onClick = { actions.cancelSleepTimer(); onDismiss() },
-                    modifier = Modifier.fillMaxWidth().tvFocusRing(),
+                    modifier = Modifier.fillMaxWidth().tvFocusRing(CircleShape),
                 ) { Text("取消定时") }
             }
         }

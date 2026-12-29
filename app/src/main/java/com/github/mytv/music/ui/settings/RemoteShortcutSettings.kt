@@ -176,6 +176,7 @@ private fun RemoteKeyCaptureDialog(
                     Modifier
                         .fillMaxWidth()
                         .height(96.dp)
+                        .tvFocusRing(RoundedCornerShape(16.dp), scale = 1f)
                         .clip(RoundedCornerShape(16.dp))
                         .background(MaterialTheme.colorScheme.surfaceContainerHighest)
                         .focusRequester(keyFocus)

@@ -489,7 +489,7 @@ private fun HarnessPromptChips(state: HarnessUiState, onPick: (String, String) -
                 onClick = { onPick(label, prompt) },
                 shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                modifier = Modifier.fillMaxWidth().readableFocus(RoundedCornerShape(16.dp)),
+                modifier = Modifier.fillMaxWidth().tvFocusRing(RoundedCornerShape(16.dp)),
             ) {
                 Text(label, Modifier.padding(horizontal = 14.dp, vertical = 12.dp), style = MaterialTheme.typography.bodyLarge)
             }
@@ -1243,7 +1243,7 @@ private fun HarnessComposer(
                                     tint = MaterialTheme.colorScheme.onSecondaryContainer,
                                 )
                                 Text(att.meta.label, Modifier.padding(horizontal = 6.dp, vertical = 6.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSecondaryContainer)
-                                IconButton(onClick = { runtime.removeAttachment(att.meta.id) }, modifier = Modifier.size(32.dp)) {
+                                IconButton(onClick = { runtime.removeAttachment(att.meta.id) }, modifier = Modifier.size(32.dp).tvFocusRing(CircleShape)) {
                                     Icon(Icons.Filled.Close, "移除${att.meta.label}", Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSecondaryContainer)
                                 }
                             }

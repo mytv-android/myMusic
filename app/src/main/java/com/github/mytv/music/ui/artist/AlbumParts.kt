@@ -195,9 +195,9 @@ internal fun ExpandableText(
             .then(
                 if (expandable) {
                     Modifier
+                        .tvFocusRing(RoundedCornerShape(12.dp), scale = 1.01f)
                         .clip(RoundedCornerShape(12.dp))
                         .clickable(onClickLabel = if (expanded) "收起" else "展开") { expanded = !expanded }
-                        .tvFocusRing(RoundedCornerShape(12.dp), scale = 1.01f)
                         .semantics { stateDescription = if (expanded) "已展开" else "已收起" }
                 } else {
                     Modifier

@@ -571,10 +571,10 @@ private fun androidx.compose.foundation.lazy.LazyListScope.aggregateCategoryCont
         item(key = "aggSelectedHead", contentType = "label") {
             SectionLabel("${selected.category.name} · 各平台歌单", Modifier.padding(horizontal = gutter)) {
                 // 刷新会重拉分类列表，再按每个来源的原生分类重新从第一页取数
-                TextButton(onClick = actions::refreshPlaylists, modifier = Modifier.heightIn(min = 48.dp)) {
+                TextButton(onClick = actions::refreshPlaylists, modifier = Modifier.heightIn(min = 48.dp).tvFocusRing(CircleShape)) {
                     Text("刷新")
                 }
-                TextButton(onClick = actions::clearAggregateCategory, modifier = Modifier.heightIn(min = 48.dp)) {
+                TextButton(onClick = actions::clearAggregateCategory, modifier = Modifier.heightIn(min = 48.dp).tvFocusRing(CircleShape)) {
                     Text("返回分类")
                 }
             }
@@ -634,7 +634,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.aggregateCategoryCont
                     TextButton(
                         onClick = { actions.loadMoreAggregateSource(source.branch.providerId) },
                         enabled = !source.loading,
-                        modifier = Modifier.padding(horizontal = gutter).heightIn(min = 48.dp),
+                        modifier = Modifier.padding(horizontal = gutter).heightIn(min = 48.dp).tvFocusRing(CircleShape),
                     ) {
                         Text(if (source.loading) "正在加载…" else "加载更多 ${source.branch.providerName} 歌单")
                     }

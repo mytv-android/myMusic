@@ -1,6 +1,7 @@
 package com.github.mytv.music.ui.components
 
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -43,7 +44,7 @@ fun CollectionSearchField(
         placeholder = { Text(placeholder, maxLines = 1) },
         leadingIcon = { Icon(Icons.Filled.Search, null) },
         trailingIcon = if (query.isEmpty()) null else ({
-            IconButton(onClick = { onQueryChange("") }) { Icon(Icons.Filled.Close, "清空检索") }
+            IconButton(onClick = { onQueryChange("") }, modifier = Modifier.tvFocusRing(CircleShape)) { Icon(Icons.Filled.Close, "清空检索") }
         }),
         singleLine = true,
     )

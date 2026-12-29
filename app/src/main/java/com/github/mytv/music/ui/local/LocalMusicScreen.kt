@@ -482,10 +482,11 @@ fun LocalMusicScreen(
                         library.launch { excludeFolder(target.path) }
                         excludeFor = null
                     },
+                    modifier = Modifier.tvFocusRing(CircleShape),
                 ) { Text("不扫描") }
             },
             dismissButton = {
-                TextButton(onClick = { excludeFor = null }) { Text("取消") }
+                TextButton(onClick = { excludeFor = null }, modifier = Modifier.tvFocusRing(CircleShape)) { Text("取消") }
             },
         )
     }

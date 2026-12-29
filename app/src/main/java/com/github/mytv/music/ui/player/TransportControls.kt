@@ -2,8 +2,6 @@ package com.github.mytv.music.ui.player
 
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -45,26 +43,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusEventModifierNode
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.FocusState
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.drawOutline
-import androidx.compose.ui.graphics.drawscope.ContentDrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.scale
-import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.node.DrawModifierNode
-import androidx.compose.ui.node.ModifierNodeElement
-import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -74,12 +60,9 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.github.mytv.music.playback.SleepTimerState
-import com.github.mytv.music.ui.components.LocalAppWindow
 import com.github.mytv.music.ui.components.tvFocusRing
-import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /**
@@ -220,7 +203,7 @@ fun TransportButtonGroup(
 }
 
 /**
- * 花瓣形（Cookie12）播放键：主色底，暂停 / 播放图标交叉淡入；电视焦点是底色缝加 onSurface 的双圈，放大 1.06 倍。
+ * 花瓣形（Cookie12）播放键：主色底，暂停 / 播放图标交叉淡入；电视焦点放大 1.06 倍。
  * 播放页连接按钮组的中段和海报墙大卡共用这一个。尺寸由调用方定（按钮组里是测量时给的固定宽高）。
  * [rotation] 不为 null 时花瓣按它转（度，只在图层里读），图标反向转回来保持正立；按钮组里不转。
  */
@@ -244,7 +227,6 @@ internal fun CookiePlayButton(
         content = MaterialTheme.colorScheme.onPrimary,
         interaction = interaction,
         focusScale = 1.06f,
-        accentFocus = true,
         modifier = modifier
             .then(if (rotation != null) Modifier.graphicsLayer { rotationZ = rotation() } else Modifier)
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
@@ -286,7 +268,6 @@ private fun GroupSegment(
     interaction: MutableInteractionSource,
     modifier: Modifier,
     focusScale: Float = 1.04f,
-    accentFocus: Boolean = false,
     icon: @Composable () -> Unit,
 ) {
     // 段宽可以比 48dp 窄（歌词页两侧段播放中只有 40dp，按下让位时更窄）。可点的 Surface 默认把自己撑到
@@ -297,7 +278,7 @@ private fun GroupSegment(
             onClick = onClick,
             modifier = modifier
                 // 焦点环放在裁切图层外面：放在里面时放大被裁掉、描边也只剩内侧一半
-                .then(if (accentFocus) Modifier.tvAccentFocusRing(focusShape, focusScale) else Modifier.tvFocusRing(focusShape, focusScale))
+                .tvFocusRing(focusShape, focusScale)
                 .graphicsLayer {
                     this.shape = shape()
                     clip = true
@@ -309,89 +290,6 @@ private fun GroupSegment(
             interactionSource = interaction,
         ) {
             Box(contentAlignment = Alignment.Center) { icon() }
-        }
-    }
-}
-
-/**
- * 电视上主色按钮（播放键）的焦点：主色描边画在主色按钮上看不出来，按设计稿先留一圈 3dp 底色缝，
- * 外面再画 3dp onSurface 描边，同时放大 [scale] 倍。非电视为空操作；缩放只在绘制阶段读，不触发组合和布局。
- */
-@Composable
-private fun Modifier.tvAccentFocusRing(shape: Shape, scale: Float): Modifier {
-    if (!LocalAppWindow.current.isTv) return this
-    return this then AccentFocusElement(
-        shape = shape,
-        scale = scale,
-        gap = MaterialTheme.colorScheme.surface,
-        ring = MaterialTheme.colorScheme.onSurface,
-        spec = MaterialTheme.motionScheme.fastSpatialSpec(),
-    )
-}
-
-private data class AccentFocusElement(
-    val shape: Shape,
-    val scale: Float,
-    val gap: Color,
-    val ring: Color,
-    val spec: AnimationSpec<Float>,
-) : ModifierNodeElement<AccentFocusNode>() {
-    override fun create() = AccentFocusNode(shape, scale, gap, ring, spec)
-
-    override fun update(node: AccentFocusNode) {
-        node.shape = shape
-        node.targetScale = scale
-        node.gap = gap
-        node.ring = ring
-        node.spec = spec
-    }
-}
-
-private class AccentFocusNode(
-    var shape: Shape,
-    var targetScale: Float,
-    var gap: Color,
-    var ring: Color,
-    var spec: AnimationSpec<Float>,
-) : Modifier.Node(), FocusEventModifierNode, DrawModifierNode {
-    private val animated = Animatable(1f)
-    private var focused = false
-
-    // 两圈轮廓只随尺寸、形状、密度变化；放大动画的每一帧直接复用
-    private var inner: Outline? = null
-    private var outer: Outline? = null
-    private var stroke: Stroke? = null
-    private var cachedShape: Shape? = null
-    private var cachedSize = Size.Zero
-    private var cachedDensity = Float.NaN
-    private var cachedDirection: LayoutDirection? = null
-
-    override fun onFocusEvent(focusState: FocusState) {
-        val now = focusState.isFocused || focusState.hasFocus
-        if (now == focused) return
-        focused = now
-        coroutineScope.launch { animated.animateTo(if (now) targetScale else 1f, spec) }
-        invalidateDraw()
-    }
-
-    override fun ContentDrawScope.draw() {
-        val current = animated.value
-        scale(current, current) {
-            this@draw.drawContent()
-            if (!focused) return@scale
-            val width = 3.dp.toPx()
-            if (inner == null || cachedShape != shape || cachedSize != size || cachedDensity != density || cachedDirection != layoutDirection) {
-                // 描边以轮廓为中线：底色缝的中线在外扩半个线宽处，onSurface 环再往外一个线宽
-                inner = shape.createOutline(Size(size.width + width, size.height + width), layoutDirection, this)
-                outer = shape.createOutline(Size(size.width + width * 3, size.height + width * 3), layoutDirection, this)
-                stroke = Stroke(width)
-                cachedShape = shape
-                cachedSize = size
-                cachedDensity = density
-                cachedDirection = layoutDirection
-            }
-            translate(-width / 2, -width / 2) { drawOutline(inner!!, gap, style = stroke!!) }
-            translate(-width * 1.5f, -width * 1.5f) { drawOutline(outer!!, ring, style = stroke!!) }
         }
     }
 }

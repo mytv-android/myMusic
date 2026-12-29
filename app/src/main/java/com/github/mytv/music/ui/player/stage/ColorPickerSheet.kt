@@ -341,6 +341,7 @@ private fun HctTrack(
 ) {
     val scheme = MaterialTheme.colorScheme
     val focus = LocalFocusManager.current
+    val tv = LocalAppWindow.current.isTv
     val latest by rememberUpdatedState(value)
     val change by rememberUpdatedState(onChange)
     var focused by remember { mutableStateOf(false) }
@@ -351,6 +352,7 @@ private fun HctTrack(
             modifier
                 .weight(1f)
                 .height(34.dp)
+                .tvFocusRing(shape, scale = 1f)
                 .onFocusChanged { focused = it.isFocused }
                 .semantics {
                     contentDescription = label
@@ -397,7 +399,7 @@ private fun HctTrack(
                     .height(28.dp)
                     .clip(shape)
                     .background(Brush.horizontalGradient(stops))
-                    .then(if (focused) Modifier.border(3.dp, scheme.primary, shape) else Modifier),
+                    .then(if (focused && !tv) Modifier.border(3.dp, scheme.primary, shape) else Modifier),
             )
             val fraction = (value / max).coerceIn(0.0, 1.0).toFloat()
             Box(

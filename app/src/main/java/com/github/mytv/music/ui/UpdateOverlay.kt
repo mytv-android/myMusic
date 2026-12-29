@@ -138,10 +138,10 @@ private fun UpdateReminderPill(info: UpdateInfo, actions: MusicActions, modifier
     val scheme = MaterialTheme.colorScheme
     Row(
         modifier
+            .tvFocusRing(CircleShape)
             .clip(CircleShape)
             .background(scheme.surfaceContainerHigh)
             .clickable(onClick = actions::reopenUpdatePrompt)
-            .tvFocusRing(CircleShape)
             .padding(start = 8.dp, end = 12.dp, top = 8.dp, bottom = 8.dp)
             // 内部按钮已移除，整条是唯一按钮；读屏仍需报出「按钮」类型
             .semantics(mergeDescendants = true) {

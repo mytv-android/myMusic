@@ -417,9 +417,9 @@ private fun LinkQrCell(
     val shape = RoundedCornerShape(20.dp)
     Column(
         modifier
+            .tvFocusRing(shape, scale = 1.02f)
             .clip(shape)
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .tvFocusRing(shape, scale = 1.02f)
             .clickable { openUri(url) }
             .padding(12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,

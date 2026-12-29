@@ -72,6 +72,8 @@ import com.github.mytv.music.data.PosterPrefs
 import com.github.mytv.music.data.PosterZoom
 import com.github.mytv.music.data.Song
 import com.github.mytv.music.ui.components.LocalAppWindow
+import com.github.mytv.music.ui.components.TvFocusColor
+import com.github.mytv.music.ui.components.TvFocusGapColor
 import com.github.mytv.music.ui.player.rememberScreenReaderOn
 import com.github.mytv.music.ui.player.rememberSystemAnimationsOff
 import com.github.mytv.music.ui.theme.LocalAppearance
@@ -522,7 +524,7 @@ private suspend fun AwaitPointerEventScope.consumeUntilUp(pass: PointerEventPass
 }
 
 /**
- * 焦点环和暗角，画在格子上面。焦点环不放大格子：圆角加 8dp（格子自己弹），外面套两圈——内圈 3dp surface、外圈 3dp onSurface，
+ * 焦点环和暗角，画在格子上面。焦点环不放大格子：圆角加 8dp（格子自己弹），外面套两圈——内圈 3dp 深色、外圈 3dp 亮色，和电视焦点框同一对颜色，
  * 跟着焦点格动画中的位置走；空闲时淡出。没有焦点时这里不读镜头位置，镜头动不会重画它。
  */
 @Composable
@@ -565,7 +567,6 @@ private fun DrawScope.drawFocusRing(state: PosterWallState, f: SlotPos, alpha: F
     val h = (r.bottom * d).roundToInt() - cy - t
     val a = alpha * anim.entrance(anim.tile).coerceIn(0f, 1f)
     if (a <= 0f) return
-    val s = state.palette.scheme
     val radius = anim.radius.value * d
     val sw = stroke.width
     // 换视角的过渡缩放里，焦点环跟着格子一起缩放
@@ -576,7 +577,7 @@ private fun DrawScope.drawFocusRing(state: PosterWallState, f: SlotPos, alpha: F
         for (k in 0..1) {
             val grow = sw * (k + 0.5f)
             drawRoundRect(
-                color = if (k == 0) s.surface else s.onSurface,
+                color = if (k == 0) TvFocusGapColor else TvFocusColor,
                 topLeft = Offset(l - grow, t - grow),
                 size = Size(w + 2 * grow, h + 2 * grow),
                 cornerRadius = CornerRadius(radius + grow),

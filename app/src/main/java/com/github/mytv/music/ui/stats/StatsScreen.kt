@@ -631,6 +631,7 @@ private fun StatsTrackRow(track: StatsTrack, index: Int, onPlay: (StatsTrack) ->
     Row(
         Modifier
             .fillMaxWidth()
+            .tvFocusRing(shape, scale = 1.02f)
             .clip(shape)
             .background(MaterialTheme.colorScheme.surfaceContainerLow)
             .then(
@@ -640,7 +641,6 @@ private fun StatsTrackRow(track: StatsTrack, index: Int, onPlay: (StatsTrack) ->
                     Modifier
                 }
             )
-            .tvFocusRing(shape)
             .padding(horizontal = if (large) 14.dp else 10.dp, vertical = if (large) 10.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
