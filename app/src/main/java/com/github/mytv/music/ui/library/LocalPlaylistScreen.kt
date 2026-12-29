@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Edit
@@ -123,6 +124,7 @@ import com.github.mytv.music.ui.components.ListRow
 import com.github.mytv.music.ui.components.LocalAppWindow
 import com.github.mytv.music.ui.components.LocalOverlayPadding
 import com.github.mytv.music.ui.components.PageScaffold
+import com.github.mytv.music.ui.components.PinnedAboveList
 import com.github.mytv.music.ui.components.PlayAllSplitButton
 import com.github.mytv.music.ui.components.SegmentGap
 import com.github.mytv.music.ui.components.SelectionBar
@@ -133,6 +135,8 @@ import com.github.mytv.music.ui.components.SkeletonRows
 import com.github.mytv.music.ui.components.SongRow
 import com.github.mytv.music.ui.components.SwipeDelete
 import com.github.mytv.music.ui.components.rememberRowSwipe
+import com.github.mytv.music.ui.components.rememberSearchFocus
+import com.github.mytv.music.ui.components.rememberSearchListState
 import com.github.mytv.music.ui.local.LocalSongBadge
 import com.github.mytv.music.ui.local.LocalUnplayableSheets
 import com.github.mytv.music.ui.local.localElsewhereNote
@@ -193,6 +197,8 @@ fun LocalPlaylistScreen(
     }
     val shownSongs = remember(visibleEntries, detail) { visibleEntries.mapNotNull { detail?.songByPosition?.get(it.position) } }
     val visibleRowKeys = remember(visibleEntries) { distinctKeys(visibleEntries) { it.songKey } }
+    var searchOpen by rememberSaveable(playlistId) { mutableStateOf(false) }
+    val searchFocus = rememberSearchFocus(searchOpen)
     val listState = rememberLazyListState()
     val conflict = sync.conflicts.any { it.playlistId == playlistId }
     val bound = playlist?.bound == true
@@ -220,6 +226,9 @@ fun LocalPlaylistScreen(
     LaunchedEffect(readOnly) {
         if (readOnly) editing = false
     }
+    // 有关键词时列表只放结果，头部和提示让开：结果紧跟在搜索框下面，不会被键盘挡住
+    val searching = !editing && searchQuery.isNotBlank()
+    val shownState = rememberSearchListState(if (searching) searchQuery else "", listState)
     var nameDraft by rememberSaveable(playlistId, playlist?.name) { mutableStateOf(playlist?.name.orEmpty()) }
     var renameOpen by remember { mutableStateOf(false) }
     var deleteOpen by remember { mutableStateOf(false) }
@@ -428,24 +437,19 @@ fun LocalPlaylistScreen(
         }
     }
     val headerExtras: LazyListScope.() -> Unit = {
-        if (!editing) {
-            item(key = "collectionSearch", contentType = "search") {
-                CollectionSearchField(searchQuery, { searchQuery = it }, Modifier.padding(bottom = 8.dp))
-            }
-        }
-        if (readOnly && !editing) {
+        if (readOnly && !editing && !searching) {
             item(key = "readonly", contentType = "note") {
                 Box(Modifier.padding(bottom = 8.dp)) {
                     InfoNote("这个歌单不能修改。仍可播放、下载，或解除绑定后存成本机歌单。", "red")
                 }
             }
         }
-        if (elsewhereNote.isNotBlank() && !editing) {
+        if (elsewhereNote.isNotBlank() && !editing && !searching) {
             item(key = "elsewhere", contentType = "note") {
                 Box(Modifier.padding(bottom = 8.dp)) { InfoNote(elsewhereNote, "amber") }
             }
         }
-        if (conflict) {
+        if (conflict && !searching) {
             item(key = "conflict", contentType = "card") {
                 ListRow(
                     title = "这个歌单有同步冲突",
@@ -509,23 +513,45 @@ fun LocalPlaylistScreen(
             Text("删除歌单", color = MaterialTheme.colorScheme.error)
         }
     }
+    val selectionBar: @Composable (Modifier) -> Unit = { modifier ->
+        SelectionBar(
+            selection = selection,
+            orderedKeys = shownSongs.map { it.key },
+            onPlay = {
+                val picked = shownSongs.filter { it.key in selection.selected }
+                if (picked.isNotEmpty()) actions.playLocalPlaylist(picked.first(), picked, playlistId, playlist?.name.orEmpty())
+            },
+            onPlayNext = { actions.playSongsNext(shownSongs.filter { it.key in selection.selected }) },
+            onAddTo = { pickerOpen = true },
+            onSaveCovers = { actions.saveCovers(shownSongs.filter { it.key in selection.selected }) },
+            onExit = { selection.exit() },
+            onRemove = removeSelected,
+            modifier = modifier.selectionBackPreview(selection),
+        )
+    }
+    // 固定在列表上方的搜索框，滑到哪里都能直接输入。嵌在“我的”里没有顶栏放搜索按钮，就一直摆着。
+    // 单栏时头部的操作行在检索中收起来了，多选操作条跟着搜索框走；双栏的在左栏，一直看得到
+    val searchPinned: (@Composable () -> Unit)? = if (editing || !(embedded || searchOpen)) null else ({
+        CollectionSearchField(searchQuery, { searchQuery = it }, Modifier.padding(bottom = 8.dp).focusRequester(searchFocus))
+        if (searching && selection.active && (embedded || !window.twoPane)) selectionBar(Modifier.padding(bottom = 8.dp))
+    })
+    val searchToggle: @Composable () -> Unit = {
+        if (entries.isNotEmpty()) {
+            IconButton(
+                onClick = {
+                    if (searchOpen) searchQuery = ""
+                    searchOpen = !searchOpen
+                },
+                modifier = Modifier.tvFocusRing(CircleShape),
+            ) {
+                Icon(if (searchOpen) Icons.Filled.Close else Icons.Filled.Search, if (searchOpen) "关闭歌单内检索" else "歌单内检索")
+            }
+        }
+    }
     // showEdit：编辑和“更多”放在操作行（嵌在“我的”时没有顶栏）
     val playActions: @Composable (showEdit: Boolean) -> Unit = { showEdit ->
         if (selection.active) {
-            SelectionBar(
-                selection = selection,
-                orderedKeys = shownSongs.map { it.key },
-                onPlay = {
-                    val picked = shownSongs.filter { it.key in selection.selected }
-                    if (picked.isNotEmpty()) actions.playLocalPlaylist(picked.first(), picked, playlistId, playlist?.name.orEmpty())
-                },
-                onPlayNext = { actions.playSongsNext(shownSongs.filter { it.key in selection.selected }) },
-                onAddTo = { pickerOpen = true },
-                onSaveCovers = { actions.saveCovers(shownSongs.filter { it.key in selection.selected }) },
-                onExit = { selection.exit() },
-                onRemove = removeSelected,
-                modifier = Modifier.selectionBackPreview(selection),
-            )
+            selectionBar(Modifier)
         } else {
             PlaylistActionRow(
                 enabled = shownSongs.isNotEmpty(),
@@ -565,7 +591,7 @@ fun LocalPlaylistScreen(
             if (load != null) actions.consumePlaybackLocate()
             return@LaunchedEffect
         }
-        val headerCount = (if (window.twoPane && !embedded) 0 else 1) + 1 +
+        val headerCount = (if (window.twoPane && !embedded) 0 else 1) +
             (if (readOnly) 1 else 0) + (if (elsewhereNote.isNotBlank()) 1 else 0) + (if (conflict) 1 else 0)
         listState.scrollToItem(headerCount + index)
         actions.consumePlaybackLocate()
@@ -605,41 +631,43 @@ fun LocalPlaylistScreen(
             embedded -> {
                 // 嵌在“我的”右栏：没有顶栏，头部是拼贴 + 标题
                 val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-                LazyColumn(
-                    Modifier.fillMaxSize(),
-                    state = listState,
-                    contentPadding = PaddingValues(
-                        start = 28.dp,
-                        end = 28.dp,
-                        top = top + 28.dp,
-                        bottom = LocalOverlayPadding.current.calculateBottomPadding() + 24.dp,
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(SegmentGap),
-                ) {
-                    item(key = "head", contentType = "header") {
-                        if (editing) {
-                            Column(Modifier.padding(bottom = 8.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text("编辑歌单", Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold)
-                                    DoneButton(finishEdit)
+                PinnedAboveList(top + 28.dp, searchPinned, horizontal = 28.dp) { listTop ->
+                    LazyColumn(
+                        Modifier.fillMaxSize(),
+                        state = shownState,
+                        contentPadding = PaddingValues(
+                            start = 28.dp,
+                            end = 28.dp,
+                            top = listTop,
+                            bottom = LocalOverlayPadding.current.calculateBottomPadding() + 24.dp,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(SegmentGap),
+                    ) {
+                        if (!searching) item(key = "head", contentType = "header") {
+                            if (editing) {
+                                Column(Modifier.padding(bottom = 8.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text("编辑歌单", Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold)
+                                        DoneButton(finishEdit)
+                                    }
+                                    Spacer(Modifier.size(12.dp))
+                                    nameField()
                                 }
+                            } else {
+                                PlaylistHeader(
+                                    playlist.name, meta, coverUrls, 180.dp, playlist.dirty, sync, conflict, showTitle = true,
+                                    boundPlaylist = playlist.takeIf { it.bound },
+                                    providers = state.providers,
+                                )
+                                Spacer(Modifier.size(16.dp))
+                                playActions(true)
                                 Spacer(Modifier.size(12.dp))
-                                nameField()
                             }
-                        } else {
-                            PlaylistHeader(
-                                playlist.name, meta, coverUrls, 180.dp, playlist.dirty, sync, conflict, showTitle = true,
-                                boundPlaylist = playlist.takeIf { it.bound },
-                                providers = state.providers,
-                            )
-                            Spacer(Modifier.size(16.dp))
-                            playActions(true)
-                            Spacer(Modifier.size(12.dp))
                         }
+                        headerExtras()
+                        trackList()
+                        if (editing) item(key = "delete", contentType = "delete") { deleteButton() }
                     }
-                    headerExtras()
-                    trackList()
-                    if (editing) item(key = "delete", contentType = "delete") { deleteButton() }
                 }
             }
             window.twoPane -> PageScaffold(
@@ -650,6 +678,7 @@ fun LocalPlaylistScreen(
                     if (editing) {
                         DoneButton(finishEdit)
                     } else {
+                        searchToggle()
                         IconButton(onClick = showPoster, modifier = Modifier.tvFocusRing(CircleShape)) {
                             Icon(Icons.Filled.GridView, "海报视图")
                         }
@@ -700,7 +729,8 @@ fun LocalPlaylistScreen(
                         headerExtras()
                         trackList()
                     },
-                    rightState = listState,
+                    rightState = shownState,
+                    rightPinned = searchPinned,
                 )
             }
             else -> PageScaffold(
@@ -711,6 +741,7 @@ fun LocalPlaylistScreen(
                     if (editing) {
                         DoneButton(finishEdit, Modifier.padding(end = 8.dp))
                     } else {
+                        searchToggle()
                         IconButton(onClick = showPoster, modifier = Modifier.tvFocusRing(CircleShape)) {
                             Icon(Icons.Filled.GridView, "海报视图")
                         }
@@ -723,29 +754,31 @@ fun LocalPlaylistScreen(
                     }
                 },
             ) { padding ->
-                LazyColumn(
-                    Modifier.fillMaxSize(),
-                    state = listState,
-                    contentPadding = padding.withGutter(window.gutter),
-                    verticalArrangement = Arrangement.spacedBy(SegmentGap),
-                ) {
-                    item(key = "head", contentType = "header") {
-                        if (editing) {
-                            Column(Modifier.padding(bottom = 4.dp)) { nameField() }
-                        } else {
-                            PlaylistHeader(
-                                playlist.name, meta, coverUrls, 132.dp, playlist.dirty, sync, conflict, showTitle = false,
-                                boundPlaylist = playlist.takeIf { it.bound },
-                                providers = state.providers,
-                            )
-                            Spacer(Modifier.size(16.dp))
-                            playActions(false)
-                            Spacer(Modifier.size(12.dp))
+                PinnedAboveList(padding.calculateTopPadding(), searchPinned, horizontal = window.gutter) { listTop ->
+                    LazyColumn(
+                        Modifier.fillMaxSize(),
+                        state = shownState,
+                        contentPadding = PaddingValues(start = window.gutter, end = window.gutter, top = listTop, bottom = padding.calculateBottomPadding()),
+                        verticalArrangement = Arrangement.spacedBy(SegmentGap),
+                    ) {
+                        if (!searching) item(key = "head", contentType = "header") {
+                            if (editing) {
+                                Column(Modifier.padding(bottom = 4.dp)) { nameField() }
+                            } else {
+                                PlaylistHeader(
+                                    playlist.name, meta, coverUrls, 132.dp, playlist.dirty, sync, conflict, showTitle = false,
+                                    boundPlaylist = playlist.takeIf { it.bound },
+                                    providers = state.providers,
+                                )
+                                Spacer(Modifier.size(16.dp))
+                                playActions(false)
+                                Spacer(Modifier.size(12.dp))
+                            }
                         }
+                        headerExtras()
+                        trackList()
+                        if (editing) item(key = "delete", contentType = "delete") { deleteButton() }
                     }
-                    headerExtras()
-                    trackList()
-                    if (editing) item(key = "delete", contentType = "delete") { deleteButton() }
                 }
             }
         }

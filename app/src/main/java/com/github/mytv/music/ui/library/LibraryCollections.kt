@@ -98,6 +98,7 @@ import com.github.mytv.music.ui.adaptive.bottom
 import com.github.mytv.music.ui.adaptive.top
 import com.github.mytv.music.ui.components.LocalAppWindow
 import com.github.mytv.music.ui.components.PageScaffold
+import com.github.mytv.music.ui.components.PinnedAboveList
 import com.github.mytv.music.ui.components.SelectionBar
 import com.github.mytv.music.ui.components.SelectionMenu
 import com.github.mytv.music.ui.components.SelectionPredictiveBack
@@ -1106,6 +1107,7 @@ private fun StorageCard(count: Int, downloadBytes: Long, cacheBytes: Long, freeB
 /**
  * 列表 + 详情的两栏：左栏固定宽度，右栏占满；两栏各自滚动。
  * 书本姿态、双竖时左栏收到折痕为止，右栏从折痕另一侧开始；双横时左栏在上屏、右栏在下屏（见 [FoldRow]）。
+ * [rightPinned] 固定在右栏列表上方，不跟着滚（检索框）。
  */
 @Composable
 internal fun TwoColumns(
@@ -1114,6 +1116,7 @@ internal fun TwoColumns(
     left: LazyListScope.() -> Unit,
     right: LazyListScope.() -> Unit,
     rightState: LazyListState? = null,
+    rightPinned: (@Composable () -> Unit)? = null,
 ) {
     val window = LocalAppWindow.current
     val vertical = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding())
@@ -1133,13 +1136,15 @@ internal fun TwoColumns(
         },
         end = {
             val pane = LocalFoldPane.current
-            LazyColumn(
-                Modifier.fillMaxHeight(),
-                contentPadding = PaddingValues(top = pane.top(vertical.calculateTopPadding()), bottom = pane.bottom(vertical.calculateBottomPadding())),
-                verticalArrangement = Arrangement.spacedBy(SegmentGap),
-                state = rightState ?: androidx.compose.foundation.lazy.rememberLazyListState(),
-                content = right,
-            )
+            PinnedAboveList(pane.top(vertical.calculateTopPadding()), rightPinned) { top ->
+                LazyColumn(
+                    Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(top = top, bottom = pane.bottom(vertical.calculateBottomPadding())),
+                    verticalArrangement = Arrangement.spacedBy(SegmentGap),
+                    state = rightState ?: androidx.compose.foundation.lazy.rememberLazyListState(),
+                    content = right,
+                )
+            }
         },
     )
 }
