@@ -32,16 +32,26 @@ import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Tune
+import com.github.mytv.music.ui.components.AdaptiveSheet
 import com.github.mytv.music.ui.components.AppAlertDialog
-import androidx.compose.material3.Button
+import com.github.mytv.music.ui.components.Button
+import com.github.mytv.music.ui.components.ConnectedToggleGroup
+import com.github.mytv.music.ui.components.IconButton
+import com.github.mytv.music.ui.components.IconTone
+import com.github.mytv.music.ui.components.ListRow
+import com.github.mytv.music.ui.components.LocalAppWindow
+import com.github.mytv.music.ui.components.SectionLabel
+import com.github.mytv.music.ui.components.SegmentedGroup
+import com.github.mytv.music.ui.components.SwitchRow
+import com.github.mytv.music.ui.components.TextButton
+import com.github.mytv.music.ui.components.tvFieldFocusExit
+import com.github.mytv.music.ui.components.tvFocusRing
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -69,16 +79,6 @@ import com.github.mytv.music.data.lx.canBrowseStorage
 import com.github.mytv.music.data.lx.openAppDetailsForStorage
 import com.github.mytv.music.data.lx.requestStorageAccess
 import com.github.mytv.music.ui.MusicUiState
-import com.github.mytv.music.ui.components.AdaptiveSheet
-import com.github.mytv.music.ui.components.ConnectedToggleGroup
-import com.github.mytv.music.ui.components.IconTone
-import com.github.mytv.music.ui.components.ListRow
-import com.github.mytv.music.ui.components.LocalAppWindow
-import com.github.mytv.music.ui.components.SectionLabel
-import com.github.mytv.music.ui.components.SegmentedGroup
-import com.github.mytv.music.ui.components.SwitchRow
-import com.github.mytv.music.ui.components.tvFieldFocusExit
-import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.library.hasRealActivity
 
 /** 音乐源页只留一个入口，不把整套管理器塞进内置平台列表。 */

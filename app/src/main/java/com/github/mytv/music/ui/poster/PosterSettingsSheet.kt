@@ -10,7 +10,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
@@ -35,7 +34,10 @@ import com.github.mytv.music.ui.components.ConnectedToggleGroup
 import com.github.mytv.music.ui.components.LocalAppWindow
 import com.github.mytv.music.ui.components.SectionLabel
 import com.github.mytv.music.ui.components.SwitchRow
+import com.github.mytv.music.ui.components.TextButton
 import com.github.mytv.music.ui.components.tvFocusRing
+import com.github.mytv.music.ui.components.tvSliderFocus
+import com.github.mytv.music.ui.components.tvSliderInset
 import kotlin.math.roundToInt
 
 /**
@@ -79,7 +81,7 @@ internal fun PosterSettingsSheet(
                 },
             )
             ZoomSlider(zoom, setZoom, Modifier.padding(horizontal = 24.dp).fillMaxWidth())
-            ZoomPresets(zoom, setZoom, Modifier.padding(horizontal = 20.dp).fillMaxWidth())
+            ZoomPresets(zoom, setZoom, Modifier.padding(horizontal = 20.dp + tvSliderInset()).fillMaxWidth())
             Text(
                 when (scope) {
                     ZoomScope.Phone -> "拉远能一屏看到整个歌单，适合截图给朋友看；双指捏合也能调。"
@@ -159,7 +161,7 @@ private fun ZoomSlider(value: Float, onChange: (Float) -> Unit, modifier: Modifi
                 }
             }
             .semantics { stateDescription = "${zoomLabel(value)} 倍" }
-            .tvFocusRing(RoundedCornerShape(12.dp)),
+            .tvSliderFocus(),
     )
 }
 

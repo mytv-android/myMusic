@@ -33,15 +33,10 @@ import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.Upload
-import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -57,6 +52,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -508,43 +504,47 @@ fun SelectionActionDock(content: SelectionContent, modifier: Modifier = Modifier
         ) {
             actions.forEach { action ->
                 val enabled = content.count > 0
-                Column(
-                    Modifier
-                        .weight(1f)
-                        .heightIn(min = 56.dp)
-                        .alpha(if (enabled) 1f else 0.38f)
-                        .tvFocusRing(RoundedCornerShape(24.dp), scale = 1f)
-                        .clickable(
-                            enabled = enabled,
-                            role = Role.Button,
-                            onClickLabel = action.description,
-                            onClick = action.onClick,
+                TvFocusFill { fill ->
+                    Column(
+                        Modifier
+                            .weight(1f)
+                            .heightIn(min = 56.dp)
+                            .alpha(if (enabled) 1f else 0.38f)
+                            .tvFocusRing(RoundedCornerShape(24.dp), scale = 1f)
+                            .clip(RoundedCornerShape(24.dp))
+                            .then(fill.paint)
+                            .clickable(
+                                enabled = enabled,
+                                role = Role.Button,
+                                onClickLabel = action.description,
+                                onClick = action.onClick,
+                            )
+                            .padding(horizontal = 4.dp, vertical = 5.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(
+                            action.icon,
+                            null,
+                            Modifier.size(22.dp),
+                            tint = when {
+                                action.danger -> MaterialTheme.colorScheme.error
+                                action.primary -> MaterialTheme.colorScheme.primary
+                                else -> MaterialTheme.colorScheme.onSurface
+                            },
                         )
-                        .padding(horizontal = 4.dp, vertical = 5.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    Icon(
-                        action.icon,
-                        null,
-                        Modifier.size(22.dp),
-                        tint = when {
-                            action.danger -> MaterialTheme.colorScheme.error
-                            action.primary -> MaterialTheme.colorScheme.primary
-                            else -> MaterialTheme.colorScheme.onSurface
-                        },
-                    )
-                    Text(
-                        action.label,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = when {
-                            action.danger -> MaterialTheme.colorScheme.error
-                            action.primary -> MaterialTheme.colorScheme.primary
-                            else -> MaterialTheme.colorScheme.onSurface
-                        },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                        Text(
+                            action.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = when {
+                                action.danger -> MaterialTheme.colorScheme.error
+                                action.primary -> MaterialTheme.colorScheme.primary
+                                else -> MaterialTheme.colorScheme.onSurface
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
         }

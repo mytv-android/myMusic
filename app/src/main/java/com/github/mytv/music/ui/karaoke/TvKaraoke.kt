@@ -51,7 +51,6 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material.icons.filled.VerticalAlignTop
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -111,6 +110,8 @@ import com.github.mytv.music.ui.Cover
 import com.github.mytv.music.ui.MusicActions
 import com.github.mytv.music.ui.formatTime
 import com.github.mytv.music.ui.components.AdaptiveSheet
+import com.github.mytv.music.ui.components.FocusSurface
+import com.github.mytv.music.ui.components.IconButton
 import com.github.mytv.music.ui.components.ListRow
 import com.github.mytv.music.ui.components.WavySeekBar
 import com.github.mytv.music.ui.components.requestFocusWithRetry
@@ -544,7 +545,7 @@ private fun ElapsedTime(position: State<Long>) {
 @Composable
 private fun VocalChip(karaoke: KaraokeState, modifier: Modifier = Modifier) {
     val accompaniment = karaoke.enabled && karaoke.effectivePercent == Karaoke.PRESET_ACCOMPANIMENT
-    Surface(
+    FocusSurface(
         onClick = { toggleAccompaniment(karaoke) },
         modifier = modifier.height(48.dp).tvFocusRing(CircleShape).semantics { role = Role.Button },
         shape = CircleShape,
@@ -569,7 +570,7 @@ private fun StageDockAction(
     size: Dp = 48.dp,
     iconSize: Dp = 24.dp,
 ) {
-    Surface(
+    FocusSurface(
         onClick = onClick,
         modifier = Modifier
             .size(size)

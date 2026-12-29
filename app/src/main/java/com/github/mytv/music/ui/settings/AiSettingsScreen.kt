@@ -12,11 +12,9 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -34,11 +32,13 @@ import com.github.mytv.music.data.ai.AiSettings
 import com.github.mytv.music.data.ai.AiWebSearchMode
 import com.github.mytv.music.data.ai.resolveClassificationSettings
 import com.github.mytv.music.ui.MusicActions
+import com.github.mytv.music.ui.components.Button
 import com.github.mytv.music.ui.components.ConnectedToggleGroup
 import com.github.mytv.music.ui.components.IconTone
 import com.github.mytv.music.ui.components.ListRow
 import com.github.mytv.music.ui.components.SegmentedGroup
 import com.github.mytv.music.ui.components.SwitchRow
+import com.github.mytv.music.ui.components.TextButton
 import com.github.mytv.music.ui.components.tvFieldFocusExit
 import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.harness.HarnessConfigPickerSheet

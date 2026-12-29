@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
@@ -17,6 +16,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.github.mytv.music.ui.components.SectionLabel
+import com.github.mytv.music.ui.components.TextButton
 import com.github.mytv.music.ui.components.tvFocusRing
 
 /** 电视端整行都是操作目标，搜索框向下会自然落到它，再向下才是歌单行。 */

@@ -18,10 +18,8 @@ import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -38,6 +36,8 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.github.mytv.music.ui.KugouWelfareUi
+import com.github.mytv.music.ui.components.Button
+import com.github.mytv.music.ui.components.IconButton
 import com.github.mytv.music.ui.components.IconTone
 import com.github.mytv.music.ui.components.ListRow
 import com.github.mytv.music.ui.components.LocalAppWindow

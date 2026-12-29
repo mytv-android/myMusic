@@ -41,12 +41,10 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Shuffle
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -107,14 +105,17 @@ import com.github.mytv.music.overlay.floatingLyricsCoverTextColor
 import com.github.mytv.music.ui.MusicActions
 import com.github.mytv.music.ui.MusicUiState
 import com.github.mytv.music.ui.components.ConnectedToggleGroup
-import com.github.mytv.music.ui.components.LocalAppWindow
-import com.github.mytv.music.ui.SystemScriptConverter
+import com.github.mytv.music.ui.components.FilledTonalIconButton
 import com.github.mytv.music.ui.components.ListRow
+import com.github.mytv.music.ui.components.LocalAppWindow
 import com.github.mytv.music.ui.components.SectionLabel
 import com.github.mytv.music.ui.components.SegmentedGroup
 import com.github.mytv.music.ui.components.SwitchRow
+import com.github.mytv.music.ui.components.TextButton
+import com.github.mytv.music.ui.components.TvFocusFill
 import com.github.mytv.music.ui.components.segmentShape
 import com.github.mytv.music.ui.components.tvFocusRing
+import com.github.mytv.music.ui.SystemScriptConverter
 import com.github.mytv.music.ui.player.LYRIC_FONT_FALLBACK
 import com.github.mytv.music.ui.player.LYRIC_FONT_PRIMARY
 import com.github.mytv.music.ui.player.label
@@ -921,7 +922,6 @@ private fun TvDockOrderRow(
 ) {
     val scheme = MaterialTheme.colorScheme
     val tv = LocalAppWindow.current.isTv
-    val shape = segmentShape(index, count)
     // 整组是外层列表的一个 item，换位后列表不会自己滚：每挪一次把这一行拉回可视区
     val bringIntoView = remember { BringIntoViewRequester() }
     var scrollOnNextIndex by remember { mutableStateOf(false) }
@@ -937,41 +937,46 @@ private fun TvDockOrderRow(
         onMove(delta)
     }
     val focus = remember { OrderRowFocus() }
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .bringIntoViewRequester(bringIntoView)
-            .heightIn(min = 64.dp)
-            .then(if (tv) Modifier.tvFocusRing(shape, scale = 1.02f) else Modifier)
-            .clip(shape)
-            .background(scheme.surfaceContainerLow)
-            .orderRowFocus(focus, index)
-            .clickable(onClickLabel = if (visible) "隐藏${action.label}" else "显示${action.label}", onClick = onToggle)
-            .semantics {
-                role = Role.Switch
-                stateDescription = "第 ${index + 1} 位，" + if (visible) "已显示" else "已隐藏"
-            }
-            .padding(start = 8.dp, end = if (tv) 12.dp else 4.dp, top = 4.dp, bottom = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            "${index + 1}",
-            Modifier.width(28.dp).clearAndSetSemantics {},
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center,
-            color = scheme.onSurfaceVariant,
-        )
-        Text(
-            action.label,
-            Modifier.weight(1f).padding(start = 8.dp),
-            style = MaterialTheme.typography.bodyLarge,
-            fontWeight = FontWeight.Medium,
-            color = scheme.onSurface,
-        )
-        // Switch 只作显示：开关由整行点，和别的设置行一致
-        Switch(checked = visible, onCheckedChange = null)
-        OrderMoveButtons(action.label, index, count, tv, focus, ::move)
+    TvFocusFill { fill ->
+        val scheme = MaterialTheme.colorScheme
+        val shape = segmentShape(index, count, selected = fill.focused)
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .bringIntoViewRequester(bringIntoView)
+                .heightIn(min = 64.dp)
+                .tvFocusRing(shape, scale = 1.02f)
+                .clip(shape)
+                .background(scheme.surfaceContainerLow)
+                .then(fill.paint)
+                .orderRowFocus(focus, index)
+                .clickable(onClickLabel = if (visible) "隐藏${action.label}" else "显示${action.label}", onClick = onToggle)
+                .semantics {
+                    role = Role.Switch
+                    stateDescription = "第 ${index + 1} 位，" + if (visible) "已显示" else "已隐藏"
+                }
+                .padding(start = 8.dp, end = if (tv) 12.dp else 4.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "${index + 1}",
+                Modifier.width(28.dp).clearAndSetSemantics {},
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                color = scheme.onSurfaceVariant,
+            )
+            Text(
+                action.label,
+                Modifier.weight(1f).padding(start = 8.dp),
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
+                color = scheme.onSurface,
+            )
+            // Switch 只作显示：开关由整行点，和别的设置行一致
+            Switch(checked = visible, onCheckedChange = null)
+            OrderMoveButtons(action.label, index, count, tv, focus, ::move)
+        }
     }
 }
 
@@ -1182,7 +1187,7 @@ private fun CoverShapePicker(
 
 /**
  * 单个选项：形状预览 + 名字。选中时外面 4dp 处画一圈 2.5dp 主色描边，右上角挂对勾。
- * 内边距（左右 7dp、上下 8dp）刚好容下描边和对勾，电视焦点环画在整个选项外面，和选中描边分得开。
+ * 内边距（左右 7dp、上下 8dp）刚好容下描边和对勾；电视焦点落上来时整个选项反色，选中描边照常看得见。
  * 对勾往右上探出 4dp：再多就会被选项 20dp 的圆角裁掉一角（6dp 时约裁 2dp），加大内边距又会让电视一行排不下 7 个。
  */
 @Composable
@@ -1193,53 +1198,56 @@ private fun CoverShapeOption(
     cover: ImageRequest?,
     onClick: () -> Unit,
 ) {
-    val scheme = MaterialTheme.colorScheme
     val optionShape = RoundedCornerShape(20.dp)
-    Column(
-        Modifier
-            .tvFocusRing(optionShape)
-            .clip(optionShape)
-            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
-            .padding(horizontal = 7.dp, vertical = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Box(
+    TvFocusFill { fill ->
+        val scheme = MaterialTheme.colorScheme
+        Column(
             Modifier
-                .size(previewSize)
-                .drawBehind {
-                    if (selected) {
-                        val stroke = 2.5.dp.toPx()
-                        drawCircle(
-                            scheme.primary,
-                            radius = size.minDimension / 2 + 4.dp.toPx() + stroke / 2,
-                            style = Stroke(stroke),
-                        )
-                    }
-                },
+                .tvFocusRing(optionShape)
+                .clip(optionShape)
+                .then(fill.paint)
+                .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+                .padding(horizontal = 7.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            ShapePreview(choice, cover)
-            if (selected) {
-                Box(
-                    Modifier
-                        .align(Alignment.TopEnd)
-                        .offset(x = BadgeOverhang, y = -BadgeOverhang)
-                        .size(20.dp)
-                        .clip(CircleShape)
-                        .background(scheme.primary),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.Filled.Check, null, Modifier.size(14.dp), tint = scheme.onPrimary)
+            Box(
+                Modifier
+                    .size(previewSize)
+                    .drawBehind {
+                        if (selected) {
+                            val stroke = 2.5.dp.toPx()
+                            drawCircle(
+                                scheme.primary,
+                                radius = size.minDimension / 2 + 4.dp.toPx() + stroke / 2,
+                                style = Stroke(stroke),
+                            )
+                        }
+                    },
+            ) {
+                ShapePreview(choice, cover)
+                if (selected) {
+                    Box(
+                        Modifier
+                            .align(Alignment.TopEnd)
+                            .offset(x = BadgeOverhang, y = -BadgeOverhang)
+                            .size(20.dp)
+                            .clip(CircleShape)
+                            .background(scheme.primary),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Filled.Check, null, Modifier.size(14.dp), tint = scheme.onPrimary)
+                    }
                 }
             }
+            Text(
+                choice.label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) scheme.onSurface else scheme.onSurfaceVariant,
+                maxLines = 1,
+            )
         }
-        Text(
-            choice.label,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            color = if (selected) scheme.onSurface else scheme.onSurfaceVariant,
-            maxLines = 1,
-        )
     }
 }
 

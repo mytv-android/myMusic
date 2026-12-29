@@ -16,8 +16,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -114,7 +114,7 @@ fun SourceChip(
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val corner = animateDpAsState(if (pressed) 16.dp else 12.dp, MaterialTheme.motionScheme.fastSpatialSpec(), label = "srcCorner")
-    Surface(
+    FocusSurface(
         onClick = onClick,
         modifier = modifier
             .height(36.dp)
@@ -145,7 +145,7 @@ fun SourceChip(
             Text(
                 mode,
                 Modifier
-                    .background(content.copy(alpha = 0.14f), RoundedCornerShape(7.dp))
+                    .background(LocalContentColor.current.copy(alpha = 0.14f), RoundedCornerShape(7.dp))
                     .padding(horizontal = 7.dp, vertical = 1.dp),
                 style = MaterialTheme.typography.labelSmall,
             )

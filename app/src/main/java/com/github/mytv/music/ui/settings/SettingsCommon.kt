@@ -70,6 +70,7 @@ import com.github.mytv.music.ui.components.LocalOverlayPadding
 import com.github.mytv.music.ui.components.PageScaffold
 import com.github.mytv.music.ui.components.ProviderIcon
 import com.github.mytv.music.ui.components.SegmentGap
+import com.github.mytv.music.ui.components.TvFocusFill
 import com.github.mytv.music.ui.components.segmentShape
 import com.github.mytv.music.ui.components.tvFocusRing
 import kotlinx.coroutines.launch
@@ -267,32 +268,35 @@ internal fun SodamLogo(size: Dp, modifier: Modifier = Modifier) {
 internal fun SodamCredit(modifier: Modifier = Modifier, logoSize: Dp = 44.dp, note: String? = null) {
     val openUri = rememberOpenUri()
     val shape = RoundedCornerShape(20.dp)
-    Row(
-        modifier
-            .fillMaxWidth()
-            .tvFocusRing(shape, scale = 1.02f)
-            .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .clickable { openUri(SODAM_URL) }
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        SodamLogo(logoSize)
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text("Powered by SodaM", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-            Text(
-                note ?: "汽水会员整曲的签名服务与协议来自 SodaM（AGPL-3.0）",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+    TvFocusFill { fill ->
+        Row(
+            modifier
+                .fillMaxWidth()
+                .tvFocusRing(shape, scale = 1.02f)
+                .clip(shape)
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .then(fill.paint)
+                .clickable { openUri(SODAM_URL) }
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SodamLogo(logoSize)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Powered by SodaM", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Text(
+                    note ?: "汽水会员整曲的签名服务与协议来自 SodaM（AGPL-3.0）",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Icon(
+                Icons.AutoMirrored.Filled.OpenInNew,
+                null,
+                Modifier.size(18.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Spacer(Modifier.width(8.dp))
-        Icon(
-            Icons.AutoMirrored.Filled.OpenInNew,
-            null,
-            Modifier.size(18.dp),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
 }

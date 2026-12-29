@@ -31,16 +31,12 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -83,10 +79,15 @@ import com.github.mytv.music.ui.ConfirmDialog
 import com.github.mytv.music.ui.Cover
 import com.github.mytv.music.ui.EmptyState
 import com.github.mytv.music.ui.MusicUiState
+import com.github.mytv.music.ui.components.Button
+import com.github.mytv.music.ui.components.FilterChip
+import com.github.mytv.music.ui.components.IconButton
 import com.github.mytv.music.ui.components.LocalAppSnackbar
 import com.github.mytv.music.ui.components.LocalAppWindow
 import com.github.mytv.music.ui.components.PageScaffold
 import com.github.mytv.music.ui.components.SectionLabel
+import com.github.mytv.music.ui.components.TextButton
+import com.github.mytv.music.ui.components.TvFocusFill
 import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.library.TvDefaultFocus
 import com.github.mytv.music.ui.providerName
@@ -628,59 +629,62 @@ private fun SortChip(label: String, on: Boolean, onClick: () -> Unit) {
 @Composable
 private fun StatsTrackRow(track: StatsTrack, index: Int, onPlay: (StatsTrack) -> Unit, large: Boolean) {
     val shape = RoundedCornerShape(14.dp)
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .tvFocusRing(shape, scale = 1.02f)
-            .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceContainerLow)
-            .then(
-                if (track.payload.isNotBlank()) {
-                    Modifier.clickable { onPlay(track) }
-                } else {
-                    Modifier
-                }
-            )
-            .padding(horizontal = if (large) 14.dp else 10.dp, vertical = if (large) 10.dp else 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Text(
-            "${index + 1}",
-            Modifier.width(if (large) 26.dp else 18.dp),
-            textAlign = TextAlign.Center,
-            fontSize = if (large) 15.sp else 13.sp,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Cover(track.cover, track.title, if (large) 52.dp else 44.dp, corner = 10.dp)
-        Column(Modifier.weight(1f)) {
+    TvFocusFill { fill ->
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .tvFocusRing(shape, scale = 1.02f)
+                .clip(shape)
+                .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                .then(fill.paint)
+                .then(
+                    if (track.payload.isNotBlank()) {
+                        Modifier.clickable { onPlay(track) }
+                    } else {
+                        Modifier
+                    }
+                )
+                .padding(horizontal = if (large) 14.dp else 10.dp, vertical = if (large) 10.dp else 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
             Text(
-                track.title,
-                fontSize = if (large) 17.sp else 15.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                listOf(track.artist, track.album).filter { it.isNotBlank() }.joinToString(" · "),
-                fontSize = if (large) 13.sp else 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Column(horizontalAlignment = Alignment.End) {
-            Text(
-                formatListenDuration(track.playedMs),
-                fontSize = if (large) 14.sp else 12.5.sp,
+                "${index + 1}",
+                Modifier.width(if (large) 26.dp else 18.dp),
+                textAlign = TextAlign.Center,
+                fontSize = if (large) 15.sp else 13.sp,
                 fontWeight = FontWeight.Bold,
-            )
-            Text(
-                "${formatListenCount(track.plays)} 次",
-                fontSize = if (large) 12.sp else 11.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            Cover(track.cover, track.title, if (large) 52.dp else 44.dp, corner = 10.dp)
+            Column(Modifier.weight(1f)) {
+                Text(
+                    track.title,
+                    fontSize = if (large) 17.sp else 15.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    listOf(track.artist, track.album).filter { it.isNotBlank() }.joinToString(" · "),
+                    fontSize = if (large) 13.sp else 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    formatListenDuration(track.playedMs),
+                    fontSize = if (large) 14.sp else 12.5.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    "${formatListenCount(track.plays)} 次",
+                    fontSize = if (large) 12.sp else 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 }

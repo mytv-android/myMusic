@@ -48,16 +48,30 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Save
+import com.github.mytv.music.ui.components.AdaptiveSheet
 import com.github.mytv.music.ui.components.AppAlertDialog
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import com.github.mytv.music.ui.components.AppDropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilledTonalIconButton
+import com.github.mytv.music.ui.components.AssistChip
+import com.github.mytv.music.ui.components.Button
+import com.github.mytv.music.ui.components.ConnectedToggleGroup
+import com.github.mytv.music.ui.components.DropdownMenuItem
+import com.github.mytv.music.ui.components.FilledTonalButton
+import com.github.mytv.music.ui.components.FilledTonalIconButton
+import com.github.mytv.music.ui.components.FoldSide
+import com.github.mytv.music.ui.components.IconButton
+import com.github.mytv.music.ui.components.ListRow
+import com.github.mytv.music.ui.components.LocalAppWindow
+import com.github.mytv.music.ui.components.LocalSheetClose
+import com.github.mytv.music.ui.components.SectionLabel
+import com.github.mytv.music.ui.components.SegmentedGroup
+import com.github.mytv.music.ui.components.SheetDismissGuard
+import com.github.mytv.music.ui.components.SwitchRow
+import com.github.mytv.music.ui.components.TextButton
+import com.github.mytv.music.ui.components.segmentShape
+import com.github.mytv.music.ui.components.tvFieldFocusExit
+import com.github.mytv.music.ui.components.tvFocusRing
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -71,7 +85,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -137,19 +150,8 @@ import com.github.mytv.music.data.TEMPO_RULE_OPEN_END
 import com.github.mytv.music.data.TempoRule
 import com.github.mytv.music.ui.MusicActions
 import com.github.mytv.music.ui.adaptive.DialogAvoidsFold
-import com.github.mytv.music.ui.components.AdaptiveSheet
-import com.github.mytv.music.ui.components.ConnectedToggleGroup
-import com.github.mytv.music.ui.components.FoldSide
-import com.github.mytv.music.ui.components.ListRow
-import com.github.mytv.music.ui.components.LocalAppWindow
-import com.github.mytv.music.ui.components.LocalSheetClose
-import com.github.mytv.music.ui.components.SectionLabel
-import com.github.mytv.music.ui.components.SegmentedGroup
-import com.github.mytv.music.ui.components.SheetDismissGuard
-import com.github.mytv.music.ui.components.SwitchRow
-import com.github.mytv.music.ui.components.segmentShape
-import com.github.mytv.music.ui.components.tvFieldFocusExit
-import com.github.mytv.music.ui.components.tvFocusRing
+import com.github.mytv.music.ui.components.tvSliderFocus
+import com.github.mytv.music.ui.components.tvSliderInset
 import com.github.mytv.music.ui.library.TvDefaultFocus
 import com.github.mytv.music.ui.player.ToolbarIconButton
 import com.github.mytv.music.ui.theme.LocalAppearance
@@ -1532,7 +1534,7 @@ private fun SliderRow(setting: LyricSetting.Slider, value: Float, index: Int, co
                 .fillMaxWidth()
                 // 遥控器一下 ±0.05，不吸附（吸附范围比一步大，会一直吸回原刻度）
                 .then(if (tv) Modifier.tvSliderKeys(value, TV_SLIDER_STEP, range) { onChange(setting.clamp(it)) } else Modifier)
-                .tvFocusRing(RoundedCornerShape(12.dp)),
+                .tvSliderFocus(),
         )
         if (setting.tickLabels.isNotEmpty()) TickLabels(setting, enabled)
     }
@@ -1546,7 +1548,8 @@ private fun TickLabels(setting: LyricSetting.Slider, enabled: Boolean) {
         content = {
             setting.tickLabels.forEach { Text(it, style = MaterialTheme.typography.labelMedium, color = color, maxLines = 1) }
         },
-        modifier = Modifier.fillMaxWidth().clearAndSetSemantics {},
+        // 和上面的滑杆对齐：电视上它的轨道两端各让进去一点
+        modifier = Modifier.padding(horizontal = tvSliderInset()).fillMaxWidth().clearAndSetSemantics {},
     ) { measurables, constraints ->
         val placeables = measurables.map { it.measure(constraints.copy(minWidth = 0)) }
         val width = constraints.maxWidth

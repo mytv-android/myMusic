@@ -41,17 +41,30 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import com.github.mytv.music.ui.components.AdaptiveSheet
 import com.github.mytv.music.ui.components.AppDropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilledTonalButton
+import com.github.mytv.music.ui.components.AppLoading
+import com.github.mytv.music.ui.components.Button
+import com.github.mytv.music.ui.components.CollectionSearchField
+import com.github.mytv.music.ui.components.ConnectedToggleGroup
+import com.github.mytv.music.ui.components.DropdownMenuItem
+import com.github.mytv.music.ui.components.FilledTonalButton
+import com.github.mytv.music.ui.components.ListRow
+import com.github.mytv.music.ui.components.LocalAppWindow
+import com.github.mytv.music.ui.components.LocalSheetClose
+import com.github.mytv.music.ui.components.ProviderIcon
+import com.github.mytv.music.ui.components.SectionLabel
+import com.github.mytv.music.ui.components.TextButton
+import com.github.mytv.music.ui.components.TvFocusFill
+import com.github.mytv.music.ui.components.requestFocusWithRetry
+import com.github.mytv.music.ui.components.segmentShape
+import com.github.mytv.music.ui.components.tvFocusRing
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -109,18 +122,6 @@ import com.github.mytv.music.data.transfer.targetLabel
 import com.github.mytv.music.data.transfer.targetsFor
 import com.github.mytv.music.ui.MusicActions
 import com.github.mytv.music.ui.TransferUi
-import com.github.mytv.music.ui.components.AdaptiveSheet
-import com.github.mytv.music.ui.components.AppLoading
-import com.github.mytv.music.ui.components.CollectionSearchField
-import com.github.mytv.music.ui.components.ConnectedToggleGroup
-import com.github.mytv.music.ui.components.ListRow
-import com.github.mytv.music.ui.components.LocalAppWindow
-import com.github.mytv.music.ui.components.LocalSheetClose
-import com.github.mytv.music.ui.components.ProviderIcon
-import com.github.mytv.music.ui.components.SectionLabel
-import com.github.mytv.music.ui.components.requestFocusWithRetry
-import com.github.mytv.music.ui.components.segmentShape
-import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.providerName
 import com.github.mytv.music.ui.settings.QrCodeImage
 import kotlinx.coroutines.CancellationException
@@ -624,64 +625,66 @@ private fun ImportListRow(
     val rowFocus = remember { FocusRequester() }
     val pickerFocus = remember { FocusRequester() }
     val pickable = usable && enabled && checked && targetsFor(plan, list).size > 1
-    Row(
-        modifier
-            .focusRequester(rowFocus)
-            .focusProperties {
-                if (pickable) {
-                    down = pickerFocus
-                    right = pickerFocus
+    TvFocusFill { fill ->
+        Row(
+            modifier
+                .focusRequester(rowFocus)
+                .focusProperties {
+                    if (pickable) {
+                        down = pickerFocus
+                        right = pickerFocus
+                    }
                 }
+                .fillMaxWidth()
+                .tvFocusRing(shape, scale = 1.02f)
+                .clip(shape)
+                .background(MaterialTheme.colorScheme.surfaceContainer)
+                .then(if (usable && enabled) fill.paint.clickable(onClick = onToggle) else Modifier)
+                .semantics {
+                    role = Role.Checkbox
+                    toggleableState = ToggleableState(checked)
+                }
+                .padding(start = 4.dp, end = 12.dp, top = 6.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                Checkbox(checked = checked, onCheckedChange = null, enabled = usable && enabled)
             }
-            .fillMaxWidth()
-            .tvFocusRing(shape, scale = 1.02f)
-            .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceContainer)
-            .then(if (usable && enabled) Modifier.clickable(onClick = onToggle) else Modifier)
-            .semantics {
-                role = Role.Checkbox
-                toggleableState = ToggleableState(checked)
-            }
-            .padding(start = 4.dp, end = 12.dp, top = 6.dp, bottom = 10.dp),
-        verticalAlignment = Alignment.Top,
-    ) {
-        Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-            Checkbox(checked = checked, onCheckedChange = null, enabled = usable && enabled)
-        }
-        Column(Modifier.weight(1f).padding(top = 12.dp)) {
-            Row(verticalAlignment = Alignment.Bottom) {
-                Text(
-                    list.name,
-                    Modifier.weight(1f, fill = false),
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.width(6.dp))
-                Text("${list.shown} 首", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            if (!usable) {
-                Text("没有能导入的歌", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            } else {
-                TargetPicker(plan, list, choice.target, enabled = enabled && checked, focus = pickerFocus, back = rowFocus, onTarget = onTarget)
-            }
-            val chips = list.platformCounts.entries.sortedByDescending { it.value }.map { Triple(it.key, it.value, false) } +
-                list.skippedPlatforms.entries.sortedByDescending { it.value }.map { Triple(it.key, it.value, true) }
-            if (chips.isNotEmpty()) {
-                FlowRow(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(top = 6.dp)
-                        .clearAndSetSemantics {
-                            contentDescription = chips.joinToString("，") { (p, n, skipped) ->
-                                "${platformLabel(p)} $n 首" + if (skipped) "导不了" else ""
-                            }
-                        },
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    chips.forEach { (p, n, skipped) -> PlatformChip(p, n, skipped) }
+            Column(Modifier.weight(1f).padding(top = 12.dp)) {
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(
+                        list.name,
+                        Modifier.weight(1f, fill = false),
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("${list.shown} 首", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (!usable) {
+                    Text("没有能导入的歌", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    TargetPicker(plan, list, choice.target, enabled = enabled && checked, focus = pickerFocus, back = rowFocus, onTarget = onTarget)
+                }
+                val chips = list.platformCounts.entries.sortedByDescending { it.value }.map { Triple(it.key, it.value, false) } +
+                    list.skippedPlatforms.entries.sortedByDescending { it.value }.map { Triple(it.key, it.value, true) }
+                if (chips.isNotEmpty()) {
+                    FlowRow(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp)
+                            .clearAndSetSemantics {
+                                contentDescription = chips.joinToString("，") { (p, n, skipped) ->
+                                    "${platformLabel(p)} $n 首" + if (skipped) "导不了" else ""
+                                }
+                            },
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        chips.forEach { (p, n, skipped) -> PlatformChip(p, n, skipped) }
+                    }
                 }
             }
         }
@@ -707,22 +710,25 @@ private fun TargetPicker(
         return
     }
     Box {
-        Row(
-            Modifier
-                .padding(vertical = 2.dp)
-                .focusRequester(focus)
-                .focusProperties {
-                    up = back
-                    left = back
-                }
-                .tvFocusRing(RoundedCornerShape(8.dp))
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(enabled = enabled, onClickLabel = "改导入方式") { open = true }
-                .padding(vertical = 4.dp, horizontal = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
-            Icon(Icons.Filled.ArrowDropDown, null, tint = MaterialTheme.colorScheme.primary)
+        TvFocusFill { fill ->
+            Row(
+                Modifier
+                    .padding(vertical = 2.dp)
+                    .focusRequester(focus)
+                    .focusProperties {
+                        up = back
+                        left = back
+                    }
+                    .tvFocusRing(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(8.dp))
+                    .then(fill.paint)
+                    .clickable(enabled = enabled, onClickLabel = "改导入方式") { open = true }
+                    .padding(vertical = 4.dp, horizontal = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+                Icon(Icons.Filled.ArrowDropDown, null, tint = MaterialTheme.colorScheme.primary)
+            }
         }
         AppDropdownMenu(expanded = open, onDismissRequest = { open = false }, restoreFocus = focus, shape = RoundedCornerShape(20.dp)) {
             options.forEach { option ->

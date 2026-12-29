@@ -35,12 +35,10 @@ import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MaterialTheme
@@ -80,6 +78,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.github.mytv.music.ui.theme.LocalTvFocusScheme
+import com.github.mytv.music.ui.theme.rememberTvFocusScheme
 import com.materialkolor.dynamiccolor.ColorSpec
 import com.materialkolor.material3.ktx.animateColorScheme
 import com.materialkolor.material3.rememberDynamicColorScheme
@@ -91,12 +91,15 @@ import com.github.mytv.music.ui.WallMenu
 import com.github.mytv.music.ui.WallMenuItem
 import com.github.mytv.music.ui.WallPageActions
 import com.github.mytv.music.ui.adaptive.foldAnchor
-import com.github.mytv.music.ui.components.backGestureProgress
+import com.github.mytv.music.ui.components.Button
 import com.github.mytv.music.ui.components.DeviceKind
+import com.github.mytv.music.ui.components.FocusSurface
+import com.github.mytv.music.ui.components.IconButton
 import com.github.mytv.music.ui.components.LocalAppWindow
 import com.github.mytv.music.ui.components.LocalOverlayPadding
 import com.github.mytv.music.ui.components.RequestDarkBars
 import com.github.mytv.music.ui.components.ShareChromeScheme
+import com.github.mytv.music.ui.components.backGestureProgress
 import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.player.AmbientClock
 import com.github.mytv.music.ui.theme.LocalAppearance
@@ -563,8 +566,9 @@ private fun CollectionPosterTheme(
     val appearance = LocalAppearance.current
     val coverSeed = seed
     RequestDarkBars(true)
+    val seedColor = coverSeed?.takeUnless { followPlaying }?.let(::Color) ?: LocalSeedColor.current
     val target = rememberDynamicColorScheme(
-        seedColor = coverSeed?.takeUnless { followPlaying }?.let(::Color) ?: LocalSeedColor.current,
+        seedColor = seedColor,
         isDark = true,
         isAmoled = false,
         style = appearance.playerStyle.palette,
@@ -575,7 +579,11 @@ private fun CollectionPosterTheme(
     // 手机底栏、平板导航栏和底部播放条跟着用这套深色
     ShareChromeScheme(scheme)
     MaterialExpressiveTheme(colorScheme = scheme) {
-        CompositionLocalProvider(LocalContentColor provides scheme.onSurface, content = content)
+        CompositionLocalProvider(
+            LocalContentColor provides scheme.onSurface,
+            LocalTvFocusScheme provides rememberTvFocusScheme(seedColor, appearance.playerStyle.palette, appearance.contrast.toDouble()),
+            content = content,
+        )
     }
 }
 
@@ -813,7 +821,7 @@ private fun ToolButton(
 ) {
     val shape = if (selected) RoundedCornerShape(16.dp) else CircleShape
     val scheme = MaterialTheme.colorScheme
-    Surface(
+    FocusSurface(
         onClick = onClick,
         enabled = enabled,
         modifier = modifier

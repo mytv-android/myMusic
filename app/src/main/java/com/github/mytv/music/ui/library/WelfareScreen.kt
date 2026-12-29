@@ -20,10 +20,8 @@ import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -43,12 +41,15 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.github.mytv.music.data.native.SodaWelfareInfo
+import com.github.mytv.music.ui.components.Button
+import com.github.mytv.music.ui.components.IconButton
 import com.github.mytv.music.ui.components.IconTone
 import com.github.mytv.music.ui.components.ListRow
 import com.github.mytv.music.ui.components.LocalAppWindow
 import com.github.mytv.music.ui.components.PageScaffold
 import com.github.mytv.music.ui.components.SectionLabel
 import com.github.mytv.music.ui.components.SegmentGap
+import com.github.mytv.music.ui.components.TvFocusFill
 import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.settings.SettingsNote
 import com.github.mytv.music.ui.SodaWelfareUi
@@ -318,28 +319,33 @@ private fun WelfareRulesCard(info: SodaWelfareInfo) {
     var expanded by remember { mutableStateOf(false) }
     Surface(shape = shape, color = scheme.surfaceContainerLow, modifier = tvCardFocus(shape)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .tvFocusRing(shape)
-                    .clip(shape)
-                    .clickable { expanded = !expanded }
-                    .padding(vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text("活动规则", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            TvFocusFill { fill ->
+                val scheme = MaterialTheme.colorScheme
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .tvFocusRing(shape)
+                        .clip(shape)
+                        .then(fill.paint)
+                        .clickable { expanded = !expanded }
+                        // 焦点底色铺满这一行，字不能贴着它的边
+                        .padding(horizontal = if (LocalAppWindow.current.isTv) 12.dp else 0.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("活动规则", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text(
+                            "每天打开汽水 App 听歌即可获得 1 天免费 VIP",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                        )
+                    }
                     Text(
-                        "每天打开汽水 App 听歌即可获得 1 天免费 VIP",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = scheme.onSurfaceVariant,
+                        if (expanded) "收起" else "展开",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = scheme.primary,
                     )
                 }
-                Text(
-                    if (expanded) "收起" else "展开",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = scheme.primary,
-                )
             }
             if (expanded && info.rules.isNotBlank()) {
                 Text(

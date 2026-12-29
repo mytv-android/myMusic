@@ -57,7 +57,7 @@ import com.github.mytv.music.ui.components.LocalAppWindow
 import com.github.mytv.music.ui.components.SectionLabel
 import com.github.mytv.music.ui.components.SegmentedGroup
 import com.github.mytv.music.ui.components.SwitchRow
-import com.github.mytv.music.ui.components.tvFocusRing
+import com.github.mytv.music.ui.components.tvSliderFocus
 import com.github.mytv.music.ui.player.stage.tvSliderKeys
 import kotlin.math.roundToInt
 
@@ -285,7 +285,7 @@ private fun MicCard(mic: MicEngine, on: Boolean, gain: Float, modifier: Modifier
             modifier = modifier
                 .fillMaxWidth()
                 .then(if (LocalAppWindow.current.isTv) Modifier.tvSliderKeys(gain, 0.05f, MIC_GAIN_RANGE, change) else Modifier)
-                .tvFocusRing(RoundedCornerShape(12.dp))
+                .tvSliderFocus()
                 .semantics { contentDescription = "话筒音量" },
         )
     }

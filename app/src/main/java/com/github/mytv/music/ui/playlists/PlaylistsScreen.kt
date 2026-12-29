@@ -1,5 +1,6 @@
 package com.github.mytv.music.ui.playlists
 
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -44,13 +45,10 @@ import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -98,12 +96,16 @@ import com.github.mytv.music.ui.charts.TvDefaultFocus
 import com.github.mytv.music.ui.charts.formatPlayCount
 import com.github.mytv.music.ui.components.AppLoading
 import com.github.mytv.music.ui.components.ConnectedToggleGroup
+import com.github.mytv.music.ui.components.FilledTonalButton
+import com.github.mytv.music.ui.components.IconButton
 import com.github.mytv.music.ui.components.ListRow
 import com.github.mytv.music.ui.components.LocalAppWindow
 import com.github.mytv.music.ui.components.PageScaffold
 import com.github.mytv.music.ui.components.SectionLabel
-import com.github.mytv.music.ui.components.sharedCollectionCover
 import com.github.mytv.music.ui.components.Skeleton
+import com.github.mytv.music.ui.components.TextButton
+import com.github.mytv.music.ui.components.TvFocusFill
+import com.github.mytv.music.ui.components.sharedCollectionCover
 import com.github.mytv.music.ui.components.tvCardFocus
 import com.github.mytv.music.ui.components.tvFocusRing
 
@@ -868,9 +870,16 @@ private fun ListeningModeCard(
         modifier
             .fillMaxWidth()
             .aspectRatio(1f)
-            .tvCardFocus(RoundedCornerShape(24.dp))
+            .tvCardFocus(shape)
             .clip(shape)
-            .clickable(enabled = !starting, onClickLabel = "播放${mode.name}", onClick = onClick),
+            .clickable(
+                interactionSource = null,
+                // 电视上焦点只看描边和放大，封面上不再盖一层状态色
+                indication = if (tv) null else LocalIndication.current,
+                enabled = !starting,
+                onClickLabel = "播放${mode.name}",
+                onClick = onClick,
+            ),
     ) {
         if (hasCover) {
             CoverBox(mode.cover, mode.name, Modifier.fillMaxSize(), RectangleShape, 48f)
@@ -968,46 +977,49 @@ private fun ListeningModeCard(
 /** 推荐页顶部的一步开播入口：浅色渐变底，和下面的歌单卡片明显分层。 */
 @Composable
 private fun QuickListenCard(starting: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val scheme = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(28.dp)
-    val content = scheme.onPrimaryContainer
-    val window = LocalAppWindow.current
-    Row(
-        modifier
-            .fillMaxWidth()
-            // 高度跟着字号走：电视字号更大，写死高度会把副标题压掉
-            .heightIn(min = if (window.isTv) 128.dp else if (window.isTablet) 104.dp else 92.dp)
-            .tvFocusRing(shape, scale = 1.02f)
-            .clip(shape)
-            .background(Brush.horizontalGradient(listOf(scheme.primaryContainer, scheme.tertiaryContainer)))
-            .clickable(enabled = !starting, onClickLabel = "随便听听", onClick = onClick)
-            .padding(horizontal = 18.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            Modifier.size(if (window.isTv) 60.dp else 48.dp).clip(CircleShape).background(scheme.primary.copy(alpha = 0.18f)),
-            contentAlignment = Alignment.Center,
+    TvFocusFill { fill ->
+        val scheme = MaterialTheme.colorScheme
+        val shape = RoundedCornerShape(28.dp)
+        val content = scheme.onPrimaryContainer
+        val window = LocalAppWindow.current
+        Row(
+            modifier
+                .fillMaxWidth()
+                // 高度跟着字号走：电视字号更大，写死高度会把副标题压掉
+                .heightIn(min = if (window.isTv) 128.dp else if (window.isTablet) 104.dp else 92.dp)
+                .tvFocusRing(shape, scale = 1.02f)
+                .clip(shape)
+                .background(Brush.horizontalGradient(listOf(scheme.primaryContainer, scheme.tertiaryContainer)))
+                .then(fill.paint)
+                .clickable(enabled = !starting, onClickLabel = "随便听听", onClick = onClick)
+                .padding(horizontal = 18.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Icons.Filled.Headphones, null, Modifier.size(if (window.isTv) 32.dp else 25.dp), tint = content)
-        }
-        Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
-            Text("随便听听", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, color = content)
-            Text(
-                "按当前平台的听歌模式直接开播",
-                style = MaterialTheme.typography.bodyMedium,
-                color = content.copy(alpha = 0.72f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        if (starting) {
-            CircularProgressIndicator(Modifier.size(if (window.isTv) 32.dp else 26.dp), color = content, strokeWidth = 2.5.dp)
-        } else {
             Box(
-                Modifier.size(if (window.isTv) 56.dp else 44.dp).clip(CircleShape).background(scheme.primary),
+                Modifier.size(if (window.isTv) 60.dp else 48.dp).clip(CircleShape).background(scheme.primary.copy(alpha = 0.18f)),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Filled.PlayArrow, "开始播放", Modifier.size(if (window.isTv) 32.dp else 26.dp), tint = scheme.onPrimary)
+                Icon(Icons.Filled.Headphones, null, Modifier.size(if (window.isTv) 32.dp else 25.dp), tint = content)
+            }
+            Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+                Text("随便听听", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, color = content)
+                Text(
+                    "按当前平台的听歌模式直接开播",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = content.copy(alpha = 0.72f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (starting) {
+                CircularProgressIndicator(Modifier.size(if (window.isTv) 32.dp else 26.dp), color = content, strokeWidth = 2.5.dp)
+            } else {
+                Box(
+                    Modifier.size(if (window.isTv) 56.dp else 44.dp).clip(CircleShape).background(scheme.primary),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Filled.PlayArrow, "开始播放", Modifier.size(if (window.isTv) 32.dp else 26.dp), tint = scheme.onPrimary)
+                }
             }
         }
     }

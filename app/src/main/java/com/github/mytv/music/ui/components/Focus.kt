@@ -2,11 +2,13 @@ package com.github.mytv.music.ui.components
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusEventModifierNode
 import androidx.compose.ui.focus.FocusRequester
@@ -25,6 +27,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.input.key.Key
@@ -42,6 +45,8 @@ import androidx.compose.ui.node.requireLayoutCoordinates
 import androidx.compose.ui.node.traverseAncestors
 import androidx.compose.ui.node.traverseDescendants
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -85,48 +90,85 @@ fun Modifier.tvFieldFocusExit(): Modifier {
     }
 }
 
-/** 亮色焦点框的宽度。3 米外看 1080p 电视，再细就和普通描边分不开。 */
-private val TvFocusRingWidth = 4.dp
+/** 描边的宽度，和 Google TV 卡片的焦点描边一样。 */
+private val TvFocusRingWidth = 3.dp
 
-/** 焦点框内侧的深色缝：框压在主色按钮、浅色封面上时靠它和底下的内容分开。 */
+/** 描边和内容之间露出的一道页面底色：描边压在浅色封面上时靠它分开。 */
 private val TvFocusGapWidth = 2.dp
 
 /** 焦点停在行内按钮（⋮、排序箭头）上时，外面那一行只留这么宽、这么淡的一圈，整行和按钮不会同时像光标。 */
-private val TvFocusOuterWidth = 1.5.dp
-private const val TV_FOCUS_OUTER_ALPHA = 0.45f
+private val TvFocusOuterWidth = 1.dp
+private const val TV_FOCUS_OUTER_ALPHA = 0.3f
+
+/** 放大后左右各最多长出这么多：小按钮能放满 1.1 倍，整行的大控件只是微微浮起，不会顶到旁边或被弹窗裁掉。 */
+private val TvFocusMaxGrow = 6.dp
 
 /**
- * 电视焦点框的颜色。故意不用主题色：主题色跟着封面变，按钮、选中项、正在播放的行都是同一个颜色，
- * 框画上去分不出来。白色会和满屏的白字、浅色封面混在一起，所以固定用亮黄，别处不用这个颜色。
- */
-internal val TvFocusColor = Color(0xFFFFD600)
-internal val TvFocusGapColor = Color.Black
-
-/**
- * 遥控器焦点：放大 4%，沿控件内侧画一圈亮框加一道深色缝。只在电视上生效，放大用 draw 阶段的变换，不触发组合和布局。
+ * 遥控器焦点，照 Google TV 的焦点规范（developer.android.com/design/ui/tv/guides/styles/focus-system）：
+ * 控件放大一点；里面自己反色的（[TvFocusFill]，按钮、列表行、标签）到此为止，不再描边；
+ * 其余的——封面卡片、滑杆、输入框、只读的文字——沿内侧画一圈中性的浅色描边。
+ *
+ * 只在电视上生效，放大用 draw 阶段的变换，不触发组合和布局。
  * 用 Modifier.Node 而不是 composed/内联动画：节点可复用，缩放值只在绘制时读取。
  */
 @Composable
-fun Modifier.tvFocusRing(shape: Shape = RoundedCornerShape(16.dp), scale: Float = 1.04f): Modifier {
+fun Modifier.tvFocusRing(shape: Shape = RoundedCornerShape(16.dp), scale: Float = 1.1f): Modifier {
     if (!LocalAppWindow.current.isTv) return this
     return this then TvFocusElement(
         shape = shape,
         scale = scale,
+        maxGrow = TvFocusMaxGrow,
+        ringColor = MaterialTheme.colorScheme.onSurface,
+        gapColor = MaterialTheme.colorScheme.surface,
         spec = MaterialTheme.motionScheme.fastSpatialSpec(),
         onFocused = null,
     )
 }
 
-/** 电视卡片焦点：放大更明显（8%），用于海报和横向卡片行。 */
+/** 滑杆的焦点：描边套在外面，轨道两端往里让一点，不顶着描边。 */
 @Composable
-fun Modifier.tvCardFocus(shape: Shape = RoundedCornerShape(20.dp), onFocused: () -> Unit = {}): Modifier {
+fun Modifier.tvSliderFocus(): Modifier {
+    if (!LocalAppWindow.current.isTv) return this
+    return tvFocusRing(SliderFocusShape).padding(horizontal = tvSliderInset())
+}
+
+/** [tvSliderFocus] 把轨道每端让进去多少；滑杆下面按位置摆的刻度文字要让同样多。 */
+@Composable
+internal fun tvSliderInset(): Dp = if (LocalAppWindow.current.isTv) 10.dp else 0.dp
+
+private val SliderFocusShape = RoundedCornerShape(12.dp)
+
+/** 电视卡片焦点：放大不封顶（8%），用于海报和横向卡片行。[shape] 传 null 只放大，描边由卡片自己画在封面上（[tvFocusOutline]）。 */
+@Composable
+fun Modifier.tvCardFocus(shape: Shape? = RoundedCornerShape(20.dp), onFocused: () -> Unit = {}): Modifier {
     if (!LocalAppWindow.current.isTv) return this
     return this then TvFocusElement(
         shape = shape,
         scale = 1.08f,
+        maxGrow = Dp.Infinity,
+        ringColor = MaterialTheme.colorScheme.onSurface,
+        gapColor = MaterialTheme.colorScheme.surface,
         spec = MaterialTheme.motionScheme.fastSpatialSpec(),
         onFocused = onFocused,
     )
+}
+
+/**
+ * 封面在上、标题在下的卡片：焦点描边只套封面，不把标题一起框进去。
+ * [focused] 是整张卡片的焦点；整张卡片另挂 `tvCardFocus(shape = null)` 负责放大。
+ */
+@Composable
+fun Modifier.tvFocusOutline(focused: Boolean, shape: Shape): Modifier {
+    if (!focused || !LocalAppWindow.current.isTv) return this
+    val ringColor = MaterialTheme.colorScheme.onSurface
+    val gapColor = MaterialTheme.colorScheme.surface
+    return drawWithCache {
+        val rings = focusRings(shape.createOutline(size, layoutDirection, this))
+        onDrawWithContent {
+            drawContent()
+            drawFocusRing(rings, ringColor, gapColor)
+        }
+    }
 }
 
 /** 遥控器能停的一个控件。挂了焦点框的都算；电视内容区丢了焦点时靠它找就近的一项。 */
@@ -142,24 +184,33 @@ internal interface TvFocusTarget {
 }
 
 private data class TvFocusElement(
-    val shape: Shape,
+    val shape: Shape?,
     val scale: Float,
+    val maxGrow: Dp,
+    val ringColor: Color,
+    val gapColor: Color,
     val spec: AnimationSpec<Float>,
     val onFocused: (() -> Unit)?,
 ) : ModifierNodeElement<TvFocusNode>() {
-    override fun create() = TvFocusNode(shape, scale, spec, onFocused)
+    override fun create() = TvFocusNode(shape, scale, maxGrow, ringColor, gapColor, spec, onFocused)
 
     override fun update(node: TvFocusNode) {
         node.shape = shape
         node.targetScale = scale
+        node.maxGrow = maxGrow
+        node.ringColor = ringColor
+        node.gapColor = gapColor
         node.spec = spec
         node.onFocused = onFocused
     }
 }
 
 private class TvFocusNode(
-    var shape: Shape,
+    var shape: Shape?,
     var targetScale: Float,
+    var maxGrow: Dp,
+    var ringColor: Color,
+    var gapColor: Color,
     var spec: AnimationSpec<Float>,
     var onFocused: (() -> Unit)?,
 ) : Modifier.Node(), FocusEventModifierNode, DrawModifierNode, FocusRequesterModifierNode, TraversableNode, TvFocusTarget {
@@ -209,22 +260,33 @@ private class TvFocusNode(
         return found
     }
 
+    /** 焦点所在的控件自己反色了（[TvFocusFill]），不用再描边。 */
+    private fun filled(): Boolean {
+        var found = false
+        traverseDescendants(TvFocusFillNode) { fill ->
+            found = (fill as TvFocusFillNode).focused
+            if (found) TraverseDescendantsAction.CancelTraversal else TraverseDescendantsAction.ContinueTraversal
+        }
+        return found
+    }
+
     override fun ContentDrawScope.draw() {
-        val current = animated.value
+        val current = animated.value.coerceAtMost(1f + 2 * maxGrow.toPx() / size.width.coerceAtLeast(1f))
         scale(current, current) {
             this@draw.drawContent()
-            if (!focused) return@scale
-            val rings = ringsFor(this@draw)
-            if (innerFocused()) {
-                drawOutline(rings.outer, TvFocusColor, alpha = TV_FOCUS_OUTER_ALPHA, style = rings.outerStroke)
-            } else {
-                drawOutline(rings.gap, TvFocusGapColor, style = rings.gapStroke)
-                drawOutline(rings.ring, TvFocusColor, style = rings.ringStroke)
+            val shape = shape
+            if (!focused || shape == null) return@scale
+            when {
+                innerFocused() -> {
+                    val rings = ringsFor(shape, this@draw)
+                    drawOutline(rings.outer, ringColor, alpha = TV_FOCUS_OUTER_ALPHA, style = rings.outerStroke)
+                }
+                !filled() -> drawFocusRing(ringsFor(shape, this@draw), ringColor, gapColor)
             }
         }
     }
 
-    private fun ringsFor(scope: ContentDrawScope): FocusRings {
+    private fun ringsFor(shape: Shape, scope: ContentDrawScope): FocusRings {
         rings?.let {
             if (
                 cachedShape == shape &&
@@ -235,20 +297,7 @@ private class TvFocusNode(
             ) return it
         }
         val outline = shape.createOutline(scope.size, scope.layoutDirection, scope)
-        return with(scope) {
-            val ring = TvFocusRingWidth.toPx()
-            // 缝往框底下多垫 1px，两圈抗锯齿的边之间不漏出底色
-            val gap = TvFocusGapWidth.toPx() + 1f
-            val outer = TvFocusOuterWidth.toPx()
-            FocusRings(
-                ring = outline.inset(ring / 2),
-                ringStroke = Stroke(ring),
-                gap = outline.inset(ring - 1f + gap / 2),
-                gapStroke = Stroke(gap),
-                outer = outline.inset(outer / 2),
-                outerStroke = Stroke(outer),
-            )
-        }.also {
+        return scope.focusRings(outline).also {
             rings = it.takeIf { outline !is Outline.Generic }
             cachedShape = shape
             cachedSize = scope.size
@@ -257,6 +306,26 @@ private class TvFocusNode(
             cachedFontScale = scope.fontScale
         }
     }
+}
+
+private fun Density.focusRings(outline: Outline): FocusRings {
+    val ring = TvFocusRingWidth.toPx()
+    // 缝往描边底下多垫 1px，两圈抗锯齿的边之间不漏出内容
+    val gap = TvFocusGapWidth.toPx() + 1f
+    val outer = TvFocusOuterWidth.toPx()
+    return FocusRings(
+        ring = outline.inset(ring / 2),
+        ringStroke = Stroke(ring),
+        gap = outline.inset(ring - 1f + gap / 2),
+        gapStroke = Stroke(gap),
+        outer = outline.inset(outer / 2),
+        outerStroke = Stroke(outer),
+    )
+}
+
+private fun DrawScope.drawFocusRing(rings: FocusRings, ringColor: Color, gapColor: Color) {
+    drawOutline(rings.gap, gapColor, style = rings.gapStroke)
+    drawOutline(rings.ring, ringColor, style = rings.ringStroke)
 }
 
 private class FocusRings(

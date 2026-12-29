@@ -21,14 +21,24 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Info
+import com.github.mytv.music.ui.components.AdaptiveSheet
 import com.github.mytv.music.ui.components.AppAlertDialog
-import androidx.compose.material3.Button
+import com.github.mytv.music.ui.components.AppLoading
+import com.github.mytv.music.ui.components.Button
+import com.github.mytv.music.ui.components.CollectionSearchField
+import com.github.mytv.music.ui.components.LocalAppWindow
+import com.github.mytv.music.ui.components.ProviderIcon
+import com.github.mytv.music.ui.components.SheetDismissGuard
+import com.github.mytv.music.ui.components.TextButton
+import com.github.mytv.music.ui.components.TvFocusFill
+import com.github.mytv.music.ui.components.requestFocusWithRetry
+import com.github.mytv.music.ui.components.segmentShape
+import com.github.mytv.music.ui.components.tvFocusRing
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -55,16 +65,7 @@ import androidx.compose.ui.unit.dp
 import com.github.mytv.music.data.Playlist
 import com.github.mytv.music.ui.MusicActions
 import com.github.mytv.music.ui.PlatformImportUi
-import com.github.mytv.music.ui.components.AdaptiveSheet
 import com.github.mytv.music.ui.adaptive.DialogAvoidsFold
-import com.github.mytv.music.ui.components.AppLoading
-import com.github.mytv.music.ui.components.CollectionSearchField
-import com.github.mytv.music.ui.components.LocalAppWindow
-import com.github.mytv.music.ui.components.ProviderIcon
-import com.github.mytv.music.ui.components.SheetDismissGuard
-import com.github.mytv.music.ui.components.requestFocusWithRetry
-import com.github.mytv.music.ui.components.segmentShape
-import com.github.mytv.music.ui.components.tvFocusRing
 
 /**
  * 登录成功后「把这些歌单导入成绑定歌单」（设计稿 docs/platform-import.html）。
@@ -316,101 +317,104 @@ private fun PlatformImportRow(
     modifier: Modifier = Modifier,
     onToggle: () -> Unit,
 ) {
-    val shape = segmentShape(index, count)
-    val on = checked || bound
-    Row(
-        modifier
-            .fillMaxWidth()
-            // 已绑定的只是勾不了，字要照常读得清；整屏压暗只在导入中
-            .then(if (dimmed) Modifier.alpha(0.5f) else Modifier)
-            .tvFocusRing(shape, scale = 1.02f)
-            .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceContainer)
-            .then(
-                when {
-                    enabled -> Modifier.clickable(onClick = onToggle)
-                    // 电视靠焦点滚动列表：勾不了的行也要能停，不然整片被跳过，下面的歌单也滚不出来
-                    tv -> Modifier.focusable()
-                    else -> Modifier
-                },
-            )
-            .semantics {
-                if (!enabled) disabled()
-                role = Role.Checkbox
-                toggleableState = ToggleableState(on)
+    TvFocusFill { fill ->
+        val shape = segmentShape(index, count, selected = fill.focused)
+        val on = checked || bound
+        Row(
+            modifier
+                .fillMaxWidth()
+                // 已绑定的只是勾不了，字要照常读得清；整屏压暗只在导入中
+                .then(if (dimmed) Modifier.alpha(0.5f) else Modifier)
+                .tvFocusRing(shape, scale = 1.02f)
+                .clip(shape)
+                .background(MaterialTheme.colorScheme.surfaceContainer)
+                .then(fill.paint)
+                .then(
+                    when {
+                        enabled -> Modifier.clickable(onClick = onToggle)
+                        // 电视靠焦点滚动列表：勾不了的行也要能停，不然整片被跳过，下面的歌单也滚不出来
+                        tv -> Modifier.focusable()
+                        else -> Modifier
+                    },
+                )
+                .semantics {
+                    if (!enabled) disabled()
+                    role = Role.Checkbox
+                    toggleableState = ToggleableState(on)
+                }
+                .padding(start = 4.dp, end = 12.dp, top = 6.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                Checkbox(checked = on, onCheckedChange = null, enabled = enabled && !dimmed)
             }
-            .padding(start = 4.dp, end = 12.dp, top = 6.dp, bottom = 10.dp),
-        verticalAlignment = Alignment.Top,
-    ) {
-        Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-            Checkbox(checked = on, onCheckedChange = null, enabled = enabled && !dimmed)
-        }
-        Column(Modifier.weight(1f).padding(top = 12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    playlist.name,
-                    Modifier.weight(1f, fill = false),
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    "${playlist.trackCount} 首",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (bound) {
-                    Spacer(Modifier.width(8.dp))
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                    ) {
-                        Row(
-                            Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            Column(Modifier.weight(1f).padding(top = 12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        playlist.name,
+                        Modifier.weight(1f, fill = false),
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "${playlist.trackCount} 首",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (bound) {
+                        Spacer(Modifier.width(8.dp))
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
                         ) {
-                            Icon(
-                                Icons.Filled.Check,
-                                null,
-                                Modifier.size(14.dp),
-                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                            )
-                            Text(
-                                "已绑定",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            )
+                            Row(
+                                Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    Icons.Filled.Check,
+                                    null,
+                                    Modifier.size(14.dp),
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                )
+                                Text(
+                                    "已绑定",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                )
+                            }
                         }
                     }
                 }
-            }
-            Text(
-                when {
-                    bound -> "已经在这里了，不会重复导入"
-                    merges -> "会合并进同名歌单"
-                    else -> "导入后跟随平台更新"
-                },
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Row(
-                Modifier
-                    .padding(top = 6.dp)
-                    .clearAndSetSemantics { contentDescription = platformLabel(provider) },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                ProviderIcon(id = provider, name = platformLabel(provider), size = 22.dp, corner = 7.dp)
                 Text(
-                    shortPlatform(provider),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    when {
+                        bound -> "已经在这里了，不会重复导入"
+                        merges -> "会合并进同名歌单"
+                        else -> "导入后跟随平台更新"
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                Row(
+                    Modifier
+                        .padding(top = 6.dp)
+                        .clearAndSetSemantics { contentDescription = platformLabel(provider) },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    ProviderIcon(id = provider, name = platformLabel(provider), size = 22.dp, corner = 7.dp)
+                    Text(
+                        shortPlatform(provider),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
             }
         }
     }

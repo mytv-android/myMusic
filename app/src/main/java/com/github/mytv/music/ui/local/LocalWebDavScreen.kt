@@ -9,7 +9,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,6 +28,7 @@ import com.github.mytv.music.ui.MusicActions
 import com.github.mytv.music.ui.components.LocalAppSnackbar
 import com.github.mytv.music.ui.components.LocalAppWindow
 import com.github.mytv.music.ui.components.PageScaffold
+import com.github.mytv.music.ui.components.TextButton
 import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.library.TvDefaultFocus
 import com.github.mytv.music.ui.library.WebDavForm

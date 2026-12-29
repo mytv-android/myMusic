@@ -16,10 +16,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -43,9 +41,11 @@ import com.github.mytv.music.data.isBindableRemoteShortcutKey
 import com.github.mytv.music.data.remoteShortcutKeyLabel
 import com.github.mytv.music.ui.components.AppAlertDialog
 import com.github.mytv.music.ui.components.ConnectedToggleGroup
+import com.github.mytv.music.ui.components.IconButton
 import com.github.mytv.music.ui.components.IconTone
 import com.github.mytv.music.ui.components.ListRow
 import com.github.mytv.music.ui.components.SegmentedGroup
+import com.github.mytv.music.ui.components.TextButton
 import com.github.mytv.music.ui.components.requestFocusWithRetry
 import com.github.mytv.music.ui.components.tvFocusRing
 

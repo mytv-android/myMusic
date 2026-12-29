@@ -4,10 +4,13 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -43,16 +46,11 @@ import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.SwapHoriz
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.carousel.HorizontalMultiBrowseCarousel
 import androidx.compose.material3.carousel.rememberCarouselState
 import androidx.compose.material3.toShape
@@ -86,6 +84,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.github.mytv.music.ui.components.tvFocusOutline
 import com.materialkolor.PaletteStyle
 import com.materialkolor.dynamiccolor.ColorSpec
 import com.materialkolor.material3.rememberDynamicColorScheme
@@ -109,6 +108,10 @@ import com.github.mytv.music.ui.PlaylistPickerSheet
 import com.github.mytv.music.ui.TrackActionsSheet
 import com.github.mytv.music.ui.artist.collectionKey
 import com.github.mytv.music.ui.components.AppLoading
+import com.github.mytv.music.ui.components.Button
+import com.github.mytv.music.ui.components.FilledIconButton
+import com.github.mytv.music.ui.components.FilledTonalButton
+import com.github.mytv.music.ui.components.IconButton
 import com.github.mytv.music.ui.components.LocalAppWindow
 import com.github.mytv.music.ui.components.PageScaffold
 import com.github.mytv.music.ui.components.SectionLabel
@@ -116,13 +119,15 @@ import com.github.mytv.music.ui.components.SegmentGap
 import com.github.mytv.music.ui.components.SelectionBar
 import com.github.mytv.music.ui.components.SelectionPredictiveBack
 import com.github.mytv.music.ui.components.SelectionState
-import com.github.mytv.music.ui.components.selectionBackPreview
-import com.github.mytv.music.ui.components.sharedCollectionCover
 import com.github.mytv.music.ui.components.Skeleton
 import com.github.mytv.music.ui.components.SkeletonRows
 import com.github.mytv.music.ui.components.SongRow
-import com.github.mytv.music.ui.components.requestFocusWithRetry
+import com.github.mytv.music.ui.components.TextButton
+import com.github.mytv.music.ui.components.TvFocusFill
 import com.github.mytv.music.ui.components.rememberRowSwipe
+import com.github.mytv.music.ui.components.requestFocusWithRetry
+import com.github.mytv.music.ui.components.selectionBackPreview
+import com.github.mytv.music.ui.components.sharedCollectionCover
 import com.github.mytv.music.ui.components.tvCardFocus
 import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.relativeTime
@@ -571,67 +576,70 @@ private fun ChartSpotlight(
     onPlay: () -> Unit,
     onMore: (() -> Unit)?,
 ) {
-    val shape = if (single) RoundedCornerShape(28.dp) else RoundedCornerShape(28.dp, 28.dp, 4.dp, 4.dp)
-    val content = MaterialTheme.colorScheme.onTertiaryContainer
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = 124.dp)
-            .tvFocusRing(shape, scale = 1.02f)
-            .clip(shape)
-            .background(MaterialTheme.colorScheme.tertiaryContainer)
-            .then(if (selected) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, shape) else Modifier)
-            .combinedClickable(onClick = onPlay, onLongClick = onMore, onLongClickLabel = "更多操作")
-            .padding(start = 18.dp, end = 14.dp, top = 14.dp, bottom = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Column(Modifier.semantics { contentDescription = "第 1 名" }) {
-            Text("NO.", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = content.copy(alpha = 0.75f))
-            Text("1", style = MaterialTheme.typography.displayMedium, fontWeight = FontWeight.Black, color = content)
-        }
-        Column(Modifier.weight(1f)) {
-            Text(
-                song.title,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.ExtraBold,
-                color = content,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (song.subtitle.isNotBlank()) {
-                Text(song.subtitle, style = MaterialTheme.typography.bodySmall, color = content.copy(alpha = 0.8f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+    TvFocusFill { fill ->
+        val shape = if (single) RoundedCornerShape(28.dp) else RoundedCornerShape(28.dp, 28.dp, 4.dp, 4.dp)
+        val content = MaterialTheme.colorScheme.onTertiaryContainer
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 124.dp)
+                .tvFocusRing(shape, scale = 1.02f)
+                .clip(shape)
+                .background(MaterialTheme.colorScheme.tertiaryContainer)
+                .then(if (selected) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, shape) else Modifier)
+                .then(fill.paint)
+                .combinedClickable(onClick = onPlay, onLongClick = onMore, onLongClickLabel = "更多操作")
+                .padding(start = 18.dp, end = 14.dp, top = 14.dp, bottom = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(Modifier.semantics { contentDescription = "第 1 名" }) {
+                Text("NO.", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = content.copy(alpha = 0.75f))
+                Text("1", style = MaterialTheme.typography.displayMedium, fontWeight = FontWeight.Black, color = content)
             }
-            FilledIconButton(
-                onClick = onPlay,
-                modifier = Modifier.padding(top = 6.dp).tvFocusRing(CircleShape),
-                colors = if (selecting) {
-                    IconButtonDefaults.filledIconButtonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                    )
-                } else {
-                    IconButtonDefaults.filledIconButtonColors(
-                        containerColor = MaterialTheme.colorScheme.tertiary,
-                        contentColor = MaterialTheme.colorScheme.onTertiary,
-                    )
-                },
-            ) {
-                Icon(
-                    when {
-                        !selecting -> Icons.Filled.PlayArrow
-                        selected -> Icons.Filled.CheckCircle
-                        else -> Icons.Filled.RadioButtonUnchecked
-                    },
-                    contentDescription = when {
-                        !selecting -> "播放${song.title}"
-                        selected -> "取消选择“${song.title}”"
-                        else -> "选择“${song.title}”"
-                    },
+            Column(Modifier.weight(1f)) {
+                Text(
+                    song.title,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = content,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
+                if (song.subtitle.isNotBlank()) {
+                    Text(song.subtitle, style = MaterialTheme.typography.bodySmall, color = content.copy(alpha = 0.8f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                FilledIconButton(
+                    onClick = onPlay,
+                    modifier = Modifier.padding(top = 6.dp).tvFocusRing(CircleShape),
+                    colors = if (selecting) {
+                        IconButtonDefaults.filledIconButtonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                        )
+                    } else {
+                        IconButtonDefaults.filledIconButtonColors(
+                            containerColor = MaterialTheme.colorScheme.tertiary,
+                            contentColor = MaterialTheme.colorScheme.onTertiary,
+                        )
+                    },
+                ) {
+                    Icon(
+                        when {
+                            !selecting -> Icons.Filled.PlayArrow
+                            selected -> Icons.Filled.CheckCircle
+                            else -> Icons.Filled.RadioButtonUnchecked
+                        },
+                        contentDescription = when {
+                            !selecting -> "播放${song.title}"
+                            selected -> "取消选择“${song.title}”"
+                            else -> "选择“${song.title}”"
+                        },
+                    )
+                }
             }
+            Cover(song.cover, song.title, 92.dp, shape = MaterialShapes.Cookie12Sided.toShape())
         }
-        Cover(song.cover, song.title, 92.dp, shape = MaterialShapes.Cookie12Sided.toShape())
     }
 }
 
@@ -1101,14 +1109,22 @@ internal fun DiscoverCard(
     spokenTitle: String = "",
 ) {
     val tv = LocalAppWindow.current.isTv
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
     Column(
         modifier
-            .tvCardFocus(RoundedCornerShape(24.dp), onFocused)
-            .clip(RoundedCornerShape(20.dp))
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .tvCardFocus(shape = null, onFocused)
+            // 电视上焦点只看封面的描边和放大，不给封面加标题整块盖状态层
+            .then(if (tv) Modifier else Modifier.clip(RoundedCornerShape(20.dp)))
+            .combinedClickable(
+                interactionSource = interaction,
+                indication = if (tv) null else LocalIndication.current,
+                onClick = onClick,
+                onLongClick = onLongClick,
+            )
             .padding(bottom = 6.dp),
     ) {
-        Box(Modifier.fillMaxWidth().aspectRatio(1f / aspect)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(1f / aspect).tvFocusOutline(focused, coverShape)) {
             CoverBox(cover, title, Modifier.fillMaxSize().sharedCollectionCover(coverKey, coverShape), coverShape, 40f)
             if (badge.isNotBlank()) {
                 PlayCountTag(badge, Modifier.align(Alignment.TopStart).padding(8.dp))

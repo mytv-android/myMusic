@@ -25,7 +25,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -56,6 +55,8 @@ import com.github.mytv.music.ui.components.AdaptiveSheet
 import com.github.mytv.music.ui.components.LocalAppWindow
 import com.github.mytv.music.ui.components.ProviderIcon
 import com.github.mytv.music.ui.components.SegmentGap
+import com.github.mytv.music.ui.components.TextButton
+import com.github.mytv.music.ui.components.TvFocusFill
 import com.github.mytv.music.ui.components.requestFocusWithRetry
 import com.github.mytv.music.ui.components.segmentShape
 import com.github.mytv.music.ui.components.tvFocusRing
@@ -181,53 +182,56 @@ private fun QualityRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val shape = segmentShape(index, count)
-    val container = if (current) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh
-    val content = if (current) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
-    val variant = if (current) content.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant
-    Row(
-        modifier
-            .fillMaxWidth()
-            .heightIn(min = 64.dp)
-            .tvFocusRing(shape, scale = 1.02f)
-            .clip(shape)
-            .background(container)
-            .clickable(enabled = enabled, onClick = onClick)
-            .semantics {
-                role = Role.Button
-                stateDescription = when {
-                    switching -> "正在切换"
-                    current -> "当前音质，仅当前歌曲"
-                    else -> ""
+    TvFocusFill { fill ->
+        val shape = segmentShape(index, count, selected = fill.focused)
+        val container = if (current) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh
+        val content = if (current) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
+        val variant = if (current) content.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant
+        Row(
+            modifier
+                .fillMaxWidth()
+                .heightIn(min = 64.dp)
+                .tvFocusRing(shape, scale = 1.02f)
+                .clip(shape)
+                .background(container)
+                .then(fill.paint)
+                .clickable(enabled = enabled, onClick = onClick)
+                .semantics {
+                    role = Role.Button
+                    stateDescription = when {
+                        switching -> "正在切换"
+                        current -> "当前音质，仅当前歌曲"
+                        else -> ""
+                    }
+                }
+                .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        option.label,
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = if (current) FontWeight.Bold else FontWeight.Medium,
+                        color = content,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (option.isDefault) QualityBadge("默认")
+                    if (current && !option.isDefault) QualityBadge("本首")
+                    if (option.stream.preview) QualityBadge("试听")
+                }
+                val detail = qualityDetail(option)
+                if (detail.isNotBlank()) {
+                    Text(detail, style = MaterialTheme.typography.bodyMedium, color = variant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
-            .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    option.label,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = if (current) FontWeight.Bold else FontWeight.Medium,
-                    color = content,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (option.isDefault) QualityBadge("默认")
-                if (current && !option.isDefault) QualityBadge("本首")
-                if (option.stream.preview) QualityBadge("试听")
+            when {
+                switching -> LoadingIndicator(Modifier.size(32.dp))
+                current -> Icon(Icons.Filled.Check, null, tint = MaterialTheme.colorScheme.primary)
+                else -> Text("切换", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
             }
-            val detail = qualityDetail(option)
-            if (detail.isNotBlank()) {
-                Text(detail, style = MaterialTheme.typography.bodyMedium, color = variant, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            }
-        }
-        when {
-            switching -> LoadingIndicator(Modifier.size(32.dp))
-            current -> Icon(Icons.Filled.Check, null, tint = MaterialTheme.colorScheme.primary)
-            else -> Text("切换", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
         }
     }
 }

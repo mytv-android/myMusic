@@ -30,18 +30,29 @@ import androidx.compose.material.icons.filled.Hearing
 import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Storage
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.draw.clip
+import com.github.mytv.music.ui.components.AdaptiveSheet
 import com.github.mytv.music.ui.components.AppDropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.IconButton
+import com.github.mytv.music.ui.components.Button
+import com.github.mytv.music.ui.components.DropdownMenuItem
+import com.github.mytv.music.ui.components.IconButton
+import com.github.mytv.music.ui.components.IconTone
+import com.github.mytv.music.ui.components.ListRow
+import com.github.mytv.music.ui.components.OutlinedButton
+import com.github.mytv.music.ui.components.ProviderIcon
+import com.github.mytv.music.ui.components.SectionLabel
+import com.github.mytv.music.ui.components.SegmentGap
+import com.github.mytv.music.ui.components.TextButton
+import com.github.mytv.music.ui.components.TvFocusFill
+import com.github.mytv.music.ui.components.segmentShape
+import com.github.mytv.music.ui.components.tvFieldFocusExit
+import com.github.mytv.music.ui.components.tvFocusRing
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -89,15 +100,6 @@ import com.github.mytv.music.ui.formatBytes
 import com.github.mytv.music.ui.formatDuration
 import com.github.mytv.music.ui.library.TvDefaultFocus
 import com.github.mytv.music.ui.providerName
-import com.github.mytv.music.ui.components.AdaptiveSheet
-import com.github.mytv.music.ui.components.IconTone
-import com.github.mytv.music.ui.components.ListRow
-import com.github.mytv.music.ui.components.ProviderIcon
-import com.github.mytv.music.ui.components.SectionLabel
-import com.github.mytv.music.ui.components.SegmentGap
-import com.github.mytv.music.ui.components.segmentShape
-import com.github.mytv.music.ui.components.tvFieldFocusExit
-import com.github.mytv.music.ui.components.tvFocusRing
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -452,8 +454,6 @@ private fun CandidateRow(
     onSelect: () -> Unit,
 ) {
     val song = candidate.song
-    val scheme = MaterialTheme.colorScheme
-    val shape = segmentShape(index, count)
     val detail = listOf(song.artist, song.album, formatDuration(song.duration)).filter { it.isNotBlank() }.joinToString(" · ")
     val score = percent(candidate.score)
     val spoken = listOf(
@@ -463,37 +463,43 @@ private fun CandidateRow(
         "相似度 $score",
         if (current) "当前匹配" else "",
     ).filter { it.isNotBlank() }.joinToString("，")
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = 64.dp)
-            .tvFocusRing(shape)
-            .background(if (selected) scheme.secondaryContainer else scheme.surfaceContainerLow, shape)
-            .selectable(selected = selected, onClick = onSelect, role = Role.RadioButton)
-            .semantics { contentDescription = spoken }
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Box(Modifier.clearAndSetSemantics {}) { Cover(song.cover, song.title, 44.dp, corner = 10.dp) }
-        Column(Modifier.weight(1f).clearAndSetSemantics {}) {
-            Text(song.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    TvFocusFill { fill ->
+        val scheme = MaterialTheme.colorScheme
+        val shape = segmentShape(index, count, selected = fill.focused)
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 64.dp)
+                .tvFocusRing(shape)
+                .clip(shape)
+                .background(if (selected) scheme.secondaryContainer else scheme.surfaceContainerLow, shape)
+                .then(fill.paint)
+                .selectable(selected = selected, onClick = onSelect, role = Role.RadioButton)
+                .semantics { contentDescription = spoken }
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(Modifier.clearAndSetSemantics {}) { Cover(song.cover, song.title, 44.dp, corner = 10.dp) }
+            Column(Modifier.weight(1f).clearAndSetSemantics {}) {
+                Text(song.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    listOf(providerName(emptyList(), candidate.providerId), detail, if (current) "当前" else "").filter { it.isNotBlank() }.joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             Text(
-                listOf(providerName(emptyList(), candidate.providerId), detail, if (current) "当前" else "").filter { it.isNotBlank() }.joinToString(" · "),
-                style = MaterialTheme.typography.bodySmall,
-                color = scheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                score,
+                Modifier.clearAndSetSemantics {},
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = if (candidate.score >= 0.85f) scheme.primary else scheme.onSurfaceVariant,
             )
+            RadioButton(selected = selected, onClick = null, modifier = Modifier.clearAndSetSemantics {})
         }
-        Text(
-            score,
-            Modifier.clearAndSetSemantics {},
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.Bold,
-            color = if (candidate.score >= 0.85f) scheme.primary else scheme.onSurfaceVariant,
-        )
-        RadioButton(selected = selected, onClick = null, modifier = Modifier.clearAndSetSemantics {})
     }
 }
 

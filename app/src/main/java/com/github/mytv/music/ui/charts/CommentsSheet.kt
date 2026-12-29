@@ -21,7 +21,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -45,6 +44,7 @@ import com.github.mytv.music.data.SongComment
 import com.github.mytv.music.ui.ErrorBlock
 import com.github.mytv.music.ui.MusicActions
 import com.github.mytv.music.ui.components.AdaptiveSheet
+import com.github.mytv.music.ui.components.TextButton
 import com.github.mytv.music.ui.components.tvFocusRing
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch

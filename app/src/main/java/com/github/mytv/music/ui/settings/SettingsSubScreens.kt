@@ -70,14 +70,34 @@ import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Tune
+import com.github.mytv.music.ui.components.AdaptiveSheet
 import com.github.mytv.music.ui.components.AppAlertDialog
-import com.github.mytv.music.ui.library.hasRealActivity
-import androidx.compose.material3.Button
+import com.github.mytv.music.ui.components.AppDialog
 import com.github.mytv.music.ui.components.AppDropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilledTonalButton
+import com.github.mytv.music.ui.components.Button
+import com.github.mytv.music.ui.components.ConnectedToggleGroup
+import com.github.mytv.music.ui.components.DropdownMenuItem
+import com.github.mytv.music.ui.components.FilledTonalButton
+import com.github.mytv.music.ui.components.IconButton
+import com.github.mytv.music.ui.components.IconTone
+import com.github.mytv.music.ui.components.ListRow
+import com.github.mytv.music.ui.components.LocalAppWindow
+import com.github.mytv.music.ui.components.PlayButtonSize
+import com.github.mytv.music.ui.components.PlayPauseButton
+import com.github.mytv.music.ui.components.SectionLabel
+import com.github.mytv.music.ui.components.SegmentGap
+import com.github.mytv.music.ui.components.SegmentedGroup
+import com.github.mytv.music.ui.components.SkeletonRows
+import com.github.mytv.music.ui.components.SwitchRow
+import com.github.mytv.music.ui.components.TextButton
+import com.github.mytv.music.ui.components.TvFocusFill
+import com.github.mytv.music.ui.components.requestFocusWithRetry
+import com.github.mytv.music.ui.components.segmentShape
+import com.github.mytv.music.ui.components.tvFieldFocusExit
+import com.github.mytv.music.ui.components.tvFocusRing
+import com.github.mytv.music.ui.components.tvSliderFocus
+import com.github.mytv.music.ui.library.hasRealActivity
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
@@ -86,7 +106,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
@@ -131,7 +150,6 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.github.mytv.music.ui.components.AppDialog
 import coil3.compose.AsyncImage
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -167,22 +185,6 @@ import com.github.mytv.music.ui.MusicChip
 import com.github.mytv.music.ui.MusicUiState
 import com.github.mytv.music.ui.TopTab
 import com.github.mytv.music.ui.StartupPage
-import com.github.mytv.music.ui.components.AdaptiveSheet
-import com.github.mytv.music.ui.components.ConnectedToggleGroup
-import com.github.mytv.music.ui.components.IconTone
-import com.github.mytv.music.ui.components.ListRow
-import com.github.mytv.music.ui.components.LocalAppWindow
-import com.github.mytv.music.ui.components.PlayButtonSize
-import com.github.mytv.music.ui.components.PlayPauseButton
-import com.github.mytv.music.ui.components.SectionLabel
-import com.github.mytv.music.ui.components.SegmentGap
-import com.github.mytv.music.ui.components.SegmentedGroup
-import com.github.mytv.music.ui.components.SkeletonRows
-import com.github.mytv.music.ui.components.SwitchRow
-import com.github.mytv.music.ui.components.requestFocusWithRetry
-import com.github.mytv.music.ui.components.segmentShape
-import com.github.mytv.music.ui.components.tvFieldFocusExit
-import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.formatBytes
 import com.github.mytv.music.ui.providerName
 import com.github.mytv.music.ui.player.stage.tvSliderKeys
@@ -743,7 +745,7 @@ private fun SliderCard(
                 .fillMaxWidth()
                 .then(if (tv) Modifier.tvSliderKeys(value.toFloat(), tvStep.toFloat(), bounds) { onChange(it.roundToInt()) } else Modifier)
                 .semantics { contentDescription = title }
-                .tvFocusRing(RoundedCornerShape(12.dp)),
+                .tvSliderFocus(),
         )
     }
 }
@@ -1329,7 +1331,6 @@ private fun SourceRow(
 ) {
     val scheme = MaterialTheme.colorScheme
     val name = provider.name
-    val shape = segmentShape(index, count)
     // 整段已启用列表是外层 LazyColumn 的一个 item，行换位后列表不会自己滚；
     // 每挪一次把这一行拉回可视区，否则挪到上方就看不见它去哪了
     val bringIntoView = remember { BringIntoViewRequester() }
@@ -1346,52 +1347,57 @@ private fun SourceRow(
         onMove(delta)
     }
     val focus = remember { OrderRowFocus() }
-    Row(
-        modifier
-            .fillMaxWidth()
-            .bringIntoViewRequester(bringIntoView)
-            .heightIn(min = 64.dp)
-            .then(if (tv) Modifier.tvFocusRing(shape, scale = 1.02f) else Modifier)
-            .clip(shape)
-            .background(scheme.surfaceContainerLow)
-            .orderRowFocus(focus, index)
-            // 整行可点就是开关（读屏角色和 Switch 都由整行给出）
-            .clickable(onClickLabel = "关闭$name", onClick = onToggle)
-            .semantics {
-                role = Role.Switch
-                stateDescription = "第 $rank 位，已启用"
-            }
-            .padding(start = 8.dp, end = if (tv) 12.dp else 4.dp, top = 4.dp, bottom = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            "$rank",
-            // 电视上名次已由整行的“第 N 位”读出
-            Modifier.width(28.dp).then(if (tv) Modifier.clearAndSetSemantics {} else Modifier),
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center,
-            color = scheme.onSurfaceVariant,
-        )
-        ProviderMark(name, 36.dp, id = provider.id)
-        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+    TvFocusFill { fill ->
+        val scheme = MaterialTheme.colorScheme
+        val shape = segmentShape(index, count, selected = fill.focused)
+        Row(
+            modifier
+                .fillMaxWidth()
+                .bringIntoViewRequester(bringIntoView)
+                .heightIn(min = 64.dp)
+                .tvFocusRing(shape, scale = 1.02f)
+                .clip(shape)
+                .background(scheme.surfaceContainerLow)
+                .then(fill.paint)
+                .orderRowFocus(focus, index)
+                // 整行可点就是开关（读屏角色和 Switch 都由整行给出）
+                .clickable(onClickLabel = "关闭$name", onClick = onToggle)
+                .semantics {
+                    role = Role.Switch
+                    stateDescription = "第 $rank 位，已启用"
+                }
+                .padding(start = 8.dp, end = if (tv) 12.dp else 4.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Text(
-                name,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium,
-                color = scheme.onSurface,
-            )
-            Text(
-                capabilities(provider),
-                style = MaterialTheme.typography.bodySmall,
+                "$rank",
+                // 电视上名次已由整行的“第 N 位”读出
+                Modifier.width(28.dp).then(if (tv) Modifier.clearAndSetSemantics {} else Modifier),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
                 color = scheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
+            ProviderMark(name, 36.dp, id = provider.id)
+            Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                Text(
+                    name,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Medium,
+                    color = scheme.onSurface,
+                )
+                Text(
+                    capabilities(provider),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            // Switch 只作显示：开关由整行点，和别的设置行一致
+            Switch(checked = true, onCheckedChange = null)
+            OrderMoveButtons(name, index, count, tv, focus, ::move)
         }
-        // Switch 只作显示：开关由整行点，和别的设置行一致
-        Switch(checked = true, onCheckedChange = null)
-        OrderMoveButtons(name, index, count, tv, focus, ::move)
     }
 }
 

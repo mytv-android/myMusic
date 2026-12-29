@@ -39,10 +39,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Sync
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -82,7 +79,10 @@ import com.github.mytv.music.ui.ConfirmDialog
 import com.github.mytv.music.ui.Cover
 import com.github.mytv.music.ui.EmptyState
 import com.github.mytv.music.ui.charts.TvDefaultFocus
+import com.github.mytv.music.ui.components.Button
 import com.github.mytv.music.ui.components.ConnectedToggleGroup
+import com.github.mytv.music.ui.components.FilledTonalIconButton
+import com.github.mytv.music.ui.components.IconButton
 import com.github.mytv.music.ui.components.ListRow
 import com.github.mytv.music.ui.components.LocalAppSnackbar
 import com.github.mytv.music.ui.components.LocalAppWindow
@@ -90,6 +90,7 @@ import com.github.mytv.music.ui.components.PageScaffold
 import com.github.mytv.music.ui.components.SectionLabel
 import com.github.mytv.music.ui.components.SegmentGap
 import com.github.mytv.music.ui.components.tvFocusRing
+import com.github.mytv.music.ui.components.tvSliderFocus
 import com.github.mytv.music.ui.library.Tag
 import com.github.mytv.music.ui.player.stage.tvSliderKeys
 import kotlinx.coroutines.CancellationException
@@ -426,7 +427,7 @@ private fun SliderCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .then(if (tv) Modifier.tvSliderKeys(slider, step, range, onChange) else Modifier)
-                .tvFocusRing(RoundedCornerShape(12.dp))
+                .tvSliderFocus()
                 .semantics { contentDescription = title },
         )
     }

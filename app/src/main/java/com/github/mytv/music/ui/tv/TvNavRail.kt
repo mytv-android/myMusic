@@ -76,6 +76,7 @@ import com.github.mytv.music.data.Song
 import com.github.mytv.music.playback.NowPlayingShape
 import com.github.mytv.music.ui.Cover
 import com.github.mytv.music.ui.TopTab
+import com.github.mytv.music.ui.components.TvFocusFill
 import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.player.polygon
 import com.github.mytv.music.ui.theme.LocalAppearance
@@ -269,64 +270,66 @@ private fun TvRailItem(
     LaunchedEffect(focused) {
         if (focused) currentOnFocus?.invoke()
     }
-    val container = when {
-        focused -> MaterialTheme.colorScheme.onSurface
-        selected -> MaterialTheme.colorScheme.secondaryContainer
-        else -> MaterialTheme.colorScheme.surfaceContainerLow
-    }
-    val content = when {
-        focused -> MaterialTheme.colorScheme.surface
-        selected -> MaterialTheme.colorScheme.onSecondaryContainer
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
-    Surface(
-        onClick = onClick,
-        // 当前入口只靠底色区分，读屏要读出“已选择”
-        modifier = modifier.fillMaxWidth().height(56.dp).tvFocusRing(RoundedCornerShape(28.dp), scale = 1f).semantics {
-            if (selected) this.selected = true
-            // 收起时只有封面（没有图标描述），要给一个名字
-            if (!expanded && icon == null) contentDescription = listOf(label, detail).filter { it.isNotBlank() }.joinToString("，")
-        },
-        shape = RoundedCornerShape(28.dp),
-        color = container,
-        contentColor = content,
-        interactionSource = interaction,
-    ) {
-        Box(Modifier.fillMaxWidth()) {
-            Row(
-                // Surface 把 56dp 的最小高度传给了外面的 Box，这一行只有内容高，要自己居中
-                Modifier.align(Alignment.CenterStart).padding(horizontal = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                // 图标和封面共用一个 32dp 的格子：收起时正好在胶囊正中，展开时文字左缘对齐
-                Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
-                    when {
-                        leading != null -> leading(content, focused)
-                        icon != null -> Icon(icon, if (expanded) null else label, Modifier.size(28.dp))
+    TvFocusFill { fill ->
+        val container = when {
+            fill.focused -> MaterialTheme.colorScheme.surface
+            selected -> MaterialTheme.colorScheme.secondaryContainer
+            else -> MaterialTheme.colorScheme.surfaceContainerLow
+        }
+        val content = when {
+            fill.focused -> MaterialTheme.colorScheme.onSurface
+            selected -> MaterialTheme.colorScheme.onSecondaryContainer
+            else -> MaterialTheme.colorScheme.onSurfaceVariant
+        }
+        Surface(
+            onClick = onClick,
+            // 当前入口只靠底色区分，读屏要读出“已选择”
+            modifier = modifier.fillMaxWidth().height(56.dp).tvFocusRing(RoundedCornerShape(28.dp), scale = 1f).then(fill.observe).semantics {
+                if (selected) this.selected = true
+                // 收起时只有封面（没有图标描述），要给一个名字
+                if (!expanded && icon == null) contentDescription = listOf(label, detail).filter { it.isNotBlank() }.joinToString("，")
+            },
+            shape = RoundedCornerShape(28.dp),
+            color = container,
+            contentColor = content,
+            interactionSource = interaction,
+        ) {
+            Box(Modifier.fillMaxWidth()) {
+                Row(
+                    // Surface 把 56dp 的最小高度传给了外面的 Box，这一行只有内容高，要自己居中
+                    Modifier.align(Alignment.CenterStart).padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    // 图标和封面共用一个 32dp 的格子：收起时正好在胶囊正中，展开时文字左缘对齐
+                    Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
+                        when {
+                            leading != null -> leading(content, focused)
+                            icon != null -> Icon(icon, if (expanded) null else label, Modifier.size(28.dp))
+                        }
                     }
-                }
-                if (expanded) {
-                    Column(Modifier.weight(1f)) {
-                        Text(label, style = MaterialTheme.typography.titleMedium, fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
-                        if (detail.isNotBlank()) {
-                            Text(detail, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (expanded) {
+                        Column(Modifier.weight(1f)) {
+                            Text(label, style = MaterialTheme.typography.titleMedium, fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
+                            if (detail.isNotBlank()) {
+                                Text(detail, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
                         }
                     }
                 }
-            }
-            // 抽屉展开时在「正在播放」这一行底部画进度条
-            if (expanded && progressPosition != null) {
-                Canvas(Modifier.matchParentSize()) {
-                    // 只垫在文字下面：左边是波浪进度环，伸过去会贴在一起，胶囊的圆角也会切掉线头
-                    val y = size.height - 4.dp.toPx()
-                    val stroke = 3.dp.toPx()
-                    val start = Offset(64.dp.toPx(), y)
-                    val end = Offset(size.width - 24.dp.toPx(), y)
-                    drawLine(content.copy(alpha = 0.22f), start, end, stroke, StrokeCap.Round)
-                    val progress = progressOf(progressPosition.value, progressDuration)
-                    if (progress > 0f) {
-                        drawLine(content, start, Offset(start.x + (end.x - start.x) * progress, y), stroke, StrokeCap.Round)
+                // 抽屉展开时在「正在播放」这一行底部画进度条
+                if (expanded && progressPosition != null) {
+                    Canvas(Modifier.matchParentSize()) {
+                        // 只垫在文字下面：左边是波浪进度环，伸过去会贴在一起，胶囊的圆角也会切掉线头
+                        val y = size.height - 4.dp.toPx()
+                        val stroke = 3.dp.toPx()
+                        val start = Offset(64.dp.toPx(), y)
+                        val end = Offset(size.width - 24.dp.toPx(), y)
+                        drawLine(content.copy(alpha = 0.22f), start, end, stroke, StrokeCap.Round)
+                        val progress = progressOf(progressPosition.value, progressDuration)
+                        if (progress > 0f) {
+                            drawLine(content, start, Offset(start.x + (end.x - start.x) * progress, y), stroke, StrokeCap.Round)
+                        }
                     }
                 }
             }

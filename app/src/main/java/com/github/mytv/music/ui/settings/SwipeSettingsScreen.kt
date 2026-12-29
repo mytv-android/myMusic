@@ -18,10 +18,8 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material.icons.filled.Swipe
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,6 +44,7 @@ import com.github.mytv.music.data.setButton
 import com.github.mytv.music.data.setFull
 import com.github.mytv.music.ui.MusicActions
 import com.github.mytv.music.ui.components.AdaptiveSheet
+import com.github.mytv.music.ui.components.IconButton
 import com.github.mytv.music.ui.components.IconTone
 import com.github.mytv.music.ui.components.ListRow
 import com.github.mytv.music.ui.components.LocalAppWindow
@@ -56,6 +55,7 @@ import com.github.mytv.music.ui.components.SectionLabel
 import com.github.mytv.music.ui.components.SegmentedGroup
 import com.github.mytv.music.ui.components.SongRow
 import com.github.mytv.music.ui.components.SwitchRow
+import com.github.mytv.music.ui.components.TextButton
 import com.github.mytv.music.ui.components.rememberDemoRowSwipe
 import com.github.mytv.music.ui.components.swipeIcon
 import com.github.mytv.music.ui.components.tvFocusRing

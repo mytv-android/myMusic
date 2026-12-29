@@ -45,11 +45,8 @@ import androidx.compose.material.icons.filled.SyncProblem
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Wifi
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialShapes
@@ -58,7 +55,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -82,7 +78,25 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import com.github.mytv.music.ui.components.AdaptiveSheet
 import com.github.mytv.music.ui.components.AppDialog
+import com.github.mytv.music.ui.components.Button
+import com.github.mytv.music.ui.components.ConnectedToggleGroup
+import com.github.mytv.music.ui.components.FilledTonalButton
+import com.github.mytv.music.ui.components.IconButton
+import com.github.mytv.music.ui.components.IconTone
+import com.github.mytv.music.ui.components.ListRow
+import com.github.mytv.music.ui.components.LocalAppWindow
+import com.github.mytv.music.ui.components.LocalOverlayPadding
+import com.github.mytv.music.ui.components.PageScaffold
+import com.github.mytv.music.ui.components.SectionLabel
+import com.github.mytv.music.ui.components.SegmentGap
+import com.github.mytv.music.ui.components.SwitchRow
+import com.github.mytv.music.ui.components.TextButton
+import com.github.mytv.music.ui.components.TvFocusFill
+import com.github.mytv.music.ui.components.segmentShape
+import com.github.mytv.music.ui.components.tvFieldFocusExit
+import com.github.mytv.music.ui.components.tvFocusRing
 import androidx.compose.ui.window.DialogProperties
 import com.github.mytv.music.data.sync.InitialMergePreview
 import com.github.mytv.music.data.sync.SyncConflictUi
@@ -100,19 +114,6 @@ import com.github.mytv.music.ui.adaptive.DialogAvoidsFold
 import com.github.mytv.music.ui.adaptive.FoldRow
 import com.github.mytv.music.ui.adaptive.LocalFoldPane
 import com.github.mytv.music.ui.adaptive.bottom
-import com.github.mytv.music.ui.components.AdaptiveSheet
-import com.github.mytv.music.ui.components.ConnectedToggleGroup
-import com.github.mytv.music.ui.components.IconTone
-import com.github.mytv.music.ui.components.ListRow
-import com.github.mytv.music.ui.components.LocalAppWindow
-import com.github.mytv.music.ui.components.LocalOverlayPadding
-import com.github.mytv.music.ui.components.PageScaffold
-import com.github.mytv.music.ui.components.SectionLabel
-import com.github.mytv.music.ui.components.SegmentGap
-import com.github.mytv.music.ui.components.SwitchRow
-import com.github.mytv.music.ui.components.segmentShape
-import com.github.mytv.music.ui.components.tvFieldFocusExit
-import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.relativeTime
 
 // ======================= 同步中心 =======================
@@ -610,24 +611,27 @@ private fun StrategyChoices(selected: SyncStrategy, onSelect: (SyncStrategy) -> 
     Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(SegmentGap)) {
         strategyChoices.forEachIndexed { index, (strategy, title, summary) ->
             val on = strategy == selected
-            val shape = if (on) RoundedCornerShape(16.dp) else segmentShape(index, strategyChoices.size)
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 64.dp)
-                    .then(if (index == 0) Modifier.focusRequester(focus) else Modifier)
-                    .tvFocusRing(shape, scale = 1.02f)
-                    .clip(shape)
-                    .background(if (on) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer)
-                    .selectable(selected = on, role = Role.RadioButton, onClick = { onSelect(strategy) })
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                RadioButton(selected = on, onClick = null)
-                Column(Modifier.weight(1f)) {
-                    Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold)
-                    Text(summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            TvFocusFill { fill ->
+                val shape = if (on) RoundedCornerShape(16.dp) else segmentShape(index, strategyChoices.size, selected = fill.focused)
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 64.dp)
+                        .then(if (index == 0) Modifier.focusRequester(focus) else Modifier)
+                        .tvFocusRing(shape, scale = 1.02f)
+                        .clip(shape)
+                        .background(if (on) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer)
+                        .then(fill.paint)
+                        .selectable(selected = on, role = Role.RadioButton, onClick = { onSelect(strategy) })
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    RadioButton(selected = on, onClick = null)
+                    Column(Modifier.weight(1f)) {
+                        Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold)
+                        Text(summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
         }

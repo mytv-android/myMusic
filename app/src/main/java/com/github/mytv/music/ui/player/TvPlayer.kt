@@ -86,6 +86,7 @@ import com.github.mytv.music.data.TvTransportAlign
 import com.github.mytv.music.playback.SleepTimerState
 import com.github.mytv.music.ui.MusicActions
 import com.github.mytv.music.ui.ParsedLyrics
+import com.github.mytv.music.ui.components.FocusSurface
 import com.github.mytv.music.ui.components.WavySeekBar
 import com.github.mytv.music.ui.components.requestFocusWithRetry
 import com.github.mytv.music.ui.player.stage.LyricStage
@@ -610,7 +611,7 @@ private fun DockAction(
     size: Dp = TvDockButton,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
+    FocusSurface(
         onClick = onClick,
         modifier = modifier
             .size(size)

@@ -21,7 +21,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -67,8 +66,9 @@ internal fun <T> distinctKeys(items: List<T>, id: (T) -> String): List<String> {
     }
 }
 
-fun segmentShape(index: Int, count: Int): Shape = when {
-    count <= 1 -> RoundedCornerShape(Outer)
+/** [selected]：选中的、电视焦点停着的那一项四角都用组外角，从一组里浮出来。 */
+fun segmentShape(index: Int, count: Int, selected: Boolean = false): Shape = when {
+    selected || count <= 1 -> RoundedCornerShape(Outer)
     index == 0 -> RoundedCornerShape(Outer, Outer, Inner, Inner)
     index == count - 1 -> RoundedCornerShape(Inner, Inner, Outer, Outer)
     else -> RoundedCornerShape(Inner)
@@ -150,31 +150,35 @@ fun SongRow(
     }
     val padding = PaddingValues(start = if (rank != null) 8.dp else 12.dp, end = if (effectiveOnMore != null) 0.dp else 16.dp, top = 8.dp, bottom = 8.dp)
     if (effectiveSwipe == null) {
-        Row(
-            modifier
-                .fillMaxWidth()
-                .heightIn(min = 64.dp)
-                .tvFocusRing(shape, scale = 1.02f)
-                .clip(shape)
-                .background(background)
-                .combinedClickable(onClick = onClick, onLongClick = effectiveOnLongClick, onLongClickLabel = effectiveOnLongClick?.let { "更多操作" })
-                .semantics {
-                    if (selecting) {
-                        role = Role.Checkbox
-                        this.selected = selected
-                        toggleableState = ToggleableState(selected)
-                        stateDescription = listOfNotNull(
-                            if (selected) "已选择" else "未选择",
-                            if (playing) "正在播放" else null,
-                        ).joinToString("；")
-                    } else if (playing) {
-                        stateDescription = "正在播放"
+        TvFocusFill { fill ->
+            val focusShape = segmentShape(index, count, selected = fill.focused)
+            Row(
+                modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 64.dp)
+                    .tvFocusRing(focusShape, scale = 1.02f)
+                    .clip(focusShape)
+                    .background(background)
+                    .then(fill.paint)
+                    .combinedClickable(onClick = onClick, onLongClick = effectiveOnLongClick, onLongClickLabel = effectiveOnLongClick?.let { "更多操作" })
+                    .semantics {
+                        if (selecting) {
+                            role = Role.Checkbox
+                            this.selected = selected
+                            toggleableState = ToggleableState(selected)
+                            stateDescription = listOfNotNull(
+                                if (selected) "已选择" else "未选择",
+                                if (playing) "正在播放" else null,
+                            ).joinToString("；")
+                        } else if (playing) {
+                            stateDescription = "正在播放"
+                        }
                     }
-                }
-                .padding(padding),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            SongRowBody(title, subtitle, cover, rank, playing, badges, effectiveTrailing, effectiveOnMore, moreFocus, dimmed, showCover, rankEmphasis, rankLabel)
+                    .padding(padding),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SongRowBody(title, subtitle, cover, rank, playing, badges, effectiveTrailing, effectiveOnMore, moreFocus, dimmed, showCover, rankEmphasis, rankLabel)
+            }
         }
         return
     }
@@ -289,56 +293,59 @@ fun ListRow(
     /** 标题下面的附加内容（下载进度条之类），在 [summary] 之后。 */
     below: @Composable (() -> Unit)? = null,
 ) {
-    val shape = if (selected) RoundedCornerShape(Outer) else segmentShape(index, count)
-    val background = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow
-    Row(
-        modifier
-            .fillMaxWidth()
-            .heightIn(min = 64.dp)
-            .tvFocusRing(shape, scale = 1.02f)
-            .clip(shape)
-            .background(background)
-            .then(if (onClick != null) Modifier.combinedClickable(onClick = onClick) else Modifier)
-            // 选中只靠底色表现（双栏左栏、分类列表），读屏要读出“已选择”
-            .then(if (selected) Modifier.semantics { this.selected = true } else Modifier)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        when {
-            leading != null -> leading()
-            icon != null -> ToneIcon(icon, iconTone)
-        }
-        Column(Modifier.weight(1f)) {
-            Text(
-                title,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium,
-                maxLines = if (singleLine) 1 else Int.MAX_VALUE,
-                overflow = if (singleLine) TextOverflow.Ellipsis else TextOverflow.Clip,
-                color = when {
-                    danger -> MaterialTheme.colorScheme.error
-                    selected -> MaterialTheme.colorScheme.onSecondaryContainer
-                    else -> MaterialTheme.colorScheme.onSurface
-                },
-            )
-            if (summary.isNotBlank()) {
+    TvFocusFill { fill ->
+        val shape = segmentShape(index, count, selected = selected || fill.focused)
+        val background = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow
+        Row(
+            modifier
+                .fillMaxWidth()
+                .heightIn(min = 64.dp)
+                .tvFocusRing(shape, scale = 1.02f)
+                .clip(shape)
+                .background(background)
+                // 整行点不了的，焦点只会在行尾的按钮上，行自己不反色
+                .then(if (onClick != null) fill.paint.combinedClickable(onClick = onClick) else Modifier)
+                // 选中只靠底色表现（双栏左栏、分类列表），读屏要读出“已选择”
+                .then(if (selected) Modifier.semantics { this.selected = true } else Modifier)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            when {
+                leading != null -> leading()
+                icon != null -> ToneIcon(icon, iconTone)
+            }
+            Column(Modifier.weight(1f)) {
                 Text(
-                    summary,
-                    style = MaterialTheme.typography.bodyMedium,
+                    title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Medium,
                     maxLines = if (singleLine) 1 else Int.MAX_VALUE,
                     overflow = if (singleLine) TextOverflow.Ellipsis else TextOverflow.Clip,
-                    color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = when {
+                        danger -> MaterialTheme.colorScheme.error
+                        selected -> MaterialTheme.colorScheme.onSecondaryContainer
+                        else -> MaterialTheme.colorScheme.onSurface
+                    },
                 )
+                if (summary.isNotBlank()) {
+                    Text(
+                        summary,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = if (singleLine) 1 else Int.MAX_VALUE,
+                        overflow = if (singleLine) TextOverflow.Ellipsis else TextOverflow.Clip,
+                        color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                below?.invoke()
             }
-            below?.invoke()
-        }
-        if (value.isNotBlank()) {
-            Text(value, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.End)
-        }
-        trailing?.invoke(this)
-        if (showChevron && trailing == null) {
-            Icon(Icons.Filled.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (value.isNotBlank()) {
+                Text(value, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.End)
+            }
+            trailing?.invoke(this)
+            if (showChevron && trailing == null) {
+                Icon(Icons.Filled.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
 }

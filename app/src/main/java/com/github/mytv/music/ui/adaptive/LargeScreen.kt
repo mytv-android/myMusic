@@ -41,9 +41,7 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
@@ -79,6 +77,8 @@ import com.github.mytv.music.ui.MusicUiState
 import com.github.mytv.music.ui.isFavoriteForCurrentPlayback
 import com.github.mytv.music.ui.TopTab
 import com.github.mytv.music.ui.openLabel
+import com.github.mytv.music.ui.components.IconButton
+import com.github.mytv.music.ui.components.IconToggleButton
 import com.github.mytv.music.ui.components.LocalAppWindow
 import com.github.mytv.music.ui.components.PlayButtonSize
 import com.github.mytv.music.ui.components.PlayPauseButton

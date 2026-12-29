@@ -5,16 +5,13 @@ import android.content.Context
 import android.os.Build
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.material.ripple.RippleAlpha
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.LocalContentColor
-import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MotionScheme
-import androidx.compose.material3.RippleConfiguration
-import androidx.compose.material3.RippleDefaults
 import androidx.compose.material3.Typography
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
@@ -27,6 +24,7 @@ import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
+import com.materialkolor.PaletteStyle
 import com.materialkolor.dynamiccolor.ColorSpec
 import com.materialkolor.material3.dynamicColorScheme
 import com.materialkolor.material3.ktx.animateColorScheme
@@ -101,16 +99,46 @@ private fun typographyWith(family: FontFamily): Typography {
 
 private const val COLOR_TRANSITION_MS = 450
 
-/** 电视上焦点所在的控件整块提亮一档。M3 默认只盖 10%，隔几米看不出来；按下、悬停、拖动仍是默认值。 */
-@Suppress("DEPRECATION")
-private val TvRippleConfiguration = RippleConfiguration(
-    rippleAlpha = RippleAlpha(
-        draggedAlpha = RippleDefaults.RippleAlpha.draggedAlpha,
-        focusedAlpha = 0.2f,
-        hoveredAlpha = RippleDefaults.RippleAlpha.hoveredAlpha,
-        pressedAlpha = RippleDefaults.RippleAlpha.pressedAlpha,
-    ),
-)
+/**
+ * 电视焦点块的配色：和当前主题同一个种子色的浅色版，焦点落到哪个控件，哪个控件就整块换成这一套（见 `TvFocusFill`）。
+ * 惰性计算，手机上不会算。
+ */
+internal val LocalTvFocusScheme = staticCompositionLocalOf<Lazy<ColorScheme>> { lazy { lightColorScheme() } }
+
+/**
+ * 浅色版里所有中性底色压到同一档浅灰（tone 90 上下，和 Google TV 的 inverseSurface 一致），纯白在电视上太刺眼；
+ * 行里的小标签再深一档，浮在焦点块上仍分得开。
+ */
+internal fun tvFocusScheme(seed: Color, style: PaletteStyle, contrast: Double): ColorScheme {
+    val light = dynamicColorScheme(
+        seedColor = seed,
+        isDark = false,
+        isAmoled = false,
+        style = style,
+        contrastLevel = contrast,
+        specVersion = ColorSpec.SpecVersion.SPEC_2025,
+    )
+    val plate = light.surfaceContainerHighest
+    val chip = light.surfaceDim
+    return light.copy(
+        background = plate,
+        surface = plate,
+        surfaceBright = plate,
+        surfaceContainerLowest = plate,
+        surfaceContainerLow = plate,
+        surfaceContainer = plate,
+        surfaceContainerHigh = plate,
+        surfaceContainerHighest = chip,
+        surfaceVariant = chip,
+        // 行首图标的圆底、封面占位用的是它，原色和焦点底色几乎一样，看不出形状
+        secondaryContainer = chip,
+        onSecondaryContainer = light.onSurface,
+    )
+}
+
+@Composable
+internal fun rememberTvFocusScheme(seed: Color, style: PaletteStyle, contrast: Double): Lazy<ColorScheme> =
+    remember(seed, style, contrast) { lazy { tvFocusScheme(seed, style, contrast) } }
 
 /** 页面比例只乘一次 density；sp 会随 density 缩放，文字大小再独立乘到 fontScale。 */
 internal fun appDensity(source: Density, interfaceScale: Int, fontScale: FontScale): Density {
@@ -137,7 +165,7 @@ fun MyMusicTheme(appearance: Appearance, coverSeed: Color?, content: @Composable
         LocalDensity provides scaledDensity,
         LocalSeedColor provides seed,
         LocalBlurPolicy provides rememberBlurPolicy(appearance.blur, tv),
-        LocalRippleConfiguration provides if (tv) TvRippleConfiguration else LocalRippleConfiguration.current,
+        LocalTvFocusScheme provides rememberTvFocusScheme(seed, appearance.browseStyle.palette, appearance.contrast.toDouble()),
     ) {
         ProvideAppHaptics(appearance.hapticStrength) {
             MaterialExpressiveTheme(
@@ -187,11 +215,15 @@ fun PlayerTheme(seed: Color = LocalSeedColor.current, content: @Composable () ->
         contrastLevel = appearance.contrast.toDouble(),
         specVersion = ColorSpec.SpecVersion.SPEC_2025,
     )
-    MaterialExpressiveTheme(
-        colorScheme = animated(scheme, appearance.reduceMotion),
-        motionScheme = if (appearance.reduceMotion) MotionScheme.standard() else MotionScheme.expressive(),
-        typography = AppTypography,
-    ) { OnSurfaceContent(content) }
+    CompositionLocalProvider(
+        LocalTvFocusScheme provides rememberTvFocusScheme(seed, appearance.playerStyle.palette, appearance.contrast.toDouble()),
+    ) {
+        MaterialExpressiveTheme(
+            colorScheme = animated(scheme, appearance.reduceMotion),
+            motionScheme = if (appearance.reduceMotion) MotionScheme.standard() else MotionScheme.expressive(),
+            typography = AppTypography,
+        ) { OnSurfaceContent(content) }
+    }
 }
 
 /** 没有 Surface 包着的文字和图标默认用 onSurface，而不是 Compose 的默认黑色（深色主题下会看不见）。 */

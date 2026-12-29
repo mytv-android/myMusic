@@ -20,13 +20,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -40,6 +38,9 @@ import com.github.mytv.music.recognize.RecognitionPhase
 import com.github.mytv.music.recognize.RecognitionUiState
 import com.github.mytv.music.ui.Cover
 import com.github.mytv.music.ui.components.AdaptiveSheet
+import com.github.mytv.music.ui.components.Button
+import com.github.mytv.music.ui.components.TextButton
+import com.github.mytv.music.ui.components.TvFocusFill
 import com.github.mytv.music.ui.components.tvFocusRing
 
 @Composable
@@ -141,36 +142,40 @@ private fun ResultsBody(
 ) {
     Column(Modifier.fillMaxWidth().heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
         songs.forEachIndexed { index, song ->
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .tvFocusRing(RoundedCornerShape(12.dp), scale = 1f)
-                    .clickable { onPlay(song) }
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Cover(url = song.cover, key = song.key, size = 52.dp)
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
+            TvFocusFill { fill ->
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .tvFocusRing(RoundedCornerShape(12.dp), scale = 1f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .then(fill.paint)
+                        .clickable { onPlay(song) }
+                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Cover(url = song.cover, key = song.key, size = 52.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            song.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            song.subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                     Text(
-                        song.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        song.subtitle,
-                        style = MaterialTheme.typography.bodySmall,
+                        providerNames[song.source] ?: song.source,
+                        style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Text(
-                    providerNames[song.source] ?: song.source,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
             if (index != songs.lastIndex) {
                 HorizontalDivider(Modifier.padding(start = 84.dp, end = 20.dp))

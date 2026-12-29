@@ -35,8 +35,6 @@ import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Leaderboard
 import androidx.compose.material.icons.filled.Lyrics
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -58,7 +56,9 @@ import com.github.mytv.music.MyMusicApp
 import com.github.mytv.music.data.ListeningMode
 import com.github.mytv.music.data.ProviderInfo
 import com.github.mytv.music.data.TopList
+import com.github.mytv.music.ui.components.Button
 import com.github.mytv.music.ui.components.ConnectedToggleGroup
+import com.github.mytv.music.ui.components.FilterChip
 import com.github.mytv.music.ui.components.IconTone
 import com.github.mytv.music.ui.components.ListRow
 import com.github.mytv.music.ui.components.LocalAppWindow

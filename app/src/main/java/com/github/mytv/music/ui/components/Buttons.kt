@@ -28,7 +28,6 @@ import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -36,7 +35,6 @@ import androidx.compose.material3.SplitButtonDefaults
 import androidx.compose.material3.SplitButtonLayout
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -94,40 +92,44 @@ fun PlayPauseButton(
         MaterialTheme.motionScheme.fastSpatialSpec(),
         label = "playScale",
     )
-    Surface(
-        onClick = onClick,
-        modifier = modifier
-            .size(size.touchTarget)
-            .tvFocusRing(CircleShape)
-            .semantics {
-                role = Role.Button
-                contentDescription = if (playing) "暂停" else "播放"
-                stateDescription = if (playing) "正在播放" else "已暂停"
-            },
-        shape = CircleShape,
-        color = Color.Transparent,
-        contentColor = contentColor,
-        interactionSource = interaction,
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Box(
-                Modifier
-                    .size(size.diameter)
-                    .graphicsLayer {
-                        scaleX = scale
-                        scaleY = scale
-                        shape = CircleShape
-                        clip = true
+    TvFocusFill { fill ->
+        Surface(
+            onClick = onClick,
+            modifier = modifier
+                .size(size.touchTarget)
+                .tvFocusRing(CircleShape)
+                .then(fill.observe)
+                .semantics {
+                    role = Role.Button
+                    contentDescription = if (playing) "暂停" else "播放"
+                    stateDescription = if (playing) "正在播放" else "已暂停"
+                },
+            shape = CircleShape,
+            color = Color.Transparent,
+            contentColor = if (fill.focused) MaterialTheme.colorScheme.onSurface else contentColor,
+            interactionSource = interaction,
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier
+                        .size(size.diameter)
+                        .graphicsLayer {
+                            scaleX = scale
+                            scaleY = scale
+                            shape = CircleShape
+                            clip = true
+                        }
+                        // 焦点底色只铺可见的圆，不铺外面补触控区的那一圈
+                        .background(if (fill.focused) MaterialTheme.colorScheme.surface else containerColor, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Crossfade(playing, label = "playIcon") { isPlaying ->
+                        Icon(
+                            if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                            contentDescription = null,
+                            modifier = Modifier.size(size.icon),
+                        )
                     }
-                    .background(containerColor, CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Crossfade(playing, label = "playIcon") { isPlaying ->
-                    Icon(
-                        if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                        contentDescription = null,
-                        modifier = Modifier.size(size.icon),
-                    )
                 }
             }
         }
@@ -332,7 +334,7 @@ fun PlayAllSplitButton(
     SplitButtonLayout(
         modifier = modifier,
         leadingButton = {
-            SplitButtonDefaults.LeadingButton(onClick = onPlayAll, modifier = Modifier.tvFocusRing(splitLeadingFocusShape(), ConnectedFocusScale)) {
+            SplitLeadingButton(onClick = onPlayAll, modifier = Modifier.tvFocusRing(splitLeadingFocusShape(), ConnectedFocusScale)) {
                 Icon(Icons.Filled.PlayArrow, null, Modifier.size(SplitButtonDefaults.LeadingIconSize))
                 Spacer(Modifier.width(8.dp))
                 Text(label)
@@ -341,7 +343,7 @@ fun PlayAllSplitButton(
         trailingButton = {
             if (hasMenu) {
                 Box {
-                    SplitButtonDefaults.TrailingButton(
+                    SplitTrailingButton(
                         checked = expanded,
                         onCheckedChange = { expanded = it },
                         modifier = Modifier

@@ -32,7 +32,6 @@ import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Verified
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearWavyProgressIndicator
@@ -40,7 +39,16 @@ import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import com.github.mytv.music.ui.components.AppAlertDialog
-import androidx.compose.material3.TextButton
+import com.github.mytv.music.ui.components.Button
+import com.github.mytv.music.ui.components.IconTone
+import com.github.mytv.music.ui.components.ListRow
+import com.github.mytv.music.ui.components.LocalAppSnackbar
+import com.github.mytv.music.ui.components.LocalAppWindow
+import com.github.mytv.music.ui.components.SegmentedGroup
+import com.github.mytv.music.ui.components.TextButton
+import com.github.mytv.music.ui.components.TvFocusFill
+import com.github.mytv.music.ui.components.requestFocusWithRetry
+import com.github.mytv.music.ui.components.tvFocusRing
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -76,14 +84,7 @@ import com.github.mytv.music.ui.ErrorBlock
 import com.github.mytv.music.ui.InfoNote
 import com.github.mytv.music.ui.MusicActions
 import com.github.mytv.music.ui.MusicUiState
-import com.github.mytv.music.ui.components.IconTone
 import com.github.mytv.music.data.GithubMirror
-import com.github.mytv.music.ui.components.ListRow
-import com.github.mytv.music.ui.components.LocalAppSnackbar
-import com.github.mytv.music.ui.components.LocalAppWindow
-import com.github.mytv.music.ui.components.SegmentedGroup
-import com.github.mytv.music.ui.components.requestFocusWithRetry
-import com.github.mytv.music.ui.components.tvFocusRing
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -415,39 +416,42 @@ private fun LinkQrCell(
     openUri: (String) -> Unit,
 ) {
     val shape = RoundedCornerShape(20.dp)
-    Column(
-        modifier
-            .tvFocusRing(shape, scale = 1.02f)
-            .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .clickable { openUri(url) }
-            .padding(12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Box(
-            Modifier
-                .sizeIn(maxWidth = qrSize, maxHeight = qrSize)
-                .fillMaxWidth()
-                .aspectRatio(1f)
-                .clip(RoundedCornerShape(14.dp))
-                .background(Color.White)
-                .padding(10.dp),
-            contentAlignment = Alignment.Center,
+    TvFocusFill { fill ->
+        Column(
+            modifier
+                .tvFocusRing(shape, scale = 1.02f)
+                .clip(shape)
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .then(fill.paint)
+                .clickable { openUri(url) }
+                .padding(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            QrCodeImage(url, Modifier.fillMaxSize(), description = "$title 二维码")
+            Box(
+                Modifier
+                    .sizeIn(maxWidth = qrSize, maxHeight = qrSize)
+                    .fillMaxWidth()
+                    .aspectRatio(1f)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color.White)
+                    .padding(10.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                QrCodeImage(url, Modifier.fillMaxSize(), description = "$title 二维码")
+            }
+            Text(
+                title,
+                Modifier.padding(top = 12.dp),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                host,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
         }
-        Text(
-            title,
-            Modifier.padding(top = 12.dp),
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.Bold,
-        )
-        Text(
-            host,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
     }
 }
 

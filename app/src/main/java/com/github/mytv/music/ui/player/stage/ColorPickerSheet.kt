@@ -23,11 +23,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
@@ -71,9 +69,11 @@ import com.materialkolor.ktx.toColor
 import com.materialkolor.ktx.toHct
 import com.github.mytv.music.data.RECENT_COLORS_LIMIT
 import com.github.mytv.music.ui.components.AdaptiveSheet
+import com.github.mytv.music.ui.components.Button
 import com.github.mytv.music.ui.components.FoldSide
 import com.github.mytv.music.ui.components.LocalAppWindow
 import com.github.mytv.music.ui.components.LocalSheetClose
+import com.github.mytv.music.ui.components.TextButton
 import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.library.TvDefaultFocus
 import kotlin.math.min

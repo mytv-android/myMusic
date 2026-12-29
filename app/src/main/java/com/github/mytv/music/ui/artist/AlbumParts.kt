@@ -27,7 +27,6 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
@@ -61,6 +60,7 @@ import com.github.mytv.music.data.AlbumSummary
 import com.github.mytv.music.data.Song
 import com.github.mytv.music.ui.CoverBox
 import com.github.mytv.music.ui.charts.DiscoverCard
+import com.github.mytv.music.ui.components.FocusSurface
 import com.github.mytv.music.ui.components.LocalAppWindow
 import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.theme.LocalAppearance
@@ -198,6 +198,8 @@ internal fun ExpandableText(
                         .tvFocusRing(RoundedCornerShape(12.dp), scale = 1.01f)
                         .clip(RoundedCornerShape(12.dp))
                         .clickable(onClickLabel = if (expanded) "收起" else "展开") { expanded = !expanded }
+                        // 焦点描边画在内侧，字要让开它
+                        .then(if (LocalAppWindow.current.isTv) Modifier.padding(horizontal = 12.dp, vertical = 8.dp) else Modifier)
                         .semantics { stateDescription = if (expanded) "已展开" else "已收起" }
                 } else {
                     Modifier
@@ -228,7 +230,7 @@ internal fun ExpandableText(
 @Composable
 internal fun ArtistPill(name: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val tv = LocalAppWindow.current.isTv
-    Surface(
+    FocusSurface(
         onClick = onClick,
         modifier = modifier
             .heightIn(min = if (tv) 44.dp else 36.dp)

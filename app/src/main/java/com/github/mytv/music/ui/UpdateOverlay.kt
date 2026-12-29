@@ -22,14 +22,18 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.SystemUpdate
 import com.github.mytv.music.ui.components.AppAlertDialog
-import androidx.compose.material3.Button
+import com.github.mytv.music.ui.components.Button
+import com.github.mytv.music.ui.components.IconButton
+import com.github.mytv.music.ui.components.LocalAppWindow
+import com.github.mytv.music.ui.components.TextButton
+import com.github.mytv.music.ui.components.TvFocusFill
+import com.github.mytv.music.ui.components.requestFocusWithRetry
+import com.github.mytv.music.ui.components.tvFocusRing
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -59,9 +63,6 @@ import com.github.mytv.music.data.update.UpdateUiState
 import com.github.mytv.music.data.update.formatReleaseDate
 import com.github.mytv.music.data.update.formatSize
 import com.github.mytv.music.ui.adaptive.DialogAvoidsFold
-import com.github.mytv.music.ui.components.LocalAppWindow
-import com.github.mytv.music.ui.components.tvFocusRing
-import com.github.mytv.music.ui.components.requestFocusWithRetry
 import kotlinx.coroutines.delay
 import java.time.ZoneId
 
@@ -135,48 +136,51 @@ fun UpdateOverlay(
  */
 @Composable
 private fun UpdateReminderPill(info: UpdateInfo, actions: MusicActions, modifier: Modifier) {
-    val scheme = MaterialTheme.colorScheme
-    Row(
-        modifier
-            .tvFocusRing(CircleShape)
-            .clip(CircleShape)
-            .background(scheme.surfaceContainerHigh)
-            .clickable(onClick = actions::reopenUpdatePrompt)
-            .padding(start = 8.dp, end = 12.dp, top = 8.dp, bottom = 8.dp)
-            // 内部按钮已移除，整条是唯一按钮；读屏仍需报出「按钮」类型
-            .semantics(mergeDescendants = true) {
-                role = Role.Button
-                liveRegion = LiveRegionMode.Polite
-            },
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Box(
-            Modifier
-                .size(40.dp)
-                .clip(MaterialShapes.Cookie9Sided.toShape())
-                .background(scheme.primary),
-            contentAlignment = Alignment.Center,
+    TvFocusFill { fill ->
+        val scheme = MaterialTheme.colorScheme
+        Row(
+            modifier
+                .tvFocusRing(CircleShape)
+                .clip(CircleShape)
+                .background(scheme.surfaceContainerHigh)
+                .then(fill.paint)
+                .clickable(onClick = actions::reopenUpdatePrompt)
+                .padding(start = 8.dp, end = 12.dp, top = 8.dp, bottom = 8.dp)
+                // 内部按钮已移除，整条是唯一按钮；读屏仍需报出「按钮」类型
+                .semantics(mergeDescendants = true) {
+                    role = Role.Button
+                    liveRegion = LiveRegionMode.Polite
+                },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Icon(Icons.Outlined.SystemUpdate, null, Modifier.size(20.dp), tint = scheme.onPrimary)
+            Box(
+                Modifier
+                    .size(40.dp)
+                    .clip(MaterialShapes.Cookie9Sided.toShape())
+                    .background(scheme.primary),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Outlined.SystemUpdate, null, Modifier.size(20.dp), tint = scheme.onPrimary)
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    "发现新版本 myMusic ${info.versionName}",
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    "点一下打开更新",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            // 整条已经可点，这里只是标签：再放一个焦点目标，遥控器要多按一次才能走
+            Text("更新", style = MaterialTheme.typography.labelLarge, color = scheme.primary)
         }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                "发现新版本 myMusic ${info.versionName}",
-                style = MaterialTheme.typography.titleSmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                "点一下打开更新",
-                style = MaterialTheme.typography.bodySmall,
-                color = scheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        // 整条已经可点，这里只是标签：再放一个焦点目标，遥控器要多按一次才能走
-        Text("更新", style = MaterialTheme.typography.labelLarge, color = scheme.primary)
     }
 }
 

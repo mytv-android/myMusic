@@ -24,10 +24,8 @@ import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -60,7 +58,9 @@ import com.github.mytv.music.playback.karaoke.StemCache
 import com.github.mytv.music.playback.karaoke.TakeMixer
 import com.github.mytv.music.ui.ConfirmDialog
 import com.github.mytv.music.ui.components.AdaptiveSheet
+import com.github.mytv.music.ui.components.IconButton
 import com.github.mytv.music.ui.components.ListRow
+import com.github.mytv.music.ui.components.OutlinedButton
 import com.github.mytv.music.ui.components.SectionLabel
 import com.github.mytv.music.ui.components.SwitchRow
 import com.github.mytv.music.ui.components.tvFocusRing

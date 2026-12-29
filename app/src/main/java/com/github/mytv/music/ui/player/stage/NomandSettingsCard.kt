@@ -21,7 +21,7 @@ import com.github.mytv.music.data.NomandBackdropPrefs
 import com.github.mytv.music.data.NomandEffect
 import com.github.mytv.music.ui.components.ConnectedToggleGroup
 import com.github.mytv.music.ui.components.LocalAppWindow
-import com.github.mytv.music.ui.components.tvFocusRing
+import com.github.mytv.music.ui.components.tvSliderFocus
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -111,7 +111,7 @@ private fun NomandSlider(
             modifier = Modifier
                 .fillMaxWidth()
                 .then(if (tv) Modifier.tvSliderKeys(value, 0.05f, range) { onChange(it) } else Modifier)
-                .tvFocusRing(RoundedCornerShape(12.dp)),
+                .tvSliderFocus(),
         )
     }
 }

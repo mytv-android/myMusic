@@ -5,8 +5,12 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.automirrored.filled.CallMerge
+import com.github.mytv.music.ui.components.AppAlertDialog
+import com.github.mytv.music.ui.components.Button
+import com.github.mytv.music.ui.components.FocusSurface
 import com.github.mytv.music.ui.components.PlaylistGroupTabs
 import com.github.mytv.music.ui.components.SectionLabel
+import com.github.mytv.music.ui.components.TextButton
 import com.github.mytv.music.ui.components.tvFieldFocusExit
 import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.library.CountTag
@@ -63,19 +67,15 @@ import androidx.compose.material.icons.filled.QueuePlayNext
 import androidx.compose.material.icons.filled.FindReplace
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Tune
-import com.github.mytv.music.ui.components.AppAlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -609,7 +609,7 @@ fun MusicChip(
     role: androidx.compose.ui.semantics.Role = androidx.compose.ui.semantics.Role.RadioButton,
     onClick: () -> Unit,
 ) {
-    androidx.compose.material3.FilterChip(
+    com.github.mytv.music.ui.components.FilterChip(
         selected = selected,
         onClick = onClick,
         // 同名选项分属不同组时（浏览页 / 播放页风格），用 description 说明是哪一组
@@ -699,7 +699,7 @@ fun EmptyState(
                     }
                 }
                 if (secondaryLabel != null && onSecondary != null) {
-                    androidx.compose.material3.FilledTonalButton(
+                    com.github.mytv.music.ui.components.FilledTonalButton(
                         onClick = onSecondary,
                         modifier = Modifier
                             .heightIn(min = 48.dp)
@@ -735,7 +735,7 @@ fun ErrorBlock(message: String, onRetry: (() -> Unit)? = null) {
                 color = MaterialTheme.colorScheme.onErrorContainer,
             )
             if (onRetry != null) {
-                androidx.compose.material3.FilledTonalButton(
+                com.github.mytv.music.ui.components.FilledTonalButton(
                     onClick = onRetry,
                     modifier = Modifier.tvFocusRing(RoundedCornerShape(20.dp)),
                     colors = ButtonDefaults.filledTonalButtonColors(
@@ -1416,7 +1416,7 @@ private fun QuickAction(
     enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
-    Surface(
+    FocusSurface(
         onClick = onClick,
         enabled = enabled,
         modifier = modifier.height(72.dp).tvFocusRing(RoundedCornerShape(20.dp)),

@@ -32,7 +32,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
@@ -62,6 +61,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.github.mytv.music.playback.SleepTimerState
+import com.github.mytv.music.ui.components.FocusSurface
 import com.github.mytv.music.ui.components.tvFocusRing
 import kotlin.math.roundToInt
 
@@ -274,7 +274,7 @@ private fun GroupSegment(
     // 最小触控尺寸再居中摆：裁切形状按撑大后的 48dp 算，底色却只有段宽，两侧圆角落到外面，
     // 看起来按钮左右被切平（#137）。三段连成一块，触控区就按段宽，不再撑
     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-        Surface(
+        FocusSurface(
             onClick = onClick,
             modifier = modifier
                 // 焦点环放在裁切图层外面：放在里面时放大被裁掉、描边也只剩内侧一半
@@ -328,7 +328,7 @@ fun ToolbarIconButton(
     size: Dp = 48.dp,
     iconSize: Dp = 24.dp,
 ) {
-    Surface(
+    FocusSurface(
         onClick = onClick,
         modifier = modifier
             .size(size)
@@ -374,7 +374,7 @@ fun ToolbarSleepButton(sleep: SleepTimerState, onOpenTimer: () -> Unit, modifier
 @Composable
 private fun SleepRemaining(sleep: SleepTimerState, remaining: State<Long>, onOpenTimer: () -> Unit, modifier: Modifier) {
     val text = if (sleep.endOfTrack) "本首结束" else formatClock(remaining.value)
-    Surface(
+    FocusSurface(
         onClick = onOpenTimer,
         modifier = modifier
             .height(48.dp)

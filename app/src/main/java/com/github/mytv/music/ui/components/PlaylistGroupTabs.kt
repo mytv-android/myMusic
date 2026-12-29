@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material3.Icon
@@ -17,13 +18,18 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.github.mytv.music.data.ProviderInfo
 import com.github.mytv.music.ui.providerName
+
+/** 焦点落在分组上时的浅灰块：上面圆角，下面平着接指示线。 */
+private val TabFocusShape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp)
 
 /**
  * 歌单分组 tab：全部 / 本地 / 各绑定平台。歌单库和「加到歌单」面板共用同一套外观，
@@ -68,32 +74,38 @@ fun PlaylistGroupTabs(
                 "" -> "本地"
                 else -> providerName(providers, source)
             }
-            Tab(
-                selected = isSelected,
-                onClick = { if (isSelected) onConfirm?.invoke() else onSelect(source) },
-                modifier = Modifier.tvFocusRing(scale = 1f).then(
-                    if (isSelected) {
-                        Modifier
-                            .then(if (focus != null) Modifier.focusRequester(focus) else Modifier)
-                            .then(if (onFocusChange != null) Modifier.onFocusChanged { onFocusChange(it.isFocused) } else Modifier)
-                    } else {
-                        Modifier
-                    },
-                ),
-            ) {
-                Row(
-                    Modifier.heightIn(min = 48.dp).padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+            TvFocusFill { fill ->
+                Tab(
+                    selected = isSelected,
+                    onClick = { if (isSelected) onConfirm?.invoke() else onSelect(source) },
+                    modifier = Modifier
+                        .tvFocusRing(TabFocusShape, scale = 1f)
+                        .clip(if (fill.focused) TabFocusShape else RectangleShape)
+                        .then(fill.paint)
+                        .then(
+                            if (isSelected) {
+                                Modifier
+                                    .then(if (focus != null) Modifier.focusRequester(focus) else Modifier)
+                                    .then(if (onFocusChange != null) Modifier.onFocusChanged { onFocusChange(it.isFocused) } else Modifier)
+                            } else {
+                                Modifier
+                            },
+                        ),
                 ) {
-                    if (source == null) {
-                        Icon(Icons.Outlined.Apps, null, Modifier.size(18.dp))
-                    } else {
-                        ProviderIcon(id = source.ifBlank { "local" }, name = label, size = 20.dp, active = isSelected)
-                    }
-                    Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    counts[source]?.let { count ->
-                        Text(count.toString(), style = MaterialTheme.typography.labelMedium)
+                    Row(
+                        Modifier.heightIn(min = 48.dp).padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (source == null) {
+                            Icon(Icons.Outlined.Apps, null, Modifier.size(18.dp))
+                        } else {
+                            ProviderIcon(id = source.ifBlank { "local" }, name = label, size = 20.dp, active = isSelected)
+                        }
+                        Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        counts[source]?.let { count ->
+                            Text(count.toString(), style = MaterialTheme.typography.labelMedium)
+                        }
                     }
                 }
             }

@@ -19,15 +19,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudUpload
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -65,7 +62,10 @@ import com.github.mytv.music.data.sync.SyncStatus
 import com.github.mytv.music.ui.ErrorBlock
 import com.github.mytv.music.ui.InfoNote
 import com.github.mytv.music.ui.MusicActions
+import com.github.mytv.music.ui.components.Button
+import com.github.mytv.music.ui.components.FilledTonalButton
 import com.github.mytv.music.ui.components.LocalAppWindow
+import com.github.mytv.music.ui.components.TextButton
 import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.settings.QrCodeImage
 import kotlinx.coroutines.CancellationException

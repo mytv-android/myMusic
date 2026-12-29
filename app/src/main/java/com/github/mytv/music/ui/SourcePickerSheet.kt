@@ -27,7 +27,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -64,8 +63,10 @@ import com.github.mytv.music.ui.components.SegmentGap
 import com.github.mytv.music.ui.components.SongRow
 import com.github.mytv.music.ui.components.StatusGlyph
 import com.github.mytv.music.ui.components.SwitchRow
-import com.github.mytv.music.ui.components.segmentShape
+import com.github.mytv.music.ui.components.TextButton
+import com.github.mytv.music.ui.components.TvFocusFill
 import com.github.mytv.music.ui.components.requestFocusWithRetry
+import com.github.mytv.music.ui.components.segmentShape
 import com.github.mytv.music.ui.components.tvFocusRing
 
 /**
@@ -265,86 +266,89 @@ private fun SourceRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val shape = segmentShape(index, count)
-    val container = if (current) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh
-    val content = if (current) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
-    val variant = if (current) MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant
-    val detail = when {
-        detailOverride != null -> detailOverride
-        source == null -> "未匹配 · 点按后在该平台检索同一版本"
-        else -> listOf(
-            when (availability) {
-                Availability.Playable -> "完整"
-                Availability.PreviewOnly -> "试听片段"
-                Availability.VipOnly -> "VIP · 需要会员"
-                Availability.Unavailable -> "没有版权"
-                else -> "待检测"
-            },
-            source.qualityLabel.takeIf { it != "音质未知" }.orEmpty(),
-            duration,
-        ).filter { it.isNotBlank() }.joinToString(" · ")
-    }
-    Row(
-        modifier
-            .fillMaxWidth()
-            .heightIn(min = 64.dp)
-            .tvFocusRing(shape, scale = 1.02f)
-            .clip(shape)
-            .background(container)
-            .clickable(enabled = enabled, onClick = onClick)
-            .semantics {
-                role = Role.Button
-                // “已固定”在行内有文字标签，这里只补当前音源，避免读两遍
-                stateDescription = if (current) "当前音源" else ""
-            }
-            .padding(start = 12.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        ProviderIcon(
-            id = providerId,
-            name = providerName,
-            size = 40.dp,
-            // 当前音源用 primary 描边标出，和设置里的平台头像一致
-            active = current,
-        )
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    providerName,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = if (current) FontWeight.Bold else FontWeight.Medium,
-                    color = content,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (pinned) SmallLabel("首选", MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
-            }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (availability != null) StatusGlyph(availability, glyphColor(availability), 8.dp)
-                Text(
-                    detail,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = variant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+    TvFocusFill { fill ->
+        val shape = segmentShape(index, count, selected = fill.focused)
+        val container = if (current) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh
+        val content = if (current) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
+        val variant = if (current) MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant
+        val detail = when {
+            detailOverride != null -> detailOverride
+            source == null -> "未匹配 · 点按后在该平台检索同一版本"
+            else -> listOf(
+                when (availability) {
+                    Availability.Playable -> "完整"
+                    Availability.PreviewOnly -> "试听片段"
+                    Availability.VipOnly -> "VIP · 需要会员"
+                    Availability.Unavailable -> "没有版权"
+                    else -> "待检测"
+                },
+                source.qualityLabel.takeIf { it != "音质未知" }.orEmpty(),
+                duration,
+            ).filter { it.isNotBlank() }.joinToString(" · ")
         }
-        when {
-            busy -> LoadingIndicator(Modifier.size(32.dp))
-            splitMode -> if (source != null && enabled) {
-                Text("拆分", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
-            }
-            current -> Icon(Icons.Filled.Check, null, tint = MaterialTheme.colorScheme.primary)
-            availability == Availability.VipOnly -> SmallLabel("VIP", MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer)
-            availability == Availability.PreviewOnly -> SmallLabel("试听", MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.colorScheme.onSurfaceVariant)
-            else -> Text(
-                if (source == null && providerId != LxPlatform.PROVIDER_ID) "检索" else "播放",
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary,
+        Row(
+            modifier
+                .fillMaxWidth()
+                .heightIn(min = 64.dp)
+                .tvFocusRing(shape, scale = 1.02f)
+                .clip(shape)
+                .background(container)
+                .then(fill.paint)
+                .clickable(enabled = enabled, onClick = onClick)
+                .semantics {
+                    role = Role.Button
+                    // “已固定”在行内有文字标签，这里只补当前音源，避免读两遍
+                    stateDescription = if (current) "当前音源" else ""
+                }
+                .padding(start = 12.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            ProviderIcon(
+                id = providerId,
+                name = providerName,
+                size = 40.dp,
+                // 当前音源用 primary 描边标出，和设置里的平台头像一致
+                active = current,
             )
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        providerName,
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = if (current) FontWeight.Bold else FontWeight.Medium,
+                        color = content,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (pinned) SmallLabel("首选", MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (availability != null) StatusGlyph(availability, glyphColor(availability), 8.dp)
+                    Text(
+                        detail,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = variant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            when {
+                busy -> LoadingIndicator(Modifier.size(32.dp))
+                splitMode -> if (source != null && enabled) {
+                    Text("拆分", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                }
+                current -> Icon(Icons.Filled.Check, null, tint = MaterialTheme.colorScheme.primary)
+                availability == Availability.VipOnly -> SmallLabel("VIP", MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer)
+                availability == Availability.PreviewOnly -> SmallLabel("试听", MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.colorScheme.onSurfaceVariant)
+                else -> Text(
+                    if (source == null && providerId != LxPlatform.PROVIDER_ID) "检索" else "播放",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
         }
     }
 }
@@ -393,27 +397,30 @@ private fun PickerNote(text: String, error: Boolean) {
 @Composable
 private fun ExpandRow(label: String, summary: String, expanded: Boolean, onToggle: () -> Unit) {
     val shape = RoundedCornerShape(16.dp)
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(top = 12.dp, bottom = 6.dp)
-            .heightIn(min = 48.dp)
-            .tvFocusRing(shape, scale = 1.02f)
-            .clip(shape)
-            .clickable(onClick = onToggle)
-            .semantics { stateDescription = if (expanded) "已展开" else "已收起" }
-            .padding(horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-            Text(summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    TvFocusFill { fill ->
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(top = 12.dp, bottom = 6.dp)
+                .heightIn(min = 48.dp)
+                .tvFocusRing(shape, scale = 1.02f)
+                .clip(shape)
+                .then(fill.paint)
+                .clickable(onClick = onToggle)
+                .semantics { stateDescription = if (expanded) "已展开" else "已收起" }
+                .padding(horizontal = if (LocalAppWindow.current.isTv) 12.dp else 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Text(summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Icon(
+                if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
-        Icon(
-            if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
-            null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
 }
 

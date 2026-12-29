@@ -30,7 +30,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ShortNavigationBar
 import androidx.compose.material3.ShortNavigationBarItem
@@ -66,6 +65,7 @@ import com.github.mytv.music.ui.MusicUiState
 import com.github.mytv.music.ui.TopTab
 import com.github.mytv.music.ui.visibleTopTabs
 import com.github.mytv.music.ui.openLabel
+import com.github.mytv.music.ui.components.IconButton
 import com.github.mytv.music.ui.components.LocalSelectionChrome
 import com.github.mytv.music.ui.components.PlayButtonSize
 import com.github.mytv.music.ui.components.PlayPauseButton

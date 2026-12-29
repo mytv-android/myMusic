@@ -14,10 +14,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import com.github.mytv.music.ui.components.AppDialog
+import com.github.mytv.music.ui.components.Button
+import com.github.mytv.music.ui.components.FilledTonalButton
+import com.github.mytv.music.ui.components.LocalAppWindow
+import com.github.mytv.music.ui.components.tvFocusRing
 import androidx.compose.ui.window.DialogProperties
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -72,8 +74,6 @@ import com.github.mytv.music.data.sync.newPanelToken
 import com.github.mytv.music.ui.AppNav
 import com.github.mytv.music.ui.ErrorBlock
 import com.github.mytv.music.ui.adaptive.DialogAvoidsFold
-import com.github.mytv.music.ui.components.LocalAppWindow
-import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.karaoke.RequestLocalNetworkOnce
 import com.github.mytv.music.ui.library.InitialMergeDialog
 import com.github.mytv.music.ui.library.LocalNetworkHint

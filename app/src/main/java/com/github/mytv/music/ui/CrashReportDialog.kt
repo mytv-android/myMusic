@@ -13,11 +13,15 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import com.github.mytv.music.ui.components.AppAlertDialog
-import androidx.compose.material3.Button
+import com.github.mytv.music.ui.components.Button
+import com.github.mytv.music.ui.components.LocalAppSnackbar
+import com.github.mytv.music.ui.components.LocalAppWindow
+import com.github.mytv.music.ui.components.TextButton
+import com.github.mytv.music.ui.components.requestFocusWithRetry
+import com.github.mytv.music.ui.components.tvFocusRing
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -34,10 +38,6 @@ import androidx.compose.ui.unit.dp
 import com.github.mytv.music.CrashReport
 import com.github.mytv.music.CrashReporter
 import com.github.mytv.music.ui.adaptive.DialogAvoidsFold
-import com.github.mytv.music.ui.components.LocalAppSnackbar
-import com.github.mytv.music.ui.components.LocalAppWindow
-import com.github.mytv.music.ui.components.requestFocusWithRetry
-import com.github.mytv.music.ui.components.tvFocusRing
 import kotlinx.coroutines.launch
 
 /** 启动时提示和关于页复查共用；链接不含报告正文，复制与打开 GitHub 都是用户主动操作。 */

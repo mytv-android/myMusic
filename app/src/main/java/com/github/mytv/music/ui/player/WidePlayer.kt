@@ -42,7 +42,6 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -95,8 +94,11 @@ import com.github.mytv.music.playback.SleepTimerState
 import com.github.mytv.music.ui.MusicActions
 import com.github.mytv.music.ui.ParsedLyrics
 import com.github.mytv.music.ui.adaptive.FoldSplit
+import com.github.mytv.music.ui.components.FocusSurface
+import com.github.mytv.music.ui.components.IconButton
 import com.github.mytv.music.ui.components.LocalAppWindow
 import com.github.mytv.music.ui.components.WavySeekBar
+import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.player.stage.LyricStage
 import com.github.mytv.music.ui.player.stage.StageBinding
 import com.github.mytv.music.ui.player.stage.StageInsets
@@ -106,7 +108,6 @@ import com.github.mytv.music.ui.player.stage.coverColumnFits
 import com.github.mytv.music.ui.player.stage.coverColumnMetaWidth
 import com.github.mytv.music.ui.player.stage.rememberLyricsFallback
 import com.github.mytv.music.ui.player.stage.ToolbarAnimationButton
-import com.github.mytv.music.ui.components.tvFocusRing
 import com.github.mytv.music.ui.theme.LocalAppearance
 import kotlin.math.roundToInt
 
@@ -593,7 +594,7 @@ private fun BookControls(
 
 @Composable
 private fun DockSkipButton(icon: ImageVector, description: String, onClick: () -> Unit) {
-    Surface(
+    FocusSurface(
         onClick = onClick,
         modifier = Modifier
             .size(48.dp)
@@ -617,7 +618,7 @@ private fun DockPlayButton(playing: Boolean, onClick: () -> Unit) {
     val pressed by interaction.collectIsPressedAsState()
     val cookie = MaterialShapes.Cookie12Sided.toShape()
     val scale = animateFloatAsState(if (pressed) 0.92f else 1f, MaterialTheme.motionScheme.fastSpatialSpec(), label = "dockPlayScale")
-    Surface(
+    FocusSurface(
         onClick = onClick,
         modifier = Modifier
             .size(72.dp)
