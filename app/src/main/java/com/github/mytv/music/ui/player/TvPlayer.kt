@@ -12,6 +12,8 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -66,6 +68,7 @@ import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.layout.MeasureResult
 import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.layout.MultiContentMeasurePolicy
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -75,8 +78,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.util.lerp
 import com.github.mytv.music.data.CoverShapeChoice
 import com.github.mytv.music.data.CrossfadeAnimation
@@ -525,6 +535,7 @@ private fun TvDock(
                             item.onClick,
                             item.on,
                             state = item.state,
+                            ambient = ambient,
                             size = metrics.button,
                             modifier = when (item.focus) {
                                 TvDockFocus.AddToPlaylist -> Modifier.focusRequester(addFocus)
@@ -608,24 +619,90 @@ private fun DockAction(
     onClick: () -> Unit,
     on: Boolean = false,
     state: String? = null,
+    ambient: Boolean = false,
     size: Dp = TvDockButton,
     modifier: Modifier = Modifier,
 ) {
-    FocusSurface(
-        onClick = onClick,
-        modifier = modifier
-            .size(size)
-            .tvFocusRing(CircleShape)
-            .semantics {
-                role = Role.Button
-                state?.let { stateDescription = it }
-            },
-        shape = CircleShape,
-        // 开着只把图标染主色，不换底色：电视 dock 一排圆钮，哪块变色都抢焦点
-        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
-        contentColor = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val tooltipText = when {
+        label.isBlank() -> ""
+        !state.isNullOrBlank() && state != label -> "$label · $state"
+        else -> label
+    }
+    Box(contentAlignment = Alignment.Center) {
+        FocusSurface(
+            onClick = onClick,
+            modifier = modifier
+                .size(size)
+                .tvFocusRing(CircleShape)
+                .semantics {
+                    role = Role.Button
+                    state?.let { stateDescription = it }
+                },
+            shape = CircleShape,
+            // 开着只把图标染主色，不换底色：电视 dock 一排圆钮，哪块变色都抢焦点
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
+            contentColor = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            interactionSource = interaction,
+        ) {
+            Box(contentAlignment = Alignment.Center) { Icon(icon, label) }
+        }
+        if (focused && !ambient && tooltipText.isNotBlank()) {
+            TvDockFocusTooltip(text = tooltipText)
+        }
+    }
+}
+
+@Composable
+private fun TvDockFocusTooltip(text: String) {
+    val density = LocalDensity.current
+    val positionProvider = remember(density) {
+        val gapPx = with(density) { 10.dp.roundToPx() }
+        val marginPx = with(density) { 16.dp.roundToPx() }
+        AboveDockButtonPositionProvider(gapPx = gapPx, marginPx = marginPx)
+    }
+    Popup(
+        popupPositionProvider = positionProvider,
+        properties = PopupProperties(
+            focusable = false,
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false,
+        ),
     ) {
-        Box(contentAlignment = Alignment.Center) { Icon(icon, label) }
+        Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.94f),
+            contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+            shadowElevation = 6.dp,
+        ) {
+            Text(
+                text = text,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
+}
+
+private class AboveDockButtonPositionProvider(
+    private val gapPx: Int,
+    private val marginPx: Int,
+) : PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize,
+    ): IntOffset {
+        val centerX = anchorBounds.left + (anchorBounds.width - popupContentSize.width) / 2
+        val maxX = (windowSize.width - popupContentSize.width - marginPx).coerceAtLeast(marginPx)
+        val x = centerX.coerceIn(marginPx, maxX)
+        val y = (anchorBounds.top - popupContentSize.height - gapPx).coerceAtLeast(marginPx)
+        return IntOffset(x, y)
     }
 }
 
