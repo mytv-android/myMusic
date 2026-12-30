@@ -44,7 +44,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -86,8 +85,8 @@ private val Expanded = 240.dp
 
 /**
  * 电视导航抽屉：平时只显示图标；焦点进入后展开显示文字，并压暗右侧内容。展开是浮在内容上的，内容不重新布局。
- * 展开后不用按确定键：上下键把焦点移到哪一项就直接切到哪一项（[TvRailItem] 的 onFocus）；
- * 确定键照旧可以再按，落在当前入口上会回到该入口的首页。「正在播放」保持按确定键才开，免得经过就跳走。
+ * 焦点移动与页面切换分离：上下键只移动焦点，不触发切页或重绘，按确定键才切换页面（与 myBV 导航轨一致）；
+ * 落在当前入口上再按确定键会回到该入口首页。
  * 顺序按遥控器习惯把搜索放在最上面。顶上的“正在播放”按设置打开播放页或海报墙（[onOpenNowPlaying]）。
  */
 @Composable
@@ -105,11 +104,6 @@ fun TvNavRail(
     divertFocus: (FocusDirection) -> Boolean = { false },
 ) {
     var expanded by remember { mutableStateOf(false) }
-    // 焦点在抽屉里时，新页面自己的默认焦点（程序请求，方向 Enter）不许把焦点抢走，
-    // 否则上下键切一次页面抽屉就收起，得重新按左键进来；按右键进内容区（方向 Right）或按确定照旧放行
-    var locked by remember { mutableStateOf(false) }
-    // 鼠标点过的入口：焦点跟着点进来时不再重复触发 onFocus 的自动切换
-    var clicked by remember { mutableStateOf("") }
     val width = animateDpAsState(if (expanded) Expanded else Collapsed, MaterialTheme.motionScheme.fastSpatialSpec(), label = "tvRail")
     val order = remember(tabs) { listOf(TopTab.Search, TopTab.Charts, TopTab.Playlists, TopTab.Library).filter { it in tabs } }
     // 从内容区按左键进入抽屉时，焦点落在当前入口上，而不是几何上最近的一项
@@ -125,19 +119,9 @@ fun TvNavRail(
                     .fillMaxHeight()
                     .animatedWidth(width)
                     .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                    .onFocusChanged {
-                        expanded = it.hasFocus
-                        // 焦点掉回抽屉（内容区的项被销毁）时不算用户正在抽屉里连续切，返回时照常让内容区把焦点收回去
-                        if (!it.hasFocus) {
-                            locked = false
-                            clicked = ""
-                        }
-                    }
+                    .onFocusChanged { expanded = it.hasFocus }
                     .focusProperties {
                         onEnter = { if (!divertFocus(requestedFocusDirection)) selectedFocus?.requestFocus() }
-                        onExit = {
-                            if (locked && requestedFocusDirection == FocusDirection.Enter) cancelFocusChange()
-                        }
                     }
                     .focusGroup()
                     .padding(horizontal = 12.dp, vertical = 32.dp),
@@ -149,12 +133,7 @@ fun TvNavRail(
                         detail = current.title,
                         selected = false,
                         expanded = expanded,
-                        // 按确定打开播放页时放掉抽屉的焦点锁，由播放页接管焦点
-                        onClick = {
-                            clicked = ""
-                            locked = false
-                            onOpenNowPlaying()
-                        },
+                        onClick = onOpenNowPlaying,
                         leading = { color, focused ->
                             NowPlayingCover(
                                 song = current,
@@ -178,25 +157,9 @@ fun TvNavRail(
                         detail = "",
                         selected = on,
                         expanded = expanded,
-                        // 按确定（旧操作）照旧让新页面拿焦点；上下键移过来（onFocus）才留在抽屉里连续切
-                        onClick = {
-                            clicked = tab.route
-                            locked = false
-                            onSelect(tab.route)
-                        },
+                        onClick = { onSelect(tab.route) },
                         icon = if (on) tab.selectedIcon else tab.icon,
                         modifier = Modifier.focusRequester(tabFocus.getValue(tab)),
-                        onFocus = {
-                            if (clicked == tab.route) {
-                                clicked = ""
-                            } else {
-                                clicked = ""
-                                if (selected != tab.route) {
-                                    locked = true
-                                    onSelect(tab.route)
-                                }
-                            }
-                        },
                     )
                 }
                 Spacer(Modifier.weight(1f))
@@ -206,25 +169,9 @@ fun TvNavRail(
                     detail = "",
                     selected = on,
                     expanded = expanded,
-                    onClick = {
-                        clicked = "settings"
-                        locked = false
-                        onSettings()
-                    },
+                    onClick = onSettings,
                     icon = if (on) Icons.Filled.Settings else Icons.Outlined.Settings,
                     modifier = Modifier.focusRequester(settingsFocus),
-                    onFocus = {
-                        // 切到设置页时放开焦点锁，让设置页把焦点接走、抽屉自动收起
-                        if (clicked == "settings") {
-                            clicked = ""
-                        } else {
-                            clicked = ""
-                            if (selected != "settings") {
-                                locked = false
-                                onSettings()
-                            }
-                        }
-                    },
                 )
             }
             AnimatedVisibility(expanded, enter = fadeIn(), exit = fadeOut()) {
@@ -260,16 +207,11 @@ private fun TvRailItem(
     icon: ImageVector? = null,
     leading: (@Composable (content: Color, focused: Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier,
-    onFocus: (() -> Unit)? = null,
     progressPosition: State<Long>? = null,
     progressDuration: Long = 0L,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
-    val currentOnFocus by rememberUpdatedState(onFocus)
-    LaunchedEffect(focused) {
-        if (focused) currentOnFocus?.invoke()
-    }
     TvFocusFill { fill ->
         val container = when {
             fill.focused -> MaterialTheme.colorScheme.surface
