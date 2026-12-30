@@ -2,15 +2,21 @@ package com.github.mytv.music.data.native
 
 import com.github.mytv.music.AppLog
 import com.github.mytv.music.data.AlbumDetail
+import com.github.mytv.music.data.AlbumSummary
+import com.github.mytv.music.data.ArtistAlbumPage
+import com.github.mytv.music.data.ArtistDetail
+import com.github.mytv.music.data.ArtistProfile
 import com.github.mytv.music.data.CollectionResult
 import com.github.mytv.music.data.Playlist
 import com.github.mytv.music.data.PlaylistCategory
 import com.github.mytv.music.data.ProviderInfo
 import com.github.mytv.music.data.Song
 import com.github.mytv.music.data.TopList
+import com.github.mytv.music.data.normalizePublishTime
 import com.github.mytv.music.playback.AppleWidevineDrmCallback
 import android.content.Context
 import java.io.File
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.coroutines.async
@@ -43,6 +49,7 @@ private val APPLE_INFO = ProviderInfo(
     playlistSongs = true,
     parsePlaylist = true,
     searchAlbum = true,
+    searchArtist = true,
     albumSongs = true,
     parseAlbum = true,
     userPlaylists = false,
@@ -444,6 +451,144 @@ class AppleProvider : BaseNativeProvider(APPLE_INFO) {
         return json.decodeFromString<AppleSearchResponse>(body).results.albums.data.map(::albumFromResource)
     }
 
+    override suspend fun searchArtists(cookie: String, keyword: String): List<Playlist> {
+        val body = ampGet(
+            cookie,
+            "/v1/catalog/${storefront(cookie)}/search",
+            mapOf(
+                "term" to keyword,
+                "types" to "artists",
+                "limit" to ARTIST_SEARCH_LIMIT.toString(),
+                "l" to APPLE_LOCALE,
+            ),
+        )
+        return parseArtistSearch(body)
+    }
+
+    internal fun parseArtistSearch(body: String): List<Playlist> =
+        json.decodeFromString<AppleSearchResponse>(body).results.artists.data
+            .filter { it.id.isNotBlank() && it.attributes.name.isNotBlank() }
+            .map(::artistFromResource)
+
+    override suspend fun artistSongs(cookie: String, id: String): List<Song> {
+        val artistId = requireArtistId(id)
+        val storefront = storefront(cookie)
+        val body = runCatching {
+            ampGet(
+                cookie,
+                "/v1/catalog/$storefront/artists/$artistId/view/top-songs",
+                mapOf(
+                    "limit" to ARTIST_SONG_LIMIT.toString(),
+                    "extend" to "extendedAssetUrls",
+                    "l" to APPLE_LOCALE,
+                ),
+            )
+        }.getOrElse { error ->
+            // 无热门歌曲的艺人可能返回 404 / 40403（No related resources），按空列表处理
+            if (error.isNoRelatedResources()) return emptyList()
+            throw error
+        }
+        return parseArtistSongs(body, storefront)
+    }
+
+    internal fun parseArtistSongs(body: String, storefront: String = ""): List<Song> =
+        json.decodeFromString<AppleResourceListResponse>(body).data
+            .filter { it.id.isNotBlank() }
+            .map { songFromCatalog(it, storefront) }
+
+    override suspend fun artistDetail(cookie: String, id: String): ArtistDetail {
+        val artistId = requireArtistId(id)
+        val storefront = storefront(cookie)
+        val body = ampGet(
+            cookie,
+            "/v1/catalog/$storefront/artists/$artistId",
+            mapOf(
+                "views" to "top-songs",
+                "extend" to "editorialNotes,artistBio,origin,bornOrFormed",
+                "extend[songs]" to "extendedAssetUrls",
+                "l" to APPLE_LOCALE,
+            ),
+        )
+        return parseArtistDetail(body, storefront)
+    }
+
+    internal fun parseArtistDetail(body: String, storefront: String = ""): ArtistDetail {
+        val resource = json.decodeFromString<AppleResourceResponse>(body).data.firstOrNull()
+            ?: throw IllegalStateException("apple artist not found")
+        val attr = resource.attributes
+        val albumsRel = resource.relationships.albums
+        // 歌手资源附带的 albums 关系默认只返前 25 条：有 next 时总数未知，留 0 交给专辑列表兜底，不虚报 25
+        val albumCount = if (albumsRel.next.isBlank() && albumsRel.data.isNotEmpty()) albumsRel.data.size else 0
+        val genres = appleGenresText(attr.genreNames)
+        val facts = buildList {
+            if (genres.isNotBlank() && genres.length <= ARTIST_FACT_MAX_LENGTH) add("流派" to genres)
+            val origin = attr.origin.trim()
+            if (origin.isNotBlank() && origin.length <= ARTIST_FACT_MAX_LENGTH) add("地区" to origin)
+            val born = attr.bornOrFormed.trim()
+            if (born.isNotBlank() && born.length <= ARTIST_FACT_MAX_LENGTH) add("出生 / 成立" to born)
+        }
+        val description = artistPlainText(
+            attr.artistBio
+                .ifBlank { attr.editorialNotes.standard }
+                .ifBlank { attr.editorialNotes.short },
+        )
+        val link = attr.url.ifBlank {
+            val sf = storefront.takeIf { it.matches(Regex("^[a-z]{2}$")) } ?: "us"
+            "$APPLE_HOME/$sf/artist/${resource.id}"
+        }
+        val profile = ArtistProfile(
+            id = resource.id,
+            name = attr.name,
+            source = "apple",
+            avatar = artworkUrl(attr.artwork.url, ARTIST_AVATAR_SIZE),
+            description = description,
+            albumCount = albumCount,
+            facts = facts,
+            link = link,
+        )
+        val hotSongs = resource.views.topSongs.data
+            .filter { it.id.isNotBlank() }
+            .map { songFromCatalog(it, storefront) }
+        return ArtistDetail(profile = profile, hotSongs = hotSongs)
+    }
+
+    override suspend fun artistAlbums(cookie: String, id: String, page: Int, limit: Int): ArtistAlbumPage {
+        val artistId = requireArtistId(id)
+        val size = limit.coerceIn(1, ARTIST_ALBUM_PAGE_MAX)
+        val offset = (page.coerceAtLeast(1) - 1) * size
+        val body = runCatching {
+            ampGet(
+                cookie,
+                "/v1/catalog/${storefront(cookie)}/artists/$artistId/albums",
+                mapOf(
+                    "limit" to size.toString(),
+                    "offset" to offset.toString(),
+                    "sort" to "-releaseDate",
+                    "l" to APPLE_LOCALE,
+                ),
+            )
+        }.getOrElse { error ->
+            // 实测 offset 超过专辑总数，或 0 专辑艺人（40403 No related resources）时 Apple 返回 404
+            if ((offset > 0 && error.isNotFound()) || error.isNoRelatedResources()) {
+                return ArtistAlbumPage(emptyList(), total = 0, hasMore = false)
+            }
+            throw error
+        }
+        return parseArtistAlbums(body, artistId)
+    }
+
+    internal fun parseArtistAlbums(body: String, artistId: String): ArtistAlbumPage {
+        val response = json.decodeFromString<AppleResourceListResponse>(body)
+        val albums = response.data
+            .filter { it.id.isNotBlank() }
+            .map { albumSummaryFromResource(it, artistId) }
+        return ArtistAlbumPage(
+            albums = albums,
+            total = 0,
+            hasMore = response.next.isNotBlank() && albums.isNotEmpty(),
+        )
+    }
+
     override suspend fun albumSongs(cookie: String, id: String): List<Song> =
         parseAlbum(cookie, id).songs
 
@@ -454,15 +599,19 @@ class AppleProvider : BaseNativeProvider(APPLE_INFO) {
 
     override suspend fun parseAlbum(cookie: String, link: String): CollectionResult {
         val albumId = extractAppleId(link, "album") ?: throw IllegalArgumentException("invalid apple music album link: $link")
+        val storefront = storefront(cookie)
         val body = ampGet(
             cookie,
-            "/v1/catalog/${storefront(cookie)}/albums/$albumId",
-            mapOf("extend" to "extendedAssetUrls", "extend[songs]" to "extendedAssetUrls"),
+            "/v1/catalog/$storefront/albums/$albumId",
+            mapOf("extend" to "extendedAssetUrls", "extend[songs]" to "extendedAssetUrls", "include" to "artists"),
         )
+        return parseAlbumResponse(body, albumId, storefront)
+    }
+
+    internal fun parseAlbumResponse(body: String, albumId: String, storefront: String = ""): CollectionResult {
         val resource = json.decodeFromString<AppleResourceResponse>(body).data.firstOrNull()
             ?: throw IllegalStateException("apple album not found: $albumId")
         val playlist = albumFromResource(resource)
-        val storefront = storefront(cookie)
         val songs = resource.relationships.tracks.data.map { songFromCatalog(it, storefront) }
         return CollectionResult(playlist, songs)
     }
@@ -764,21 +913,91 @@ class AppleProvider : BaseNativeProvider(APPLE_INFO) {
 
     private fun albumFromResource(resource: AppleResource): Playlist {
         val attr = resource.attributes
+        val artistId = resource.relationships.artists.data.firstOrNull()?.id.orEmpty()
+        val albumType = appleAlbumType(attr)
         return Playlist(
             id = resource.id,
             name = attr.name,
-            cover = artworkUrl(attr.artwork.url, 300),
+            cover = artworkUrl(attr.artwork.url, 600),
             trackCount = attr.trackCount,
             creator = attr.artistName,
-            description = attr.editorialNotes.short.ifBlank { attr.editorialNotes.standard },
+            description = artistPlainText(attr.editorialNotes.standard.ifBlank { attr.editorialNotes.short }),
             source = "apple",
             link = attr.url,
             extra = buildMap {
                 if (attr.releaseDate.isNotBlank()) put("release_date", attr.releaseDate)
                 if (attr.recordLabel.isNotBlank()) put("record_label", attr.recordLabel)
+                if (artistId.isNotBlank()) put("artist_id", artistId)
+                if (albumType.isNotBlank()) put("album_type", albumType)
             },
         )
     }
+
+    private fun artistFromResource(resource: AppleResource): Playlist {
+        val attr = resource.attributes
+        val albumsRel = resource.relationships.albums
+        val exactAlbums = if (albumsRel.next.isBlank() && albumsRel.data.isNotEmpty()) albumsRel.data.size else 0
+        return Playlist(
+            id = resource.id,
+            name = attr.name,
+            cover = artworkUrl(attr.artwork.url, ARTIST_AVATAR_SIZE),
+            trackCount = 0,
+            creator = applePrimaryGenre(attr.genreNames),
+            description = artistPlainText(attr.editorialNotes.short.ifBlank { attr.editorialNotes.standard }),
+            source = "apple",
+            link = attr.url,
+            extra = buildMap {
+                put("type", "artist")
+                if (exactAlbums > 0) put("album_count", exactAlbums.toString())
+            },
+        )
+    }
+
+    private fun albumSummaryFromResource(resource: AppleResource, artistId: String): AlbumSummary {
+        val attr = resource.attributes
+        val resolvedArtistId = artistId.ifBlank {
+            resource.relationships.artists.data.firstOrNull()?.id.orEmpty()
+        }
+        return AlbumSummary(
+            id = resource.id,
+            name = attr.name,
+            source = "apple",
+            cover = artworkUrl(attr.artwork.url, 600),
+            artist = attr.artistName,
+            artistId = resolvedArtistId,
+            publishTime = normalizePublishTime(attr.releaseDate),
+            type = appleAlbumType(attr),
+            trackCount = attr.trackCount,
+            company = attr.recordLabel.trim(),
+            description = artistPlainText(attr.editorialNotes.standard.ifBlank { attr.editorialNotes.short }),
+            link = attr.url,
+        )
+    }
+
+    private fun appleAlbumType(attr: AppleAttributes): String = when {
+        attr.isSingle -> "Single"
+        attr.name.trimEnd().endsWith("- EP", ignoreCase = true) -> "EP"
+        attr.isCompilation -> "合辑"
+        else -> "专辑"
+    }
+
+    private fun appleGenresText(genres: List<String>): String {
+        val cleaned = genres.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        val specific = cleaned.filterNot(::isGenericAppleGenre)
+        return (specific.ifEmpty { cleaned }).joinToString(" / ")
+    }
+
+    private fun applePrimaryGenre(genres: List<String>): String {
+        val cleaned = genres.map { it.trim() }.filter { it.isNotEmpty() }
+        return cleaned.firstOrNull { !isGenericAppleGenre(it) } ?: cleaned.firstOrNull().orEmpty()
+    }
+
+    private fun isGenericAppleGenre(genre: String): Boolean =
+        genre == "音乐" || genre == "音樂" || genre == "ミュージック" || genre.equals("Music", ignoreCase = true)
+
+    private fun requireArtistId(id: String): String =
+        extractAppleId(id, "artist")?.takeIf { it.isNotEmpty() && it.all(Char::isDigit) }
+            ?: throw IllegalArgumentException("invalid apple music artist id: $id")
 
     private fun playlistFromResource(resource: AppleResource): Playlist {
         val attr = resource.attributes
@@ -915,6 +1134,11 @@ class AppleProvider : BaseNativeProvider(APPLE_INFO) {
     /** OkHttp 的异常信息形如 `HTTP 401 Unauthorized: ...`，用来识别 token 失效。 */
     private fun Throwable.isUnauthorized(): Boolean = APPLE_UNAUTHORIZED.containsMatchIn(message.orEmpty())
 
+    private fun Throwable.isNotFound(): Boolean = APPLE_NOT_FOUND.containsMatchIn(message.orEmpty())
+
+    private fun Throwable.isNoRelatedResources(): Boolean =
+        isNotFound() && message.orEmpty().contains("40403")
+
     private fun storefront(cookie: String): String {
         val declared = parseCookieParts(cookie)["storefront"].orEmpty().trim().lowercase(Locale.ROOT)
         declared.takeIf { it.matches(Regex("^[a-z]{2}$")) }?.let { return it }
@@ -1030,12 +1254,18 @@ class AppleProvider : BaseNativeProvider(APPLE_INFO) {
         const val APPLE_HOME = "https://music.apple.com"
         /** 歌单曲目分页的每页大小；Apple 的参数上限就是 300，301 会被直接拒掉。 */
         const val APPLE_TRACK_PAGE = 300
+        const val ARTIST_AVATAR_SIZE = 800
+        const val ARTIST_SEARCH_LIMIT = 25
+        const val ARTIST_SONG_LIMIT = 50
+        const val ARTIST_ALBUM_PAGE_MAX = 100
+        const val APPLE_LOCALE = "zh-Hans-CN"
 
         /** 只为拿入口 JS 包名用的轻量首页，2.7KB；[APPLE_HOME] 的 HTML 有 2MB。 */
         const val APPLE_BETA_HOME = "https://beta.music.apple.com/"
         const val AMP_API = "https://amp-api.music.apple.com"
         const val APPLE_WEB_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
         val APPLE_UNAUTHORIZED = Regex("""HTTP 40[13]\b""")
+        val APPLE_NOT_FOUND = Regex("""HTTP 404\b""")
 
         /**
          * 歌词子资源的两个端点。中文等语言 `syllable-lyrics` 给逐词歌词，
@@ -1312,6 +1542,7 @@ private data class AppleSearchResults(
     val songs: AppleResourceList = AppleResourceList(),
     val albums: AppleResourceList = AppleResourceList(),
     val playlists: AppleResourceList = AppleResourceList(),
+    val artists: AppleResourceList = AppleResourceList(),
 )
 
 @Serializable
@@ -1350,6 +1581,12 @@ private data class AppleResource(
     val type: String = "",
     val attributes: AppleAttributes = AppleAttributes(),
     val relationships: AppleRelationships = AppleRelationships(),
+    val views: AppleArtistViews = AppleArtistViews(),
+)
+
+@Serializable
+private data class AppleArtistViews(
+    @SerialName("top-songs") val topSongs: AppleResourceList = AppleResourceList(),
 )
 
 @Serializable
@@ -1366,6 +1603,12 @@ private data class AppleAttributes(
     val curatorName: String = "",
     val description: AppleText = AppleText(),
     val editorialNotes: AppleText = AppleText(),
+    val genreNames: List<String> = emptyList(),
+    val artistBio: String = "",
+    val origin: String = "",
+    val bornOrFormed: String = "",
+    val isSingle: Boolean = false,
+    val isCompilation: Boolean = false,
     val lastModifiedDate: String = "",
     val releaseDate: String = "",
     val recordLabel: String = "",
@@ -1412,6 +1655,8 @@ private data class AppleText(val short: String = "", val standard: String = "")
 private data class AppleRelationships(
     val tracks: AppleTrackRelationship = AppleTrackRelationship(),
     val lyrics: AppleLyricsRelationship = AppleLyricsRelationship(),
+    val artists: AppleNodeList = AppleNodeList(),
+    val albums: AppleTrackRelationship = AppleTrackRelationship(),
     /** grouping 树的下钻关系：tab → children → contents → playlists。 */
     val tabs: AppleNodeList = AppleNodeList(),
     val children: AppleNodeList = AppleNodeList(),
