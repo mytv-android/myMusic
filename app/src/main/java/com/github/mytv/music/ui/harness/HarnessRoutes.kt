@@ -21,7 +21,11 @@ fun NavGraphBuilder.harnessRoutes(app: AppNav) {
             onEdit = { id -> app.navigate("harness/model/$id") },
             onOpenPermissions = { app.navigate("harness/permissions") },
             onOpenAi = { app.navigate("settings/ai") },
+            onOpenMcp = { app.navigate("harness/mcp") },
         )
+    }
+    composable("harness/mcp") {
+        HarnessMcpScreen(onBack = app::back)
     }
     composable(
         "harness/model/{configId}",
