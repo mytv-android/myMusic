@@ -462,6 +462,9 @@ object HarnessToolGateway {
     /** 连接测试只给一个空工具，用来确认模型能否走完工具调用。 */
     fun pingSpec(): HarnessToolSpec = toolPing
 
+    /** 供局域网 MCP 适配层按名复用既有工具定义，避免重复维护两套 Schema。 */
+    internal fun specByName(name: String): HarnessToolSpec? = allSpecs[name]
+
     /** 按 Agent 下发最小工具表；“自动”路由阶段的 Harness 额外拥有 agent.select。 */
     fun toolsFor(agent: HarnessAgent, autoRouting: Boolean = false): List<HarnessToolSpec> = when (agent) {
         HarnessAgent.HARNESS -> listOfNotNull(

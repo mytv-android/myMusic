@@ -1,5 +1,7 @@
 package com.github.mytv.music.ui.harness
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -20,9 +22,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SmartToy
@@ -43,18 +47,25 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.github.mytv.music.MyMusicApp
+import com.github.mytv.music.data.sync.LocalNetworkAccess
 import com.github.mytv.music.harness.HarnessAccess
 import com.github.mytv.music.harness.HarnessConfig
 import com.github.mytv.music.harness.HarnessPermissions
 import com.github.mytv.music.harness.HarnessProtocol
 import com.github.mytv.music.harness.HarnessReasoning
+import com.github.mytv.music.harness.McpPermissionLevel
 import com.github.mytv.music.ui.MusicChip
 import com.github.mytv.music.ui.components.AdaptiveSheet
 import com.github.mytv.music.ui.components.AppAlertDialog
@@ -109,9 +120,11 @@ fun HarnessModelsScreen(
     onEdit: (String) -> Unit,
     onOpenPermissions: () -> Unit,
     onOpenAi: () -> Unit = {},
+    onOpenMcp: () -> Unit = {},
 ) {
     val runtime = rememberHarnessRuntime()
     val state by runtime.state.collectAsState()
+    val stored by runtime.store.settings.collectAsState()
     val window = LocalAppWindow.current
     val ai by runtime.classification.collectAsState()
     var selecting by remember { mutableStateOf(false) }
@@ -122,7 +135,7 @@ fun HarnessModelsScreen(
             onSelect = runtime::setActiveConfig, onDismiss = { selecting = false },
         )
     }
-    val total = state.configs.size + 3
+    val total = state.configs.size + 4
     PageScaffold(title = "模型管理", subtitle = "聊天和歌单分类可以分别选用模型", onBack = onBack) { padding ->
         LazyColumn(
             Modifier.fillMaxSize(),
@@ -202,6 +215,22 @@ fun HarnessModelsScreen(
                     icon = Icons.Filled.Psychology,
                     iconTone = IconTone.Secondary,
                     summary = "分类模型、推荐开关与授权",
+                )
+            }
+            item(key = "mcp", contentType = "config") {
+                ListRow(
+                    title = "局域网 MCP 服务",
+                    index = state.configs.size + 3,
+                    count = total,
+                    onClick = onOpenMcp,
+                    icon = Icons.Filled.Hub,
+                    iconTone = if (stored.mcp.enabled) IconTone.Primary else IconTone.Secondary,
+                    summary = if (stored.mcp.enabled) {
+                        "已开启 · 端口 ${stored.mcp.port} · ${stored.mcp.permissionLevel.label}"
+                    } else {
+                        "默认关闭 · 供外部 AI 助手在局域网内调用"
+                    },
+                    value = if (stored.mcp.enabled) "已开启" else "已关闭",
                 )
             }
         }
@@ -779,6 +808,232 @@ fun HarnessPermissionsScreen(onBack: () -> Unit) {
                         summary = "删除当前对话消息与未发送附件；不影响收藏、播放历史与统计",
                         showChevron = false,
                     )
+                }
+            }
+        }
+    }
+}
+
+// ---------------- 局域网 MCP 服务 ----------------
+
+@Composable
+fun HarnessMcpScreen(onBack: () -> Unit) {
+    val context = LocalContext.current
+    val app = remember(context) { context.applicationContext as MyMusicApp }
+    val store = app.harnessStore
+    val controller = app.mcpServer
+    val stored by store.settings.collectAsState()
+    val status by controller.status.collectAsState()
+    val window = LocalAppWindow.current
+    @Suppress("DEPRECATION")
+    val clipboard = LocalClipboardManager.current
+
+    val mcp = stored.mcp
+    var token by remember { mutableStateOf(store.mcpToken()) }
+    var showToken by remember { mutableStateOf(false) }
+    var notice by remember { mutableStateOf("") }
+    var localNetGranted by remember { mutableStateOf(LocalNetworkAccess.isGranted(context)) }
+    val localNetLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        localNetGranted = granted || LocalNetworkAccess.isGranted(context)
+        if (!localNetGranted) {
+            notice = "未获得本地网络权限，局域网设备可能无法连接；可在系统应用设置中开启"
+        }
+    }
+
+    LaunchedEffect(mcp.enabled) {
+        localNetGranted = LocalNetworkAccess.isGranted(context)
+        if (mcp.enabled) {
+            token = store.ensureMcpToken()
+            controller.refreshEndpoints()
+        }
+    }
+
+    PageScaffold(
+        title = "局域网 MCP 服务",
+        subtitle = "无状态 Streamable HTTP（POST /mcp）",
+        onBack = onBack,
+    ) { padding ->
+        LazyColumn(
+            Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = window.gutter,
+                end = window.gutter,
+                top = padding.calculateTopPadding(),
+                bottom = padding.calculateBottomPadding(),
+            ),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            item(key = "desc") {
+                Text(
+                    "开启后允许同局域网或内网隧道（含 Tailscale）中的外部 AI 助手通过 MCP 协议调用 myMusic 内置工具。要求 Bearer 令牌鉴权，永不暴露 logcat、Cookie 或任意文件读写。未播放音乐时退回后台可能被系统休眠，建议保持应用在前台或播放状态。",
+                    Modifier.padding(start = 4.dp, end = 4.dp, top = 4.dp),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            item(key = "toggle") {
+                SwitchRow(
+                    title = "启用局域网 MCP 服务",
+                    checked = mcp.enabled,
+                    onCheckedChange = { enabled ->
+                        if (enabled) {
+                            token = store.ensureMcpToken()
+                            if (LocalNetworkAccess.isRequired(context) && !LocalNetworkAccess.isGranted(context)) {
+                                localNetLauncher.launch(LocalNetworkAccess.PERMISSION)
+                            }
+                        }
+                        store.setMcpSettings(mcp.copy(enabled = enabled))
+                        notice = if (enabled) "正在启动 MCP 服务…" else "已关闭 MCP 服务"
+                    },
+                    index = 0,
+                    count = 1,
+                    summary = when {
+                        status.running -> "运行中 · 端口 ${status.port}"
+                        status.error.isNotBlank() -> "启动失败：${status.error}"
+                        else -> "默认关闭 · 端口 ${mcp.port}"
+                    },
+                )
+            }
+
+            if (mcp.enabled && LocalNetworkAccess.isRequired(context) && !localNetGranted) {
+                item(key = "localNetPerm") {
+                    ListRow(
+                        title = "需要本地网络权限",
+                        index = 0,
+                        count = 1,
+                        onClick = { LocalNetworkAccess.openSettings(context) },
+                        icon = Icons.Filled.Shield,
+                        iconTone = IconTone.Error,
+                        summary = "Android 17+ 接收局域网连接需授予「本地网络」权限，点此前往系统设置开启",
+                        value = "去设置",
+                    )
+                }
+            }
+
+            if (notice.isNotBlank()) {
+                item(key = "notice") {
+                    Text(
+                        notice,
+                        Modifier.padding(horizontal = 4.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+
+            if (status.running) {
+                item(key = "endpoints") {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("连接地址", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                            val urls = status.endpoints.ifEmpty { listOf("http://127.0.0.1:${status.port}/mcp") }
+                            urls.forEach { url ->
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        url,
+                                        Modifier.weight(1f),
+                                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    IconButton(
+                                        onClick = {
+                                            clipboard.setText(AnnotatedString(url))
+                                            notice = "已复制地址：$url"
+                                        },
+                                    ) {
+                                        Icon(Icons.Filled.ContentCopy, contentDescription = "复制地址")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            item(key = "token") {
+                val displayToken = when {
+                    token.isBlank() -> "开启服务后自动生成"
+                    showToken -> token
+                    else -> "${token.take(6)}••••••••••••${token.takeLast(4)}"
+                }
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Bearer 令牌", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                        Text(
+                            displayToken,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (token.isNotBlank()) {
+                                MusicChip(
+                                    text = if (showToken) "隐藏" else "显示",
+                                    selected = showToken,
+                                    onClick = { showToken = !showToken },
+                                )
+                                MusicChip(
+                                    text = "复制令牌",
+                                    selected = false,
+                                    onClick = {
+                                        clipboard.setText(AnnotatedString(token))
+                                        notice = "已复制 Bearer 令牌"
+                                    },
+                                )
+                            }
+                            MusicChip(
+                                text = "重置令牌",
+                                selected = false,
+                                onClick = {
+                                    token = store.regenerateMcpToken()
+                                    showToken = true
+                                    notice = "已生成新的 Bearer 令牌，旧令牌立即失效"
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+
+            item(key = "permission") {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("开放权限级别", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                        Text(
+                            mcp.permissionLevel.summary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            McpPermissionLevel.entries.forEach { level ->
+                                MusicChip(
+                                    text = level.label,
+                                    selected = mcp.permissionLevel == level,
+                                    description = "MCP 权限：${level.label}",
+                                    onClick = {
+                                        store.setMcpSettings(mcp.copy(permissionLevel = level))
+                                        notice = "已切换为「${level.label}」权限"
+                                    },
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

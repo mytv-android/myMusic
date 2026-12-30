@@ -318,4 +318,160 @@ class ArtistAlbumParsingTest {
         assertEquals("m1", qq.artistId)
         assertEquals("EP", qq.type)
     }
+
+    @Test
+    fun `apple artist search maps items and omits truncated album count`() {
+        val body = """
+            {"results":{"artists":{"data":[
+              {"id":"300117743","type":"artists",
+               "attributes":{"name":"周杰伦","genreNames":["音乐","国语流行"],
+                 "artwork":{"url":"https://is1-ssl.mzstatic.com/image/thumb/a/{w}x{h}bb.jpg"},
+                 "editorialNotes":{"standard":"第一段<br />第二段"},
+                 "url":"https://music.apple.com/cn/artist/300117743"},
+               "relationships":{"albums":{"next":"/v1/catalog/cn/artists/300117743/albums?offset=25","data":[{"id":"1"},{"id":"2"}]}}},
+              {"id":"1509450070","type":"artists",
+               "attributes":{"name":"郑杰伦","genreNames":["国语流行"],
+                 "artwork":{"url":"https://is1-ssl.mzstatic.com/image/thumb/b/{w}x{h}ac.jpg"},
+                 "url":"https://music.apple.com/cn/artist/1509450070"},
+               "relationships":{"albums":{"data":[{"id":"10"},{"id":"11"},{"id":"12"},{"id":"13"}]}}},
+              {"id":"","type":"artists","attributes":{"name":"无ID"}},
+              {"id":"99","type":"artists","attributes":{"name":""}}]}}}
+        """.trimIndent()
+        val artists = AppleProvider().parseArtistSearch(body)
+        assertEquals(listOf("300117743", "1509450070"), artists.map { it.id })
+        val jay = artists[0]
+        assertEquals("周杰伦", jay.name)
+        assertEquals("apple", jay.source)
+        assertEquals("国语流行", jay.creator)
+        assertEquals("https://is1-ssl.mzstatic.com/image/thumb/a/800x800bb.jpg", jay.cover)
+        assertEquals("第一段\n第二段", jay.description)
+        assertEquals("artist", jay.extra["type"])
+        assertEquals(null, jay.extra["album_count"])
+        assertEquals("4", artists[1].extra["album_count"])
+        assertTrue(AppleProvider().info.searchArtist)
+    }
+
+    @Test
+    fun `apple artist detail prefers artistBio strips html and keeps hot songs`() {
+        val body = """
+            {"data":[{"id":"300117743","type":"artists",
+              "attributes":{"name":"周杰伦","genreNames":["国语流行","音乐"],
+                "bornOrFormed":"1979年1月18日","origin":"中国台湾",
+                "artwork":{"url":"https://is1-ssl.mzstatic.com/image/thumb/a/{w}x{h}bb.jpg"},
+                "artistBio":"第一段&nbsp;内容。\n\n第二段。",
+                "editorialNotes":{"standard":"备用简介<br />另一段"},
+                "url":"https://music.apple.com/cn/artist/300117743"},
+              "relationships":{"albums":{"next":"/v1/catalog/cn/artists/300117743/albums?offset=25","data":[{"id":"1"}]}},
+              "views":{"top-songs":{"data":[
+                {"id":"535824738","type":"songs","attributes":{
+                  "name":"晴天","artistName":"周杰伦","albumName":"叶惠美","durationInMillis":269747,
+                  "artwork":{"url":"https://is1-ssl.mzstatic.com/image/thumb/c/{w}x{h}bb.jpg"},
+                  "previews":[{"url":"https://audio-ssl.itunes.apple.com/p.m4a"}],
+                  "isrc":"TWK970300503",
+                  "extendedAssetUrls":{"enhancedHls":"https://aod.itunes.apple.com/a.m3u8"},
+                  "url":"https://music.apple.com/cn/album/535824731?i=535824738"}}]}}}]
+            }
+        """.trimIndent()
+        val detail = AppleProvider().parseArtistDetail(body, storefront = "cn")
+        val profile = detail.profile
+        assertEquals("300117743", profile.id)
+        assertEquals("周杰伦", profile.name)
+        assertEquals("apple", profile.source)
+        assertEquals("https://is1-ssl.mzstatic.com/image/thumb/a/800x800bb.jpg", profile.avatar)
+        assertEquals("第一段 内容。\n\n第二段。", profile.description)
+        assertEquals(0, profile.albumCount)
+        assertEquals(
+            listOf("流派" to "国语流行", "地区" to "中国台湾", "出生 / 成立" to "1979年1月18日"),
+            profile.facts,
+        )
+        assertEquals("https://music.apple.com/cn/artist/300117743", profile.link)
+        val song = detail.hotSongs.single()
+        assertEquals("535824738", song.id)
+        assertEquals("apple", song.source)
+        assertEquals("cn", song.extra["storefront"])
+        assertEquals("https://aod.itunes.apple.com/a.m3u8", song.extra["apple_hls"])
+    }
+
+    @Test
+    fun `apple artist detail falls back to editorialNotes and counts exact albums`() {
+        val body = """
+            {"data":[{"id":"1509450070","type":"artists",
+              "attributes":{"name":"郑杰伦","genreNames":["Music"],
+                "editorialNotes":{"standard":"第一段<br /><b>第二段</b>"}},
+              "relationships":{"albums":{"data":[{"id":"1"},{"id":"2"},{"id":"3"}]}}}]}
+        """.trimIndent()
+        val profile = AppleProvider().parseArtistDetail(body, storefront = "cn").profile
+        assertEquals("第一段\n第二段", profile.description)
+        assertEquals(3, profile.albumCount)
+        assertEquals(listOf("流派" to "Music"), profile.facts)
+        assertEquals("https://music.apple.com/cn/artist/1509450070", profile.link)
+    }
+
+    @Test
+    fun `apple artist songs and albums parse types and pagination`() {
+        val songsBody = """
+            {"data":[{"id":"535824738","type":"songs","attributes":{
+              "name":"晴天","artistName":"周杰伦","albumName":"叶惠美","durationInMillis":269747,
+              "extendedAssetUrls":{"enhancedHls":"https://aod.itunes.apple.com/a.m3u8"}}}]}
+        """.trimIndent()
+        val songs = AppleProvider().parseArtistSongs(songsBody, storefront = "cn")
+        assertEquals(1, songs.size)
+        assertEquals("cn", songs[0].extra["storefront"])
+        assertEquals("https://aod.itunes.apple.com/a.m3u8", songs[0].extra["apple_hls"])
+
+        val albumsBody = """
+            {"next":"/v1/catalog/cn/artists/300117743/albums?offset=3",
+             "data":[
+               {"id":"535739206","type":"albums","attributes":{
+                 "name":"范特西","artistName":"周杰伦","releaseDate":"2001-09-14","trackCount":10,
+                 "recordLabel":"JVR MUSIC","isSingle":false,"isCompilation":false,
+                 "artwork":{"url":"https://is1-ssl.mzstatic.com/image/thumb/x/{w}x{h}bb.jpg"},
+                 "editorialNotes":{"standard":"第一段<br />第二段"},
+                 "url":"https://music.apple.com/cn/album/535739206"}},
+               {"id":"536108118","type":"albums","attributes":{
+                 "name":"寻找周杰伦 - EP","artistName":"周杰伦","releaseDate":"2003-11-11","trackCount":4,
+                 "isSingle":false,"isCompilation":false}},
+               {"id":"1722022751","type":"albums","attributes":{
+                 "name":"圣诞星 - Single","artistName":"周杰伦","releaseDate":"2023-12-22","trackCount":1,
+                 "isSingle":true,"isCompilation":false}},
+               {"id":"999","type":"albums","attributes":{
+                 "name":"精选","artistName":"周杰伦","isSingle":false,"isCompilation":true}}]}
+        """.trimIndent()
+        val page = AppleProvider().parseArtistAlbums(albumsBody, "300117743")
+        assertTrue(page.hasMore)
+        assertEquals(0, page.total)
+        assertEquals(listOf("专辑", "EP", "Single", "合辑"), page.albums.map { it.type })
+        val first = page.albums[0]
+        assertEquals("535739206", first.id)
+        assertEquals("apple", first.source)
+        assertEquals("300117743", first.artistId)
+        assertEquals("2001-09-14", first.publishTime)
+        assertEquals(10, first.trackCount)
+        assertEquals("JVR MUSIC", first.company)
+        assertEquals("第一段\n第二段", first.description)
+        assertEquals("https://is1-ssl.mzstatic.com/image/thumb/x/600x600bb.jpg", first.cover)
+        assertFalse(AppleProvider().parseArtistAlbums("""{"data":[{"id":"1","attributes":{"name":"A"}}]}""", "300117743").hasMore)
+    }
+
+    @Test
+    fun `apple album response exposes artist id and album type`() {
+        val body = """
+            {"data":[{"id":"535739206","type":"albums",
+              "attributes":{"name":"范特西","artistName":"周杰伦","releaseDate":"2001-09-14","trackCount":10,
+                "recordLabel":"JVR MUSIC","isSingle":false,"isCompilation":false,
+                "editorialNotes":{"short":"简介&nbsp;一"}},
+              "relationships":{
+                "artists":{"data":[{"id":"300117743","type":"artists"}]},
+                "tracks":{"data":[{"id":"535739210","type":"songs","attributes":{"name":"爱在西元前","artistName":"周杰伦","durationInMillis":234000}}]}}}]}
+        """.trimIndent()
+        val result = AppleProvider().parseAlbumResponse(body, "535739206", storefront = "cn")
+        val summary = result.item.toLooseAlbumSummary()
+        assertEquals("300117743", summary.artistId)
+        assertEquals("专辑", summary.type)
+        assertEquals("2001-09-14", summary.publishTime)
+        assertEquals("JVR MUSIC", summary.company)
+        assertEquals("简介 一", summary.description)
+        assertEquals(1, result.songs.size)
+        assertEquals("cn", result.songs[0].extra["storefront"])
+    }
 }

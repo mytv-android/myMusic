@@ -150,6 +150,44 @@ class HarnessStore internal constructor(
 
     private fun secretName(id: String) = "harness_key_$id"
 
+    // ---------- 局域网 MCP 服务设置与令牌 ----------
+
+    fun setMcpSettings(mcp: HarnessMcpSettings) {
+        val clampedPort = mcp.port.coerceIn(HarnessMcpSettings.MIN_PORT, HarnessMcpSettings.MAX_PORT)
+        updateSettings { it.copy(mcp = mcp.copy(port = clampedPort)) }
+    }
+
+    @Synchronized
+    fun mcpToken(): String = readSecret(MCP_TOKEN_SECRET).orEmpty()
+
+    @Synchronized
+    fun ensureMcpToken(): String {
+        val existing = mcpToken()
+        if (existing.length >= 16) return existing
+        return regenerateMcpToken()
+    }
+
+    @Synchronized
+    fun regenerateMcpToken(): String {
+        val previous = readSecret(MCP_TOKEN_SECRET)
+        val token = generateMcpToken()
+        try {
+            writeSecret(MCP_TOKEN_SECRET, token)
+            check(persistSecrets() && readSecret(MCP_TOKEN_SECRET) == token)
+            return token
+        } catch (_: Exception) {
+            if (previous == null) removeSecret(MCP_TOKEN_SECRET) else writeSecret(MCP_TOKEN_SECRET, previous)
+            persistSecrets()
+            throw IllegalStateException("MCP 令牌保存失败，请重试")
+        }
+    }
+
+    private fun generateMcpToken(): String {
+        val bytes = ByteArray(16)
+        java.security.SecureRandom().nextBytes(bytes)
+        return bytes.joinToString("") { "%02x".format(it) }
+    }
+
     // ---------- AI 搜索密钥（与模型密钥一样只存 SecretStore，不写 DataStore / 备份） ----------
 
     @Synchronized
@@ -276,6 +314,7 @@ class HarnessStore internal constructor(
         private const val BROWSE_RETENTION_MS = 90L * 24 * 3600 * 1000
         const val AI_SEARCH_TAVILY = "tavily"
         const val AI_SEARCH_ANYSEARCH = "anysearch"
+        private const val MCP_TOKEN_SECRET = "harness_mcp_bearer_token"
     }
 }
 

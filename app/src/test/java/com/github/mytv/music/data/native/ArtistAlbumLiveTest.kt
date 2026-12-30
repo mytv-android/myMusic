@@ -7,7 +7,7 @@ import org.junit.Test
 
 /**
  * 歌手页 / 专辑页接口的联网核对，默认跳过；`MYMUSIC_LIVE_TEST=1` 时才跑。
- * 用周杰伦在四个平台的 id，结果打到标准输出（测试报告 XML 的 system-out 里）。
+ * 用周杰伦在五个平台的 id，结果打到标准输出（测试报告 XML 的 system-out 里）。
  */
 class ArtistAlbumLiveTest {
     private val cases = listOf(
@@ -15,6 +15,7 @@ class ArtistAlbumLiveTest {
         Triple(QQProvider(), "0025NhlN2yWrP4", "qq"),
         Triple(KugouProvider(), "3520", "kugou"),
         Triple(KuwoProvider(), "336", "kuwo"),
+        Triple(AppleProvider(), "300117743", "apple"),
     )
 
     /**
@@ -25,7 +26,7 @@ class ArtistAlbumLiveTest {
     @Test
     fun `search artists by name`() = runBlocking {
         assumeTrue(System.getenv("MYMUSIC_LIVE_TEST") == "1")
-        val searchers = listOf(NetEaseProvider() to "netease", QQProvider() to "qq")
+        val searchers = listOf(NetEaseProvider() to "netease", QQProvider() to "qq", AppleProvider() to "apple")
         for ((provider, name) in searchers) {
             for (keyword in listOf("周杰伦", "邓紫棋")) {
                 val artists = provider.searchArtists("", keyword)
