@@ -654,7 +654,19 @@ private fun SearchField(
     modifier: Modifier = Modifier,
 ) {
     val tv = LocalAppWindow.current.isTv
+    val keyboard = LocalSoftwareKeyboardController.current
     var focused by remember { mutableStateOf(false) }
+    // 电视上避免遥控器翻菜单或路过搜索栏时 BasicTextField 获焦直接弹系统输入法造成卡顿；
+    // 仅在用户主动按确认键激活编辑后才挂载可编辑输入框并唤起输入法，失焦或提交后自动退出。
+    var tvImeActive by remember { mutableStateOf(false) }
+    val imeFocus = remember { FocusRequester() }
+    LaunchedEffect(tv, tvImeActive) {
+        if (tv && tvImeActive) {
+            withFrameNanos { }
+            runCatching { imeFocus.requestFocus() }
+            keyboard?.show()
+        }
+    }
     val voice = rememberVoiceSearchWithFeedback { text -> onVoiceResult?.invoke(text) }
     val shape = RoundedCornerShape(28.dp)
     Row(
@@ -673,38 +685,82 @@ private fun SearchField(
             Icon(Icons.Filled.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.width(12.dp))
         }
-        BasicTextField(
-            value = value,
-            onValueChange = onValueChange,
-            modifier = Modifier
-                .weight(1f)
-                .padding(vertical = 14.dp)
-                .focusRequester(focusRequester)
-                .tvFieldFocusExit()
-                .onFocusChanged {
-                    focused = it.isFocused
-                    if (it.isFocused) onFocused()
-                },
-            singleLine = true,
-            textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
-            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { onSubmit() }),
-            decorationBox = { inner ->
-                Box {
-                    if (value.isEmpty()) {
-                        Text(
-                            "歌曲、歌单、专辑、歌手，或粘贴链接",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+        if (tv && !tvImeActive) {
+            Box(
+                Modifier
+                    .weight(1f)
+                    .padding(vertical = 14.dp)
+                    .focusRequester(focusRequester)
+                    .onFocusChanged {
+                        focused = it.isFocused
+                        if (it.isFocused) onFocused()
                     }
-                    inner()
-                }
-            },
-        )
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClickLabel = "打开系统输入法",
+                    ) {
+                        tvImeActive = true
+                    },
+            ) {
+                Text(
+                    text = value.ifEmpty { "歌曲、歌单、专辑、歌手，或粘贴链接" },
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = if (value.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        } else {
+            var imeHadFocus by remember { mutableStateOf(false) }
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(vertical = 14.dp)
+                    .focusRequester(if (tv) imeFocus else focusRequester)
+                    .tvFieldFocusExit()
+                    .onFocusChanged {
+                        focused = it.isFocused
+                        if (it.isFocused) {
+                            imeHadFocus = true
+                            onFocused()
+                        } else if (tv && imeHadFocus) {
+                            imeHadFocus = false
+                            tvImeActive = false
+                            keyboard?.hide()
+                        }
+                    },
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(
+                    onSearch = {
+                        if (tv) {
+                            tvImeActive = false
+                            keyboard?.hide()
+                        }
+                        onSubmit()
+                    },
+                ),
+                decorationBox = { inner ->
+                    Box {
+                        if (value.isEmpty()) {
+                            Text(
+                                "歌曲、歌单、专辑、歌手，或粘贴链接",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        inner()
+                    }
+                },
+            )
+        }
         if (onRecognize != null) {
             IconButton(onClick = onRecognize, modifier = Modifier.tvFocusRing(CircleShape)) {
                 Icon(Icons.Filled.GraphicEq, "听歌识曲", tint = MaterialTheme.colorScheme.onSurfaceVariant)
