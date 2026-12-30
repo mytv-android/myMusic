@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -139,7 +140,7 @@ private const val CAROUSEL_COUNT = 5
 
 /**
  * 榜单。手机：大标题 + 平台 chip + 多宽度轮播 + 榜首 + 更多榜单；
- * 平板：轮播变宽，榜单曲目在左、更多榜单在右；电视：跟随焦点换封面和配色的 Hero + 横向卡片行。
+ * 平板：轮播变宽，榜首和后面几首并排铺满一行，更多榜单每行 4 到 5 个；电视：跟随焦点换封面和配色的 Hero + 横向卡片行。
  */
 @Composable
 fun ChartsScreen(
@@ -198,10 +199,14 @@ private fun PhoneCharts(
     ) { padding ->
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val wide = maxWidth >= 720.dp
-            val columns = if (maxWidth >= 480.dp) 3 else 2
+            val columns = when {
+                maxWidth < 480.dp -> 2
+                !wide -> 3
+                maxWidth < 1200.dp -> 4
+                else -> 5
+            }
             val featured = charts.charts.firstOrNull()
             val carousel = charts.charts.take(CAROUSEL_COUNT)
-            val more = charts.charts.drop(CAROUSEL_COUNT)
             val moreRows = remember(charts.charts, columns) { charts.charts.drop(CAROUSEL_COUNT).chunked(columns) }
             val empty = charts.charts.isEmpty() && charts.hotSongs.isEmpty()
             val other = sources.firstOrNull { it.id != charts.providerId }
@@ -268,52 +273,27 @@ private fun PhoneCharts(
                             }
                         }
                         val hasFeatured = featured != null && featuredSongs.isNotEmpty()
-                        if (wide && (hasFeatured || more.isNotEmpty())) {
-                            item(key = "two", contentType = "twoPane") {
-                                Row(
-                                    Modifier.padding(horizontal = gutter),
-                                    horizontalArrangement = Arrangement.spacedBy(28.dp),
-                                ) {
-                                    if (hasFeatured) {
-                                        Column(Modifier.weight(1.15f)) {
-                                            FeaturedChart(featured!!, featuredSongs, playingKey, actions, onMore, selection, pool)
-                                        }
-                                    }
-                                    if (more.isNotEmpty()) {
-                                        Column(Modifier.weight(1f)) {
-                                            SectionLabel("更多榜单")
-                                            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                                                more.chunked(2).forEach { row ->
-                                                    ChartCardRow(row, 2, charts.providerName, actions::openChart)
-                                                }
-                                            }
-                                        }
-                                    }
+                        if (hasFeatured) {
+                            item(key = "featured", contentType = "featured") {
+                                Column(Modifier.padding(horizontal = gutter)) {
+                                    FeaturedChart(featured!!, featuredSongs, playingKey, actions, onMore, selection, pool, wide)
                                 }
                             }
-                        } else {
-                            if (hasFeatured) {
-                                item(key = "featured", contentType = "featured") {
-                                    Column(Modifier.padding(horizontal = gutter)) {
-                                        FeaturedChart(featured!!, featuredSongs, playingKey, actions, onMore, selection, pool)
-                                    }
-                                }
-                            }
-                            if (more.isNotEmpty()) {
-                                item(key = "moreLabel", contentType = "label") { SectionLabel("更多榜单", Modifier.padding(horizontal = gutter)) }
-                                items(
-                                    moreRows,
-                                    key = { row -> "charts:${row.first().id}" },
-                                    contentType = { "chartRow" },
-                                ) { row ->
-                                    ChartCardRow(
-                                        row,
-                                        columns,
-                                        charts.providerName,
-                                        actions::openChart,
-                                        Modifier.padding(horizontal = gutter).padding(bottom = 16.dp),
-                                    )
-                                }
+                        }
+                        if (moreRows.isNotEmpty()) {
+                            item(key = "moreLabel", contentType = "label") { SectionLabel("更多榜单", Modifier.padding(horizontal = gutter)) }
+                            items(
+                                moreRows,
+                                key = { row -> "charts:${row.first().id}" },
+                                contentType = { "chartRow" },
+                            ) { row ->
+                                ChartCardRow(
+                                    row,
+                                    columns,
+                                    charts.providerName,
+                                    actions::openChart,
+                                    Modifier.padding(horizontal = gutter).padding(bottom = 16.dp),
+                                )
                             }
                         }
                         if (charts.hotSongs.isNotEmpty()) {
@@ -489,7 +469,10 @@ private fun captionAlpha(size: Float, min: Float, max: Float): Float {
     return ((size / max - 0.55f) / 0.45f).coerceIn(0f, 1f)
 }
 
-/** 主推榜单：榜首放进 tertiary 容器，后面几首接成分段列表。 */
+/**
+ * 主推榜单：榜首放进 tertiary 容器，后面几首接成分段列表。
+ * [wide] 时榜首占左半、后面几首占右半，两边等高，铺满一行；不足三首时右半撑不起来，照窄屏上下排。
+ */
 @Composable
 private fun FeaturedChart(
     chart: TopList,
@@ -499,6 +482,7 @@ private fun FeaturedChart(
     onMore: (Song, List<Song>) -> Unit,
     selection: SelectionState,
     selectionOrder: List<Song>,
+    wide: Boolean,
 ) {
     val picking = selection.active
     SectionLabel(chart.name.ifBlank { "榜首" }) {
@@ -508,55 +492,72 @@ private fun FeaturedChart(
             Text("播放全部")
         }
     }
-    Column(verticalArrangement = Arrangement.spacedBy(SegmentGap)) {
+    val sideBySide = wide && songs.size >= 3
+    val spotlight: @Composable (Modifier) -> Unit = { modifier ->
         val first = songs.first()
         ChartSpotlight(
             song = first,
-            single = songs.size == 1,
+            standalone = sideBySide || songs.size == 1,
             selecting = picking,
             selected = first.key in selection.selected,
             onPlay = { if (picking) selection.tap(first.key, selectionOrder.map { it.key }) else actions.play(first, songs) },
             onMore = if (picking) null else ({ onMore(first, songs) }),
+            modifier = modifier,
         )
-        songs.drop(1).forEachIndexed { offset, song ->
-            val isSelected = song.key in selection.selected
-            val rowMore: (() -> Unit)? = if (picking) {
-                null
+    }
+    // [offset] 是在后面几首里的位置：并排时自成一组圆角，上下排时接在榜首下面
+    val row: @Composable (Int, Song, Modifier) -> Unit = { offset, song, modifier ->
+        val isSelected = song.key in selection.selected
+        val rowMore: (() -> Unit)? = if (picking) {
+            null
+        } else {
+            { onMore(song, songs) }
+        }
+        val rowLongPress: (() -> Unit)? = if (picking) {
+            null
+        } else {
+            { selection.enter(song.key) }
+        }
+        SongRow(
+            title = song.title,
+            subtitle = song.subtitle,
+            cover = song.cover,
+            index = if (sideBySide) offset else offset + 1,
+            count = if (sideBySide) songs.size - 1 else songs.size,
+            modifier = modifier,
+            rank = offset + 2,
+            playing = playingKey == song.key,
+            container = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+            onClick = { if (picking) selection.tap(song.key, selectionOrder.map { it.key }) else actions.play(song, songs) },
+            selection = selection,
+            selectionKey = song.key,
+            trailing = if (picking) {
+                {
+                    Icon(
+                        if (isSelected) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
+                        contentDescription = if (isSelected) "取消选择“${song.title}”" else "选择“${song.title}”",
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
             } else {
-                { onMore(song, songs) }
-            }
-            val rowLongPress: (() -> Unit)? = if (picking) {
                 null
-            } else {
-                { selection.enter(song.key) }
+            },
+            onMore = rowMore,
+            onLongClick = rowLongPress,
+            swipe = rememberRowSwipe(song, songs, enabled = !picking),
+        )
+    }
+    if (sideBySide) {
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            spotlight(Modifier.weight(1f).fillMaxHeight())
+            Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(SegmentGap)) {
+                songs.drop(1).forEachIndexed { offset, song -> row(offset, song, Modifier.weight(1f)) }
             }
-            SongRow(
-                title = song.title,
-                subtitle = song.subtitle,
-                cover = song.cover,
-                index = offset + 1,
-                count = songs.size,
-                rank = offset + 2,
-                playing = playingKey == song.key,
-                container = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
-                onClick = { if (picking) selection.tap(song.key, selectionOrder.map { it.key }) else actions.play(song, songs) },
-                selection = selection,
-                selectionKey = song.key,
-                trailing = if (picking) {
-                    {
-                        Icon(
-                            if (isSelected) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
-                            contentDescription = if (isSelected) "取消选择“${song.title}”" else "选择“${song.title}”",
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                } else {
-                    null
-                },
-                onMore = rowMore,
-                onLongClick = rowLongPress,
-                swipe = rememberRowSwipe(song, songs, enabled = !picking),
-            )
+        }
+    } else {
+        Column(verticalArrangement = Arrangement.spacedBy(SegmentGap)) {
+            spotlight(Modifier)
+            songs.drop(1).forEachIndexed { offset, song -> row(offset, song, Modifier) }
         }
     }
     TextButton(onClick = { actions.openChart(chart) }, modifier = Modifier.padding(top = 4.dp).heightIn(min = 48.dp).tvFocusRing(CircleShape)) {
@@ -570,17 +571,19 @@ private fun FeaturedChart(
 @Composable
 private fun ChartSpotlight(
     song: Song,
-    single: Boolean,
+    /** 下面没有接着的行：四角都是大圆角。 */
+    standalone: Boolean,
     selecting: Boolean,
     selected: Boolean,
     onPlay: () -> Unit,
     onMore: (() -> Unit)?,
+    modifier: Modifier = Modifier,
 ) {
     TvFocusFill { fill ->
-        val shape = if (single) RoundedCornerShape(28.dp) else RoundedCornerShape(28.dp, 28.dp, 4.dp, 4.dp)
+        val shape = if (standalone) RoundedCornerShape(28.dp) else RoundedCornerShape(28.dp, 28.dp, 4.dp, 4.dp)
         val content = MaterialTheme.colorScheme.onTertiaryContainer
         Row(
-            Modifier
+            modifier
                 .fillMaxWidth()
                 .heightIn(min = 124.dp)
                 .tvFocusRing(shape, scale = 1.02f)

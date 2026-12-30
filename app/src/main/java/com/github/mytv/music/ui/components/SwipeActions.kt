@@ -683,6 +683,8 @@ internal fun SwipeRowFrame(
                     Modifier
                 },
             ),
+        // 调用方撑高这一行时（榜单页和榜首并排等高），前景跟着填满
+        propagateMinConstraints = true,
     ) {
         if (exposed) SwipeUnderlay(row, swipe, Modifier.matchParentSize())
         Row(
