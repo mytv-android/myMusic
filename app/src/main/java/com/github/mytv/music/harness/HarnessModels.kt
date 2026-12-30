@@ -257,9 +257,30 @@ data class HarnessBrowseEvent(
 )
 
 @Serializable
+enum class McpPermissionLevel(val label: String, val summary: String) {
+    READ_ONLY("只读", "查看播放状态、搜索歌曲、榜单、音源与统计"),
+    CONTROL("播放控制", "包含只读，外加点歌播放、暂停/切歌与进度跳转"),
+    ADMIN("管理", "包含播放控制，外加查看脱敏应用日志"),
+}
+
+@Serializable
+data class HarnessMcpSettings(
+    val enabled: Boolean = false,
+    val port: Int = DEFAULT_PORT,
+    val permissionLevel: McpPermissionLevel = McpPermissionLevel.CONTROL,
+) {
+    companion object {
+        const val DEFAULT_PORT = 10592
+        const val MIN_PORT = 1024
+        const val MAX_PORT = 65535
+    }
+}
+
+@Serializable
 data class HarnessStoredSettings(
     val configs: List<HarnessConfig> = emptyList(),
     val activeConfigId: String = "",
     val permissions: HarnessPermissions = HarnessPermissions(),
     val lastSessionId: String = "",
+    val mcp: HarnessMcpSettings = HarnessMcpSettings(),
 )
