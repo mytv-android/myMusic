@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.content.res.Configuration
+import android.content.res.Resources
 import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.PixelFormat
@@ -11,7 +12,6 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import androidx.core.net.toUri
 import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
 import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
@@ -21,6 +21,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewOutlineProvider
 import android.view.WindowManager
+import android.view.WindowInsets
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -269,6 +270,7 @@ class PlaybackIslandService : android.app.Service() {
         collapseAt = Long.MAX_VALUE
         return runCatching {
             windowManager.addView(panel, params)
+            // 这里只是借 insets 派发当「状态栏可能变了」的信号；高度本身从屏幕级 metrics 读，不从这份 insets 读
             ViewCompat.setOnApplyWindowInsetsListener(panel) { _, insets ->
                 panel.post { updateWindowLayout() }
                 insets
@@ -290,7 +292,7 @@ class PlaybackIslandService : android.app.Service() {
         controls?.visibility = View.VISIBLE
         compactPlay?.visibility = View.GONE
         updateDescription()
-        root?.post { updateWindowLayout() }
+        root?.post { relayout() }
     }
 
     private fun hideControls() {
@@ -299,7 +301,7 @@ class PlaybackIslandService : android.app.Service() {
         controls?.visibility = View.GONE
         compactPlay?.visibility = View.VISIBLE
         updateDescription()
-        root?.post { updateWindowLayout() }
+        root?.post { relayout() }
     }
 
     private fun renderContent() {
@@ -395,24 +397,31 @@ class PlaybackIslandService : android.app.Service() {
         }
     }
 
+    /** 照屏幕重新落位。位置和宽度都没变就不动窗口：每动一次系统都会再派发一轮 insets，空转会转个没完。 */
     private fun updateWindowLayout() {
         val panel = root ?: return
         if (!panel.isAttachedToWindow || !::params.isInitialized) return
-        val width = playbackIslandWidth(resources.displayMetrics.widthPixels, resources.displayMetrics.density)
+        val metrics = resources.displayMetrics
+        val width = playbackIslandWidth(metrics.widthPixels, metrics.density)
+        val x = ((metrics.widthPixels - width) / 2).coerceAtLeast(0)
+        val y = defaultTopMargin()
+        if (params.width == width && params.x == x && params.y == y) return
         params.width = width
-        params.x = ((resources.displayMetrics.widthPixels - width) / 2).coerceAtLeast(0)
-        params.y = defaultTopMargin()
+        params.x = x
+        params.y = y
+        relayout()
+    }
+
+    /** 让窗口按内容重新量一遍（展开 / 收起控制条后高度变了）。 */
+    private fun relayout() {
+        val panel = root ?: return
+        if (!panel.isAttachedToWindow || !::params.isInitialized) return
         runCatching { windowManager.updateViewLayout(panel, params) }
     }
 
     private fun defaultTopMargin(): Int {
         val density = resources.displayMetrics.density
-        val statusBar = root?.let { panel ->
-            ViewCompat.getRootWindowInsets(panel)
-                ?.getInsets(WindowInsetsCompat.Type.statusBars())
-                ?.top
-        } ?: (24f * density).toInt()
-        return statusBar + (6f * density).toInt()
+        return playbackIslandTop(statusBarHeight(windowManager, resources), density)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -488,3 +497,21 @@ class PlaybackIslandService : android.app.Service() {
 
 private fun String?.toPlaybackIslandMode(): PlaybackIslandMode =
     PlaybackIslandMode.entries.firstOrNull { it.name == this } ?: PlaybackIslandMode.Off
+
+/**
+ * 整块屏幕的状态栏高度。
+ *
+ * 不能读悬浮窗自己的 root insets：系统按窗口当前所在位置下发 insets，窗口在状态栏下方时状态栏 inset 是 0，
+ * 挪上去压到状态栏后又变成重叠的那一截；照它定位就会每帧在两个位置之间来回跳（#196）。
+ * API 30 起读屏幕级 WindowMetrics（和窗口自己在哪无关），更早的系统读框架的状态栏高度资源。
+ */
+internal fun statusBarHeight(windowManager: WindowManager, resources: Resources): Int {
+    if (Build.VERSION.SDK_INT >= 30) {
+        val top = runCatching {
+            windowManager.currentWindowMetrics.windowInsets.getInsets(WindowInsets.Type.statusBars()).top
+        }.getOrNull()
+        if (top != null) return top
+    }
+    val id = resources.getIdentifier("status_bar_height", "dimen", "android")
+    return if (id == 0) (24f * resources.displayMetrics.density).toInt() else resources.getDimensionPixelSize(id)
+}

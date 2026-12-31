@@ -52,3 +52,7 @@ internal fun playbackIslandWidth(screenWidth: Int, density: Float): Int {
     val maxWidth = (400f * density).toInt()
     return (screenWidth - margin * 2).coerceAtLeast(0).coerceAtMost(maxWidth)
 }
+
+/** 悬浮岛贴在状态栏下方 6dp；[statusBarHeight] 必须是整块屏幕的状态栏高度，不能是悬浮窗自己读到的 insets。 */
+internal fun playbackIslandTop(statusBarHeight: Int, density: Float): Int =
+    statusBarHeight + (6f * density).toInt()

@@ -103,4 +103,11 @@ class PlaybackIslandRulesTest {
         assertEquals(48, playbackIslandWidth(screenWidth = 80, density = 1f))
         assertEquals(0, playbackIslandWidth(screenWidth = 20, density = 1f))
     }
+
+    @Test
+    fun topMarginLeavesSixDpBelowTheStatusBar() {
+        assertEquals(107, playbackIslandTop(statusBarHeight = 91, density = 2.75f))
+        assertEquals(30, playbackIslandTop(statusBarHeight = 24, density = 1f))
+        assertEquals(6, playbackIslandTop(statusBarHeight = 0, density = 1f))
+    }
 }
