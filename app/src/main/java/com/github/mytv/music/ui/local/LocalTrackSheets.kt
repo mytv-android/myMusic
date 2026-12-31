@@ -147,6 +147,7 @@ internal fun LocalTrackInfoSheet(
     onAddToPlaylist: () -> Unit,
     onPlayNext: () -> Unit,
     onDismiss: () -> Unit,
+    onDelete: (() -> Unit)? = null,
     cloudCopies: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
     val row = item.row
@@ -247,6 +248,14 @@ internal fun LocalTrackInfoSheet(
                     modifier = Modifier.tvFocusRing(RoundedCornerShape(20.dp)),
                 ) {
                     Text("从本地音乐移除", color = MaterialTheme.colorScheme.error)
+                }
+            } else if (onDelete != null) {
+                Spacer(Modifier.size(8.dp))
+                TextButton(
+                    onClick = onDelete,
+                    modifier = Modifier.tvFocusRing(RoundedCornerShape(20.dp)),
+                ) {
+                    Text("删除音乐", color = MaterialTheme.colorScheme.error)
                 }
             }
         }

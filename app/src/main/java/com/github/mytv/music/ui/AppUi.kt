@@ -263,6 +263,8 @@ class MusicActions(private val model: MusicViewModel) {
     fun clearQueue() = model.clearQueue()
     fun favorite(song: Song) = model.toggleFavorite(song)
     internal fun addFavorite(song: Song) = model.addFavorite(song)
+    /** 多选批量收藏。 */
+    fun addFavorites(songs: List<Song>) = model.addFavorites(songs)
     internal fun removeFavorite(song: Song) = model.removeFavorite(song)
     internal fun undoFavorite(removal: kotlinx.coroutines.Deferred<MusicViewModel.FavoriteUndo?>) = model.undoFavorite(removal)
     internal fun supportsNativeFavorite(providerId: String) = model.supportsNativeFavorite(providerId)

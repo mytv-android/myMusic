@@ -1,14 +1,18 @@
 package com.github.mytv.music.data.local
 
 import android.Manifest
+import android.app.RecoverableSecurityException
 import android.content.Context
 import android.content.Intent
+import android.content.IntentSender
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Process
 import android.provider.DocumentsContract
+import android.provider.MediaStore
 import android.provider.Settings
+import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import com.github.mytv.music.data.MusicRepository
 import com.github.mytv.music.data.SettingsStore
@@ -319,7 +323,15 @@ class LocalLibrary(
         } else {
             if (!DocumentsContract.isTreeUri(treeUri)) return false
             val granted = runCatching {
-                context.contentResolver.takePersistableUriPermission(treeUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                // 读和写都要：写权限留着删除这个文件夹里的歌（提供方只给读时退回只读）
+                runCatching {
+                    context.contentResolver.takePersistableUriPermission(
+                        treeUri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                    )
+                }.getOrElse {
+                    context.contentResolver.takePersistableUriPermission(treeUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
                 true
             }.getOrElse { error ->
                 AppLog.w("LocalMusic", "文件夹授权失败：${error.message}")
@@ -711,6 +723,131 @@ class LocalLibrary(
     suspend fun removeMissing(): Int = writeLock.withLock { dao.deleteMissing() }
 
     suspend fun forget(localId: String) = writeLock.withLock { dao.delete(localId) }
+
+    /**
+     * 删除本地音乐：这台设备上有文件的先删文件再清记录，文件本来就不在这台设备上的只清记录。
+     * 媒体库里的歌在 Android 11 起走系统确认框（[confirm] 拉起 IntentSender，返回用户是否同意），
+     * Android 10 逐首确认；更早的系统要写存储权限，调用方先申请。
+     * 歌单、收藏、云端副本和同步线索都不动（歌单里的这首会显示“只在原来的设备上”）。
+     */
+    suspend fun deleteSongs(ids: List<String>, confirm: suspend (IntentSender) -> Boolean): LocalDeleteResult {
+        val targets = ids.distinct().mapNotNull { dao.get(it) }
+        if (targets.isEmpty()) return LocalDeleteResult()
+        val onDevice = index.value.byId
+        var deleted = 0
+        var failed = 0
+        var reason = ""
+        var canceled = false
+        fun fail(why: String) {
+            failed++
+            if (reason.isEmpty()) reason = why
+        }
+        suspend fun forgetRows(rows: List<LocalTrackEntity>) {
+            if (rows.isEmpty()) return
+            writeLock.withLock { rows.map { it.localId }.chunked(QUERY_CHUNK).forEach { dao.deleteMany(it) } }
+            rows.forEach { LocalMetadata.deleteCover(context, it.localId) }
+        }
+        val media = ArrayList<LocalTrackEntity>()
+        for (row in targets) {
+            val uri = Uri.parse(row.uri)
+            when (LocalDeleteRules.route(row.origin, row.uri, onDevice[row.localId]?.onDevice == true)) {
+                LocalDeleteRoute.Forget -> {
+                    forgetRows(listOf(row))
+                    deleted++
+                }
+                LocalDeleteRoute.Media -> media += row
+                LocalDeleteRoute.File -> {
+                    val file = uri.path?.let(::File)
+                    if (file != null && withContext(Dispatchers.IO) { !file.exists() || file.delete() }) {
+                        forgetRows(listOf(row))
+                        deleted++
+                    } else {
+                        fail("文件删不掉")
+                    }
+                }
+                LocalDeleteRoute.Document -> {
+                    // SAF 文档：文件夹要有写权限才删得了（之前只授了读权限的文件夹会失败）
+                    val outcome = withContext(Dispatchers.IO) {
+                        runCatching { DocumentsContract.deleteDocument(context.contentResolver, uri) }
+                    }
+                    when {
+                        outcome.getOrDefault(false) -> {
+                            forgetRows(listOf(row))
+                            deleted++
+                        }
+                        outcome.exceptionOrNull() is SecurityException -> fail("这个文件夹没有删除权限，请在设置里移除后重新添加")
+                        else -> fail("文件删不掉")
+                    }
+                }
+            }
+        }
+        if (media.isNotEmpty()) {
+            suspend fun deleteOne(row: LocalTrackEntity, outcome: MediaDeleteOutcome) {
+                when (outcome) {
+                    MediaDeleteOutcome.Deleted -> {
+                        forgetRows(listOf(row))
+                        deleted++
+                    }
+                    MediaDeleteOutcome.Canceled -> canceled = true
+                    MediaDeleteOutcome.Failed -> fail("文件删不掉")
+                }
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val sender = mediaDeleteSender(media.map { Uri.parse(it.uri) })
+                if (sender != null) {
+                    if (confirm(sender)) {
+                        forgetRows(media)
+                        deleted += media.size
+                    } else {
+                        canceled = true
+                    }
+                } else {
+                    // 系统不接受这一批：退回逐首删
+                    for (row in media) deleteOne(row, deleteMediaQ(Uri.parse(row.uri), confirm))
+                }
+            } else if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) {
+                for (row in media) {
+                    val outcome = deleteMediaQ(Uri.parse(row.uri), confirm)
+                    deleteOne(row, outcome)
+                    if (outcome == MediaDeleteOutcome.Canceled) break
+                }
+            } else {
+                for (row in media) {
+                    val outcome = withContext(Dispatchers.IO) {
+                        runCatching { context.contentResolver.delete(Uri.parse(row.uri), null, null) }
+                    }
+                    when {
+                        outcome.getOrDefault(0) > 0 -> {
+                            forgetRows(listOf(row))
+                            deleted++
+                        }
+                        outcome.exceptionOrNull() is SecurityException -> fail("没有存储权限，删不了文件")
+                        else -> fail("文件删不掉")
+                    }
+                }
+            }
+        }
+        return LocalDeleteResult(deleted = deleted, failed = failed, reason = reason, canceled = canceled)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.R)
+    private fun mediaDeleteSender(uris: List<Uri>): IntentSender? =
+        runCatching { MediaStore.createDeleteRequest(context.contentResolver, uris).intentSender }.getOrNull()
+
+    /** Android 10：自己直接删；不是本应用创建的媒体会抛 [RecoverableSecurityException]，让系统弹一次确认再删。 */
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private suspend fun deleteMediaQ(uri: Uri, confirm: suspend (IntentSender) -> Boolean): MediaDeleteOutcome {
+        val resolver = context.contentResolver
+        val first = runCatching { withContext(Dispatchers.IO) { resolver.delete(uri, null, null) } }
+        if (first.getOrDefault(0) > 0) return MediaDeleteOutcome.Deleted
+        val error = first.exceptionOrNull()
+        if (error is RecoverableSecurityException) {
+            if (!confirm(error.userAction.actionIntent.intentSender)) return MediaDeleteOutcome.Canceled
+            val second = runCatching { withContext(Dispatchers.IO) { resolver.delete(uri, null, null) } }
+            return if (second.getOrDefault(0) > 0) MediaDeleteOutcome.Deleted else MediaDeleteOutcome.Failed
+        }
+        return MediaDeleteOutcome.Failed
+    }
 
     // ---- 匹配 ----
 
@@ -1674,6 +1811,8 @@ class LocalLibrary(
         }
     }
 }
+
+private enum class MediaDeleteOutcome { Deleted, Canceled, Failed }
 
 /**
  * 存进歌单、收藏、最近播放前去掉只在这台设备上、或只在这一会儿有效的东西：本地地址、

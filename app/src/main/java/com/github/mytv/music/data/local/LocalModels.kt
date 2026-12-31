@@ -119,6 +119,9 @@ interface LocalTrackDao {
 
     @Query("DELETE FROM local_tracks WHERE local_id = :localId")
     suspend fun delete(localId: String)
+
+    @Query("DELETE FROM local_tracks WHERE local_id IN (:ids)")
+    suspend fun deleteMany(ids: List<String>)
 }
 
 /** 标题和歌手：只看文件 / 文件标签是空的或明显是占位时才用匹配结果 / 有匹配就用匹配结果。 */
@@ -144,6 +147,15 @@ object LocalExclusion {
  * （同一个内容从两个地方打开），这次只是把来源改成「打开的文件」。
  */
 data class OpenedTrack(val localId: String, val song: Song, val existed: Boolean)
+
+/** 删除本地音乐的结果：[deleted] 首文件和记录都删掉了；[failed] 首没删掉（记录留着）；[reason] 是第一条失败原因。 */
+data class LocalDeleteResult(
+    val deleted: Int = 0,
+    val failed: Int = 0,
+    val reason: String = "",
+    /** 用户在系统确认框里点了取消。 */
+    val canceled: Boolean = false,
+)
 
 /** 设置 › 本地音乐。整份存成一个 JSON 键，和 AggregationSettings 一样。 */
 @Serializable

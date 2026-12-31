@@ -5245,6 +5245,22 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         changeFavorite(favoriteWriteSong(song), selected = false)?.undo
     }
 
+    /** 多选批量收藏：逐首按「收藏」写（已在收藏里的跳过），最后只提示一次。 */
+    fun addFavorites(songs: List<Song>) = viewModelScope.launch {
+        val targets = songs.map(::favoriteWriteSong).distinctBy { it.key }
+        if (targets.isEmpty()) return@launch
+        val added = targets.filter { song ->
+            changeFavorite(song, selected = true, notifyUpload = false) != null
+        }
+        when {
+            added.isEmpty() -> message("选中的歌都已在收藏里")
+            else -> {
+                val text = if (added.size == 1) "已加入收藏" else "已加入收藏 ${added.size} 首"
+                uploadPrompt(text, added)?.let { _events.tryEmit(it) } ?: message(text)
+            }
+        }
+    }
+
     /**
      * 播放时 current 可能已被换成实际取流源（例如网易云的歌用 QQ 播放）。
      * 收藏仍写回歌曲原本所属的平台；只有正在播放的这首歌才按主来源校正。
@@ -5285,6 +5301,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         selected: Boolean? = null,
         approved: ((AiSettings) -> Boolean)? = null,
         classify: Boolean = true,
+        notifyUpload: Boolean = true,
         reportFailure: (String) -> Unit = { message(it, error = true) },
     ): FavoriteChange? = favoriteMutex.withLock {
         val settings = app.settings.state.first()
@@ -5305,7 +5322,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             saved to desired
         } ?: return@withLock null
         app.sync.onLocalChange()
-        if (add) uploadPrompt("已加入收藏", listOf(song))?.let { _events.tryEmit(it) }
+        if (add && notifyUpload) uploadPrompt("已加入收藏", listOf(song))?.let { _events.tryEmit(it) }
 
         val target = previous?.let { runCatching { it.song(json) }.getOrNull() } ?: song
         val cookie = settings.cookies[target.source].orEmpty()

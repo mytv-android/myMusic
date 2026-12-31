@@ -1,13 +1,18 @@
 package com.github.mytv.music.ui.local
 
+import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.content.IntentSender
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -71,10 +76,12 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.mytv.music.data.Song
+import com.github.mytv.music.data.local.LOCAL_ORIGIN_MEDIA
 import com.github.mytv.music.data.local.LocalUploadRules
 import com.github.mytv.music.aggregate.Availability
 import com.github.mytv.music.data.local.LocalCopyKind
@@ -85,6 +92,7 @@ import com.github.mytv.music.data.local.LocalLibrary
 import com.github.mytv.music.data.local.LocalMatchProgress
 import com.github.mytv.music.data.local.LocalMusicSettings
 import com.github.mytv.music.data.local.LocalScanState
+import com.github.mytv.music.ui.ConfirmDialog
 import com.github.mytv.music.ui.EmptyState
 import com.github.mytv.music.ui.LocalPlaylistSummary
 import com.github.mytv.music.ui.MusicActions
@@ -103,6 +111,7 @@ import com.github.mytv.music.ui.components.SelectionBar
 import com.github.mytv.music.ui.components.SelectionPredictiveBack
 import com.github.mytv.music.ui.components.SelectionState
 import com.github.mytv.music.ui.components.SongRow
+import com.github.mytv.music.ui.components.SwipeDelete
 import com.github.mytv.music.ui.components.TextButton
 import com.github.mytv.music.ui.components.rememberRowSwipe
 import com.github.mytv.music.ui.components.rememberSearchFocus
@@ -117,7 +126,10 @@ import com.github.mytv.music.ui.library.FilterRow
 import com.github.mytv.music.ui.library.Tag
 import com.github.mytv.music.ui.library.TvDefaultFocus
 import com.github.mytv.music.ui.library.TwoColumns
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.Collator
 import java.util.Locale
 
@@ -174,6 +186,61 @@ fun LocalMusicScreen(
     SelectionPredictiveBack(selection)
     val firstFocus = remember { FocusRequester() }
 
+    // 删除：确认框里点“删除”后开始；媒体库里的歌要系统再确认一次（Android 11 起整批一次，Android 10 逐首）
+    var deleteTarget by remember { mutableStateOf<List<LocalItem>?>(null) }
+    var pendingDelete by remember { mutableStateOf<List<String>?>(null) }
+    var deleteConfirm by remember { mutableStateOf<CompletableDeferred<Boolean>?>(null) }
+    val deleteConfirmLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+        deleteConfirm?.complete(result.resultCode == Activity.RESULT_OK)
+        deleteConfirm = null
+    }
+    val confirmSystemDelete: suspend (IntentSender) -> Boolean = { sender ->
+        withContext(Dispatchers.Main) {
+            val deferred = CompletableDeferred<Boolean>()
+            deleteConfirm = deferred
+            val launched = runCatching { deleteConfirmLauncher.launch(IntentSenderRequest.Builder(sender).build()) }.isSuccess
+            if (!launched) {
+                deleteConfirm = null
+                deferred.complete(false)
+            }
+            deferred.await()
+        }
+    }
+    val performDelete: (List<String>) -> Unit = { ids ->
+        scope.launch {
+            val result = library.deleteSongs(ids, confirmSystemDelete)
+            val text = when {
+                result.canceled && result.deleted == 0 -> "已取消删除"
+                result.deleted > 0 && result.failed == 0 -> "已删除 ${result.deleted} 首"
+                result.deleted > 0 -> "已删除 ${result.deleted} 首，${result.failed} 首没删掉：${result.reason}"
+                result.failed > 0 -> "${result.failed} 首没删掉：${result.reason}"
+                else -> ""
+            }
+            if (text.isNotEmpty()) snackbar.showSnackbar(text)
+        }
+    }
+    val storagePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val ids = pendingDelete
+        pendingDelete = null
+        when {
+            ids == null -> Unit
+            granted -> performDelete(ids)
+            else -> scope.launch { snackbar.showSnackbar("没有存储权限，删不了文件") }
+        }
+    }
+    val startDelete: (List<LocalItem>) -> Unit = { items ->
+        val ids = items.map { it.localId }
+        // Android 9 及以下删媒体库文件要写存储权限，点删除时再申请
+        val needsWrite = Build.VERSION.SDK_INT <= Build.VERSION_CODES.P &&
+            items.any { it.onDevice && it.row.origin == LOCAL_ORIGIN_MEDIA }
+        if (needsWrite && ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+            pendingDelete = ids
+            storagePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        } else {
+            performDelete(ids)
+        }
+    }
+
     // 打开页面时：上次扫描超过 10 分钟就增量扫一遍（没变的文件不会再打开）
     LaunchedEffect(Unit) { library.scanIfStale() }
     // 换筛选回到文件夹列表；正在看的文件夹从列表里消失（全排除了、文件删了）也回去
@@ -213,7 +280,17 @@ fun LocalMusicScreen(
             },
             onPlayNext = { actions.playSongsNext(songs.filter { it.key in selection.selected }) },
             onAddTo = { pickerSongs = songs.filter { it.key in selection.selected } },
+            onFavorite = {
+                val picked = songs.filter { it.key in selection.selected }
+                if (picked.isNotEmpty()) actions.addFavorites(picked)
+                selection.exit()
+            },
             onSaveCovers = { actions.saveCovers(songs.filter { it.key in selection.selected }) },
+            onRemove = {
+                val picked = shown.filter { it.song.key in selection.selected }
+                if (picked.isNotEmpty()) deleteTarget = picked
+            },
+            removeLabel = "删除",
             onExit = { selection.exit() },
             modifier = modifier.selectionBackPreview(selection),
             onUpload = {
@@ -367,6 +444,7 @@ fun LocalMusicScreen(
                         }
                     },
                     onMore = { infoFor = item.localId },
+                    onDelete = { deleteTarget = listOf(item) },
                     queue = playable,
                 )
             }
@@ -449,6 +527,7 @@ fun LocalMusicScreen(
                     actions.playSongNext(item.song)
                     infoFor = null
                 },
+                onDelete = if (item.onDevice) ({ infoFor = null; deleteTarget = listOf(item) }) else null,
                 onDismiss = { infoFor = null },
                 cloudCopies = localCloudCopiesSection(
                     id,
@@ -507,6 +586,26 @@ fun LocalMusicScreen(
             dismissButton = {
                 TextButton(onClick = { excludeFor = null }, modifier = Modifier.tvFocusRing(CircleShape)) { Text("取消") }
             },
+        )
+    }
+    deleteTarget?.let { items ->
+        val count = items.size
+        val anyOnDevice = items.any { it.onDevice }
+        ConfirmDialog(
+            title = if (count == 1) "删除「${items.first().song.title}」？" else "删除这 $count 首音乐？",
+            message = when {
+                count == 1 && anyOnDevice -> "会从这台设备上删除音频文件，歌单、收藏和云端副本都不受影响。"
+                count == 1 -> "文件已经不在这台设备上，只从本地音乐移除这条记录，歌单和收藏不受影响。"
+                anyOnDevice -> "会从这台设备上删除选中的音频文件，歌单、收藏和云端副本都不受影响。"
+                else -> "这些歌的文件已经不在这台设备上，只从本地音乐移除记录，歌单和收藏不受影响。"
+            },
+            confirmLabel = "删除",
+            danger = true,
+            onConfirm = {
+                startDelete(items)
+                selection.exit()
+            },
+            onDismiss = { deleteTarget = null },
         )
     }
     pickerSongs?.let { picked ->
@@ -613,6 +712,7 @@ private fun LocalSongRow(
     selectionOrder: List<Song>,
     onPlay: () -> Unit,
     onMore: () -> Unit,
+    onDelete: () -> Unit,
     queue: List<Song>,
 ) {
     val window = LocalAppWindow.current
@@ -672,8 +772,13 @@ private fun LocalSongRow(
         },
         onMore = if (picking) null else onMore,
         onLongClick = if (picking) null else ({ selection.enter(song.key) }),
-        // 本地歌没有「下载」；也不做删文件，左滑只有取消收藏（收藏过的）
-        swipe = rememberRowSwipe(song, queue, enabled = !picking),
+        // 本地歌没有「下载」；左滑可以删除（删文件前先确认），收藏过的还能取消收藏
+        swipe = rememberRowSwipe(
+            song,
+            queue,
+            delete = SwipeDelete("删除", "删除本地音乐") { onDelete() },
+            enabled = !picking,
+        ),
     )
 }
 

@@ -90,4 +90,11 @@ object LocalMetadata {
         // 文件名跟着内容身份走：内容一变身份就变，同一个地址永远是同一张图，图片缓存不会串
         return Uri.fromFile(file).toString()
     }
+
+    /** 删掉这首歌的内嵌封面缓存（本地音乐删掉文件、清记录时调用）。 */
+    fun deleteCover(context: Context, localId: String) {
+        val name = localId.removePrefix(LocalIdentity.PREFIX).filter { it in '0'..'9' || it in 'a'..'f' }.take(32)
+        if (name.isEmpty()) return
+        runCatching { File(coverDir(context), "$name.jpg").delete() }
+    }
 }
