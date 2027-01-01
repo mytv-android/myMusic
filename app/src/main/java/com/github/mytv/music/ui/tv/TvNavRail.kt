@@ -9,6 +9,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -127,42 +129,47 @@ fun TvNavRail(
                     .padding(horizontal = 12.dp, vertical = 32.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (current != null) {
-                    TvRailItem(
-                        label = "正在播放",
-                        detail = current.title,
-                        selected = false,
-                        expanded = expanded,
-                        onClick = onOpenNowPlaying,
-                        leading = { color, focused ->
-                            NowPlayingCover(
-                                song = current,
-                                position = position,
-                                duration = duration,
-                                playing = playing,
-                                // 聚焦时底色是浅色，主题色压在上面看不清，改用内容色
-                                ringColor = if (focused) color else MaterialTheme.colorScheme.primary,
-                                trackColor = color.copy(alpha = 0.25f),
-                            )
-                        },
-                        progressPosition = position,
-                        progressDuration = duration,
-                    )
-                    Spacer(Modifier.height(8.dp))
+                // 设置固定在底部，矮屏只滚动上方入口，仍由确认键切页。
+                Column(
+                    Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (current != null) {
+                        TvRailItem(
+                            label = "正在播放",
+                            detail = current.title,
+                            selected = false,
+                            expanded = expanded,
+                            onClick = onOpenNowPlaying,
+                            leading = { color, focused ->
+                                NowPlayingCover(
+                                    song = current,
+                                    position = position,
+                                    duration = duration,
+                                    playing = playing,
+                                    // 聚焦时底色是浅色，主题色压在上面看不清，改用内容色
+                                    ringColor = if (focused) color else MaterialTheme.colorScheme.primary,
+                                    trackColor = color.copy(alpha = 0.25f),
+                                )
+                            },
+                            progressPosition = position,
+                            progressDuration = duration,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    order.forEach { tab ->
+                        val on = selected == tab.route
+                        TvRailItem(
+                            label = tab.label,
+                            detail = "",
+                            selected = on,
+                            expanded = expanded,
+                            onClick = { onSelect(tab.route) },
+                            icon = if (on) tab.selectedIcon else tab.icon,
+                            modifier = Modifier.focusRequester(tabFocus.getValue(tab)),
+                        )
+                    }
                 }
-                order.forEach { tab ->
-                    val on = selected == tab.route
-                    TvRailItem(
-                        label = tab.label,
-                        detail = "",
-                        selected = on,
-                        expanded = expanded,
-                        onClick = { onSelect(tab.route) },
-                        icon = if (on) tab.selectedIcon else tab.icon,
-                        modifier = Modifier.focusRequester(tabFocus.getValue(tab)),
-                    )
-                }
-                Spacer(Modifier.weight(1f))
                 val on = selected == "settings"
                 TvRailItem(
                     label = "设置",
