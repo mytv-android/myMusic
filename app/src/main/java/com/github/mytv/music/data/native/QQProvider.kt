@@ -249,7 +249,7 @@ class QQProvider : BaseNativeProvider(QQ_INFO) {
                 ?: throw IllegalStateException("unsupported qq audio quality: ${quality.id}")
             val infos = requestQualityURLs(cookie, songMid, listOf(candidate))
             val matching = infos.filter { QQ_QUALITY_LADDER.atLeast(it.quality, quality) }
-            val actual = matching.maxWithOrNull(Comparator(::qqAudioInfoComparator))
+            val actual = selectBestQQAudioInfo(matching)
                 ?: throw IllegalStateException(
                     "qq returned ${infos.joinToString { it.quality.id }.ifBlank { "no stream" }} instead of ${quality.id}",
                 )
@@ -257,7 +257,7 @@ class QQProvider : BaseNativeProvider(QQ_INFO) {
         }
 
         val infos = requestQualityURLs(cookie, songMid, QQ_QUALITY_CANDIDATES)
-        return infos.maxWithOrNull(Comparator(::qqAudioInfoComparator))
+        return selectBestQQAudioInfo(infos)
             ?: throw IllegalStateException("no valid download url found or vip required")
     }
 
@@ -3806,17 +3806,22 @@ internal fun qqAudioMeetsQuality(info: QQAudioInfo, requested: AudioQuality): Bo
     QQ_QUALITY_LADDER.atLeast(info.quality, requested)
 
 internal fun qqAudioInfoBetter(candidate: QQAudioInfo, current: QQAudioInfo): Boolean {
-    val candidateRank = QQ_QUALITY_LADDER.indexOf(candidate.quality)
-    val currentRank = QQ_QUALITY_LADDER.indexOf(current.quality)
+    val candidateRank = QQ_QUALITY_LADDER.indexOf(candidate.quality).takeIf { it >= 0 }
+        ?: QQ_QUALITY_LADDER.options.size
+    val currentRank = QQ_QUALITY_LADDER.indexOf(current.quality).takeIf { it >= 0 }
+        ?: QQ_QUALITY_LADDER.options.size
     if (candidateRank != currentRank) return candidateRank < currentRank
     return candidate.bitrate > current.bitrate
 }
 
 internal fun qqAudioInfoComparator(left: QQAudioInfo, right: QQAudioInfo): Int = when {
-    qqAudioInfoBetter(left, right) -> -1
-    qqAudioInfoBetter(right, left) -> 1
+    qqAudioInfoBetter(left, right) -> 1
+    qqAudioInfoBetter(right, left) -> -1
     else -> 0
 }
+
+internal fun selectBestQQAudioInfo(infos: List<QQAudioInfo>): QQAudioInfo? =
+    infos.maxWithOrNull(Comparator(::qqAudioInfoComparator))
 
 @Serializable
 internal data class QQSinger(val name: String = "", val mid: String = "")
