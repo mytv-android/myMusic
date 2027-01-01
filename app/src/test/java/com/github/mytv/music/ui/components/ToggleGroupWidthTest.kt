@@ -24,6 +24,11 @@ class ToggleGroupWidthTest {
     )
 
     @Test
+    fun `short search choices cannot lend width to AnySearch`() {
+        val widths = listOf(28, 56, 35, 72)
+        assertEquals(4 * (72 + 24 + gap), toggleGroupMinWidth(widths, List(4) { 0 }, 24, touchTarget, gap))
+    }
+    @Test
     fun `seven quality tiers do not fit a phone row`() {
         // 自动 / 标准 / 高品质 / 无损 / Hi-Res / 全景声 / 母带
         val labels = listOf("自动", "标准", "高品质", "无损", "Hi-Res", "全景声", "母带")

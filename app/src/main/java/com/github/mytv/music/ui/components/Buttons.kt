@@ -286,8 +286,7 @@ private val CompactTogglePadding = PaddingValues(horizontal = 6.dp, vertical = 8
 private fun PaddingValues.horizontalPx(): Dp = calculateLeftPadding(LayoutDirection.Ltr) + calculateRightPadding(LayoutDirection.Ltr)
 
 /**
- * 连接式按钮组排一行最少要多宽。每格宽度取「文字 + 左右内边距 + 图标」和自己 48dp 触摸目标中较大的那个，
- * 再逐格加上间距。调用方给的实际宽度不到这个值时，整组换成换行布局。
+ * 连接式按钮用相同的 weight 均分宽度。每格都要容得下最宽的选项，否则长标题会被截断。
  */
 internal fun toggleGroupMinWidth(
     textWidths: List<Int>,
@@ -295,9 +294,9 @@ internal fun toggleGroupMinWidth(
     sidePadding: Int,
     minTouchTarget: Int,
     gap: Int,
-): Int = textWidths.indices.fold(0) { sum, index ->
-    val content = textWidths[index] + iconWidths[index] + sidePadding
-    sum + maxOf(content, minTouchTarget) + gap
+): Int {
+    val widest = textWidths.indices.maxOfOrNull { textWidths[it] + iconWidths[it] + sidePadding } ?: return 0
+    return (maxOf(widest, minTouchTarget) + gap) * textWidths.size
 }
 
 internal val TOGGLE_ICON_WIDTH = 18.dp + 6.dp
