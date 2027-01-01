@@ -8,6 +8,7 @@ import com.github.mytv.music.data.migrateFloatingLyricsStyle
 import com.github.mytv.music.ui.LyricLine
 import com.github.mytv.music.ui.LyricWord
 import com.github.mytv.music.widget.PlaybackSnapshot
+import com.github.mytv.music.widget.WidgetLyrics
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.decodeFromString
@@ -47,6 +48,21 @@ class FloatingLyricsRulesTest {
         lyrics = lyrics,
         lyricsReady = lyricsReady,
     )
+
+    @Test
+    fun lyricPositionAndNextChangeFollowPlaybackSpeed() {
+        val current = snapshot("[00:01.00]Hello\n[00:03.00]Next", playing = true)
+        for ((speed, delay) in listOf(0.5f to 3000L, 1f to 1500L, 1.5f to 1000L, 2f to 750L)) {
+            val atSpeed = current.copy(speed = speed)
+            val next = atSpeed.anchorAt + delay
+            assertEquals(next, WidgetLyrics.nextChangeAt(atSpeed, atSpeed.anchorAt))
+            assertEquals("Hello", floatingLyricsContent(atSpeed, next - 1).primary)
+            assertEquals("Next", floatingLyricsContent(atSpeed, next).primary)
+        }
+        val paused = current.copy(playing = false, speed = 2f)
+        assertEquals(1500L, paused.positionAt(2000L))
+        assertNull(WidgetLyrics.nextChangeAt(paused, 2000L))
+    }
 
     @Test
     fun currentLinePrefersItsTranslation() {

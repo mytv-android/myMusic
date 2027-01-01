@@ -68,3 +68,7 @@ class PlaybackClock {
         private const val MAX_BEHIND_US = 100_000L
     }
 }
+
+/** 曲目内进度锚点。与上面的 AudioSink 渲染器时间轴不同，这里不含队列时间偏移。 */
+internal fun projectPlaybackPosition(positionMs: Long, anchorAt: Long, now: Long, speed: Float): Long =
+    positionMs + ((now - anchorAt).coerceAtLeast(0) * speed.toDouble()).toLong()
