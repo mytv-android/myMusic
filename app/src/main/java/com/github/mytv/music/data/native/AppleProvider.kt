@@ -1414,9 +1414,9 @@ object AppleTokenCache {
     private fun file(): File? = dir?.let { File(it, FILE_NAME) }
 
     /** 读不出 `exp` 时按已过期处理——宁可多抓一次，也不要拿过期 token 去撞 401。 */
-    internal fun isExpired(token: String): Boolean {
+    internal fun isExpired(token: String, nowMs: Long = System.currentTimeMillis()): Boolean {
         val exp = jwtExpiry(token) ?: return true
-        return exp * 1000L - FRESH_MARGIN_MS <= System.currentTimeMillis()
+        return exp * 1000L - FRESH_MARGIN_MS <= nowMs
     }
 
     /** JWT 第二段是 base64url 的 JSON，取 `exp`（Unix 秒）。解析不了就返回 null。 */

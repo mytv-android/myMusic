@@ -5,8 +5,10 @@ import com.github.mytv.music.data.native.appleBundlePaths
 import com.github.mytv.music.data.native.appleTokens
 import com.github.mytv.music.data.native.AppleTokenCache
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Base64
 
 /**
  * Apple Music 的 developer token 抓取：入口包名和 token 前缀都随 music.apple.com 前端发版变过，
@@ -91,8 +93,17 @@ class AppleTokenScrapeTest {
 
     @Test
     fun realTokenIsNotExpired() {
-        // 1798828534 = 2027-01 前后，只要没过那天就算有效
-        assertTrue(!AppleTokenCache.isExpired(realToken))
+        // 用固定时间点验证真实抓取 JWT 的 exp 解析与 24h 提前过期缓冲窗口，避免随墙上时钟漂移失效
+        val expMs = 1798828534L * 1000L
+        assertFalse(AppleTokenCache.isExpired(realToken, nowMs = expMs - 48 * 60 * 60 * 1000L))
+        assertTrue(AppleTokenCache.isExpired(realToken, nowMs = expMs - 12 * 60 * 60 * 1000L))
+
+        // 同时验证默认 System.currentTimeMillis() 路径对动态未来 exp 返回未过期
+        val futureExp = System.currentTimeMillis() / 1000L + 7 * 24 * 60 * 60
+        val payload = Base64.getUrlEncoder().withoutPadding()
+            .encodeToString("""{"iss":"AMPWebPlay","exp":$futureExp}""".toByteArray(Charsets.UTF_8))
+        val futureToken = "eyJ0eXAiOiJKV1QiLCJhbGciOiJFUzI1NiJ9.$payload.sig"
+        assertFalse(AppleTokenCache.isExpired(futureToken))
     }
 
     @Test

@@ -36,6 +36,20 @@ class PlatformQualityAuditTest {
     }
 
     @Test
+    fun `qq selects the highest available tier instead of falling back to 128k`() {
+        val standard = QQAudioInfo("https://cdn/M500mid.mp3", AudioQuality.Standard, "mp3", 128)
+        val high = QQAudioInfo("https://cdn/M800mid.mp3", AudioQuality.High, "mp3", 320)
+        val lossless = QQAudioInfo("https://cdn/F000mid.flac", AudioQuality.Lossless, "flac", 0)
+        val master = QQAudioInfo("https://cdn/AI00mid.flac", AudioQuality.Master, "flac", 0)
+        val unknown = QQAudioInfo("https://cdn/unknown.mp3", AudioQuality.Low, "mp3", 64)
+
+        assertEquals(lossless, selectBestQQAudioInfo(listOf(standard, high, lossless)))
+        assertEquals(lossless, selectBestQQAudioInfo(listOf(lossless, high, standard)))
+        assertEquals(master, selectBestQQAudioInfo(listOf(standard, lossless, master, unknown)))
+        assertEquals(standard, selectBestQQAudioInfo(listOf(unknown, standard)))
+    }
+
+    @Test
     fun `migu validates tone and carries actual preview metadata`() {
         val lossless = requireNotNull(miguAudioInfo("https://cdn/歌曲下载/flac/song.flac", "SQ", 900_000))
         assertEquals(AudioQuality.Lossless, lossless.quality)
