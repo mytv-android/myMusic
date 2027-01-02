@@ -1,10 +1,15 @@
 package com.github.mytv.music.overlay
 
+import android.os.Handler
 import android.os.Looper
+import android.view.View
+import android.view.WindowManager
+import androidx.core.view.allViews
 import com.github.mytv.music.MyMusicApp
 import com.github.mytv.music.data.SettingsStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.android.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -30,6 +35,7 @@ import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.annotation.RealObject
 import org.robolectric.shadows.ShadowSettings
+import org.robolectric.shadows.ShadowToast
 
 /** 保留真实应用身份和设置，仅跳过与悬浮服务无关的播放、网络和后台调度初始化。 */
 @Implements(MyMusicApp::class)
@@ -88,6 +94,30 @@ class FloatingLyricsServiceTest {
     }
 
     @Test
+    fun overlayLockButtonLocksTheWindowAndStaysReachableAfterUnlocking() {
+        // 设置写完后要回主线程改窗口；默认的 Unconfined 会在 DataStore 的线程上恢复。
+        Dispatchers.setMain(Handler(Looper.getMainLooper()).asCoroutineDispatcher())
+        val bar = overlayWindow()
+        val lock = bar.allViews.single { it.contentDescription == "锁定桌面歌词" }
+        assertFalse("按钮平时收起", lock.isShown)
+        // 锁定 → 从别处解锁 → 再锁定，第二次也不用回应用。
+        repeat(2) {
+            bar.performClick()
+            assertTrue("点一下歌词露出锁定按钮", lock.isShown)
+            lock.performClick()
+            awaitLocked(true)
+            assertTrue("锁定后触摸穿透", untouchable(bar))
+            assertFalse("锁定后收起按钮", lock.isShown)
+            assertEquals("桌面歌词已锁定，可从系统媒体卡片解锁", ShadowToast.getTextOfLatestToast())
+            assertTrue(runBlocking { app.settings.state.first().floatingLyricsLocked })
+
+            runBlocking { app.settings.floatingLyricsLocked(false) }
+            awaitLocked(false)
+            assertFalse("解锁后恢复触摸", untouchable(bar))
+        }
+    }
+
+    @Test
     fun foregroundSyncBeforePermissionPollSavesOffAfterServiceDestruction() {
         revokePermission()
         // 不推进轮询时钟，直接走 ViewModel 回前台时调用的入口。
@@ -115,6 +145,24 @@ class FloatingLyricsServiceTest {
         assertStopRequested()
         destroyService()
         assertRevocationReconciled()
+    }
+
+    private fun overlayWindow(): View {
+        val windowManager = app.getSystemService(WindowManager::class.java)
+        return (shadowOf(windowManager) as org.robolectric.shadows.ShadowWindowManagerImpl).views.single()
+    }
+
+    private fun untouchable(bar: View): Boolean =
+        (bar.layoutParams as WindowManager.LayoutParams).flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE != 0
+
+    private fun awaitLocked(value: Boolean) = runBlocking {
+        withTimeout(5_000) {
+            while (FloatingLyricsService.overlayLocked.value != value) {
+                dispatcher.scheduler.runCurrent()
+                shadowOf(Looper.getMainLooper()).idle()
+                delay(10)
+            }
+        }
     }
 
     private fun revokePermission() {

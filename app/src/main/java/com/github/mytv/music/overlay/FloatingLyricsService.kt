@@ -25,6 +25,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import com.github.mytv.music.MyMusicApp
+import com.github.mytv.music.R
 import com.github.mytv.music.data.FloatingLyricsAlignment
 import com.github.mytv.music.data.FloatingLyricsStyle
 import com.github.mytv.music.ui.player.LyricFontRuntime
@@ -43,10 +44,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * 系统悬浮窗歌词。普通 started service 与已有媒体前台服务同进程，不再叠一张前台服务通知；
@@ -199,11 +202,15 @@ class FloatingLyricsService : Service() {
             secondary.gravity = alignment
         }
         // 背景只铺在悬浮条自己身上，不改变窗口透明度；锁定穿透仍由窗口 alpha 单独控制。
-        root?.background = if (style.background) GradientDrawable().apply {
-            cornerRadius = 10f * resources.displayMetrics.density
-            setColor(0x99000000.toInt())
-        } else null
+        root?.background = if (style.background) darkBackdrop() else null
+        // 按钮是白色的，没开背景时自己垫一块深色底，浅色应用上才看得见。
+        controlsRow?.background = if (style.background) null else darkBackdrop()
         updateWindowWidth(restorePosition)
+    }
+
+    private fun darkBackdrop() = GradientDrawable().apply {
+        cornerRadius = 10f * resources.displayMetrics.density
+        setColor(0x99000000.toInt())
     }
 
     private fun primaryTextColor(): Int {
@@ -224,7 +231,7 @@ class FloatingLyricsService : Service() {
     private fun overlayWidth(screenWidth: Int): Int = floatingLyricsWidth(
         screenWidth,
         style.widthPercent,
-        (resources.displayMetrics.density * 110).toInt(), // 三个 34dp 按钮和两侧内边距。
+        (resources.displayMetrics.density * 144).toInt(), // 四个 34dp 按钮和两侧内边距。
     )
 
     private fun updateWindowWidth(restorePosition: Boolean) {
@@ -286,6 +293,8 @@ class FloatingLyricsService : Service() {
         }
         val play = button(android.R.drawable.ic_media_play, "播放或暂停") { transport("play") }
         val next = button(android.R.drawable.ic_media_next, "下一首") { transport("next") }
+        val lock = button(R.drawable.ic_w_lock, "锁定桌面歌词", ::lockFromOverlay)
+        lock.alpha = CONTROL_ALPHA
         val close = button(android.R.drawable.ic_menu_close_clear_cancel, "关闭悬浮歌词", ::closeFromOverlay)
         close.alpha = CONTROL_ALPHA
         val controls = LinearLayout(this).apply {
@@ -294,10 +303,11 @@ class FloatingLyricsService : Service() {
             visibility = View.GONE
             addView(play, LinearLayout.LayoutParams(dp(34), dp(34)))
             addView(next, LinearLayout.LayoutParams(dp(34), dp(34)))
+            addView(lock, LinearLayout.LayoutParams(dp(34), dp(34)))
             addView(close, LinearLayout.LayoutParams(dp(34), dp(34)))
         }
         bar.addView(controls, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
             LinearLayout.LayoutParams.WRAP_CONTENT,
         ).apply { topMargin = dp(2) })
 
@@ -524,6 +534,17 @@ class FloatingLyricsService : Service() {
         scope.launch {
             val ok = runCatching { app.musicViewModel.widgetTransport(action) }.getOrDefault(false)
             if (!ok) Toast.makeText(this@FloatingLyricsService, "暂时无法控制播放，请打开 myMusic 重试", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    /** 只写设置，窗口由 startObservers 里的锁定监听切换；锁上后悬浮窗点不到了，要告诉用户去哪解锁。 */
+    private fun lockFromOverlay() {
+        val app = application as? MyMusicApp ?: return
+        app.appScope.launch {
+            app.settings.floatingLyricsLocked(true)
+            if (withTimeoutOrNull(2_000) { overlayLocked.first { it } } == true) {
+                Toast.makeText(app, "桌面歌词已锁定，可从系统媒体卡片解锁", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 

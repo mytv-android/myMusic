@@ -457,7 +457,7 @@ internal fun LyricsSettingsScreen(
                     index = 0,
                     count = 2,
                     summary = if (overlayGranted) {
-                        "点一下显示播放 / 暂停、下一首和关闭。"
+                        "点一下显示播放 / 暂停、下一首、锁定和关闭。"
                     } else {
                         "需要“显示在其他应用上层”权限；打开时会先跳转到系统授权页面。"
                     },
