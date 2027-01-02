@@ -207,6 +207,7 @@ import com.github.mytv.music.data.update.updatePromptFor
 import com.github.mytv.music.lyricon.LyriconController
 import com.github.mytv.music.lyricon.LyriconMapper
 import com.github.mytv.music.lyricon.LyriconTrackInput
+import com.github.mytv.music.playback.projectPlaybackPosition
 import com.github.mytv.music.superlyric.SuperLyricLoader
 import com.github.mytv.music.superlyric.SuperLyricSink
 import com.github.mytv.music.superlyric.SuperLyricTrackInput
@@ -697,7 +698,12 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     /** 播放进度锚点：只在播放 / 暂停、跳转、切歌时更新，组件按它推算进度，不跟着 100ms 的进度流刷新。 */
     private val anchor = MutableStateFlow(PositionAnchor())
 
-    private data class PositionAnchor(val key: String = "", val positionMs: Long = 0L, val at: Long = 0L)
+    private data class PositionAnchor(
+        val key: String = "",
+        val positionMs: Long = 0L,
+        val at: Long = 0L,
+        val speed: Float = 1f,
+    )
 
     private val _widgetTarget = MutableStateFlow<WidgetTarget?>(null)
 
@@ -8858,13 +8864,17 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             }
             if (!sleeping && events.containsAny(
                     Player.EVENT_IS_PLAYING_CHANGED,
+                    Player.EVENT_PLAYBACK_PARAMETERS_CHANGED,
                     Player.EVENT_MEDIA_ITEM_TRANSITION,
                     Player.EVENT_POSITION_DISCONTINUITY,
                     Player.EVENT_PLAYBACK_STATE_CHANGED,
                 )
             ) {
                 progressJumpAllowed = true
-                anchor.value = PositionAnchor(song?.key ?: previous?.key.orEmpty(), player.currentPosition.coerceAtLeast(0), SystemClock.elapsedRealtime())
+                anchor.value = PositionAnchor(
+                    song?.key ?: previous?.key.orEmpty(), player.currentPosition.coerceAtLeast(0),
+                    SystemClock.elapsedRealtime(), player.playbackParameters.speed,
+                )
                 persistCursor()
             }
             base.value = base.value.copy(
@@ -8905,7 +8915,15 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     val anchored = progressJumpAllowed || key != clock.key || !it.isPlaying ||
                         clock.key.isEmpty() || (fresh && raw > clock.positionAt(now) + POSITION_RESYNC_MS)
                     val position = if (anchored) raw else clock.positionAt(now)
-                    if (anchored) progressClock = ProgressClock(key, raw, now, it.isPlaying)
+                    if (anchored) {
+                        val speed = it.playbackParameters.speed
+                        progressClock = ProgressClock(key, raw, now, it.isPlaying, speed)
+                        // 界面校准漂移时，浮窗也用同一曲目位置；暂停时不反复发布相同锚点。
+                        val old = anchor.value
+                        if (it.isPlaying || old.key != key || old.positionMs != raw || old.speed != speed) {
+                            anchor.value = PositionAnchor(key, raw, now, speed)
+                        }
+                    }
                     progressJumpAllowed = false
                     val duration = it.duration
                     val bounded = if (duration != C.TIME_UNSET && duration > 0) position.coerceAtMost(duration) else position
@@ -9236,9 +9254,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         val positionMs: Long = 0L,
         val at: Long = 0L,
         val playing: Boolean = false,
+        val speed: Float = 1f,
     ) {
         fun positionAt(now: Long): Long =
-            if (playing) positionMs + (now - at).coerceAtLeast(0) else positionMs
+            if (playing) projectPlaybackPosition(positionMs, at, now, speed) else positionMs
     }
 
     private var progressClock = ProgressClock()
@@ -9684,6 +9703,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             live = live,
             positionMs = if (at.key == song.key) at.positionMs else 0L,
             anchorAt = at.at,
+            speed = at.speed,
             durationMs = ui.duration,
             lyrics = if (ui.lyricsKey == song.key) ui.lyrics else "",
             lyricsReady = ui.lyricsKey == song.key,

@@ -3,6 +3,7 @@ package com.github.mytv.music.widget
 import android.content.Context
 import android.content.Intent
 import com.github.mytv.music.MainActivity
+import com.github.mytv.music.playback.projectPlaybackPosition
 import com.github.mytv.music.data.LyricTextPrefs
 import com.github.mytv.music.data.Song
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -37,10 +38,11 @@ data class PlaybackSnapshot(
     val lyricText: LyricTextPrefs = LyricTextPrefs(),
     /** 收藏状态按歌曲原平台查询；实际取流源可能来自另一个平台。 */
     val favoriteKey: String = song.key,
+    val speed: Float = 1f,
 ) {
     fun positionAt(now: Long): Long {
         if (!playing) return positionMs
-        val moved = positionMs + (now - anchorAt).coerceAtLeast(0)
+        val moved = projectPlaybackPosition(positionMs, anchorAt, now, speed)
         return if (durationMs > 0) moved.coerceAtMost(durationMs) else moved
     }
 }

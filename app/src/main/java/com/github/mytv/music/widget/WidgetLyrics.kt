@@ -54,7 +54,8 @@ object WidgetLyrics {
         if (lines.isEmpty()) return null
         val position = snapshot.positionAt(now)
         val next = lines.firstOrNull { it.line.timeMs > position } ?: return null
-        return now + (next.line.timeMs - position)
+        // 歌词时间是曲目内进度，定时器使用实际等待时间，向上取整避免提前换行。
+        return now + kotlin.math.ceil((next.line.timeMs - position) / snapshot.speed.toDouble()).toLong()
     }
 
     /** 没有歌词时的那句话：纯音乐的歌词里通常写着“纯音乐，请欣赏”。 */
