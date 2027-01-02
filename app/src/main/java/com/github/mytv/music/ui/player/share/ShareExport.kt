@@ -69,20 +69,21 @@ internal suspend fun saveToGallery(context: Context, bitmap: Bitmap, name: Strin
         val uri = runCatching { resolver.insert(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values) }
             .getOrNull() ?: return@withContext null
         val written = runCatching {
-            resolver.openOutputStream(uri)!!.use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            // 相册解除待写状态后图片才可见，发布失败的页不能计为已保存。
+            resolver.openOutputStream(uri)!!.use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) } &&
+                resolver.update(uri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null) > 0
         }.getOrDefault(false)
         if (!written) {
             runCatching { resolver.delete(uri, null, null) }
             return@withContext null
         }
-        resolver.update(uri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
         uri
     } else {
         runCatching {
             @Suppress("DEPRECATION")
             val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), SHARE_ALBUM).apply { mkdirs() }
             val file = File(dir, name)
-            file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            check(file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) })
             MediaScannerConnection.scanFile(context, arrayOf(file.path), arrayOf("image/png"), null)
             Uri.fromFile(file)
         }.getOrNull()
